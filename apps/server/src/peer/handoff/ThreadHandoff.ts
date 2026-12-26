@@ -17,6 +17,7 @@ import {
   OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
   type ProjectId,
@@ -55,6 +56,7 @@ import * as HostResources from "../../resourceTelemetry/HostResources.ts";
 import * as ClusterPlacement from "../../scheduling/ClusterPlacement.ts";
 import * as ClusterScheduler from "../../scheduling/ClusterSchedulerTag.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import { isBufferedProviderNotification } from "../../orchestration-v2/NotificationMailbox.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -249,6 +251,73 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
   }
   return reports;
 };
+
+function completedCommandSummary(message: OrchestrationV2ConversationMessage) {
+  const notice = message.notification;
+  return message.creationSource === "server" &&
+    message.createdBy === "agent" &&
+    notice?.source.kind === "command" &&
+    notice.outcome === "completed" &&
+    notice.sourceRunId === undefined &&
+    notice.detail === message.text &&
+    notice.summary.length <= 512 &&
+    !ClusterScheduler.referencesLocalPath(notice.summary)
+    ? notice.summary
+    : undefined;
+}
+
+function placementHistory(
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  cwd: string | undefined,
+  runId: RunId,
+  originalPrompt: string | undefined,
+) {
+  if (messages.length > 2000) return "history_limit";
+  const requiredFiles = new Set<string>();
+  const rebased = [];
+  let prompt: string | undefined;
+  let commandSummary: string | undefined;
+  for (const message of messages) {
+    if (message.attachments.length) return "history_attachment";
+    let text = message.text;
+    const command = completedCommandSummary(message);
+    const current = message.runId === runId && message.role === "user";
+    if (ClusterScheduler.referencesLocalPath(text)) {
+      if (cwd?.startsWith("/") && cwd !== "/") {
+        text = text.replace(
+          /(^|[\s("'=\x60])(\/[\w.-]+\/[^\s"'\x60)\]]*)/g,
+          (match: string, prefix: string, token: string) => {
+            if (!token.startsWith(cwd + "/")) return match;
+            const relative = token.slice(cwd.length + 1);
+            const file = relative.replace(/:\d+(?::\d+)?$/, "");
+            if (
+              file
+                .split("/")
+                .some(
+                  (part) =>
+                    !/^[\w.-]+$/.test(part) || part === "." || part === ".." || part === ".git",
+                )
+            )
+              return match;
+            requiredFiles.add(file);
+            return prefix + "./" + relative;
+          },
+        );
+      }
+      // The completed command's launcher is not an input. Check its arguments and output paths.
+      const inputs = command ? text.replace(/^- \/bin\/sh -c /gm, "- ") : text;
+      if (ClusterScheduler.referencesLocalPath(inputs))
+        return current ? "prompt_external_path" : "history_external_path";
+    }
+    if (current && message.text === originalPrompt) {
+      prompt = text;
+      commandSummary = command;
+    }
+    rebased.push(text === message.text ? message : { ...message, text });
+  }
+  if (prompt === undefined) return "prompt_changed";
+  return { messages: rebased, requiredFiles, prompt, commandSummary };
+}
 
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
@@ -596,55 +665,13 @@ const make = Effect.gen(function* () {
     return reportMessages(summary, [...sections, ...missing, ...inventory]);
   };
 
-  const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>, excludeRun?: RunId) =>
+  const readHistory = (threadId: ThreadId, placing: boolean) =>
     threads
       .getThreadRecords(threadId, ["messages"], {
         messageRoles: ["user", "assistant"],
-        recentMessageLimit: 2_000,
+        recentMessageLimit: placing ? 2001 : 2000,
       })
       .pipe(
-        Effect.flatMap((records) =>
-          DateTime.now.pipe(
-            Effect.map((now) => {
-              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-                role: "assistant",
-                text,
-                createdAt: DateTime.formatIso(now),
-              }));
-              const messages: Array<OrchestratorMcpImportedMessage> = [];
-              let bytes = chunks.reduce(
-                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-                0,
-              );
-              for (const message of records.messages.toReversed()) {
-                if (messages.length + chunks.length === 2_000) break;
-                if (
-                  (excludeRun !== undefined && message.runId === excludeRun) ||
-                  message.streaming ||
-                  message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
-                )
-                  continue;
-                const imported = {
-                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
-                  createdAt: DateTime.formatIso(message.createdAt),
-                };
-                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-                if (bytes > 4 * 1024 * 1024) break;
-                messages.push(imported);
-              }
-              if (chunks.length > 0) {
-                // Both import budgets favor recent messages. Keep the last exchange after the reports.
-                const user = messages.findIndex((message) => message.role === "user");
-                const assistant = messages.findIndex((message) => message.role === "assistant");
-                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
-              }
-              return messages.reverse();
-            }),
-          ),
-        ),
         Effect.mapError(
           (cause) =>
             new ThreadHandoffError({
@@ -654,6 +681,52 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+
+  const conversation = (
+    history: ReadonlyArray<OrchestrationV2ConversationMessage>,
+    reports: ReadonlyArray<string>,
+    excludeRun?: RunId,
+  ) =>
+    DateTime.now.pipe(
+      Effect.map((now) => {
+        const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+          role: "assistant",
+          text,
+          createdAt: DateTime.formatIso(now),
+        }));
+        const messages: Array<OrchestratorMcpImportedMessage> = [];
+        let bytes = chunks.reduce(
+          (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+          0,
+        );
+        for (const message of history.toReversed()) {
+          if (messages.length + chunks.length === 2_000) break;
+          if (
+            (excludeRun !== undefined && message.runId === excludeRun) ||
+            message.streaming ||
+            message.notification !== undefined ||
+            message.delegatedCompletion !== undefined ||
+            message.text.trim() === ""
+          )
+            continue;
+          const imported = {
+            role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+            text: message.text.slice(0, 200_000),
+            createdAt: DateTime.formatIso(message.createdAt),
+          };
+          bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+          if (bytes > 4 * 1024 * 1024) break;
+          messages.push(imported);
+        }
+        if (chunks.length > 0) {
+          // Both import budgets favor recent messages. Keep the last exchange after the reports.
+          const user = messages.findIndex((message) => message.role === "user");
+          const assistant = messages.findIndex((message) => message.role === "assistant");
+          messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+        }
+        return messages.reverse();
+      }),
+    );
 
   /** Uploads the bundle there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
@@ -872,6 +945,18 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const records = yield* readHistory(threadId, handoff.placementRunId !== undefined);
+      const placementData =
+        handoff.placementRunId === undefined
+          ? undefined
+          : placementHistory(
+              records.messages,
+              projectId === undefined ? undefined : cwd,
+              handoff.placementRunId,
+              handoff.continuationPrompt,
+            );
+      if (typeof placementData === "string")
+        return yield* new ThreadHandoffError({ reason: "refused", message: placementData });
       const subagents = yield* subagentsOf(threadId);
       const checkouts = new Map<string, string>();
       for (const { child } of subagents.listed.toReversed()) {
@@ -944,6 +1029,7 @@ const make = Effect.gen(function* () {
                 cwd,
                 handoffId: handoff.handoffId,
                 requireCompleteWorkspace: handoff.placementRunId !== undefined,
+                ...(placementData ? { requiredFiles: placementData.requiredFiles } : {}),
                 outDir: tempDir,
                 trackedFolders,
                 extras: requested,
@@ -994,6 +1080,7 @@ const make = Effect.gen(function* () {
         commit === null ? [] : [{ branch, commit }],
       );
       const continuation =
+        placementData?.prompt ??
         handoff.continuationPrompt ??
         (bundle === undefined && scratch === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
@@ -1017,11 +1104,14 @@ const make = Effect.gen(function* () {
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
         messages: yield* conversation(
-          threadId,
+          placementData?.messages ?? records.messages,
           subagentReports(subagents, extras),
           handoff.placementRunId,
         ),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
+        ...(placementData?.commandSummary
+          ? { completedCommandSummary: placementData.commandSummary }
+          : {}),
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
@@ -2059,12 +2149,9 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.value.getSettings;
       if (!settings.handoffAutoAccept) return yield* stay("auto_accept_disabled");
       if (thread.handoff !== undefined) return yield* stay("existing_handoff");
-      if (
-        thread.pinnedAt != null ||
-        settings.balanceNeverMoveThreadIds.includes(threadId) ||
-        thread.settledOverride === "active"
-      )
-        return yield* stay("pinned");
+      if (settings.balanceNeverMoveThreadIds.includes(threadId)) return yield* stay("never_move");
+      if (thread.pinnedAt != null) return yield* stay("pinned");
+      if (thread.settledOverride === "active") return yield* stay("active_override");
       if (
         thread.archivedAt !== null ||
         thread.snoozedUntil != null ||
@@ -2078,26 +2165,24 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       if (isMovedThreadId(threadId) && now - DateTime.toEpochMillis(thread.createdAt) < 30 * 60_000)
         return yield* stay("handoff_cooldown");
-      if (
-        message.role !== "user" ||
-        message.text.trim() === "" ||
-        message.text.length > 120_000 ||
-        message.attachments.length ||
-        message.context ||
-        message.notification ||
-        message.delegatedCompletion ||
-        message.idleCompaction ||
-        message.workflowScript ||
-        message.scheduledTaskId
-      )
-        return yield* stay("local_message_state");
+      if (message.role !== "user" || !message.text.trim()) return yield* stay("missing_prompt");
+      if (message.text.length > 120_000) return yield* stay("prompt_limit");
+      if (message.attachments.length) return yield* stay("prompt_attachment");
+      if (message.context) return yield* stay("prompt_context");
+      if (message.delegatedCompletion) return yield* stay("delegated_completion");
+      if (message.idleCompaction) return yield* stay("idle_compaction");
+      if (message.workflowScript) return yield* stay("workflow_script");
+      if (message.scheduledTaskId) return yield* stay("scheduled_task");
+      if (isBufferedProviderNotification(message)) return yield* stay("provider_buffer");
       const run = yield* projections.getRun(threadId, runId);
+      if (run?.restartContinuationOfRunId) return yield* stay("restart_continuation");
+      if (message.notification && !completedCommandSummary(message))
+        return yield* stay(`notification_${message.notification.source.kind}`);
       if (
         run?.status !== "starting" ||
         run.startedAt !== null ||
         run.userMessageId !== message.id ||
         run.providerInstanceId !== thread.modelSelection.instanceId ||
-        run.restartContinuationOfRunId ||
         run.manualContinuationOfRunId ||
         run.usageLimitContinuationOfRunId ||
         run.delegatedTaskId ||
@@ -2147,26 +2232,20 @@ const make = Effect.gen(function* () {
         (yield* projections.getThreadJobHolds(threadId)).length
       )
         return yield* stay("host_local_work");
-      const history = yield* threads.getThreadRecords(threadId, ["messages"], {
-        messageRoles: ["user", "assistant"],
-        recentMessageLimit: 2001,
-      });
-      if (
-        history.messages.length > 2000 ||
-        history.messages.some(
-          (m) => m.attachments.length || ClusterScheduler.referencesLocalPath(m.text),
-        )
-      )
-        return yield* stay("host_local_files");
       const project = yield* projects.getById(thread.projectId);
       if (Option.isNone(project) || project.value.trackedFolders?.length)
         return yield* stay("host_local_project");
       const cwd = thread.worktreePath ?? project.value.workspaceRoot;
-      if (
-        !(yield* managedFolders.isScratchProject(thread.projectId)) &&
-        !(yield* git.canPlace(cwd))
-      )
-        return yield* stay("workspace_incomplete");
+      const scratch = yield* managedFolders.isScratchProject(thread.projectId);
+      const history = yield* readHistory(threadId, true);
+      const data = placementHistory(
+        history.messages,
+        scratch ? undefined : cwd,
+        runId,
+        message.text,
+      );
+      if (typeof data === "string") return yield* stay(data);
+      if (!scratch && !(yield* git.canPlace(cwd))) return yield* stay("workspace_incomplete");
       while (true) {
         const decision = choose(yield* Clock.currentTimeMillis);
         if (decision.kind !== "place" || decision.environmentId === hereId)

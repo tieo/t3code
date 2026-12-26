@@ -852,6 +852,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
           });
+        if (
+          input.completedCommandSummary !== undefined &&
+          (!input.source.handoffId.startsWith("place-") ||
+            input.continuationPrompt === undefined ||
+            (linkOrigin !== undefined && linkOriginIsFenced(linkOrigin)))
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A completed command requires a placement prompt over a full-access link.",
+          });
         if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))))
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",

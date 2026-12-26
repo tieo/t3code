@@ -992,6 +992,9 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  // The prompt carries the complete result. Older peers must reject rather than lose its
+  // notification status, so this is a top-level argument.
+  completedCommandSummary: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 

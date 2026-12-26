@@ -176,6 +176,7 @@ export class HandoffGit extends Context.Service<
       readonly handoffId: string;
       readonly outDir: string;
       readonly requireCompleteWorkspace?: boolean;
+      readonly requiredFiles?: ReadonlySet<string>;
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
       /** A new subagent checkout, or a branch carried by a previous move. */
       readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
@@ -477,10 +478,13 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const listTreeGitlinks = (repoRoot: string, tree: string) =>
+  const listTreeGitlinks = (repoRoot: string, tree: string, missing?: Set<string>) =>
     Effect.suspend(() => {
       const gitlinks = new Map<string, string>();
       return streamNullRecords(repoRoot, ["ls-tree", "-r", "-z", "--full-tree", tree], (entry) => {
+        // Only regular blobs travel with their contents. Symlinks and gitlinks can point elsewhere.
+        if (missing?.size && entry.startsWith("100"))
+          missing.delete(entry.slice(entry.indexOf("\t") + 1));
         if (!entry.startsWith("160000 ")) return;
         const tab = entry.indexOf("\t");
         if (tab === -1) return;
@@ -1114,6 +1118,7 @@ const make = Effect.gen(function* () {
     readonly indexPath: string;
     readonly message: string;
     readonly extra?: boolean;
+    readonly requiredFiles?: ReadonlySet<string>;
     readonly env: NodeJS.ProcessEnv;
   }) {
     const { topLevel, tip, indexPath } = input;
@@ -1211,7 +1216,14 @@ const make = Effect.gen(function* () {
         );
       }
       const tree = (yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], { env })).stdout.trim();
-      const snapshotGitlinks = yield* listTreeGitlinks(topLevel, tree);
+      const missing = new Set(input.requiredFiles);
+      const snapshotGitlinks = yield* listTreeGitlinks(topLevel, tree, missing);
+      if (missing.size > 0) {
+        return yield* new HandoffGitStepError({
+          step: "placement",
+          detail: "A referenced file is missing from the Git snapshot or is not a regular file.",
+        });
+      }
       const tipGitlinks =
         snapshotGitlinks.size > 0 || indexGitlinks.staged.size > 0
           ? yield* listTreeGitlinks(topLevel, tip)
@@ -1401,6 +1413,7 @@ const make = Effect.gen(function* () {
       indexPath,
       message: `T3 Code handoff ${input.handoffId}`,
       env: packNoHooksEnv,
+      ...(input.requiredFiles ? { requiredFiles: input.requiredFiles } : {}),
     });
     // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
     const baseRemote = yield* readFirstRemote(topLevel, [

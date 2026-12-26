@@ -48,7 +48,7 @@ export const makeActiveRunsCount = Effect.serviceOption(SqlClient.SqlClient).pip
 );
 
 export const referencesLocalPath = (text: string) =>
-  /(?:^|[\s("'`])(?:~?\/[\w.-]+\/|[A-Za-z]:[\\/])/.test(text);
+  /(?:^|[\s("'=`])(?:file:\/\/|~?\/[\w.-]+\/|[A-Za-z]:[\\/])/.test(text);
 
 const GIB = 1024 ** 3;
 

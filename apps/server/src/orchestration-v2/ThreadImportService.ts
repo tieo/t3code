@@ -258,9 +258,9 @@ const make = Effect.gen(function* () {
     input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
   ): Effect.Effect<RunId | null> => {
     // The pending prompt is visible work. Only a generic continuation is a move divider.
-    const messageId = input.source.handoffId.startsWith("place-")
-      ? MessageId.make(`${threadId}:placed`)
-      : threadMoveMessageId(threadId);
+    const placed = input.source.handoffId.startsWith("place-");
+    const commandSummary = placed ? input.completedCommandSummary : undefined;
+    const messageId = placed ? MessageId.make(`${threadId}:placed`) : threadMoveMessageId(threadId);
     return input.continuationPrompt === undefined
       ? Effect.succeed(null)
       : threads
@@ -276,11 +276,21 @@ const make = Effect.gen(function* () {
               title: input.title,
             },
             text: input.continuationPrompt,
+            ...(commandSummary
+              ? {
+                  notification: {
+                    source: { kind: "command" as const },
+                    outcome: "completed" as const,
+                    summary: commandSummary,
+                    detail: input.continuationPrompt,
+                  },
+                }
+              : {}),
             attachments: [],
             modelSelection: input.modelSelection,
-            dispatchMode: { type: "start_immediately" },
+            dispatchMode: { type: commandSummary ? "queue_after_active" : "start_immediately" },
             createdBy: "agent",
-            creationSource: "mcp",
+            creationSource: commandSummary ? "server" : "mcp",
           })
           .pipe(
             // The user there may have raised the thread's modes since it was imported.

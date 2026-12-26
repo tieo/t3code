@@ -2215,6 +2215,11 @@ it.live("handoffAutoAccept: a message the user wrote still calls the move off", 
 
 it.live.each([
   { turn: "new", queued: false, ignored: false },
+  { turn: "completed command", queued: true, ignored: false },
+  { turn: "provider buffer", queued: false, ignored: false },
+  { turn: "checkout file", queued: true, ignored: false },
+  { turn: "escaping checkout", queued: false, ignored: false },
+  { turn: "symlink", queued: false, ignored: false },
   { turn: "lost reply", queued: false, ignored: false },
   { turn: "host file", queued: false, ignored: false },
   { turn: "refused import", queued: false, ignored: false },
@@ -2264,7 +2269,10 @@ it.live.each([
             commandId: CommandId.make("command:send:first"),
             threadId,
             messageId: MessageId.make("message:first"),
-            text: "Finish the first request.",
+            text:
+              turn === "checkout file"
+                ? `See [app](${laptopRepo}/app.ts:1).`
+                : "Finish the first request.",
             attachments: [],
             dispatchMode: { type: "start_immediately" },
           });
@@ -2276,19 +2284,36 @@ it.live.each([
         if (ignored)
           yield* fs.writeFileString(path.join(laptopRepo, ".gitignore"), "unsaved.txt\n");
         yield* fs.writeFileString(path.join(laptopRepo, "unsaved.txt"), "local data");
+        if (turn === "symlink")
+          yield* fs.symlink("../seed/app.ts", path.join(laptopRepo, "alias.ts"));
+        const prompt =
+          turn === "host file"
+            ? "Read the 3,963 records in /var/lib/local/sessions."
+            : turn === "checkout file"
+              ? `Check ${laptopRepo}/unsaved.txt`
+              : turn === "escaping checkout"
+                ? `Check ${laptopRepo}/../seed/app.ts`
+                : turn === "symlink"
+                  ? `Check ${laptopRepo}/alias.ts`
+                  : "Check the uncommitted file.";
+        const completed = turn === "completed command" || turn === "provider buffer";
+        const notification = {
+          source: { kind: "command" as const },
+          outcome: "completed" as const,
+          summary: "Build ended",
+          detail: prompt,
+        };
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
+          createdBy: completed ? "agent" : "user",
+          creationSource: turn === "provider buffer" ? "provider" : completed ? "server" : "web",
+          ...(completed ? { notification } : {}),
           commandId: CommandId.make("command:send:balance"),
           threadId,
           messageId: MessageId.make("message:balance"),
-          text:
-            turn === "host file"
-              ? "Read the 3,963 records in /var/lib/local/sessions."
-              : "Check the uncommitted file.",
+          text: prompt,
           attachments: [],
-          dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
+          dispatchMode: { type: queued || completed ? "queue_after_active" : "start_immediately" },
         });
         if (queued) {
           expect((yield* a.orchestrator.getThreadProjection(threadId)).runs.at(-1)?.status).toBe(
@@ -2298,8 +2323,15 @@ it.live.each([
         }
         const source = yield* idle(a.orchestrator, threadId);
         const moved = source.thread.handoff;
-        if (ignored || turn === "host file" || turn === "refused import") {
-          if (turn === "refused import") expect(moved?.state).toBe("failed");
+        if (
+          ignored ||
+          turn === "provider buffer" ||
+          turn === "host file" ||
+          turn === "escaping checkout" ||
+          turn === "symlink" ||
+          turn === "refused import"
+        ) {
+          if (turn === "refused import" || turn === "symlink") expect(moved?.state).toBe("failed");
           else expect(moved).toBeUndefined();
           expect((yield* Ref.get(turns)).map((turn) => turn.threadId)).toEqual([threadId]);
           return;
@@ -2313,9 +2345,13 @@ it.live.each([
         expect((yield* Ref.get(turns)).map((turn) => turn.threadId)).toEqual(
           queued ? [threadId, moved.threadId] : [moved.threadId],
         );
-        expect(
-          target.messages.filter((m) => m.text === "Check the uncommitted file."),
-        ).toHaveLength(1);
+        if (turn === "checkout file") {
+          expect(target.messages.map((m) => m.text)).toContain("See [app](./app.ts:1).");
+        }
+        const expected = turn === "checkout file" ? "Check ./unsaved.txt" : prompt;
+        const received = target.messages.filter((m) => m.text === expected);
+        expect(received).toHaveLength(1);
+        if (completed) expect(received[0]?.notification).toEqual(notification);
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
