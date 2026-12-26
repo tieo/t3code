@@ -2085,6 +2085,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
     }).pipe(Effect.provide(layerServerSettings())),
   );
+
+  // A file written before `gpu` existed carries a partial hostCapabilities; it must
+  // decode with defaults and survive the next write (deep-default stripping must not
+  // encode a partial nested struct whose fields have no decoding defaults).
+  it.effect.each([
+    {
+      label: "partial hostCapabilities without gpu",
+      file: '{"hostCapabilities":{"emulator":false,"nixBuilder":true}}',
+    },
+    {
+      label: "complete non-default hostCapabilities",
+      file: '{"hostCapabilities":{"gpu":"none","emulator":false,"nixBuilder":true}}',
+    },
+  ])("reads and writes a settings file with $label", ({ file }) =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(serverConfig.settingsPath, file);
+
+      assert.deepEqual((yield* serverSettings.getSettings).hostCapabilities, {
+        gpu: "none",
+        emulator: false,
+        nixBuilder: true,
+      });
+
+      yield* serverSettings.updateSettings({ defaultAutoPull: true });
+      const persisted = yield* decodeServerSettings(
+        JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath)),
+      );
+      assert.deepEqual(persisted.hostCapabilities, {
+        gpu: "none",
+        emulator: false,
+        nixBuilder: true,
+      });
+      assert.isTrue(persisted.defaultAutoPull);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
