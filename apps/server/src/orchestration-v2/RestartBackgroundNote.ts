@@ -233,6 +233,7 @@ export function restartCancelledBackgroundWorkNote(
       : `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own. Output it wrote before then is still where its start said it goes, so read that first, then resume or restart only what you still need and wait for its result:`,
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${kind(entry)}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+    "A cancelled shell may still have queued work on a host (such as a heavy-queue ticket its command submitted before the stop), and a kept shell's ticket or output location is in the output of the call that started it. Before resubmitting equivalent work, check for a surviving job or shell by ticket, label, or command and reuse it.",
     ...(hasCancelled
       ? [
           "For anything cancelled above that you still need to wait on, re-register the wait as a T3 job (`t3_job_start`; an until-loop for a condition or deploy) or a pull-request watch, not as a Monitor/background shell: those die at the next restart too and never report back.",
@@ -1010,4 +1011,4 @@ export function mergeRestartCancelledBackgroundWork(
 
 /** What a turn that was cut short continues with: its started actions may have taken effect. */
 export const CHECK_BEFORE_REPEAT_PROMPT =
-  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
+  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running: check this thread's surviving background tasks and any queued job they submitted (by ticket, label, or command) before resubmitting equivalent work; if you cannot tell, say so instead of repeating it.";

@@ -84,6 +84,7 @@ it("identifies cancelled work and recommends a durable wait only when work was l
   assert.include(note, "cancelled");
   assert.include(note, "- subagent: Background subagent test");
   assert.include(note, "t3_job_start");
+  assert.include(note, "check for a surviving job or shell by ticket, label, or command");
 
   const kept = restartCancelledBackgroundWorkNote(
     [{ kind: "shell", label: "build" }],
@@ -91,6 +92,7 @@ it("identifies cancelled work and recommends a durable wait only when work was l
     true,
   );
   assert.include(kept, "- shell (kept running): build");
+  assert.include(kept, "check for a surviving job or shell by ticket, label, or command");
   assert.notInclude(kept, "t3_job_start");
 });
 
