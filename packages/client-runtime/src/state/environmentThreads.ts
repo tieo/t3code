@@ -443,7 +443,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const applyLock = yield* Semaphore.make(1);
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
-  const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+  const announceRequests = makeThreadRequestsResolvedAnnouncer(
+    environmentId,
+    threadId,
+    Option.getOrNull(initialState.data)?.runtimeRequests,
+  );
   const resumedFromMemory = retained !== undefined;
   const remember = Effect.fnUntraced(function* (
     items?: ReadonlyArray<OrchestrationV2ThreadStreamItem>,

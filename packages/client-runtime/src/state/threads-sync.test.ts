@@ -9,6 +9,7 @@ import {
   OrchestrationV2ProjectedTurnItem,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   RuntimeRequestId,
   RunId,
   ThreadId,
@@ -2655,6 +2656,56 @@ describe("EnvironmentThreads", () => {
         DateTime.toEpochMillis(Option.getOrThrow(next.data).thread.updatedAt),
       );
     }),
+  );
+
+  it.effect(
+    "returns an unanswered live question when the first synchronized state already timed out",
+    () =>
+      Effect.gen(function* () {
+        const announced = yield* Queue.unbounded<ThreadRequestsResolved>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            onThreadRequestsResolved((event) => Queue.offerUnsafe(announced, event)),
+          ),
+          (unsubscribe) => Effect.sync(unsubscribe),
+        );
+        const request = {
+          ...PENDING_QUESTION,
+          responseCapability: {
+            type: "live" as const,
+            providerSessionId: ProviderSessionId.make("synthetic"),
+          },
+        };
+        const harness = yield* makeHarness({
+          cached: { ...PROJECTION_WITH_QUESTION, runtimeRequests: [request] },
+          completionMarker: true,
+        });
+        yield* awaitThreadState(
+          harness.observed,
+          (value) => value.status === "synchronizing" && Option.isSome(value.data),
+        );
+        yield* Queue.offerAll(harness.inputs, [
+          {
+            kind: "event",
+            sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+            event: {
+              id: EventId.make("timeout"),
+              type: "runtime-request.updated",
+              threadId: THREAD_ID,
+              occurredAt: v2Now,
+              payload: { ...request, status: "resolved", resolvedAt: v2Now },
+            },
+          },
+          synchronized(),
+        ]);
+        expect(yield* Queue.take(announced)).toEqual({
+          environmentId: TARGET.environmentId,
+          threadId: THREAD_ID,
+          pendingRequestIds: [],
+          unansweredRequestIds: [request.id],
+        });
+        expect(yield* Queue.size(announced)).toBe(0);
+      }),
   );
 
   it.effect("announces request resolution only from a synchronized projection", () =>

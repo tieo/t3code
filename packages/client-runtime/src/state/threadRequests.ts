@@ -507,8 +507,19 @@ function notifyThreadRequestsResolved(event: ThreadRequestsResolved): void {
 export function makeThreadRequestsResolvedAnnouncer(
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  cachedRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> = [],
 ) {
-  let announced: ReadonlySet<RuntimeRequestId> | null = null;
+  // A live question can time out before the first synchronized update. Keep only
+  // its id from the cache so the authoritative update still decides what closed.
+  let announced = new Set(
+    cachedRequests.flatMap((request) =>
+      request.kind === "user_input" &&
+      request.status === "pending" &&
+      request.responseCapability.type === "live"
+        ? [request.id]
+        : [],
+    ),
+  );
   let lastRuntimeRequests: ReadonlyArray<
     Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
   > | null = null;
@@ -517,7 +528,8 @@ export function makeThreadRequestsResolvedAnnouncer(
       Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
     >,
   ) => {
-    if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
+    if (runtimeRequests === lastRuntimeRequests) return;
+    const first = lastRuntimeRequests === null;
     lastRuntimeRequests = runtimeRequests;
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
       request.status === "pending" ? [request.id] : [],
@@ -529,7 +541,7 @@ export function makeThreadRequestsResolvedAnnouncer(
       ),
     );
     const previous = announced;
-    const resolvedSome = previous === null || [...previous].some((id) => !pending.has(id));
+    const resolvedSome = first || [...previous].some((id) => !pending.has(id));
     announced = pending;
     if (!resolvedSome) return;
     // A request that left pending with no answers recorded sent nothing typed for it:
@@ -542,9 +554,7 @@ export function makeThreadRequestsResolvedAnnouncer(
       unanswered.add(requestId);
       unansweredRequestIds.push(requestId);
     };
-    if (previous !== null) {
-      for (const requestId of previous) consider(requestId);
-    }
+    for (const requestId of previous) consider(requestId);
     for (const request of runtimeRequests) {
       if (request.status === "cancelled" || request.status === "expired") consider(request.id);
     }
