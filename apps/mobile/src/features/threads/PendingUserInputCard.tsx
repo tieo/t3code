@@ -422,6 +422,13 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   question={question}
                   questions={props.pendingUserInput.questions}
                   disabled={responseDisabled}
+                  placeholder={
+                    question.decision
+                      ? draft?.selectedOptionValues?.length
+                        ? gt`Add a note`
+                        : gt`Your own answer`
+                      : gt`Or type a custom answer`
+                  }
                   value={draft?.customAnswer ?? ""}
                   onChangeText={(value) =>
                     props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
