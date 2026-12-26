@@ -2396,22 +2396,106 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     if (dryRun) {
       log(`Dry run: ${result.tag} CLI archive built in ${elapsed(start)}, not published`);
     } else {
-      run("gh", [
-        "release",
-        "create",
-        result.tag,
-        ...result.files.map((f) => NodePath.join(local, f)),
-        "--repo",
-        REPO,
-        "--target",
-        result.sha,
-        "--title",
-        result.tag,
-        "--notes",
-        "",
-        "--latest",
-      ]);
-      log(`Published ${result.tag} in ${elapsed(start)}`);
+      // Same-tag reruns resume: verify target and archive digest, preserve
+      // published bytes, attach only missing assets; never overwrite.
+      const publishedReleaseMatches = (): boolean => {
+        let parsed: {
+          targetCommitish?: string;
+          isDraft?: boolean;
+          assets?: Array<{ name: string; digest?: string }>;
+        };
+        try {
+          parsed = JSON.parse(
+            read(
+              "gh",
+              [
+                "release",
+                "view",
+                result.tag,
+                "--repo",
+                REPO,
+                "--json",
+                "tagName,targetCommitish,isDraft,assets",
+              ],
+              undefined,
+              { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+            ),
+          );
+        } catch {
+          return false;
+        }
+        const archiveAsset = parsed.assets?.find((assetItem) => assetItem.name === archiveName);
+        const sumsAsset = parsed.assets?.find((assetItem) => assetItem.name === "SHA256SUMS");
+        let sumsCoverArchive = false;
+        if (sumsAsset) {
+          try {
+            const publishedSums = read(
+              "gh",
+              [
+                "release",
+                "download",
+                result.tag,
+                "--repo",
+                REPO,
+                "--pattern",
+                "SHA256SUMS",
+                "--output",
+                "-",
+              ],
+              undefined,
+              { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+            );
+            sumsCoverArchive = publishedSums
+              .split("\n")
+              .some((lineItem) => lineItem.trim() === `${archiveSha256}  ${archiveName}`);
+          } catch {
+            sumsCoverArchive = false;
+          }
+        }
+        if (
+          parsed.isDraft ||
+          parsed.targetCommitish !== result.sha ||
+          archiveAsset?.digest !== `sha256:${archiveSha256}` ||
+          !sumsCoverArchive
+        ) {
+          throw new Error(
+            `Release ${result.tag} already exists but does not match the built archive ` +
+              `(target ${parsed.targetCommitish ?? "unknown"}, archive digest ` +
+              `${archiveAsset?.digest ?? "missing"}, SHA256SUMS covers archive: ${sumsCoverArchive}); ` +
+              `refusing to reuse or overwrite published bytes`,
+          );
+        }
+        return true;
+      };
+      if (publishedReleaseMatches()) {
+        log(
+          `Reusing published ${result.tag}: target and archive digest match; preserving published bytes and attaching only missing assets`,
+        );
+      } else {
+        try {
+          run("gh", [
+            "release",
+            "create",
+            result.tag,
+            ...result.files.map((f) => NodePath.join(local, f)),
+            "--repo",
+            REPO,
+            "--target",
+            result.sha,
+            "--title",
+            result.tag,
+            "--notes",
+            "",
+            "--latest",
+          ]);
+        } catch (error) {
+          if (!publishedReleaseMatches()) throw error;
+          log(
+            `Reusing published ${result.tag}: created concurrently with matching target and archive digest; preserving published bytes`,
+          );
+        }
+        log(`Published ${result.tag} in ${elapsed(start)}`);
+      }
       console.log(
         RESULT_PREFIX +
           JSON.stringify({
