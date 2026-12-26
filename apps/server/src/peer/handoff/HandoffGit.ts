@@ -1399,17 +1399,13 @@ const make = Effect.gen(function* () {
     }
     const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
     const receiverBase = input.receiverBase;
-    if (
+    // A receiver base that is not a known ancestor cannot bound the bundle; fall back
+    // to a full bundle (below) rather than refusing a move the receiver could apply.
+    const receiverBaseUsable =
       receiverBase !== undefined &&
-      (receiverBase.length !== tip.length ||
-        !/^[0-9a-f]+$/.test(receiverBase) ||
-        !(yield* ok(topLevel, ["merge-base", "--is-ancestor", receiverBase, tip])))
-    ) {
-      return yield* new HandoffGitStepError({
-        step: "placement",
-        detail: "The receiver's commit is not a known ancestor of this checkout.",
-      });
-    }
+      receiverBase.length === tip.length &&
+      /^[0-9a-f]+$/.test(receiverBase) &&
+      (yield* ok(topLevel, ["merge-base", "--is-ancestor", receiverBase, tip]));
     for (const folder of input.trackedFolders ?? []) {
       yield* requireCleanTrackedRepository(folder, topLevel);
     }
@@ -1510,9 +1506,9 @@ const make = Effect.gen(function* () {
             "create",
             bundlePath,
             ...refs.map(({ ref }) => ref),
-            ...(receiverBase !== undefined
+            ...(receiverBaseUsable
               ? ["--not", receiverBase]
-              : remote === null
+              : receiverBase !== undefined || remote === null
                 ? []
                 : ["--not", `--remotes=${remote}`]),
           ]),

@@ -691,6 +691,37 @@ it.live("finishes the original thread move after disconnecting during packaging"
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a manual move carries commits the receiver's mirror lacks", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      yield* fs.writeFileString(path.join(laptopRepo, "app.ts"), "export const version = 2;\n");
+      yield* git(laptopRepo, ["commit", "--quiet", "-am", "published update"]);
+      yield* git(laptopRepo, ["push", "--quiet", "origin", "main"]);
+      // The receiver's upstream mirror stays at the previous commit.
+      yield* git(boxRepo, ["config", "remote.origin.uploadpack", "false"]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      const moved = source.thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(yield* fs.readFileString(path.join(there.thread.worktreePath!, "app.ts"))).toContain(
+        "version = 2",
+      );
+      expect(yield* fs.readFileString(path.join(boxRepo, "app.ts"))).toContain("version = 1");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live.each([
   { lost: 0, checkoutRemoved: false },
   { lost: 2, checkoutRemoved: false },

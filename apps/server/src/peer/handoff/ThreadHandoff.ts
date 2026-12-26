@@ -1238,10 +1238,11 @@ const make = Effect.gen(function* () {
       }
       if (reply._tag === "Success") return reply.success;
       // Only a definitive pre-import refusal permits replacing an initial upload.
-      // An uncertain reply must always be reconciled against the saved fence.
+      // An uncertain reply must always be reconciled against the saved fence. Manual
+      // moves take the same recovery: the receiver's verified base travels back in the
+      // refusal, and repacking against it carries what its mirror lacks.
       if (
         bundle &&
-        handoff.placementRunId &&
         !handoff.confirmingImport &&
         !replaceBundle &&
         reply.failure.code === "thread_not_found" &&
