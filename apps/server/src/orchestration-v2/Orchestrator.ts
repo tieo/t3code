@@ -545,9 +545,20 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+type SnoozeCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.snooze" | "thread.unsnooze" }
+> & {
+  /** Internal decisions yield to user actions committed since the projection read. */
+  readonly snapshotAt?: DateTime.Utc;
+};
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
-  | RunInterruptCommand;
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | SnoozeCommand["type"] }
+    >
+  | RunInterruptCommand
+  | SnoozeCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -6912,7 +6923,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
-      OrchestrationV2ServerCommand,
+      DispatchCommand,
       {
         readonly type:
           | "thread.archive"
@@ -6961,6 +6972,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    if (
+      (command.type === "thread.snooze" || command.type === "thread.unsnooze") &&
+      command.snapshotAt !== undefined &&
+      !DateTime.Equivalence(thread.updatedAt, command.snapshotAt)
+    )
+      return;
     if (thread.deletedAt !== null) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -7682,6 +7699,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let snoozedUntil: DateTime.Utc | null = null;
     if (command.type === "thread.snooze") {
       const projection = yield* loadSnoozeRecords(command);
+      if (command.snapshotAt !== undefined && projection.runtimeRequests.length > 0) return;
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
       if (
         Option.isNone(parsedSnoozedUntil) ||
@@ -22446,6 +22464,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           isUnobservedAcknowledgement(command) ||
           command.type === "thread.background-work.settle" ||
           command.type === "thread.auto-settle" ||
+          ((command.type === "thread.snooze" || command.type === "thread.unsnooze") &&
+            command.snapshotAt !== undefined) ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.

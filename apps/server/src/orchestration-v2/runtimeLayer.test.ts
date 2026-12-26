@@ -3106,9 +3106,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         snoozedUntil: "2099-07-25T09:00:00.000Z",
         snoozeReason: "test: snooze",
       };
+      yield* orchestrator.dispatch({
+        ...snooze,
+        commandId: CommandId.make("runtime-async-automatic-snooze"),
+        snapshotAt: beforeSnooze.thread.updatedAt,
+      });
+      assert.isNull(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil ?? null,
+      );
       yield* orchestrator.dispatch(snooze);
       const snoozed = yield* orchestrator.getThreadProjection(threadId);
       assert.isNotNull(snoozed.thread.snoozedUntil);
+      yield* orchestrator.dispatch({
+        type: "thread.unsnooze",
+        commandId: CommandId.make("runtime-async-stale-unsnooze"),
+        threadId,
+        snapshotAt: DateTime.subtract(snoozed.thread.updatedAt, { seconds: 1 }),
+        reason: "system",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil,
+        snoozed.thread.snoozedUntil,
+      );
       assert.deepEqual(snoozed.runtimeRequests, beforeSnooze.runtimeRequests);
       assert.deepEqual(snoozed.turnItems, beforeSnooze.turnItems);
       assert.deepEqual(snoozed.nodes, beforeSnooze.nodes);

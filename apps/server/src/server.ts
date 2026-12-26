@@ -718,7 +718,11 @@ const layerOrchestrationApplication = Layer.merge(
 ).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationV2Runtime));
 
 const layerThreadSettlementWorker = Layer.effectDiscard(
-  ThreadSettlementService.make.pipe(Effect.flatMap((service) => service.start())),
+  Effect.gen(function* () {
+    const jobs = yield* Jobs.Jobs;
+    const service = yield* ThreadSettlementService.make;
+    yield* service.start(jobs.releases);
+  }),
 ).pipe(Layer.provide(layerPullRequestService), Layer.provide(ProjectionStoreV2.layer));
 
 const layerIdleCompactionWorker = Layer.effectDiscard(
@@ -788,7 +792,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   WebPush.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
-  layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   StorageCleanup.layer.pipe(
     Layer.provide(Layer.merge(ProjectionStoreV2.layer, ThreadCommandExecutor.layer)),
@@ -1066,7 +1069,7 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
   ),
-  McpHttpServer.layer.pipe(
+  Layer.merge(McpHttpServer.layer, layerThreadSettlementWorker).pipe(
     Layer.provide(RuntimeLayer.layerEventSink),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
