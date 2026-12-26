@@ -92,6 +92,7 @@
     "linkedViews": { "value": [], "locked": true },
     "mcpGatewayEnabled": { "value": false, "locked": true },
     "mcpServers": { "value": {}, "locked": true },
+    "messageBackupInboxes": { "value": [], "locked": true },
     "modelChain": { "value": [], "locked": true },
     "modelChainMigrated": { "value": false, "locked": true },
     "moveLimitedThreads": { "value": false, "locked": true },
