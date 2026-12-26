@@ -110,6 +110,44 @@ describe("IncomingShareInbox", () => {
     expect(persisted.size).toBe(2);
   });
 
+  it("accepts an immediate repeat after Android cleared the intent but cache cleanup failed", async () => {
+    let payloads: ReadonlyArray<SharePayload> = [PAYLOAD];
+    const cleanupError = new Error("cache cleanup failed");
+    const onClearError = vi.fn();
+    const { inbox, persisted } = createHarness({
+      getPayloads: () => payloads,
+      clearPayloads: () => {
+        payloads = [];
+        throw cleanupError;
+      },
+      onClearError,
+    });
+    await inbox.refresh({ ingestNative: true });
+    expect(onClearError).toHaveBeenCalledWith(cleanupError);
+    await inbox.consume("share-stable");
+    payloads = [PAYLOAD];
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
+    expect(persisted.size).toBe(1);
+  });
+
+  it("preserves the saved draft and retries only the clear if readback also fails", async () => {
+    const readError = new Error("native read failed");
+    const getPayloads = vi.fn(() => [PAYLOAD]);
+    getPayloads.mockReturnValueOnce([PAYLOAD]).mockImplementationOnce(() => {
+      throw readError;
+    });
+    const clearPayloads = vi.fn().mockImplementationOnce(() => {
+      throw new Error("clear failed");
+    });
+    const onClearError = vi.fn();
+    const { inbox } = createHarness({ getPayloads, clearPayloads, onClearError });
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
+    expect(onClearError).toHaveBeenCalledWith(readError);
+    await inbox.consume("share-stable");
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([]);
+    expect(clearPayloads).toHaveBeenCalledTimes(2);
+  });
+
   it("retries a failed acknowledgement without recreating a consumed share", async () => {
     const clearPayloads = vi.fn().mockImplementationOnce(() => {
       throw new Error("clear failed");

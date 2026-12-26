@@ -78,6 +78,13 @@ export class IncomingShareInbox {
     } catch (error) {
       this.unacknowledgedId = shareId;
       this.dependencies.onClearError?.(error);
+      // Expo on Android clears its intent before deleting cached files. A cache
+      // error can therefore leave the slot ready for a new, identical handoff.
+      try {
+        if (this.dependencies.getPayloads().length === 0) this.unacknowledgedId = null;
+      } catch (readError) {
+        this.dependencies.onClearError?.(readError);
+      }
     }
   }
 
