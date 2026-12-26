@@ -149,6 +149,17 @@ function keptReasonCategory(reason: string) {
   return KEPT_REASON_CATEGORIES.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
 }
 
+// Automatic sweeps start at most once per interval: event triggers under
+// churn otherwise chain multi-minute sweeps back-to-back (2026-12-26).
+// Manual runNow bypasses the pacing.
+export const AUTOMATIC_SWEEP_MIN_INTERVAL_MS = 15 * 60 * 1000;
+
+export function automaticSweepDelayMs(lastStartedAt: number | null, now: number): number {
+  return lastStartedAt === null
+    ? 0
+    : Math.max(0, lastStartedAt + AUTOMATIC_SWEEP_MIN_INTERVAL_MS - now);
+}
+
 export function sweepSummaryFields(
   trigger: StorageCleanupReport["trigger"],
   entries: ReadonlyArray<StorageCleanupReportEntry>,
@@ -3093,9 +3104,17 @@ const make = Effect.gen(function* () {
     return latestReport;
   });
   const automaticSweepQueued = yield* Ref.make(false);
+  const automaticSweepTrailing = yield* Ref.make(false);
+  let lastAutomaticSweepStartedAt: number | null = null;
   const worker = yield* makeDrainableWorker(
     (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
-      (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
+      (completion === undefined
+        ? Ref.set(automaticSweepQueued, false).pipe(
+            Effect.andThen(Clock.currentTimeMillis),
+            Effect.tap((now) => Effect.sync(() => (lastAutomaticSweepStartedAt = now))),
+          )
+        : Effect.void
+      ).pipe(
         Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
         Effect.exit,
         Effect.flatMap((exit) =>
@@ -3110,8 +3129,32 @@ const make = Effect.gen(function* () {
         ),
       ),
   );
+  // Pacing lives at enqueue time, not inside the serial worker (a sleeping
+  // automatic job would block manual runNow behind it): too soon, one
+  // trailing sweep waits for the interval end; events coalesce into it.
   const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(
-    Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue(undefined))),
+    Effect.flatMap((queued) =>
+      queued
+        ? Effect.void
+        : Effect.gen(function* () {
+            const delayMs = automaticSweepDelayMs(
+              lastAutomaticSweepStartedAt,
+              yield* Clock.currentTimeMillis,
+            );
+            if (delayMs <= 0) {
+              yield* worker.enqueue(undefined);
+              return;
+            }
+            const trailing = yield* Ref.getAndSet(automaticSweepTrailing, true);
+            if (trailing) return;
+            yield* forkParked(
+              Effect.sleep(`${delayMs} millis`).pipe(
+                Effect.andThen(Ref.set(automaticSweepTrailing, false)),
+                Effect.andThen(worker.enqueue(undefined)),
+              ),
+            );
+          }),
+    ),
   );
   const runNow = Effect.gen(function* () {
     const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError>();
