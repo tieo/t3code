@@ -120,12 +120,41 @@ const withoutCodeSpans = (sentence: string) =>
     .replace(/[*_`]+/gu, "")
     .trim();
 
+const authorWorkNoun =
+  /\b(?:half|halves|parts?|changes?|fix|patch|build|deploy(?:ment)?|server|browser|app|code|tests?|checks?|feature|implementation|migration|work)\b/iu;
+
+/** A bare "Blockers:" heading labels the list that follows; it claims nothing by itself. */
+const blockerHeading =
+  /^(?:[-•]\s*)?(?:#{1,6}\s*)?(?:(?:open|remaining|active|current|known)\s+)?blockers?\s*:?\s*[.!?]*$/iu;
+
+/** A following line stating the author's own work cannot proceed (not surveyed items). */
+function authorBlockedStatement(normalized: string): boolean {
+  if (/\b(?:i|we)\b[^.!?]*\b(?:cannot|can't|can not|unable|blocked)\b/iu.test(normalized)) {
+    return true;
+  }
+  return (
+    authorWorkNoun.test(normalized) &&
+    /\b(?:blocked|cannot proceed|can't proceed|can not proceed|cannot finish|cannot ship)\b/iu.test(
+      normalized,
+    )
+  );
+}
+
 /** A blocker counts only while open: explicit none/zero and resolved/cleared statements do not refuse. */
 function openBlockerSentence(sentences: string[]): string | null {
-  for (const sentence of sentences) {
+  for (const [index, sentence] of sentences.entries()) {
     const normalized = withoutCodeSpans(sentence);
     if (!/\bblockers?\b/iu.test(normalized)) continue;
     if (clearedBlockerLabel.test(normalized)) continue;
+    if (blockerHeading.test(normalized)) {
+      // A read-only inventory may end in a bare Blockers heading over surveyed
+      // items. Only a following line about the author's own work re-arms it.
+      const ownBlocked = sentences
+        .slice(index + 1)
+        .find((following) => authorBlockedStatement(withoutCodeSpans(following)));
+      if (ownBlocked === undefined) continue;
+      return ownBlocked;
+    }
     if (
       !contrastingClause.test(normalized) &&
       absentOrClearedBlocker.some((pattern) => pattern.test(normalized))
@@ -147,9 +176,6 @@ const compileOnlyNotRun: ReadonlyArray<RegExp> = [
   /\b(?:compiled\s+only|only\s+compiled)\b/iu,
   /\bby\s+compiling(?:\s+it)?,?\s+not\s+(?:by\s+)?running\b/iu,
 ];
-
-const authorWorkNoun =
-  /\b(?:half|halves|parts?|changes?|fix|patch|build|deploy(?:ment)?|server|browser|app|code|tests?|checks?|feature|implementation|migration|work)\b/iu;
 
 /**
  * Whether an "unverified" sentence is about the author's own work product.

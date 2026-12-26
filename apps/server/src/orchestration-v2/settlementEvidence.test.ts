@@ -92,6 +92,39 @@ describe("settlement evidence gate", () => {
     expect(gate("Blocker-free rollout complete.").allowed).toBe(true);
   });
 
+  it("allows a read-only inventory whose surveyed items are open under a Blockers heading", () => {
+    const inventory = [
+      "I finished the read-only probe. I changed nothing.",
+      "",
+      "| Project | State | Next step |",
+      "| --- | --- | --- |",
+      "| Project A | **OPEN** | awaiting a hardware check |",
+      "",
+      "**Blockers:**",
+      "- Project A is awaiting a hardware check.",
+      "- Project B is waiting on a parts delivery.",
+      "",
+      "That completes the inventory.",
+    ].join("\n");
+    expect(gate(inventory).allowed).toBe(true);
+
+    // The heading alone claims nothing; a following line about the author's
+    // own implementation genuinely blocked still refuses.
+    expect(
+      gate(
+        "I implemented the migration.\n**Blockers:**\n- The migration cannot proceed until the upstream API stops returning 500s, so the fix cannot ship.",
+      ).allowed,
+    ).toBe(false);
+    expect(
+      gate("**Blockers:**\n- I cannot finish the rollout until credentials arrive.").allowed,
+    ).toBe(false);
+    expect(
+      gate(
+        "I implemented the migration, but I cannot finish it. **Blockers:** The migration cannot proceed until the upstream API stops returning 500s, so the fix cannot ship.",
+      ).allowed,
+    ).toBe(false);
+  });
+
   it("allows read-only report threads", () => {
     const result = gate("Audit complete. Three findings, all listed above with file links.", null);
     expect(result.allowed).toBe(true);
