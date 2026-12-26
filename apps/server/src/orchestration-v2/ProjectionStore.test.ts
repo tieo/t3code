@@ -337,6 +337,26 @@ const addSideChatCommands = Effect.fn("addSideChatCommands")(function* (
   return source;
 });
 
+it.effect("counts only running turns toward local admission with 88 queued and 10 starting", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      WITH RECURSIVE turns(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM turns WHERE n < 108)
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      SELECT 'run:' || n, 'thread:' || n, 1, 'codex',
+        CASE WHEN n <= 10 THEN 'running' WHEN n <= 20 THEN 'starting' ELSE 'queued' END,
+        '2026-01-01T00:00:00Z', '{}'
+      FROM turns
+    `;
+    assert.sameMembers(
+      yield* store.getRunningRunIds(),
+      Array.from({ length: 10 }, (_, i) => RunId.make(`run:${i + 1}`)),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads the side chat digest without loading parent history past the cap", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

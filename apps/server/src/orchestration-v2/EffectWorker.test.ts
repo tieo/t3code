@@ -858,6 +858,7 @@ it.effect(
       const started = yield* Ref.make<ReadonlyArray<{ threadId: ThreadId; runId: RunId }>>([]);
       const orchestratorThreadId = ThreadId.make("mcp:c357b71b-34a7-4ae1-96df-8319a87ea3f1");
       const currentHealth = yield* Ref.make(classifyHostHealth(15, 12)); // 1.25 load/core (> 1.0)
+      const running = new Set<RunId>();
       const messagesByRun = new Map<
         RunId,
         {
@@ -891,6 +892,7 @@ it.effect(
           const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
           return ProjectionStore.ProjectionStoreV2.of({
             ...projectionStore,
+            getRunningRunIds: () => Effect.sync(() => [...running]),
             getRunMessage: (_threadId, targetRunId) =>
               Effect.succeed(messagesByRun.get(targetRunId) as never),
           });
@@ -915,7 +917,7 @@ it.effect(
                   Ref.update(started, (existing) => [
                     ...existing,
                     { threadId: startedThreadId, runId: startedRunId },
-                  ]),
+                  ]).pipe(Effect.tap(() => Effect.sync(() => running.add(startedRunId)))),
                 failStartingRun: () => Effect.void,
                 recordStartRetry: () => Effect.succeed({ attempt: 1 }),
               }),
@@ -1013,6 +1015,43 @@ it.effect(
             ...targetThreads.slice(3).map((entry) => entry.threadId),
           ],
         );
+        // A loaded host with ten running turns must leave all ten new starts pending.
+        healthSnapshot = classifyHostHealth(44, 12);
+        while (running.size < 10) running.add(RunId.make(`run:active-${running.size}`));
+        const burst = Array.from({ length: 10 }, (_, i) => {
+          const id = RunId.make(`run:loaded-${i}`);
+          messagesByRun.set(id, { createdBy: "user" });
+          return {
+            id: `effect:loaded-${i}`,
+            threadId: ThreadId.make(`thread:loaded-${i}`),
+            commandId: CommandId.make(`command:loaded-${i}`),
+            request: {
+              type: "provider-turn.start" as const,
+              runId: id,
+              ...(i % 2 === 0 ? { fromQueue: true as const } : {}),
+            },
+          };
+        });
+        yield* outbox.enqueue(burst);
+        const drainBurst = Effect.forEach(burst, () => worker.runOnce(), {
+          concurrency: "unbounded",
+        });
+        yield* drainBurst;
+        assert.equal(running.size, 10);
+        for (const entry of burst) {
+          const pending = Option.getOrThrow(yield* outbox.get(entry.id));
+          assert.equal(pending.status, "pending");
+          assert.equal(pending.attemptCount, 0);
+        }
+        // Five remaining turns leave one slot. Racing workers must agree who owns it.
+        for (const id of [...running].slice(5)) running.delete(id);
+        yield* TestClock.adjust(Duration.seconds(3));
+        yield* drainBurst;
+        assert.equal(running.size, 6);
+        healthSnapshot = classifyHostHealth(4, 12);
+        yield* TestClock.adjust(Duration.seconds(6));
+        yield* worker.drain(10);
+        assert.equal(running.size, 15);
       }).pipe(Effect.provide(layerEnv));
     }),
 );

@@ -1306,6 +1306,7 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     target: ProjectionProviderControlTarget,
   ) => Effect.Effect<ProjectionProviderControlContext, ProjectionStoreV2Error>;
+  readonly getRunningRunIds: () => Effect.Effect<ReadonlyArray<RunId>, ProjectionStoreV2Error>;
   readonly getRunningTurnContext: (
     threadId: ThreadId,
   ) => Effect.Effect<
@@ -9631,6 +9632,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const getRunningRunIds: ProjectionStoreV2Shape["getRunningRunIds"] = () =>
+      sql<{ readonly run_id: RunId }>`SELECT run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND status = 'running'`.pipe(
+        Effect.map((rows) => rows.map((row) => row.run_id)),
+        Effect.mapError(shellSnapshotReadError),
+      );
+
     const getRunningTurnContext: ProjectionStoreV2Shape["getRunningTurnContext"] = (threadId) =>
       sql
         .withTransaction(
@@ -15461,6 +15471,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getTurnItemTail: readOnReader(getTurnItemTail),
       getInheritedBackgroundTurnItems: readOnReader(getInheritedBackgroundTurnItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
+      getRunningRunIds: readOnReader(getRunningRunIds),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getThreadProviderContext: readOnReader(getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),

@@ -1,4 +1,4 @@
-import { CommandId, type RunId } from "@t3tools/contracts";
+import { CommandId, defaultMaxConcurrentRuns, type RunId } from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -208,6 +208,39 @@ export const layerExecutorWithOptions = (
     // when host load/CPU is elevated while leaving direct human user messages exempt.
     const wakeLimiter = yield* Ref.make(initialWakeBurstLimiterState);
     const pressureDeferrals = yield* Ref.make(new Map<string, number>());
+    // A turn is "starting" both while deferred and while the provider connects.
+    // Reserve only admitted starts, until the durable running write takes over.
+    const admitting = yield* Semaphore.make(1);
+    const connecting = new Set<RunId>();
+    const reserveLocal = (runId: RunId) =>
+      admitting.withPermits(1)(
+        Effect.gen(function* () {
+          const health = readHealth();
+          if (health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu) {
+            const limit =
+              (yield* settings.getSettings).hostMaxConcurrentRuns ??
+              defaultMaxConcurrentRuns(health.cpus);
+            const occupied = new Set(connecting);
+            for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
+            if (!occupied.has(runId) && occupied.size >= limit) {
+              return {
+                reason: "local_turn_limit",
+                occupied: occupied.size,
+                limit,
+                load1: health.load1,
+              };
+            }
+          }
+          yield* Effect.acquireRelease(
+            Effect.sync(() => connecting.add(runId)),
+            () =>
+              Effect.sync(() => {
+                connecting.delete(runId);
+              }),
+          );
+          return undefined;
+        }),
+      );
     const recordBreakerFailure = Effect.gen(function* () {
       const health = readHealth();
       const nowMs = yield* Clock.currentTimeMillis;
@@ -246,10 +279,19 @@ export const layerExecutorWithOptions = (
         )
           return;
       }
-      if (
-        effect.request.type === "provider-turn.start" &&
-        (yield* RunPlacement.underPressure(holdTime))
-      ) {
+      const hold =
+        effect.request.type !== "provider-turn.start"
+          ? undefined
+          : (yield* RunPlacement.underPressure(holdTime))
+            ? { reason: "pressure_hold" }
+            : yield* reserveLocal(runId).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Unable to check local turn capacity", { cause }).pipe(
+                    Effect.as({ reason: "capacity_unavailable" }),
+                  ),
+                ),
+              );
+      if (hold) {
         const consecutive = yield* Ref.modify(pressureDeferrals, (counts) => {
           const next = (counts.get(effect.id) ?? 0) + 1;
           const updated = new Map(counts);
@@ -258,6 +300,7 @@ export const layerExecutorWithOptions = (
         });
         const retryDelayMs = pressureDeferralRetryDelayMs(consecutive);
         yield* Effect.logInfo("Deferring local provider start under host pressure", {
+          ...hold,
           threadId: effect.threadId,
           runId,
           retryDelayMs,
@@ -265,7 +308,7 @@ export const layerExecutorWithOptions = (
         return yield* new OrchestrationEffectExecutionError({
           effectId: effect.id,
           effectType: effect.request.type,
-          cause: "Host pressure",
+          cause: hold.reason,
           retryDelayMs,
           deferred: true,
         });
@@ -508,7 +551,7 @@ export const layerExecutorWithOptions = (
               ),
           ),
         );
-    });
+    }, Effect.scoped);
     return OrchestrationEffectExecutorV2.of({
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
