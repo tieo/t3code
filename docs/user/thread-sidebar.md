@@ -104,7 +104,7 @@ On web and desktop, set **Settings → General → Project order** to **Manual**
 
 Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, or a message you send; errors and messages from agents and other sessions keep it snoozed). Choose **Wake thread** to bring a thread back early.
 
-Turn off **Wake early for a question or approval** (in **Settings → Threads → Snooze**, or the snooze menu in Zen) to keep snoozes made from then on until their time; only a message you send wakes them earlier.
+In **Settings → Threads → Snooze**, turn off **Wake early for a question or approval** to keep future snoozes in effect until their scheduled time. Sending a message still wakes the thread early.
 
 ## Link a pull request
 
