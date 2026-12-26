@@ -292,6 +292,7 @@ import {
   makeSubagentChildThread,
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
+  subagentStopNotice,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
@@ -3168,9 +3169,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
           return;
       }
-      const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"], {
-        providerThreadIds: parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
-      });
+      const batch = message === undefined && delayMs === undefined && delivery.taskIds.length === 1;
+      const projection = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["providerThreads", "subagents"],
+        {
+          providerThreadIds:
+            parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
+          subagentRunIds: batch ? [parentRunId] : [],
+        },
+      );
+      // Hold only the first success while siblings are running. The continuation queue
+      // deduplicates by generation and reads the durable task list again at dispatch.
+      const collectSiblings =
+        batch &&
+        projection.subagents.some(
+          (task) =>
+            task.id === delivery.taskIds[0] &&
+            task.status === "completed" &&
+            task.completionWake === "always",
+        ) &&
+        projection.subagents.some(
+          (task) =>
+            task.origin === "app_owned" &&
+            task.runId === parentRunId &&
+            !isTerminalDelegatedTaskStatus(task.status),
+        );
       const providerThread =
         parentRun.providerThreadId === null
           ? undefined
@@ -3186,7 +3210,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: providerThread.driver,
         detail: null,
         delivery: "message_text",
-        ...(delayMs === undefined ? {} : { delayMs }),
+        ...(collectSiblings ? { delayMs: 10_000 } : delayMs === undefined ? {} : { delayMs }),
         delegatedCompletion: {
           parentRunId,
           generation: delivery.generation,
@@ -20772,6 +20796,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly parentRun: OrchestrationV2Run | undefined;
     readonly task: OrchestrationV2Subagent;
     readonly updatedTask: OrchestrationV2Subagent;
+    readonly noReport?: boolean;
     readonly now: DateTime.Utc;
   }) {
     const taskDelivery = input.updatedTask.completionDelivery;
@@ -20787,8 +20812,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         offer: false,
       };
     }
+    const emptySuccess =
+      input.updatedTask.status === "completed" &&
+      input.updatedTask.completionWake === "always" &&
+      (input.noReport === true || !input.updatedTask.result?.trim());
     const cohort = input.parentRun?.delegatedCompletion;
     if (
+      emptySuccess ||
       input.parentRun === undefined ||
       input.parentProjection.thread.archivedAt !== null ||
       input.parentProjection.thread.deletedAt !== null ||
@@ -21335,6 +21365,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentRun,
         task,
         updatedTask,
+        noReport:
+          notes.length === 0 &&
+          runResult.messageId === null &&
+          runResult.turnItemId === null &&
+          subagentStopNotice(childProjection, childRun) === undefined &&
+          !childProjection.messages.some(
+            (message) =>
+              message.runId === childRun.id &&
+              message.role === "assistant" &&
+              message.attachments.length > 0,
+          ),
         now,
       });
       const resultTransferId = yield* idAllocator.allocate.contextTransfer({
