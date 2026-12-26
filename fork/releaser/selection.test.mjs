@@ -4,7 +4,13 @@ import ci from "../../.github/scripts/ci-changes.cjs";
 import selection from "./selection.cjs";
 
 const { readWorkspace, decide } = ci;
-const { pairIpv6FailureIndexes, releaseProfile, selectSuites } = selection;
+const {
+  migrationHistoryViolations,
+  pairIpv6FailureIndexes,
+  parseMigrationEntries,
+  releaseProfile,
+  selectSuites,
+} = selection;
 
 const packages = readWorkspace();
 const names = packages.filter((pkg) => pkg.hasTest).map((pkg) => pkg.name);
@@ -783,4 +789,35 @@ test("android attach complete rerun writes nothing", async () => {
     sumsUpdated: false,
   });
   NodeAssert.deepEqual(calls, []);
+});
+
+test("migration history check parses entries and fails on a renumbered id", () => {
+  const source = `
+  [183, "RemoteResultIndex", () => import("./Migrations/183_RemoteResultIndex.ts")],
+  [184, "ModelRequests", () => import("./Migrations/184_ModelRequests.ts")],
+  [
+    185,
+    "RunProviderInstanceIndex",
+    () => import("./Migrations/185_RunProviderInstanceIndex.ts"),
+  ],`;
+  const previous = parseMigrationEntries(source);
+  NodeAssert.deepEqual(previous, [
+    [183, "RemoteResultIndex"],
+    [184, "ModelRequests"],
+    [185, "RunProviderInstanceIndex"],
+  ]);
+  // The e035537 shape: 184 reused for a new migration, ModelRequests moved to 192.
+  const renumbered = [
+    ...previous.filter(([id]) => id !== 184),
+    [184, "DeletedThreadIndex"],
+    [192, "ModelRequests"],
+  ];
+  NodeAssert.deepEqual(migrationHistoryViolations(previous, renumbered), [
+    "184_ModelRequests (candidate: DeletedThreadIndex)",
+  ]);
+  // A dropped recorded migration fails too; an appended one passes.
+  NodeAssert.deepEqual(migrationHistoryViolations(previous, previous.slice(0, 2)), [
+    "185_RunProviderInstanceIndex (candidate: missing)",
+  ]);
+  NodeAssert.deepEqual(migrationHistoryViolations(previous, [...previous, [194, "NewIndex"]]), []);
 });
