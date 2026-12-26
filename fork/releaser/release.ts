@@ -1093,50 +1093,77 @@ function build(values: Map<string, string | true>): void {
     root,
     archiveOnly ? "repo-archive" : browserOnly ? "repo-browser" : android ? "repo-android" : "repo",
   );
-  const cache = NodePath.join(root, "cache");
   const start = Date.now();
 
-  if (!NodeFS.existsSync(repo)) {
-    run("git", ["clone", "--filter=blob:none", "--no-checkout", REPO_URL, repo]);
-  }
-  // Tags too: the base is the upstream release tag main is rebased onto.
-  run("git", ["-C", repo, "fetch", "--force", "--tags", "--quiet", "origin", "main", sha]);
-
-  // A failed build keeps its checkout for diagnosis; a day later no release can still be using it.
   const builds = NodePath.join(root, "builds");
-  for (const name of NodeFS.existsSync(builds) ? NodeFS.readdirSync(builds) : []) {
-    const started = Number(name.split("-").at(-1));
-    if (Number.isFinite(started) && Date.now() - started > 24 * 60 * 60 * 1000) {
-      log(`Removing the checkout of an old build, ${name}`);
-      NodeFS.rmSync(NodePath.join(builds, name), { recursive: true, force: true });
+  NodeFS.mkdirSync(builds, { recursive: true });
+  // SIGKILL skips finally. Each worker owns a unique directory on this host,
+  // so another release can reclaim it once its process is gone.
+  for (const name of NodeFS.readdirSync(builds)) {
+    const owner = /^worker-(\d+)-[a-zA-Z0-9]{6}$/.exec(name);
+    const legacy = /^[a-f0-9]{12}-(\d{13})$/.exec(name);
+    if (owner) {
+      if (NodeFS.existsSync(`/proc/${owner[1]}`)) continue;
+    } else if (!legacy || Date.now() - Number(legacy[1]) <= 24 * 60 * 60 * 1000) {
+      continue;
     }
+    log(`Removing abandoned release workspace ${name}`);
+    NodeFS.rmSync(NodePath.join(builds, name), { recursive: true, force: true });
   }
-  // A killed build never reaches the finally that removes its disposable
-  // home, so sweep homes a day old here too; receipts and logs under
-  // cache/receipts stay as the diagnosis evidence.
+  // Old workers created standalone homes without an owner PID.
   for (const name of NodeFS.readdirSync(root)) {
-    if (!name.startsWith("home-")) continue;
+    if (!/^home-[a-zA-Z0-9]{6}$/.test(name)) continue;
     const file = NodePath.join(root, name);
-    if (Date.now() - NodeFS.statSync(file).mtimeMs > 24 * 60 * 60 * 1000) {
-      log(`Removing the disposable home of an old build, ${name}`);
+    const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false });
+    if (stat?.isDirectory() && Date.now() - stat.mtimeMs > 24 * 60 * 60 * 1000) {
       NodeFS.rmSync(file, { recursive: true, force: true });
     }
   }
   const outs = NodePath.join(root, "out");
   for (const name of NodeFS.existsSync(outs) ? NodeFS.readdirSync(outs) : []) {
     const file = NodePath.join(outs, name);
-    if (Date.now() - NodeFS.statSync(file).mtimeMs > 24 * 60 * 60 * 1000) {
+    const stat = NodeFS.lstatSync(file, { throwIfNoEntry: false });
+    if (stat && Date.now() - stat.mtimeMs > 24 * 60 * 60 * 1000) {
       NodeFS.rmSync(file, { recursive: true, force: true });
     }
   }
-  run("git", ["-C", repo, "worktree", "prune"]);
-  const worktree = NodePath.join(builds, `${sha.slice(0, 12)}-${Date.now()}`);
-  run("git", ["-C", repo, "worktree", "add", "--no-checkout", "--detach", worktree, sha]);
-  run("git", ["-C", worktree, "sparse-checkout", "set", "--no-cone", "/*", "!/.repos/"]);
-  run("git", ["-C", worktree, "reset", "--hard", "--quiet", sha]);
+  if (!NodeFS.existsSync(repo)) {
+    run("git", ["clone", "--filter=blob:none", "--no-checkout", REPO_URL, repo]);
+  }
+  // Tags too: the base is the upstream release tag main is rebased onto.
+  run("git", ["-C", repo, "fetch", "--force", "--tags", "--quiet", "origin", "main", sha]);
 
+  run("git", ["-C", repo, "worktree", "prune"]);
+  const workspace = NodeFS.mkdtempSync(NodePath.join(builds, `worker-${process.pid}-`));
+  const worktree = NodePath.join(workspace, "checkout");
+  try {
+    run("git", ["-C", repo, "worktree", "add", "--no-checkout", "--detach", worktree, sha]);
+    run("git", ["-C", worktree, "sparse-checkout", "set", "--no-cone", "/*", "!/.repos/"]);
+    run("git", ["-C", worktree, "reset", "--hard", "--quiet", sha]);
+    buildCheckout(values, root, worktree, start);
+  } finally {
+    try {
+      if (NodeFS.existsSync(NodePath.join(worktree, ".git"))) {
+        run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
+      }
+    } finally {
+      NodeFS.rmSync(workspace, { recursive: true, force: true });
+    }
+  }
+}
+
+function buildCheckout(
+  values: Map<string, string | true>,
+  root: string,
+  worktree: string,
+  start: number,
+): void {
+  const sha = stringFlag(values, "sha");
+  const archiveOnly = values.has("archive-only");
+  const browserOnly = values.has("browser-only");
+  const cache = NodePath.join(root, "cache");
   const git = (...args: ReadonlyArray<string>) => read("git", ["-C", worktree, ...args]);
-  if (android) {
+  if (values.has("android")) {
     // The Android apps build on the host, where the SDK and the signing key are.
     const outDir = NodePath.join(
       root,
@@ -1152,7 +1179,6 @@ function build(values: Map<string, string | true>): void {
       outDir,
       String(WORKER_CPUS),
     ]);
-    run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
     log(`Built the Android apps of ${sha} in ${elapsed(start)}`);
     const line = ANDROID_PREFIX + JSON.stringify({ sha, outDir });
     // Written last, so a receipt names only a build that finished; a rerun of the commit reuses it.
@@ -1236,7 +1262,8 @@ function build(values: Map<string, string | true>): void {
     `${browserOnly ? "Browser tests" : "Batch build"} on CPUs ${batchCpus} in ${NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim()}`,
   );
   pruneReceipts(NodePath.join(root, "receipts"), RECEIPT_DAYS);
-  const home = NodeFS.mkdtempSync(NodePath.join(root, "home-"));
+  const home = NodePath.join(NodePath.dirname(worktree), "home");
+  NodeFS.mkdirSync(home, { mode: 0o700 });
   try {
     run("podman", [
       "run",
@@ -1316,7 +1343,6 @@ function build(values: Map<string, string | true>): void {
   } finally {
     NodeFS.rmSync(home, { recursive: true, force: true });
   }
-  run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
   if (browserOnly) {
     console.log(BROWSER_PREFIX + JSON.stringify({ sha, imageId }));
     return;
