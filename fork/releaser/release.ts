@@ -61,6 +61,7 @@ const {
 // Receipts of releases older than this are removed when a build starts.
 const RECEIPT_DAYS = 180;
 const {
+  attachAndroidAssets,
   androidDeliveryPending,
   androidInputsChanged,
   archiveFromReceipts,
@@ -2546,18 +2547,58 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         log(`Dry run: ${result.tag} Android apps verified in ${elapsed(start)}, not published`);
         return;
       }
-      run("gh", [
-        "release",
-        "upload",
-        result.tag,
-        ...apks.files.map(({ name }) => NodePath.join(local, name)),
-        apkManifest,
-        NodePath.join(local, "SHA256SUMS"),
-        "--clobber",
-        "--repo",
-        REPO,
-      ]);
-      log(`Attached Android APKs to ${result.tag} in ${elapsed(start)}`);
+      // Preflight published digests first: matching assets are skipped,
+      // mismatches throw before any write, missing assets upload without
+      // --clobber, and SHA256SUMS is updated last only when it differs.
+      const existingDigests: Record<string, string> = Object.fromEntries(
+        (
+          JSON.parse(
+            read(
+              "gh",
+              ["release", "view", result.tag, "--repo", REPO, "--json", "assets"],
+              undefined,
+              { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+            ),
+          ) as { assets?: Array<{ name: string; digest?: string }> }
+        ).assets?.map((assetItem) => [assetItem.name, assetItem.digest ?? ""]) ?? [],
+      );
+      const attachResult = await attachAndroidAssets({
+        existingDigests,
+        expectedDigests: {
+          ...Object.fromEntries(apks.files.map(({ name, sha256: fileSha }) => [name, fileSha])),
+          "apks.json": sha256(apkManifest),
+        },
+        sumsDigest: sha256(NodePath.join(local, "SHA256SUMS")),
+        uploadAssets: async (names: string[]) => {
+          run("gh", [
+            "release",
+            "upload",
+            result.tag,
+            ...names.map((name) =>
+              name === "apks.json" ? apkManifest : NodePath.join(local, name),
+            ),
+            "--repo",
+            REPO,
+          ]);
+        },
+        uploadSums: async () => {
+          run("gh", [
+            "release",
+            "upload",
+            result.tag,
+            NodePath.join(local, "SHA256SUMS"),
+            "--clobber",
+            "--repo",
+            REPO,
+          ]);
+        },
+      });
+      log(
+        `Attached Android APKs to ${result.tag} in ${elapsed(start)}: uploaded ` +
+          `${attachResult.uploaded.join(", ") || "nothing"}, skipped ` +
+          `${attachResult.skipped.join(", ") || "nothing"}, SHA256SUMS ` +
+          (attachResult.sumsUpdated ? "updated" : "unchanged"),
+      );
       console.log(
         ANDROID_PREFIX +
           JSON.stringify({ tag: result.tag, sha: result.sha, files: apks.files, skipped: false }),

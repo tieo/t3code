@@ -655,3 +655,76 @@ test("a checkout predating the serializer refuses to launch, with evidence", () 
     /cannot resolve/,
   );
 });
+
+test("android attach skips matches, uploads only missing, sums last", async () => {
+  const { attachAndroidAssets, androidAttachPlan } = selection;
+  const expected = {
+    "t3code-mobile-android-1.apk": "a".repeat(64),
+    "t3code-nitro-android-1.apk": "b".repeat(64),
+    "apks.json": "c".repeat(64),
+  };
+  // Partial rerun: one APK published, the rest missing.
+  NodeAssert.deepEqual(
+    androidAttachPlan({ "t3code-mobile-android-1.apk": `sha256:${"a".repeat(64)}` }, expected),
+    {
+      upload: ["t3code-nitro-android-1.apk", "apks.json"],
+      skip: ["t3code-mobile-android-1.apk"],
+    },
+  );
+  const calls = [];
+  const partial = await attachAndroidAssets({
+    existingDigests: {
+      "t3code-mobile-android-1.apk": `sha256:${"a".repeat(64)}`,
+      SHA256SUMS: `sha256:${"0".repeat(64)}`,
+    },
+    expectedDigests: expected,
+    sumsDigest: "d".repeat(64),
+    uploadAssets: async (names) => calls.push(["assets", ...names]),
+    uploadSums: async () => calls.push(["sums"]),
+  });
+  NodeAssert.deepEqual(partial, {
+    uploaded: ["t3code-nitro-android-1.apk", "apks.json"],
+    skipped: ["t3code-mobile-android-1.apk"],
+    sumsUpdated: true,
+  });
+  NodeAssert.deepEqual(calls, [["assets", "t3code-nitro-android-1.apk", "apks.json"], ["sums"]]);
+});
+
+test("android attach rejects a digest conflict before any write", async () => {
+  const { attachAndroidAssets } = selection;
+  const calls = [];
+  await NodeAssert.rejects(
+    attachAndroidAssets({
+      existingDigests: { "t3code-mobile-android-1.apk": `sha256:${"9".repeat(64)}` },
+      expectedDigests: { "t3code-mobile-android-1.apk": "a".repeat(64) },
+      sumsDigest: "d".repeat(64),
+      uploadAssets: async (names) => calls.push(["assets", ...names]),
+      uploadSums: async () => calls.push(["sums"]),
+    }),
+    /does not match the built/,
+  );
+  NodeAssert.deepEqual(calls, []);
+});
+
+test("android attach complete rerun writes nothing", async () => {
+  const { attachAndroidAssets } = selection;
+  const expected = { "t3code-mobile-android-1.apk": "a".repeat(64), "apks.json": "c".repeat(64) };
+  const calls = [];
+  const complete = await attachAndroidAssets({
+    existingDigests: {
+      "t3code-mobile-android-1.apk": `sha256:${"a".repeat(64)}`,
+      "apks.json": `sha256:${"c".repeat(64)}`,
+      SHA256SUMS: `sha256:${"d".repeat(64)}`,
+    },
+    expectedDigests: expected,
+    sumsDigest: "d".repeat(64),
+    uploadAssets: async (names) => calls.push(["assets", ...names]),
+    uploadSums: async () => calls.push(["sums"]),
+  });
+  NodeAssert.deepEqual(complete, {
+    uploaded: [],
+    skipped: ["t3code-mobile-android-1.apk", "apks.json"],
+    sumsUpdated: false,
+  });
+  NodeAssert.deepEqual(calls, []);
+});

@@ -1,3 +1,52 @@
+/**
+ * Plan a same-tag Android attach against already-published assets (name ->
+ * "sha256:<hex>" digest): matching assets are skipped, missing assets are
+ * uploaded, and any digest mismatch throws before any write so published
+ * APK bytes are never replaced.
+ */
+function androidAttachPlan(existingDigests, expectedDigests) {
+  const upload = [];
+  const skip = [];
+  for (const [name, expected] of Object.entries(expectedDigests)) {
+    const existing = existingDigests?.[name];
+    if (existing === undefined) {
+      upload.push(name);
+      continue;
+    }
+    if (existing !== `sha256:${expected}`) {
+      throw new Error(
+        `Published asset ${name} digest ${existing} does not match the built ${expected}; refusing to replace published bytes`,
+      );
+    }
+    skip.push(name);
+  }
+  return { upload, skip };
+}
+
+/**
+ * Attach Android assets to an existing release without overwriting: uploads
+ * only missing assets, then updates SHA256SUMS last only when its digest
+ * differs from the built one. A digest mismatch throws before any write.
+ */
+async function attachAndroidAssets({
+  existingDigests,
+  expectedDigests,
+  sumsDigest,
+  uploadAssets,
+  uploadSums,
+}) {
+  const plan = androidAttachPlan(existingDigests, expectedDigests);
+  if (plan.upload.length > 0) {
+    await uploadAssets(plan.upload);
+  }
+  let sumsUpdated = false;
+  if (existingDigests?.SHA256SUMS !== `sha256:${sumsDigest}`) {
+    await uploadSums();
+    sumsUpdated = true;
+  }
+  return { uploaded: plan.upload, skipped: plan.skip, sumsUpdated };
+}
+
 function releaseProfile(profile, full) {
   if (full && profile !== undefined && profile !== "safe") {
     throw new Error("--full requires the safe release profile");
@@ -560,13 +609,9 @@ function releaseUnitCollision(ownUnit, targetUnit) {
   return own !== undefined && own === normalize(targetUnit);
 }
 
-/**
- * Identity of a publication unit ignoring priority: same kind, rev, profile
- * and trial-ness. A p0 unit and a normal unit for the same rev are the same
- * publication (62d2d2d ran twice concurrently, once as -p0, because their
- * unit names differed); a second caller joins the existing one instead of
- * starting a duplicate. Undefined for units that are not release units.
- */
+/** Publication identity ignoring priority (kind, rev, profile, trial-ness):
+ * a second caller joins the existing unit instead of starting a duplicate.
+ * Undefined for non-release units. */
 function publicationKey(unitName) {
   const parsed = releaseUnitRev(unitName);
   if (parsed === null) return undefined;
@@ -599,6 +644,8 @@ function lastGateFailure(logText) {
 module.exports = {
   REQUIRED_RELEASER_REV,
   staleCheckoutReason,
+  androidAttachPlan,
+  attachAndroidAssets,
   androidDeliveryPending,
   androidInputsChanged,
   askCeiling,
