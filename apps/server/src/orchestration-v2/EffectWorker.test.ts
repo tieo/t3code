@@ -657,7 +657,7 @@ const staleAttemptId = RunAttemptId.make("run-attempt:stale-start");
 const staleRootNodeId = NodeId.make("node:stale-start");
 
 function staleStartEffect(updatedAt?: string) {
-  const timestamp = DateTime.formatIso(DateTime.makeUnsafe(0));
+  const timestamp = DateTime.formatIso(DateTime.makeUnsafe(-Duration.toMillis(Duration.hours(1))));
   return {
     id: "effect:stale-start",
     commandId: CommandId.make("command:stale-start"),
@@ -689,6 +689,7 @@ function sweepLayer(input: {
   readonly terminalized: Ref.Ref<ReadonlyArray<string>>;
   readonly refreshed?: Ref.Ref<ReadonlyArray<string>>;
   readonly updatedAt?: string;
+  readonly refreshSucceeded?: boolean;
 }) {
   return Layer.mergeAll(
     Layer.succeed(EffectOutbox.EffectOutboxV2, {
@@ -699,7 +700,7 @@ function sweepLayer(input: {
         input.refreshed === undefined
           ? Effect.succeed(false)
           : Ref.update(input.refreshed, (existing) => [...existing, effectId]).pipe(
-              Effect.as(true),
+              Effect.as(input.refreshSucceeded ?? true),
             ),
     } as never),
     Layer.succeed(ProjectionStore.ProjectionStoreV2, {
@@ -771,25 +772,28 @@ it.effect("sweeping requeues a stale start that is still cycling through deferra
     const terminalized = yield* Ref.make<ReadonlyArray<string>>([]);
     const refreshed = yield* Ref.make<ReadonlyArray<string>>([]);
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    yield* EffectWorker.sweepStaleStarts.pipe(
-      Effect.provide(
-        sweepLayer({
-          run: {
-            status: "starting",
-            activeAttemptId: staleAttemptId,
-            rootNodeId: staleRootNodeId,
-          },
-          attempt: { id: staleAttemptId, status: "pending", providerTurnId: null },
-          failed,
-          terminalized,
-          refreshed,
-          updatedAt,
-        }),
-      ),
-    );
+    for (const refreshSucceeded of [true, false]) {
+      yield* EffectWorker.sweepStaleStarts.pipe(
+        Effect.provide(
+          sweepLayer({
+            run: {
+              status: "starting",
+              activeAttemptId: staleAttemptId,
+              rootNodeId: staleRootNodeId,
+            },
+            attempt: { id: staleAttemptId, status: "pending", providerTurnId: null },
+            failed,
+            terminalized,
+            refreshed,
+            refreshSucceeded,
+            updatedAt,
+          }),
+        ),
+      );
+    }
     assert.deepEqual(yield* Ref.get(failed), []);
     assert.deepEqual(yield* Ref.get(terminalized), []);
-    assert.deepEqual(yield* Ref.get(refreshed), ["effect:stale-start"]);
+    assert.deepEqual(yield* Ref.get(refreshed), ["effect:stale-start", "effect:stale-start"]);
   }),
 );
 
