@@ -1028,6 +1028,12 @@ it.effect(
           return ProjectionStore.ProjectionStoreV2.of({
             ...projectionStore,
             getRunningRunIds: () => Effect.sync(() => [...running]),
+            getRun: (_targetThreadId, targetRunId) =>
+              Effect.succeed(
+                targetRunId === agedRunId
+                  ? ({ requestedAt: agedRequestedAt, status: "starting" } as never)
+                  : undefined,
+              ),
             getRunMessage: (_threadId, targetRunId) =>
               Effect.succeed(messagesByRun.get(targetRunId) as never),
             getThreadShell: (targetThreadId) =>
@@ -1042,6 +1048,10 @@ it.effect(
         }),
       ).pipe(Layer.provide(baseRuntime));
       let heldSince: number | undefined;
+      const agedThreadId = ThreadId.make("thread:aged-start");
+      const agedRunId = RunId.make("run:aged-start");
+      messagesByRun.set(agedRunId, { createdBy: "agent" });
+      let agedRequestedAt = DateTime.makeUnsafe(0);
       let healthSnapshot = classifyHostHealth(15, 12);
       const layerExecutor = Layer.fresh(
         EffectWorker.layerExecutorWithOptions({
@@ -1222,6 +1232,24 @@ it.effect(
         yield* worker.drain(5);
         assert.equal(running.size, 10);
         assert.equal(Option.getOrThrow(yield* outbox.get("effect:deleted")).status, "succeeded");
+        // A start whose run was requested over 30 minutes ago starts past both
+        // pressure and the full local limit, even with no deferral streak: the
+        // age is the run's, surviving effect requeues that reset the streak.
+        agedRequestedAt = DateTime.makeUnsafe(
+          (yield* Clock.currentTimeMillis) - 31 * 60_000,
+        );
+        yield* outbox.enqueue([
+          {
+            id: "effect:aged",
+            threadId: agedThreadId,
+            commandId: CommandId.make("command:aged"),
+            request: { type: "provider-turn.start", runId: agedRunId },
+          },
+        ]);
+        yield* worker.drain(5);
+        assert.equal(running.size, 11);
+        assert.isTrue(running.has(agedRunId));
+        running.delete(agedRunId);
         // Five remaining turns leave one slot. Racing workers must agree who owns it.
         for (const id of [...running].slice(5)) running.delete(id);
         yield* TestClock.adjust(Duration.seconds(66));

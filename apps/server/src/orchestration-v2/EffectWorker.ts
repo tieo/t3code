@@ -102,6 +102,7 @@ export const pressureDeferralRetryDelayMs = (consecutiveDeferrals: number): numb
 // pressure (the local turn limit still bounds simultaneous starts).
 export const LONG_START_DEFERRAL_REPORT_MS = 300_000;
 export const AGED_START_PRESSURE_BYPASS_MS = 600_000;
+export const AGED_START_LOCAL_BYPASS_MS = 30 * 60_000;
 
 const isDeferredExecutionFailure = (cause: Cause.Cause<unknown>) =>
   Cause.findErrorOption(cause).pipe(
@@ -389,17 +390,33 @@ export const layerExecutorWithOptions = (
         message: runMessage,
         priority: wakePriority,
       });
+      // Age is durable from the run's requested time: the in-memory streak resets
+      // whenever the start effect is requeued or redispatched, which stranded
+      // aged starts behind pressure forever.
+      const runRow = yield* projectionStore
+        .getRun(effect.threadId, runId)
+        .pipe(Effect.option);
+      const requestedAtMs =
+        Option.isSome(runRow) && runRow.value !== undefined
+          ? DateTime.toEpochMillis(runRow.value.requestedAt)
+          : undefined;
+      const nowForAgeMs = yield* Clock.currentTimeMillis;
       const priorDeferral = (yield* Ref.get(pressureDeferrals)).get(effect.id);
       const agedPastPressure =
-        priorDeferral !== undefined &&
-        (yield* Clock.currentTimeMillis) - priorDeferral.sinceMs >= AGED_START_PRESSURE_BYPASS_MS;
+        requestedAtMs !== undefined
+          ? nowForAgeMs - requestedAtMs >= AGED_START_PRESSURE_BYPASS_MS
+          : priorDeferral !== undefined &&
+            nowForAgeMs - priorDeferral.sinceMs >= AGED_START_PRESSURE_BYPASS_MS;
+      const agedPastLocalLimit =
+        requestedAtMs !== undefined &&
+        nowForAgeMs - requestedAtMs >= AGED_START_LOCAL_BYPASS_MS;
       const pressureExempt = startExempt || agedPastPressure;
       const hold: { readonly reason: OrchestrationV2StartDeferralReason } | undefined =
         effect.request.type !== "provider-turn.start"
           ? undefined
           : !pressureExempt && (yield* RunPlacement.underPressure(holdTime))
             ? { reason: "pressure_hold" }
-            : yield* reserveLocal(runId, startExempt).pipe(
+            : yield* reserveLocal(runId, startExempt || agedPastLocalLimit).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("Unable to check local turn capacity", { cause }).pipe(
                     Effect.as({ reason: "capacity_unavailable" as const }),
