@@ -1073,7 +1073,10 @@ it.effect(
         while (running.size < 10) running.add(RunId.make(`run:active-${running.size}`));
         const burst = Array.from({ length: 10 }, (_, i) => {
           const id = RunId.make(`run:loaded-${i}`);
-          messagesByRun.set(id, { createdBy: "user" });
+          messagesByRun.set(id, {
+            createdBy: "agent",
+            senderThreadId: ThreadId.make(`thread:loaded-sender-${i}`),
+          });
           return {
             id: `effect:loaded-${i}`,
             threadId: ThreadId.make(`thread:loaded-${i}`),
@@ -1108,9 +1111,23 @@ it.effect(
         yield* worker.drain(5);
         assert.equal(running.size, 11);
         running.delete(pinnedRunId);
+        // A human message also starts past the full local limit.
+        const humanLoadedRunId = RunId.make("run:human-loaded");
+        messagesByRun.set(humanLoadedRunId, { createdBy: "user" });
+        yield* outbox.enqueue([
+          {
+            id: "effect:human-loaded",
+            threadId: ThreadId.make("thread:human-loaded"),
+            commandId: CommandId.make("command:human-loaded"),
+            request: { type: "provider-turn.start", runId: humanLoadedRunId },
+          },
+        ]);
+        yield* worker.drain(5);
+        assert.equal(running.size, 11);
+        running.delete(humanLoadedRunId);
         // Five remaining turns leave one slot. Racing workers must agree who owns it.
         for (const id of [...running].slice(5)) running.delete(id);
-        yield* TestClock.adjust(Duration.seconds(3));
+        yield* TestClock.adjust(Duration.seconds(66));
         yield* drainBurst;
         assert.equal(running.size, 6);
         healthSnapshot = classifyHostHealth(4, 12);

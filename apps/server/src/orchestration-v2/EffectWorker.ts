@@ -284,9 +284,9 @@ export const layerExecutorWithOptions = (
         )
           return;
       }
-      // A pinned or recently human-driven thread's start is never paced: burst caps,
-      // host pressure, and the local turn limit all yield to it, because the person
-      // driving that thread must not wait behind discretionary load.
+      // A pinned or human thread's start is never paced: burst caps, host pressure,
+      // and the local turn limit all yield to it, because the person driving that
+      // thread must not wait behind discretionary load.
       const shell = yield* projectionStore
         .getThreadShell(effect.threadId)
         .pipe(Effect.orElseSucceed(() => null));
@@ -298,13 +298,16 @@ export const layerExecutorWithOptions = (
             : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
         nowMs: yield* Clock.currentTimeMillis,
       });
+      const pressureExempt = wakeBurstPressureExempt({
+        message: runMessage,
+        priority: wakePriority,
+      });
       const hold =
         effect.request.type !== "provider-turn.start"
           ? undefined
-          : !wakeBurstPressureExempt({ message: runMessage, priority: wakePriority }) &&
-              (yield* RunPlacement.underPressure(holdTime))
+          : !pressureExempt && (yield* RunPlacement.underPressure(holdTime))
             ? { reason: "pressure_hold" }
-            : yield* reserveLocal(runId, wakePriority).pipe(
+            : yield* reserveLocal(runId, pressureExempt).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("Unable to check local turn capacity", { cause }).pipe(
                     Effect.as({ reason: "capacity_unavailable" }),
