@@ -351,7 +351,7 @@ it.effect("counts only running turns toward local admission with 88 queued and 1
       FROM turns
     `;
     assert.sameMembers(
-      yield* store.getRunningRunIds(),
+      [...(yield* store.getRunningRunIds())],
       Array.from({ length: 10 }, (_, i) => RunId.make(`run:${i + 1}`)),
     );
   }).pipe(Effect.provide(layerTest)),
