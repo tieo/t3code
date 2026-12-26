@@ -117,6 +117,7 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
       const service = yield* test.make;
       expect(yield* service.generateThreadTitle(titleInput)).toEqual({
         title: "Fix login form",
+        verdict: "unfit",
       });
       expect(test.createHost).toHaveBeenCalledWith(
         expect.objectContaining({ readOnly: true, sessionLogging: true }),
@@ -152,6 +153,7 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
       expect(yield* service.generateThreadTitle(titleInput)).toEqual({
         title: "Unexplained screenshot question",
         needsRefinement: true,
+        verdict: "unfit",
       });
     }),
   );
@@ -188,7 +190,7 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
           ...titleInput,
           modelSelection: createModelSelection(ProviderInstanceId.make("muse"), "default", []),
         }),
-      ).toEqual({ title: "Fix login form" });
+      ).toEqual({ title: "Fix login form", verdict: "unfit" });
       expect(test.host.connection.command).toHaveBeenCalledWith(
         "session/start",
         expect.objectContaining({ modelId: "muse-ember-1.1" }),
