@@ -658,7 +658,7 @@ test("a checkout predating the serializer refuses to launch, with evidence", () 
   // The 17:58:02 stale launch (t3/thread-sync-truthful @ e379e2d): refused,
   // naming both revs.
   const reason = staleCheckoutReason({ headRev: stale, containsRequired: false });
-  NodeAssert.match(reason, /^checkout at e379e2d predates the releaser serializer \(cd16d3e\)$/);
+  NodeAssert.match(reason, /^checkout at e379e2d predates the releaser serializer \(6a4af65\)$/);
   // Unverifiable ancestry refuses too, as does an unresolvable HEAD.
   NodeAssert.match(
     staleCheckoutReason({ headRev: stale, containsRequired: undefined }),

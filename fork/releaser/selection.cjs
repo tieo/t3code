@@ -618,7 +618,7 @@ function classifyGateFailure({ exitCode, logText } = {}) {
 // serializer has no supersede logic at all and would silently bypass
 // coalescing (the 17:58:02 tip launch from e379e2d), so current code refuses
 // to act from such a checkout instead of launching unserialized.
-const REQUIRED_RELEASER_REV = "cd16d3e6dc56a7ab7a6b5223b54e891b2ef84f38";
+const REQUIRED_RELEASER_REV = "6a4af6550eca48929e514087ed3e77360ebaeb34";
 
 /**
  * Why this checkout must refuse to launch, or undefined when it may proceed.
