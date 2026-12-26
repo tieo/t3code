@@ -121,6 +121,21 @@ export function failureStep(
   return { open: { ...open, tag: failure.tag }, escalate: true };
 }
 
+/**
+ * Lines that only record upstream state or a clean rebase. They belong in
+ * upstream-report.log; waking a thread for them adds noise without action.
+ */
+export function isInformationalReportLine(line: string): boolean {
+  return /^(?:Upstream (?:merged|closed|open) for |Rebased main from |Would rebase main from )/.test(
+    line,
+  );
+}
+
+/** Send only for escalations or actionable lines (conflict, failure, overlap, unreadable, reply). */
+export function shouldSendReport(report: readonly string[], escalated: boolean): boolean {
+  return escalated || report.some((line) => !isInformationalReportLine(line));
+}
+
 function env(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is not set`);
@@ -811,7 +826,7 @@ function main(): void {
             input: brief,
           });
         }
-      } else {
+      } else if (shouldSendReport(report, escalation !== null)) {
         NodeChildProcess.execFileSync("t3", ["thread", "send", owner, "-"], { input: message });
       }
     }

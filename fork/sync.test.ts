@@ -6,7 +6,13 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
-import { failureStep, parseLsRemoteTags, shouldRetryFailure } from "./sync.ts";
+import {
+  failureStep,
+  isInformationalReportLine,
+  parseLsRemoteTags,
+  shouldRetryFailure,
+  shouldSendReport,
+} from "./sync.ts";
 
 const now = new Date("2026-12-15T00:00:00.000Z");
 
@@ -43,6 +49,33 @@ NodeTest.test("main moved since the last failure starts over", () => {
   const step = failureStep(open, { base: "v2", tag: "v3" }, now);
   NodeAssert.equal(step.escalate, false);
   NodeAssert.equal(step.open.escalatedThread, null);
+});
+
+NodeTest.test("informational-only reports stay in the log without a thread send", () => {
+  const informational = [
+    "Upstream merged for linked-thread-decisions: https://example.test/pr/1",
+    "Upstream closed for linked-thread-decisions: https://example.test/pr/2",
+    "Upstream open for linked-thread-decisions: https://example.test/pr/3",
+    "Rebased main from abc onto v1. Dropped, upstream has them: x.",
+    "Would rebase main from abc onto v1.",
+  ];
+  for (const line of informational) NodeAssert.equal(isInformationalReportLine(line), true, line);
+  NodeAssert.equal(shouldSendReport(informational, false), false);
+  NodeAssert.equal(shouldSendReport([], false), false);
+});
+
+NodeTest.test("actionable lines and escalations still send", () => {
+  const actionable = [
+    "Rebase of main onto v2 conflicts at abc. main stays on v1.",
+    "Rebase of main onto v2 failed without a conflict: boom. main stays on v1.",
+    "Upstream overlap for thing: Title https://example.test/pr/9",
+    "Could not read upstream https://example.test/pr/9 for thing on 3 runs.",
+    "Could not read replies on upstream https://example.test/pr/9 for thing on 3 runs.",
+    "Upstream thing: maintainer replied asking for more information.",
+  ];
+  for (const line of actionable) NodeAssert.equal(isInformationalReportLine(line), false, line);
+  NodeAssert.equal(shouldSendReport(["Upstream merged for x: u", actionable[0]], false), true);
+  NodeAssert.equal(shouldSendReport(["Upstream merged for x: u"], true), true);
 });
 
 NodeTest.test(
