@@ -5021,10 +5021,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // A cancelled, interrupted or failed run ends the queue's wait just as a completed one does,
-  // unless the run itself was stopped: restart holds go regardless of who queued them, stop
-  // holds only for unattended messages nobody reviews. Startup passes stopOnly, because the
-  // restart decision owns restart holds there.
+  // A cancelled, interrupted or failed run ends the queue's wait just as a completed one does.
+  // Restart holds go regardless of who queued them, stop holds only for unattended messages
+  // nobody reviews; a stopped run keeps a person's own restart-held messages waiting, but
+  // never unattended ones. Startup passes stopOnly only while a restart decision is pending.
   const releaseHoldsPastEndedRun = Effect.fn("Orchestrator.releaseHoldsPastEndedRun")(function* (
     threadId: ThreadId,
     endedRunId: RunId,
@@ -5044,7 +5044,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemRunIds: [endedRunId],
       },
     );
-    if (projection.turnItems.length > 0) return;
     if (latestExecutedRun(projection.runs)?.id !== endedRunId) return;
     if (
       held.some((run) => run.queueHoldReason === "restart") &&
@@ -5057,8 +5056,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
         .map((message) => message.id),
     );
+    // A Stop on the ended run keeps a person's own queued messages held for their
+    // review, but nobody reviews agent, server or scheduled messages: those
+    // release past a stopped run instead of orphaning behind it forever.
+    const stopped = projection.turnItems.length > 0;
     const released = held.filter(
-      (run) => run.queueHoldReason === "restart" || unattended.has(run.userMessageId),
+      (run) =>
+        unattended.has(run.userMessageId) ||
+        (run.queueHoldReason === "restart" && !stopped),
     );
     if (released.length === 0) return;
     const now = yield* DateTime.now;
@@ -5866,7 +5871,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
             const latestId = latestExecutedRun(runs)?.id;
             if (latestId !== undefined) {
-              yield* releaseHoldsPastEndedRun(threadId, latestId, true);
+              // A pending restart decision owns restart holds; once it is settled
+              // (or none was ever pending) the sweep replays the run-end release,
+              // so holds whose releasing end-event was skipped heal here instead
+              // of orphaning behind a newer run forever.
+              yield* releaseHoldsPastEndedRun(threadId, latestId, restartDecisions.has(threadId));
             }
             return yield* startNextQueuedRun(threadId, { collected: true });
           }),

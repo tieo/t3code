@@ -1871,6 +1871,157 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect("releases restart holds past a stopped run for unattended messages only", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("runtime-restart-holds-stopped-run");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("runtime-run-end-isolation-project"),
+        title: threadId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:first`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const activeRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* eventSink.write({
+        commandId: CommandId.make(`${threadId}:running`),
+        events: [
+          {
+            id: EventId.make(`${threadId}:running-event`),
+            type: "run.updated",
+            threadId,
+            runId: activeRun.id,
+            occurredAt: now,
+            payload: { ...activeRun, status: "running", startedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make(`${threadId}:agent-cmd`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:agent`),
+        text: "Agent follow-up.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:person-cmd`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:person`),
+        text: "Person follow-up.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const agentRun = before.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:agent`),
+      )!;
+      const userRun = before.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:person`),
+      )!;
+      yield* eventSink.write({
+        commandId: CommandId.make(`${threadId}:restart-holds`),
+        events: [agentRun, userRun].map((run) => ({
+          id: EventId.make(`${run.id}:restart-hold`),
+          type: "run.updated" as const,
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            ...run,
+            queueHeld: true,
+            queueHoldReason: "restart" as const,
+            queueHeldAt: now,
+          },
+        })),
+      });
+      const agentStarted = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === agentRun.id &&
+            event.payload.status !== "queued",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* eventSink.write({
+        commandId: CommandId.make(`${threadId}:stop`),
+        events: [
+          {
+            id: EventId.make(`${threadId}:stop-item`),
+            type: "turn-item.updated",
+            threadId,
+            runId: activeRun.id,
+            nodeId: activeRun.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:stop`),
+              type: "run_interrupt_request",
+              threadId,
+              runId: activeRun.id,
+              nodeId: activeRun.rootNodeId,
+              providerThreadId: activeRun.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 99,
+              status: "completed",
+              title: "Interrupt requested",
+              message: "Stop",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:cancelled-event`),
+            type: "run.updated",
+            threadId,
+            runId: activeRun.id,
+            occurredAt: now,
+            payload: { ...activeRun, status: "cancelled", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* Fiber.join(agentStarted);
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const heldUserRun = after.runs.find((run) => run.id === userRun.id)!;
+      assert.equal(heldUserRun.status, "queued");
+      assert.isTrue(
+        heldUserRun.queueHeld,
+        "a person's own restart-held message still waits behind the Stop",
+      );
+    }),
+  );
+
   it.effect("starts a queued run once its predecessor's checkpoint capture gives up", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
