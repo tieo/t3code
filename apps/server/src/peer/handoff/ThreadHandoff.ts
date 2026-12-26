@@ -1757,15 +1757,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Whether this machine accepts its own agents' moves without a client answering. */
-  const autoAcceptEnabled = Effect.fn("ThreadHandoff.autoAcceptEnabled")(function* () {
-    if (Option.isNone(serverSettings)) return false;
-    return yield* serverSettings.value.getSettings.pipe(
-      Effect.map((settings) => settings.handoffAutoAccept === true),
-      Effect.orElseSucceed(() => false),
-    );
-  });
-
   const propose: ThreadHandoff["Service"]["propose"] = Effect.fn("ThreadHandoff.propose")(
     function* (scope, input) {
       if (scope.thread === undefined) {
@@ -2190,7 +2181,7 @@ const make = Effect.gen(function* () {
   const placement = yield* Effect.serviceOption(RunPlacement.RunPlacement);
 
   const placeRun: RunPlacement.PlaceRun = Effect.fn("ThreadHandoff.placeRun")(
-    function* (threadId, runId, message, origin, retry) {
+    function* (threadId, runId, message, origin, _retry) {
       const stay = (reason: string, refused?: Record<string, string>) =>
         Effect.logInfo("ThreadHandoff.placement local", {
           threadId,
@@ -2204,7 +2195,6 @@ const make = Effect.gen(function* () {
       const thread = yield* projections.getThread(threadId);
       if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed")
         return true;
-      if (retry) return yield* stay("local_retry");
       const settings = yield* serverSettings.value.getSettings;
       if (!settings.handoffAutoAccept) return yield* stay("auto_accept_disabled");
       if (thread.handoff !== undefined) return yield* stay("existing_handoff");
@@ -2372,7 +2362,10 @@ const make = Effect.gen(function* () {
   // turn and rechecks holds and active work under the thread command lock.
   let balancing = false;
   const balance = Effect.fn("ThreadHandoff.balance")(function* () {
-    if (!(yield* autoAcceptEnabled()) || balancing) return;
+    // Promotion is not a handoff: queued runs must be nudged toward a start
+    // whatever the auto-accept setting says, or they strand until an
+    // unrelated settle event and newer messages overtake them.
+    if (balancing) return;
     balancing = true;
     yield* projections.getRecoveryThreadIds("queued-runs").pipe(
       Effect.flatMap((ids) =>

@@ -168,6 +168,16 @@ export function resolveMessageDispatchIntent(
   deliveryIntent?: "auto" | "steer" | "restart",
 ): MessageDispatchMode {
   const mode = resolveDeliveryIntent(projection, requestedMode, deliveryIntent);
+  // No run is active, but unheld queued runs are still waiting for promotion:
+  // a fresh message must join behind them, not start past them. Held runs
+  // (usage-limit style holds) do not block, since promotion cannot start
+  // them either and the new message would strand behind their hold.
+  if (
+    mode.type === "start_immediately" &&
+    projection.runs.some((run) => run.status === "queued" && run.queueHeld !== true)
+  ) {
+    return { type: "queue_after_active" };
+  }
   if (mode.type !== "steer_active") return mode;
   // Compaction and sign-out cannot accept steers; queue follow-ups.
   const target = projection.runs.find((run) => run.id === mode.targetRunId);
