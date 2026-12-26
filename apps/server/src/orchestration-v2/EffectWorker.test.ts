@@ -908,6 +908,7 @@ it.effect("a start that hung before its attempt was captured settles by the dura
           getRun: () =>
             Effect.succeed({
               status: "starting",
+              requestedAt: DateTime.makeUnsafe(0),
               activeAttemptId: staleAttemptId,
               rootNodeId: staleRootNodeId,
             } as never),
