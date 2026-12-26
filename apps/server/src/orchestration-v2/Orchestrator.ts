@@ -11544,13 +11544,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           jobResultQueue(projection).some((entry) => entry.kind === "job_result")))
         ? latestRun
         : undefined;
+    // An idle thread can still hold queued runs the drain has not reached (held, or
+    // its run-end pass lost the race to this send). A new send queues behind them
+    // instead of jumping the queue; buffered wakes and restart continuations keep
+    // their own lanes.
+    const queuedHead = queuedRunsInDeliveryOrder(projection)[0];
+    const queuedAhead =
+      activeRun === undefined &&
+      worktreeMissingRun === undefined &&
+      steerFollowUpSource === undefined &&
+      command.restartContinuationOfRunId === undefined &&
+      command.manualContinuationOfRunId === undefined &&
+      command.usageLimitContinuationOfRunId === undefined &&
+      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
+      !isBufferedProviderNotification({ ...command, delegatedCompletion }) &&
+      queuedHead !== undefined &&
+      !(
+        command.modelSelection !== undefined &&
+        !modelSelectionsEqual(command.modelSelection, queuedHead.modelSelection)
+      ) &&
+      // A person's send retries the limited seat; the held runs follow it there.
+      !(
+        queuedHead.queueHoldReason === "usageLimit" &&
+        command.createdBy === "user" &&
+        command.scheduledTaskId === undefined
+      )
+        ? queuedHead
+        : undefined;
     const queueBehindRun =
       activeRun ??
       worktreeMissingRun ??
       steerFollowUpSource ??
       deferredRun ??
       failedRunToQueueBehind?.run ??
-      collectingJobResultsBehind;
+      collectingJobResultsBehind ??
+      queuedAhead;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
