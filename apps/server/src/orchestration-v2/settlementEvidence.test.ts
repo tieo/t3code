@@ -218,6 +218,27 @@ describe("settlement evidence gate", () => {
     expect(gate("My change is unverified.").allowed).toBe(false);
   });
 
+  it("distinguishes a missing historical reply from current outcome proof", () => {
+    // Current outcome verified, historical reply missing: settles.
+    expect(
+      gate(
+        "Current path lookup was requested and independently verified from runtime configuration plus file metadata. The historical answer remains unverified. The current path is verified and there is no remaining blocker for the lookup.",
+      ).allowed,
+    ).toBe(true);
+    expect(
+      gate(
+        "The historical answer remains unverified. The current path is verified and there is no remaining blocker for the lookup.",
+      ).allowed,
+    ).toBe(true);
+
+    // The requested deliverable itself unverified still refuses.
+    expect(gate("The requested path remains unverified.").allowed).toBe(false);
+    expect(gate("The current path remains unverified.").allowed).toBe(false);
+    expect(gate("The lookup result remains unverified.").allowed).toBe(false);
+    // Historical reply missing with no current proof in the message refuses.
+    expect(gate("The historical answer remains unverified.").allowed).toBe(false);
+  });
+
   it("allows a report that quotes gate strings and identifiers in code spans", () => {
     // 2026-12-26: a verified-ancestry report quoted the gate's own reason
     // string and identifier, plus another thread's refusal, and the gate

@@ -190,8 +190,16 @@ function isAuthorWorkUnverified(normalized: string): boolean {
   return false;
 }
 
-/** Quoted gate output can mention unverified work without making a claim about this thread. */
-function openUnverifiedSentence(sentences: string[]): string | null {
+const historicalReply =
+  /\b(?:historical|previous|prior|earlier|original|past)\b[^.!?]*\b(?:answer|reply|response|result)\b/iu;
+const deliverableUnverified =
+  /\b(?:requested|current)\b[^.!?]*\bunverified\b|\bunverified\b[^.!?]*\b(?:requested|current)\b|\b(?:path|result|outcome|lookup)\b[^.!?]*\bunverified\b/iu;
+
+/**
+ * A missing historical reply is not missing current proof: with current-outcome
+ * proof in the same message it settles; an unverified requested path still refuses.
+ */
+function openUnverifiedSentence(sentences: string[], hasCurrentProof: boolean): string | null {
   for (const sentence of sentences) {
     const normalized = withoutCodeSpans(sentence);
     if (/\bunverified\b/iu.test(normalized)) {
@@ -200,6 +208,11 @@ function openUnverifiedSentence(sentences: string[]): string | null {
         negatedUnverified.some((pattern) => pattern.test(normalized))
       ) {
         continue;
+      }
+      if (deliverableUnverified.test(normalized)) return sentence;
+      if (historicalReply.test(normalized)) {
+        if (hasCurrentProof) continue;
+        return sentence;
       }
       if (!isAuthorWorkUnverified(normalized)) continue;
       return sentence;
@@ -240,7 +253,11 @@ export function evaluateSettlementEvidence(input: {
       reason: `latest message leaves a blocker open: "${blocker}"`,
     });
   }
-  const unverified = openUnverifiedSentence(sentences);
+  const hasCurrentProof =
+    /\bindependently verified\b|\b(?:current|requested)\b[^.!?]*\bverified\b|\bverified\b[^.!?]*\b(?:current|requested)\b/iu.test(
+      text,
+    );
+  const unverified = openUnverifiedSentence(sentences, hasCurrentProof);
   if (unverified !== null) {
     refusals.push({
       kind: "not-done",
