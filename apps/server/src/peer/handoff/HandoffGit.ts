@@ -1390,7 +1390,11 @@ const make = Effect.gen(function* () {
       .exists(path.join(cwd, ".git"))
       .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "stat", cause })));
     if (!marker) return "workspace_not_checkout" as const;
-    const topLevel = yield* outPath(cwd, ["rev-parse", "--show-toplevel"]);
+    // A placement probe must never fail or report: a folder Git cannot prove is
+    // its checkout root (empty project folders, broken markers) simply stays local.
+    const probe = yield* git(cwd, ["rev-parse", "--show-toplevel"], { allowNonZeroExit: true });
+    if (probe.exitCode !== 0) return "workspace_not_checkout" as const;
+    const topLevel = probe.stdout.replace(/\r?\n$/, "");
     if (path.resolve(cwd) !== topLevel) return "workspace_not_checkout" as const;
     return (yield* includesAllFiles(topLevel)) ? undefined : ("workspace_incomplete" as const);
   });

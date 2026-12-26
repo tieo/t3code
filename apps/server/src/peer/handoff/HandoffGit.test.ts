@@ -183,8 +183,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.isUndefined(yield* handoff.placementBlocker(linked));
         const fs = yield* FileSystem.FileSystem;
         yield* fs.writeFileString(path.join(outDir, ".git"), "invalid gitfile\n");
-        const failure = yield* Effect.flip(handoff.placementBlocker(outDir));
-        assert.equal(failure.step, "rev-parse");
+        assert.equal(yield* handoff.placementBlocker(outDir), "workspace_not_checkout");
       }),
     ),
   );
