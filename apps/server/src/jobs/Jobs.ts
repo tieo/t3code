@@ -759,6 +759,7 @@ const make = Effect.gen(function* () {
     if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null)
       return yield* agentScope.settleHandedOver(kept.unit, true);
     if (!kept.ended) return;
+    if (kept.processes.length === 0) return yield* agentScope.settleHandedOver(kept.unit, false);
     const text = handedOverWakeText(kept);
     const sent = yield* Effect.exit(
       threads.dispatch({
