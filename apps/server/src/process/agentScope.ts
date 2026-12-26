@@ -828,9 +828,6 @@ export const make = Effect.gen(function* () {
           ...(scope.supportsOomPolicy
             ? [
                 `--property=OOMPolicy=${continuing ? "continue" : "stop"}`,
-                // Agent scopes are the designated OOM victims: under global
-                // pressure the kernel kills them before the user's own apps.
-                "--property=OOMScoreAdjust=800",
                 "--property=CPUQuota=200%",
               ]
             : []),

@@ -239,7 +239,8 @@ describe("AgentScope service", () => {
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
           expect(agent.args).toContain("--property=OOMPolicy=stop");
-          expect(agent.args).toContain("--property=OOMScoreAdjust=800");
+          const processScore = expect.stringMatching(/^--property=OOMScoreAdjust=/);
+          expect(agent.args).not.toContainEqual(processScore);
           units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
@@ -252,6 +253,7 @@ describe("AgentScope service", () => {
           expect(NodePath.isAbsolute(anchored)).toBe(true);
           expect(NodePath.resolve(anchored)).toBe(executable);
           expect(codex.args).toContain("--property=OOMPolicy=continue");
+          expect(codex.args).not.toContainEqual(processScore);
           expect(codex.args).not.toContain("--property=OOMPolicy=stop");
           expect(codex.args).toContain("--property=TimeoutStopSec=10s");
           expect(codex.args).toContain("--collect");
