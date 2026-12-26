@@ -10,6 +10,7 @@ import {
   ProviderInstanceId,
   ServerSettingsError,
   clientPersonalSettingsOf,
+  sessionGrantsScope,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -2455,7 +2456,11 @@ export const layerServerConfigWsRpc = (options: {
             ),
             ...(config.errorReporting !== undefined &&
             config.errorReporting.clientDsn !== "" &&
-            currentSession.scopes.includes(AuthDiagnosticsReadScope)
+            // Legacy sessions hold the orchestration-read parent the diagnostics scope legacy-grants from.
+            sessionGrantsScope(
+              { authenticated: true, scopes: currentSession.scopes },
+              AuthDiagnosticsReadScope,
+            )
               ? {
                   errorReporting: {
                     dsn: config.errorReporting.clientDsn,

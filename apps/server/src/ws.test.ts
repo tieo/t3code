@@ -113,6 +113,7 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as ServerConfig from "./config.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
@@ -4977,6 +4978,77 @@ it.effect(
       if (changedBootstrap.type !== "compactSnapshot") return;
       assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
       yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect(
+  "subscribeServerConfig hands the client error-reporting DSN to a legacy session granted diagnostics through orchestration read",
+  () =>
+    Effect.gen(function* () {
+      const services = Layer.mergeAll(
+        layerServerConfigRpcServices("dsn-gate-test"),
+        overrideService(ServerConfig.ServerConfig, {
+          errorReporting: {
+            dsn: "https://server-key@example.invalid/1",
+            clientDsn: "https://client-key@example.invalid/2",
+            sampleRate: 1,
+            minLevel: "Error",
+            environment: "production",
+          },
+        }),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+      );
+      const compactOptions = {
+        keybindingsOverridesOnly: true,
+        keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+        modelCapabilityProfiles: true,
+        sparseSettings: true,
+        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        providerStatusDeltas: true,
+        checkStampDeltas: true,
+        discoveryDeltas: true,
+      };
+      const snapshotFor = (id: string, scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+        Effect.gen(function* () {
+          const events = yield* Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+          const requestId = RpcMessage.RequestId("config-dsn");
+          const streamQueues = new Map([[requestId, events]]);
+          const unaryReplies = yield* Queue.unbounded<
+            readonly [string, CompactConfigRpcSuccess],
+            CompactConfigRpcError
+          >();
+          const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+            ...WS_RPC_SERVER_OPTIONS,
+            onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
+          }).pipe(
+            Effect.provide(
+              makeServerConfigRpcLayer(id, scopes).pipe(
+                Layer.provide(services),
+                Layer.merge(RpcAuthorization.layer(scopes)),
+              ),
+            ),
+          );
+          yield* server.write(0, {
+            _tag: "Request",
+            id: requestId,
+            tag: WS_METHODS.subscribeServerConfig,
+            payload: compactOptions,
+            headers: Headers.empty,
+          });
+          const bootstrap = yield* Queue.take(events);
+          assert.equal(bootstrap.type, "compactSnapshot");
+          if (bootstrap.type !== "compactSnapshot") return undefined;
+          return expandCompactServerConfig(bootstrap.config);
+        });
+
+      const legacy = yield* snapshotFor("dsn-gate-legacy", [AuthOrchestrationReadScope]);
+      assert.equal(
+        legacy?.observability?.errorReporting?.dsn,
+        "https://client-key@example.invalid/2",
+      );
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
