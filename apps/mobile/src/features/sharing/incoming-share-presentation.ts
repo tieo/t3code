@@ -14,16 +14,25 @@ export const EMPTY_INCOMING_SHARE_PRESENTATION_STATE: IncomingSharePresentationS
 };
 
 export function transitionIncomingSharePresentation(
-  state: IncomingSharePresentationState,
+  previous: IncomingSharePresentationState,
   input: {
     readonly isShareSheetPresented: boolean;
-    readonly pendingShareId: string | null;
+    readonly pendingShares: ReadonlyArray<{ readonly id: string }>;
   },
 ): IncomingSharePresentationTransition {
-  const pending = input.pendingShareId;
-  if (pending === null) {
+  const pending = input.pendingShares[0]?.id;
+  if (pending === undefined) {
     return { state: EMPTY_INCOMING_SHARE_PRESENTATION_STATE, shareIdToPresent: null };
   }
+
+  // The project picker can hide the share route while its import finishes.
+  // Only drafts still in the inbox retain their dismissal.
+  const pendingIds = new Set(input.pendingShares.map((share) => share.id));
+  const dismissedShareIds = previous.dismissedShareIds.filter((id) => pendingIds.has(id));
+  const state =
+    dismissedShareIds.length === previous.dismissedShareIds.length
+      ? previous
+      : { ...previous, dismissedShareIds };
 
   if (input.isShareSheetPresented) {
     // An import can consume the displayed draft before its route closes.

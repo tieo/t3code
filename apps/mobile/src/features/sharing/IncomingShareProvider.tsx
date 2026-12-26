@@ -290,7 +290,7 @@ export function presentPendingIncomingShare(): void {
   const draft = (route?.params as { draft?: { incomingShareId?: unknown } } | undefined)?.draft;
   const transition = transitionIncomingSharePresentation(presentation, {
     isShareSheetPresented: isDraftThreadRoute(route) && Boolean(draft?.incomingShareId),
-    pendingShareId: snapshot.drafts[0]?.id ?? null,
+    pendingShares: snapshot.drafts,
   });
   presentation = transition.state;
   if (!transition.shareIdToPresent) return;
