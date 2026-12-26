@@ -354,6 +354,28 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
+  it.effect("keeps a start lease claimed between the stale scan and refresh", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const effectId = "effect:refresh-race";
+      yield* outbox.enqueue([
+        {
+          id: effectId,
+          commandId: CommandId.make("command:refresh-race"),
+          threadId: ThreadId.make("thread:refresh-race"),
+          request: { type: "provider-turn.start", runId: RunId.make("run:refresh-race") },
+        },
+      ]);
+      const beforeIso = DateTime.formatIso(yield* DateTime.now);
+      assert.lengthOf(yield* outbox.listStaleStartEffects({ beforeIso }), 1);
+      const workerId = "start-worker";
+      assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId })));
+      assert.isFalse(yield* outbox.refreshStaleStartEffect({ effectId, beforeIso }));
+      assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "other-worker" })));
+      assert.isTrue(yield* outbox.succeed({ effectId, workerId }));
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
   it.effect("wakes claimers when cancellation unblocks same-thread work", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
