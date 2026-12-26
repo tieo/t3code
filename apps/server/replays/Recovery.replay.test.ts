@@ -28,6 +28,7 @@ import {
 import * as CursorAdapterTestkit from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
+import { restartCancelledBackgroundWorkNote } from "../src/orchestration-v2/RestartBackgroundNote.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import {
@@ -138,8 +139,13 @@ const readClaudeCancelledSubagentResumeTranscript = Effect.fn(
             message: {
               ...frame.message.message,
               content: [
-                "Note: the T3 server restarted, and this background work was cancelled before it finished. It will not report back on its own. Output it wrote before then is still where its start said it goes, so read that first, then resume or restart only what you still need and wait for its result:",
-                "- subagent: Audit src/math.ts (id a44c0ed810da9e4f3; resume it with SendMessage to 'a44c0ed810da9e4f3')",
+                restartCancelledBackgroundWorkNote([
+                  {
+                    kind: "subagent",
+                    label:
+                      "Audit src/math.ts (id a44c0ed810da9e4f3; resume it with SendMessage to 'a44c0ed810da9e4f3')",
+                  },
+                ]),
                 "",
                 "User message:",
                 frame.message.message.content,
