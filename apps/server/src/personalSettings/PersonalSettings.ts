@@ -357,6 +357,20 @@ const make = Effect.gen(function* () {
         Number(b === PERSONAL_ENVIRONMENT_THEMES_KEY) -
         Number(a === PERSONAL_ENVIRONMENT_THEMES_KEY),
     );
+    // The baseline a synced write must still match: the last applied value, or, before the
+    // watcher first seeds one (or after it seeded the empty startup state), the file as this
+    // merge read it. Without the fallback a merge landing before seeding never applies.
+    const baselineFor = (documentKey: string, fallback: unknown): unknown => {
+      const value = applied[documentKey];
+      const empty =
+        value === undefined ||
+        (Array.isArray(value) && value.length === 0) ||
+        (typeof value === "object" &&
+          value !== null &&
+          !Array.isArray(value) &&
+          Object.keys(value).length === 0);
+      return empty ? fallback : value;
+    };
     for (const documentKey of ordered) {
       if (documentKey === PERSONAL_ENVIRONMENT_THEMES_KEY && Option.isSome(environmentTheme)) {
         const value = entries[documentKey]?.value;
@@ -364,10 +378,10 @@ const make = Effect.gen(function* () {
         if (personalValuesEqual(applied[documentKey], value)) continue;
         const decoded = decodeSyncedThemes(value);
         if (Option.isNone(decoded)) continue;
+        const currentThemes = yield* environmentTheme.value.readSyncedThemes;
+        const baseline = baselineFor(documentKey, currentThemes);
         const written = yield* environmentTheme.value
-          .replaceSyncedThemes(decoded.value, (current) =>
-            personalValuesEqual(current, applied[documentKey]),
-          )
+          .replaceSyncedThemes(decoded.value, (current) => personalValuesEqual(current, baseline))
           .pipe(Effect.result);
         if (written._tag === "Success") {
           if (written.success) applied[documentKey] = value;
@@ -388,10 +402,9 @@ const make = Effect.gen(function* () {
         }
         const decoded = decodeSyncedRules(value);
         if (Option.isNone(decoded)) continue;
+        const baseline = baselineFor(documentKey, rules.value);
         const written = yield* keybindings.value
-          .replaceSyncedRules(decoded.value, (current) =>
-            personalValuesEqual(current, applied[documentKey]),
-          )
+          .replaceSyncedRules(decoded.value, (current) => personalValuesEqual(current, baseline))
           .pipe(Effect.result);
         if (written._tag === "Success") {
           if (written.success) applied[documentKey] = value;
