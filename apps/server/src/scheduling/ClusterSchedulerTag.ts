@@ -34,8 +34,11 @@ export const makeActiveRunsCount = Effect.serviceOption(SqlClient.SqlClient).pip
           const jobs = hasJobs
             ? sql`(SELECT COUNT(*) FROM t3_jobs WHERE state = 'running')`
             : sql`0`;
+          // SQLite matches the partial recovery index only with this order of statuses.
           const rows = yield* sql<{ readonly count: number }>`SELECT COUNT(*) + ${jobs} AS count
-            FROM orchestration_v2_projection_runs WHERE status IN ('preparing', 'starting', 'running', 'waiting', 'queued')`;
+            FROM orchestration_v2_projection_runs
+            WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+              AND (status <> 'queued' OR json_extract(payload_json, '$.queueHeld') IS NOT 1)`;
           return Number(rows[0]!.count);
         }).pipe(
           Effect.catch((cause) =>
