@@ -58,6 +58,7 @@ import {
   DEFAULT_WAKE_BURST_LIMITER_CONFIG,
   evaluateWakeBurstAdmission,
   initialWakeBurstLimiterState,
+  isAgedWakePriorityTarget,
   isAutomaticWakeMessage,
   isPriorityWakeTarget,
   releaseWakeBurstSlot,
@@ -369,11 +370,22 @@ export const layerExecutorWithOptions = (
               : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
           nowMs,
         });
-        const target = wakeBurstTargetForMessage(
-          effect.threadId,
-          runMessage,
-          priority ? { priority: true } : undefined,
-        );
+        // A run still waiting for its start long after it was requested is no longer a burst
+        // wake: deferred retries spend no attempts, so without aging it starves behind the
+        // caps for as long as the host stays elevated, holding its thread's queue with it.
+        const startingRun = yield* projectionStore
+          .getRun(effect.threadId, runId)
+          .pipe(Effect.orElseSucceed(() => null));
+        const aged =
+          startingRun?.status === "starting" &&
+          isAgedWakePriorityTarget({
+            runRequestedAtMs: DateTime.toEpochMillis(startingRun.requestedAt),
+            nowMs,
+          });
+        const target = wakeBurstTargetForMessage(effect.threadId, runMessage, {
+          ...(priority ? { priority: true as const } : {}),
+          ...(aged ? { aged: true as const } : {}),
+        });
         const admission = yield* Ref.modify(wakeLimiter, (state) => {
           const decision = evaluateWakeBurstAdmission(
             state,

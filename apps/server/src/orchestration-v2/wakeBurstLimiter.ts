@@ -70,6 +70,13 @@ export interface WakeBurstTarget {
    * is actively driving behind the caps meant for discretionary wakes.
    */
   readonly priority?: boolean;
+  /**
+   * True when the run being woken has already waited past AGED_WAKE_PRIORITY_MS for its start.
+   * Aged wakes pass the sender-thread and rate caps (a start deferred for minutes is no longer
+   * a burst) but still wait behind the concurrency cap, so a saturated host keeps its bound on
+   * simultaneous provider starts while no aged run starves indefinitely behind pacing.
+   */
+  readonly aged?: boolean;
 }
 
 /** How recent a human-authored message must be for its thread's wakes to count as priority. */
@@ -84,6 +91,23 @@ export function isPriorityWakeTarget(input: {
   if (input.latestUserAuthoredAtMs === null) return false;
   const ageMs = input.nowMs - input.latestUserAuthoredAtMs;
   return ageMs >= 0 && ageMs < HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS;
+}
+
+/** How long a run may wait for its start before its wake counts as aged. */
+export const AGED_WAKE_PRIORITY_MS = 10 * 60_000;
+
+/**
+ * Deferred wakes retry without spending attempts, so pacing alone can starve a run for as long
+ * as the host stays elevated. Once a run's start has waited past this bound it is admitted past
+ * the sender and rate caps; the concurrency cap still bounds simultaneous starts.
+ */
+export function isAgedWakePriorityTarget(input: {
+  readonly runRequestedAtMs: number | null;
+  readonly nowMs: number;
+}): boolean {
+  if (input.runRequestedAtMs === null) return false;
+  const ageMs = input.nowMs - input.runRequestedAtMs;
+  return ageMs >= AGED_WAKE_PRIORITY_MS;
 }
 
 export type WakeBurstDeferReason = "sender_thread_cap" | "concurrency_cap" | "rate_cap";
@@ -118,15 +142,17 @@ export function wakeBurstTargetForMessage(
     OrchestrationV2ConversationMessage,
     "senderThreadId" | "linkedSender" | "scheduledTaskId" | "createdBy"
   >,
-  options?: { readonly priority?: boolean },
+  options?: { readonly priority?: boolean; readonly aged?: boolean },
 ): WakeBurstTarget {
   const priority = options?.priority === true ? { priority: true as const } : {};
+  const aged = options?.aged === true ? { aged: true as const } : {};
   if (message.linkedSender !== undefined) {
     return {
       targetThreadId,
       senderKey: `linked:${message.linkedSender.environmentId}:${message.linkedSender.threadId}`,
       isOtherThread: true,
       ...priority,
+      ...aged,
     };
   }
   if (message.senderThreadId !== undefined) {
@@ -135,6 +161,7 @@ export function wakeBurstTargetForMessage(
       senderKey: `thread:${message.senderThreadId}`,
       isOtherThread: message.senderThreadId !== targetThreadId,
       ...priority,
+      ...aged,
     };
   }
   if (message.scheduledTaskId !== undefined) {
@@ -143,6 +170,7 @@ export function wakeBurstTargetForMessage(
       senderKey: `scheduled:${message.scheduledTaskId}`,
       isOtherThread: true,
       ...priority,
+      ...aged,
     };
   }
   return {
@@ -150,6 +178,7 @@ export function wakeBurstTargetForMessage(
     senderKey: `system:${message.createdBy}`,
     isOtherThread: true,
     ...priority,
+    ...aged,
   };
 }
 
@@ -255,7 +284,7 @@ export function evaluateWakeBurstAdmission(
     };
   }
 
-  if (target.isOtherThread && target.priority !== true) {
+  if (target.isOtherThread && target.priority !== true && target.aged !== true) {
     const senderEntries = prunedSenders.get(target.senderKey) ?? [];
     const distinctTargets = new Set(senderEntries.map((entry) => entry.targetThreadId));
     if (
@@ -310,7 +339,7 @@ export function evaluateWakeBurstAdmission(
     };
   }
 
-  if (target.priority !== true && bounded.length >= maxPerMinute) {
+  if (target.priority !== true && target.aged !== true && bounded.length >= maxPerMinute) {
     const oldestRelevantTs = bounded[bounded.length - maxPerMinute] ?? nowMs;
     const windowResetMs = oldestRelevantTs + config.windowMs;
     const baseTarget = Math.max(nowMs + config.paceIntervalMs, windowResetMs);

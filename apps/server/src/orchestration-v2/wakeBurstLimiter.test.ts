@@ -4,10 +4,12 @@ import { EnvironmentId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
 
 import { classifyHostHealth } from "./hostHealth.ts";
 import {
+  AGED_WAKE_PRIORITY_MS,
   DEFAULT_WAKE_BURST_LIMITER_CONFIG,
   evaluateWakeBurstAdmission,
   HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS,
   initialWakeBurstLimiterState,
+  isAgedWakePriorityTarget,
   isAutomaticWakeMessage,
   isPriorityWakeTarget,
   releaseWakeBurstSlot,
@@ -223,6 +225,70 @@ describe("wakeBurstLimiter", () => {
       }),
       false,
     );
+  });
+
+  it("counts a starting run waiting past the aged threshold as an aged wake target", () => {
+    const nowMs = Date.parse("2026-12-26T01:58:00Z");
+    NodeAssert.equal(isAgedWakePriorityTarget({ runRequestedAtMs: null, nowMs }), false);
+    NodeAssert.equal(isAgedWakePriorityTarget({ runRequestedAtMs: nowMs + 60_000, nowMs }), false);
+    NodeAssert.equal(
+      isAgedWakePriorityTarget({ runRequestedAtMs: nowMs - AGED_WAKE_PRIORITY_MS + 1, nowMs }),
+      false,
+    );
+    NodeAssert.equal(
+      isAgedWakePriorityTarget({ runRequestedAtMs: nowMs - AGED_WAKE_PRIORITY_MS, nowMs }),
+      true,
+    );
+    NodeAssert.equal(
+      isAgedWakePriorityTarget({ runRequestedAtMs: nowMs - 66 * 60_000, nowMs }),
+      true,
+    );
+  });
+
+  it("admits an aged wake past the sender and rate caps but still behind the concurrency cap", () => {
+    const t0 = Date.parse("2026-12-26T00:30:00Z");
+    const message = { createdBy: "system" as const };
+    const targetThreadId = ThreadId.make("thread:aged-target");
+    const senderKey = `thread:${orchestratorThreadId}`;
+    const primed = {
+      // Sender and rate caps tripped, concurrency slot free.
+      inFlight: 0,
+      recentWakeTimestampsMs: Array.from({ length: 10 }, () => t0),
+      recentBySender: new Map([
+        [
+          senderKey,
+          [1, 2, 3].map((index) => ({
+            targetThreadId: ThreadId.make(`thread:primed-${index}`),
+            timestampMs: t0,
+          })),
+        ],
+      ]),
+      nextPacedSlotMs: 0,
+    };
+
+    const paced = evaluateWakeBurstAdmission(primed, elevated12Core, t0 + 1_000, {
+      ...wakeBurstTargetForMessage(targetThreadId, message),
+      senderKey,
+    });
+    NodeAssert.equal(paced.allowed, false);
+
+    const agedTarget = wakeBurstTargetForMessage(targetThreadId, message, { aged: true });
+    NodeAssert.equal(agedTarget.aged, true);
+    const admitted = evaluateWakeBurstAdmission(primed, elevated12Core, t0 + 1_000, {
+      ...agedTarget,
+      senderKey,
+    });
+    NodeAssert.equal(admitted.allowed, true);
+
+    const saturated = { ...primed, inFlight: 99 };
+    const behindConcurrency = evaluateWakeBurstAdmission(saturated, elevated12Core, t0 + 1_000, {
+      ...agedTarget,
+      senderKey,
+    });
+    NodeAssert.equal(behindConcurrency.allowed, false);
+    if (!behindConcurrency.allowed) {
+      NodeAssert.equal(behindConcurrency.reason, "concurrency_cap");
+    }
   });
 
   it("replays the 2026-12-25T19:41:17Z wake-burst incident (20 wakes in 80s on a 12-core host): caps at <=3/60s and queues all 20 without dropping", () => {
