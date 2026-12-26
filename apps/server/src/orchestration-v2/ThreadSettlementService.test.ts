@@ -1345,6 +1345,33 @@ describe("delegated limit recovery sweep", () => {
     }),
   );
 
+  it.effect("preserves a new behavior report even without a question or review request", () =>
+    Effect.gen(function* () {
+      const result = yield* runInitialSweep({
+        candidates: [
+          shell({
+            status: "completed",
+            latestRunId: runId,
+            latestRunCompletedAt: at(-60_000),
+            hasHumanParticipation: false,
+          }),
+        ],
+        messages: [
+          {
+            role: "assistant",
+            createdBy: "agent",
+            streaming: false,
+            runId,
+            text: "The sidebar now shows only threads with new results.",
+            updatedAt: at(-60_000),
+            attachments: [],
+          },
+        ],
+      });
+      expect(result.dispatched).toEqual([]);
+    }),
+  );
+
   it.effect("never snoozes a thread with a pending user request", () =>
     Effect.gen(function* () {
       const runId = RunId.make("run-asked");

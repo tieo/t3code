@@ -411,9 +411,15 @@ export function threadWaitSnoozeUntil(
   return null;
 }
 
+// Silence about review is not evidence that a result is disposable. Match the entire
+// receipt so a second sentence describing a change still reaches the user.
+const routineReceipt =
+  /^(?:ok|acknowledged|no (?:new )?(?:action (?:taken|needed|required)|changes?|findings?)|(?:health )?checks? passed|all checks passed)[.!]?$/iu;
+
 function routineCompletion(thread: ProjectionStore.ProjectionSettlementCandidate) {
   return (
     thread.hasHumanParticipation === false &&
+    thread.latestRunQuiet !== true &&
     thread.status === "completed" &&
     thread.latestRunId !== null &&
     thread.latestRunCompletedAt != null &&
@@ -800,7 +806,7 @@ export const make = Effect.gen(function* () {
           latestAssistant.createdBy !== "agent" ||
           latestAssistant.runId !== thread.latestRunId ||
           latestAssistant.attachments.length > 0 ||
-          needsReview({ ...thread, latestAssistantTextTail: latestAssistant.text }))
+          !routineReceipt.test(latestAssistant.text.trim()))
       )
         return false;
       if (latestAssistant !== undefined && isDecisionQuestion(latestAssistant.text)) {
