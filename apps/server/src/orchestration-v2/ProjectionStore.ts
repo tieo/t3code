@@ -401,6 +401,13 @@ export type ProjectionSettlementCandidate = Pick<
   | "delegatedFrom"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
+    /**
+     * Whether a human participated: the thread was created by a user, a user-authored message
+     * exists, or a user_input request was resolved. Missing or unknown creator counts as human,
+     * so an actual human is never classified agent-only. Agent MCP prompts do not count.
+     */
+    readonly hasHumanParticipation?: boolean;
+    readonly hasReviewOutput?: boolean;
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The latest run sits held in the queue (failure retry, restart, usage limit, or stop). */
@@ -966,6 +973,7 @@ export type ActiveThreadListEntry = Pick<
   | "settledOverride"
   | "settledAt"
   | "snoozedUntil"
+  | "snoozeReason"
   | "updatedAt"
 >;
 
@@ -2064,6 +2072,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "archivedAt"
     | "snoozedUntil"
     | "snoozedAt"
+    | "snoozeReason"
     | "snoozeWakesOnRequest"
     | "pendingGuestMessageCount"
     | "activeRunId"
@@ -2150,6 +2159,8 @@ type SettlementThreadRow = Pick<
   readonly pending_request_created_at: string | null;
   readonly pending_request_blocking: number | null;
   readonly latest_assistant_text_tail: string | null;
+  readonly has_human_participation: number;
+  readonly has_review_output: number;
 };
 
 type ShellItemCountRow = {
@@ -2315,6 +2326,8 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   autoSettleDisabledAt: fields.autoSettleDisabledAt,
   snoozedUntil: fields.snoozedUntil,
   snoozedAt: fields.snoozedAt,
+  snoozeReason: fields.snoozeReason,
+  historyOrigin: fields.historyOrigin,
   snoozeWakesOnRequest: fields.snoozeWakesOnRequest,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
 }));
@@ -3053,6 +3066,9 @@ export function threadShellFromProjection(
     unsettledAt: projection.thread.unsettledAt ?? null,
     snoozedUntil: projection.thread.snoozedUntil ?? null,
     snoozedAt: projection.thread.snoozedAt ?? null,
+    ...(projection.thread.snoozeReason == null
+      ? {}
+      : { snoozeReason: projection.thread.snoozeReason }),
     ...(projection.thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     pinnedAt: projection.thread.pinnedAt ?? null,
 
@@ -3339,6 +3355,9 @@ function shellFromState(input: {
     unsettledAt: input.state.thread.unsettledAt ?? null,
     snoozedUntil: input.state.thread.snoozedUntil ?? null,
     snoozedAt: input.state.thread.snoozedAt ?? null,
+    ...(input.state.thread.snoozeReason == null
+      ? {}
+      : { snoozeReason: input.state.thread.snoozeReason }),
     ...(input.state.thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
@@ -14712,37 +14731,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(r.payload_json, '$.queueHeld') AS latest_run_queue_held,
               json_extract(r.payload_json, '$.queueHoldReason') AS latest_run_queue_hold_reason,
               json_extract(r.payload_json, '$.queueRetryAt') AS latest_run_queue_retry_at,
-              (
-                SELECT request.runtime_request_id
-                FROM orchestration_v2_projection_runtime_requests request
-                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-                ORDER BY request.created_at DESC, request.runtime_request_id DESC
-                LIMIT 1
-              ) AS pending_request_id,
-              (
-                SELECT request.kind
-                FROM orchestration_v2_projection_runtime_requests request
-                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-                ORDER BY request.created_at DESC, request.runtime_request_id DESC
-                LIMIT 1
-              ) AS pending_request_kind,
-              (
-                SELECT request.created_at
-                FROM orchestration_v2_projection_runtime_requests request
-                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-                ORDER BY request.created_at DESC, request.runtime_request_id DESC
-                LIMIT 1
-              ) AS pending_request_created_at,
-              (
-                SELECT CASE
-                  WHEN json_extract(request.payload_json, '$.responseCapability.type') = 'message'
-                  THEN 0 ELSE 1
-                END
-                FROM orchestration_v2_projection_runtime_requests request
-                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-                ORDER BY request.created_at DESC, request.runtime_request_id DESC
-                LIMIT 1
-              ) AS pending_request_blocking,
+              pending.runtime_request_id AS pending_request_id,
+              pending.kind AS pending_request_kind,
+              pending.created_at AS pending_request_created_at,
+              CASE WHEN json_extract(pending.payload_json, '$.responseCapability.type') = 'message'
+                THEN 0 ELSE 1 END AS pending_request_blocking,
               (
                 SELECT substr(json_extract(item.payload_json, '$.text'), -2000)
                 FROM orchestration_v2_projection_turn_items item
@@ -14773,13 +14766,49 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
-              ) AS latest_resuming_message_at
+              ) AS latest_resuming_message_at,
+              -- A creator that is neither agent nor system (user, missing, or unknown) counts
+              -- as human; an agent MCP prompt is not a user-authored message, so it never counts.
+              CASE
+                WHEN json_extract(t.payload_json, '$.createdBy') IS NOT 'agent'
+                  AND json_extract(t.payload_json, '$.createdBy') IS NOT 'system'
+                  THEN 1
+                WHEN ${latestUserAuthoredMessageAt} IS NOT NULL THEN 1
+                WHEN EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runtime_requests resolved
+                  WHERE resolved.thread_id = t.thread_id
+                    AND resolved.kind = 'user_input'
+                    AND resolved.status = 'resolved'
+                ) THEN 1
+                ELSE 0
+              END AS has_human_participation,
+              CASE WHEN r.status = 'completed' AND (
+                json_extract(r.payload_json, '$.output') IS NOT NULL
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_messages prompt
+                  WHERE prompt.message_id = json_extract(r.payload_json, '$.userMessageId')
+                    AND json_extract(prompt.payload_json, '$.scheduledTaskId') IS NOT NULL
+                )
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items shown
+                  WHERE shown.run_id = r.run_id AND shown.inline_work_output = 1
+                    AND shown.type = 'dynamic_tool' AND shown.status = 'completed'
+                    AND (shown.payload_json LIKE '%htmlRender%' OR shown.payload_json LIKE '%sentMessage%')
+                )
+              ) THEN 1 ELSE 0 END AS has_review_output
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
               WHERE latest.thread_id = t.thread_id
                 AND NOT ${isSilentShellRun("latest")}
               ORDER BY latest.ordinal DESC, latest.run_id DESC
+              LIMIT 1
+            )
+            -- Any pending request keeps the thread visible. Its fields must come from one row.
+            LEFT JOIN orchestration_v2_projection_runtime_requests pending ON pending.runtime_request_id = (
+              SELECT request.runtime_request_id
+              FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               LIMIT 1
             )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
@@ -14840,17 +14869,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND active.status IN ('preparing', 'starting', 'running')
               )
               AND NOT EXISTS (
-                -- A waiting run belongs to a question the user answers; only a decide card
-                -- (kind user_input) may reach the sweep, which snoozes it until answered.
                 SELECT 1 FROM orchestration_v2_projection_runs waiting
                 WHERE waiting.thread_id = t.thread_id
-                  AND waiting.status = 'waiting'
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runtime_requests decide
-                    WHERE decide.thread_id = t.thread_id
-                      AND decide.status = 'pending'
-                      AND decide.kind = 'user_input'
-                  )
+                  AND waiting.status = 'waiting' AND pending.runtime_request_id IS NULL
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs held
@@ -14860,11 +14881,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND held.status = 'queued'
                   AND json_valid(held.payload_json)
                   AND json_extract(held.payload_json, '$.queueHeld') IS 1
-                  AND held_msg.message_id IS NOT NULL
-                  AND json_valid(held_msg.payload_json)
                   AND (
-                    json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NOT NULL
-                    OR json_extract(held_msg.payload_json, '$.notification') IS NOT NULL
+                    held_msg.message_id IS NULL OR (
+                      json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NULL
+                      AND json_extract(held_msg.payload_json, '$.notification') IS NULL
+                    )
                   )
               )
               AND NOT EXISTS (
@@ -14916,13 +14937,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
+                const { snoozeReason, historyOrigin, ...sweepThread } = thread;
                 return {
-                  ...thread,
+                  ...sweepThread,
                   pinnedAt: thread.pinnedAt ?? null,
 
                   autoSettleDisabledAt: thread.autoSettleDisabledAt ?? null,
                   snoozedUntil: thread.snoozedUntil ?? null,
                   snoozedAt: thread.snoozedAt ?? null,
+                  ...(snoozeReason == null ? {} : { snoozeReason }),
+                  ...(historyOrigin === undefined ? {} : { historyOrigin }),
+                  hasReviewOutput: row.has_review_output === 1,
+                  hasHumanParticipation: row.has_human_participation === 1,
                   ...(thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
                   status,
                   latestRunId,
@@ -15668,6 +15694,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               archivedAt: state.thread.archivedAt,
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
+              ...(state.thread.snoozeReason == null
+                ? {}
+                : { snoozeReason: state.thread.snoozeReason }),
               ...(state.thread.snoozeWakesOnRequest === false
                 ? { snoozeWakesOnRequest: false }
                 : {}),
@@ -16056,6 +16085,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly settled_override: string | null;
         readonly settled_at: string | null;
         readonly snoozed_until: string | null;
+        readonly snooze_reason: string | null;
       }>`
         SELECT
           t.thread_id,
@@ -16072,7 +16102,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           json_extract(t.payload_json, '$.delegatedFrom.title') AS delegated_from_title,
           json_extract(t.payload_json, '$.settledOverride') AS settled_override,
           json_extract(t.payload_json, '$.settledAt') AS settled_at,
-          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
+          json_extract(t.payload_json, '$.snoozeReason') AS snooze_reason
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           ${archived ? sql`AND t.archived_at IS NOT NULL` : sql`AND t.archived_at IS NULL`}
@@ -16101,6 +16132,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : null,
         settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+        ...(row.snooze_reason === null ? {} : { snoozeReason: row.snooze_reason }),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
       }));
     }, Effect.mapError(shellSnapshotReadError));

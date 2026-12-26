@@ -18,6 +18,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -101,6 +103,7 @@ interface JobRow {
 }
 
 export interface JobsShape {
+  readonly releases?: Stream.Stream<ThreadId>;
   readonly start: (input: {
     readonly threadId: ThreadId;
     readonly command: string;
@@ -307,6 +310,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const jobsDir = NodePath.join(stateDir, "jobs");
+  const releases = yield* PubSub.unbounded<ThreadId>();
   const self = yield* resolveSelfInvocation();
   const platform = yield* HostProcess.Platform;
   const schedulerOption = yield* Effect.serviceOption(ClusterScheduler.ClusterScheduler);
@@ -324,6 +328,7 @@ const make = Effect.gen(function* () {
       wake TEXT NOT NULL, wake_attempts INTEGER NOT NULL DEFAULT 0, wake_next_at TEXT
     )`,
     // The sweep reads running jobs and owed wakes, and expires ended jobs by their end.
+    sql`CREATE INDEX IF NOT EXISTS t3_jobs_thread_idx ON t3_jobs(thread_id)`,
     sql`CREATE INDEX IF NOT EXISTS t3_jobs_open_idx ON t3_jobs(state, wake)`,
     sql`CREATE INDEX IF NOT EXISTS t3_jobs_ended_idx ON t3_jobs(ended_at)`,
   ]).pipe(Effect.mapError(storageError("create the table for")));
@@ -582,8 +587,9 @@ const make = Effect.gen(function* () {
    * A delegated task whose child waits on this job reports once the job can no longer wake the
    * child; a wake that is sent starts the child's turn that reports instead.
    */
-  const releaseDelegatedTask = (row: JobRow) =>
-    threads.recoverDelegatedTask(ThreadId.make(row.thread_id)).pipe(
+  const releaseJob = (row: JobRow) =>
+    PubSub.publish(releases, ThreadId.make(row.thread_id)).pipe(
+      Effect.andThen(threads.recoverDelegatedTask(ThreadId.make(row.thread_id))),
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not settle the delegated task waiting on a T3 job", {
           jobId: row.job_id,
@@ -610,7 +616,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.tap(() =>
         row.wake === "none" || (row.receipt_only_on_success === 1 && update.state === "exited")
-          ? releaseDelegatedTask(row)
+          ? releaseJob(row)
           : Effect.void,
       ),
     );
@@ -706,13 +712,14 @@ const make = Effect.gen(function* () {
     if (sent._tag === "Success") {
       return yield* sql`UPDATE t3_jobs SET wake = 'sent' WHERE job_id = ${row.job_id}`.pipe(
         Effect.mapError(storageError("update")),
+        Effect.tap(() => PubSub.publish(releases, ThreadId.make(row.thread_id))),
       );
     }
     const attempts = row.wake_attempts + 1;
     if (attempts >= MAX_WAKE_ATTEMPTS) {
       yield* sql`UPDATE t3_jobs SET wake = 'failed', wake_attempts = ${attempts}
         WHERE job_id = ${row.job_id}`.pipe(Effect.mapError(storageError("update")));
-      yield* releaseDelegatedTask(row);
+      yield* releaseJob(row);
       // Reported once: the row leaves the owed wakes with this update.
       return yield* Effect.logError("Gave up waking a thread for its ended T3 job", {
         jobId: row.job_id,
@@ -853,7 +860,7 @@ const make = Effect.gen(function* () {
     forkParked,
   );
 
-  return { start, stop, sweep } satisfies JobsShape;
+  return { start, stop, sweep, releases: Stream.fromPubSub(releases) } satisfies JobsShape;
 });
 
 export const layer = Layer.effect(Jobs, make);
