@@ -117,7 +117,10 @@ describe("ClusterScheduler Stage 3 integration", () => {
       chooseHost(workload, [full, spare], NOW_MS, (_, reason) => reasons.push(reason)),
     ).toMatchObject({ kind: "place", environmentId: ENV_OVERFLOW });
     expect(reasons).toEqual(["local_turn_limit"]);
-    for (const local of [{ ...full, activeRuns: 5 }, { ...full, loadAverage: 12 }]) {
+    for (const local of [
+      { ...full, activeRuns: 5 },
+      { ...full, loadAverage: 12 },
+    ]) {
       expect(chooseHost(workload, [local, spare], NOW_MS)).toMatchObject({
         kind: "place",
         environmentId: ENV_HUB,

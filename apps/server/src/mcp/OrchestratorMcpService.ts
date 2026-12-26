@@ -5105,7 +5105,7 @@ const make = Effect.gen(function* () {
   });
   return OrchestratorMcpService.of({
     ...service,
-    delegateTask: (scope, input) => {
+    delegateTask: Effect.fn("OrchestratorMcpService.delegateTaskLocked")((scope, input) => {
       const delegate = service.delegateTask(scope, input);
       // Concurrent retries must see the first receipt before choosing a different host.
       if (input.clientRequestId === undefined || input.target?.environmentId !== undefined)
@@ -5116,7 +5116,7 @@ const make = Effect.gen(function* () {
         requestKey: input.clientRequestId,
       });
       return delegationLocks.withLock(key, delegate);
-    },
+    }),
   });
 });
 

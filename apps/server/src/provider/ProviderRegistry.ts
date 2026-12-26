@@ -1842,7 +1842,9 @@ export const layer = Layer.effect(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
-            : Effect.logWarning("Provider launch probe failed", { cause }).pipe(Effect.as(undefined)),
+            : Effect.logWarning("Provider launch probe failed", { cause }).pipe(
+                Effect.as(undefined),
+              ),
         ),
       ),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
@@ -1885,7 +1887,7 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
     preloadAdapter: Effect.fn("ProviderRegistry.preloadAdapter")(() => Effect.void),
     refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
     refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),
-    probeInstance: () => Effect.undefined,
+    probeInstance: Effect.fn("ProviderRegistry.probeInstance")(() => Effect.undefined),
     reloadSecretsAndRefresh: Effect.fn("ProviderRegistry.reloadSecretsAndRefresh")(() =>
       Effect.succeed([]),
     ),
