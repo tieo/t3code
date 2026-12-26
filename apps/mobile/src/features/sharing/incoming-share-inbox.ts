@@ -93,8 +93,9 @@ export class IncomingShareInbox {
     return this.runExclusive(async () => {
       const payloads = options.ingestNative ? this.dependencies.getPayloads() : [];
       // A resume without a native handoff has nothing new to read.
-      if (options.ingestNative && payloads.length === 0 && this.drafts !== null) {
-        return this.drafts;
+      if (options.ingestNative && payloads.length === 0) {
+        this.unacknowledgedId = null;
+        if (this.drafts !== null) return this.drafts;
       }
       const loaded = await this.dependencies.loadDrafts();
       const persisted = sortAndDedupeIncomingShares(loaded);
@@ -108,7 +109,7 @@ export class IncomingShareInbox {
         if (this.dependencies.cleanupReplayedPayloads) {
           await this.cleanup(() => this.dependencies.cleanupReplayedPayloads!(payloads));
         }
-        // A failed acknowledgement leaves the previous payload in the native slot.
+        // A failed acknowledgement can leave the previous payload in the native slot.
         const redelivered = this.unacknowledgedId !== shareId;
         this.clearNativePayloads(shareId);
         if (redelivered) this.dependencies.onRedelivery?.(shareId);

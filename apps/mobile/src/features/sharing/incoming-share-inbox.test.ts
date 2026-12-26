@@ -119,7 +119,9 @@ describe("IncomingShareInbox", () => {
     const clearError = new Error("clear failed");
     const onClearError = vi.fn();
     const onRedelivery = vi.fn();
+    let payloads: ReadonlyArray<SharePayload> = [PAYLOAD];
     const { inbox, persisted } = createHarness({
+      getPayloads: () => payloads,
       clearPayloads: () => {
         throw clearError;
       },
@@ -130,8 +132,16 @@ describe("IncomingShareInbox", () => {
     await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
     expect([...persisted.values()]).toEqual([draft("share-stable")]);
     expect(onClearError).toHaveBeenCalledWith(clearError);
+    await inbox.refresh({ ingestNative: false });
     await inbox.refresh({ ingestNative: true });
     expect(onRedelivery).not.toHaveBeenCalled();
+
+    payloads = [];
+    await inbox.refresh({ ingestNative: true });
+    payloads = [PAYLOAD];
+    await inbox.refresh({ ingestNative: true });
+    expect(onRedelivery).toHaveBeenCalledExactlyOnceWith("share-stable");
+    expect(persisted.size).toBe(1);
   });
 
   it("reads the stored drafts again only for a native handoff or after a failure", async () => {
