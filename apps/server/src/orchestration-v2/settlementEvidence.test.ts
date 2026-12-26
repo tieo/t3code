@@ -106,6 +106,26 @@ describe("settlement evidence gate", () => {
     expect(gate("Blocker-free rollout complete.").allowed).toBe(true);
   });
 
+  it("allows descriptive blocker mentions, refuses blockers on the author's own work", () => {
+    // Behaviour description and a delivered-round standing note: findings, not open work.
+    expect(
+      gate("Supersede (local and remote passes) reports a same-publication unit as a blocker;")
+        .allowed,
+    ).toBe(true);
+    expect(gate("The small-cap PIT archive blocker from Round 54 remains unchanged.").allowed).toBe(
+      true,
+    );
+
+    // Author-blocked signals in the same sentence still refuse.
+    expect(
+      gate(
+        "Supersede reports a same-publication unit as a blocker, and I cannot finish the rollout.",
+      ).allowed,
+    ).toBe(false);
+    expect(gate("The migration blocker from Round 54 remains.").allowed).toBe(false);
+    expect(gate("The deploy blocker remains unchanged and I cannot ship.").allowed).toBe(false);
+  });
+
   it("allows a read-only inventory whose surveyed items are open under a Blockers heading", () => {
     const inventory = [
       "I finished the read-only probe. I changed nothing.",

@@ -172,6 +172,27 @@ function authorBlockedStatement(normalized: string): boolean {
   );
 }
 
+/**
+ * A blocker mention that describes behaviour or a delivered round, not the
+ * author's remaining work: reporting-verb framing ("reports X as a blocker")
+ * or a round-scoped note that remains unchanged. Author-blocked signals win.
+ */
+function descriptiveBlockerMention(normalized: string): boolean {
+  if (authorBlockedStatement(normalized)) return false;
+  if (
+    /\b(?:reports?|reported|treating|treats|treated|classifies|classified|marks|marked|flags|flagged|describes|described|counts|counted|lists|listed)\b[^.!?]*\bblockers?\b/iu.test(
+      normalized,
+    ) ||
+    /\bas\s+a\s+blocker\b/iu.test(normalized)
+  ) {
+    return true;
+  }
+  return (
+    /\b(?:from|in|since|of)\s+(?:round|pass|iteration|sprint|phase)\s+\d+\b/iu.test(normalized) &&
+    /\b(?:remains unchanged|unchanged|still stands|still applies)\b/iu.test(normalized)
+  );
+}
+
 /** A blocker counts only while open: explicit none/zero and resolved/cleared statements do not refuse. */
 function openBlockerSentence(sentences: string[]): string | null {
   for (const [index, sentence] of sentences.entries()) {
@@ -193,6 +214,7 @@ function openBlockerSentence(sentences: string[]): string | null {
     ) {
       continue;
     }
+    if (descriptiveBlockerMention(normalized)) continue;
     return sentence;
   }
   return null;
