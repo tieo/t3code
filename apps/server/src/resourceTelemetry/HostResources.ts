@@ -1490,6 +1490,15 @@ const make = Effect.fn("makeHostResources")(function* () {
         Effect.timeoutOption("500 millis"),
         Effect.map((result) => (result._tag === "Some" ? result.value : false)),
       );
+    } else if (platform === "linux" && hostEnv.T3CODE_DESKTOP_AWAY_FILE) {
+      // A desktop policy can account for playback and screen locks absent from
+      // logind's session file. Only a recent Unix timestamp permits placement.
+      const marker = yield* readFile(hostEnv.T3CODE_DESKTOP_AWAY_FILE).pipe(
+        Effect.timeoutOption("500 millis"),
+      );
+      const awayAt = marker._tag === "Some" ? marker.value.trim() : "";
+      const age = sampledAt - Number(awayAt) * 1000;
+      uiActive = !/^\d+$/.test(awayAt) || age < 0 || age >= 90_000;
     } else if (platform === "linux") {
       const seatText = yield* readFile("/run/systemd/seats/seat0");
       const activeSessionId = parseSystemdSeatActiveSession(seatText);
