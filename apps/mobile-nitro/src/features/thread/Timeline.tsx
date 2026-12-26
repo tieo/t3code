@@ -513,6 +513,7 @@ export function isAutomationMessage(
 }
 
 function UserMessageBubbleContent(props: {
+  readonly linkedSender?: ScopedThreadRef | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly citations: ReturnType<typeof collectAssistantCitations>;
   readonly bubbleAttachments: ReadonlyArray<ChatAttachment>;
@@ -604,11 +605,11 @@ function UserMessageBubbleContent(props: {
       )}
       {props.markdown !== null ? (
         <MessageMarkdown
-          threadRef={props.threadRef}
-          workspaceRoot={workspaceRoot}
+          threadRef={props.linkedSender ?? props.threadRef}
+          {...(props.linkedSender ? {} : { workspaceRoot })}
           text={props.markdown}
           variant="userBubble"
-          reply={props.reply}
+          reply={props.linkedSender ? undefined : props.reply}
         />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
@@ -963,6 +964,7 @@ const UserMessage = memo(function UserMessage(props: {
               </Pressable>
             ))}
             <UserMessageBubbleContent
+              linkedSender={message.linkedSender}
               threadRef={threadRef}
               citations={citations}
               bubbleAttachments={bubbleAttachments}

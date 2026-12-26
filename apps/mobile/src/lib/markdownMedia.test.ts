@@ -1,6 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
+import { messageImageGallery } from "../features/threads/messageImageGallery";
 import { resolveMarkdownMediaPreview } from "./markdownMedia";
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 
@@ -11,6 +12,28 @@ const input = {
 };
 
 describe("resolveMarkdownMediaPreview", () => {
+  it("loads relayed Markdown images from the sending thread and local images from here", () => {
+    const sender = {
+      environmentId: EnvironmentId.make("sender"),
+      threadId: ThreadId.make("source"),
+    };
+    const text = "![Proof](/tmp/proof.png)";
+    for (const linkedSender of [sender, undefined]) {
+      const [image] = messageImageGallery(
+        { text, ...(linkedSender ? { linkedSender } : {}) },
+        input,
+      );
+      expect(image).toMatchObject({
+        environmentId: (linkedSender ?? input).environmentId,
+        resource: {
+          _tag: "media-file",
+          threadId: (linkedSender ?? input).threadId,
+          path: "/tmp/proof.png",
+        },
+      });
+    }
+  });
+
   it("provides extensionless image actions only for image embeds", () => {
     const href = "https://cdn.example.com/render?id=42";
     expect(resolveMarkdownMediaPreview(href, input)).toBeNull();

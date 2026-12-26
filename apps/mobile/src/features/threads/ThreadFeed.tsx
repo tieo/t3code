@@ -105,7 +105,7 @@ import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
@@ -392,6 +392,7 @@ import {
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
   useLiveThreadLinkLabels,
+  useProject,
   useQuietThreadShellSelector,
 } from "../../state/entities";
 import { useThreadChipIcons } from "./useThreadChipIcons";
@@ -2404,6 +2405,7 @@ function renderFeedEntry(
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
+    readonly markdownHost: MarkdownHost;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: ViewedImageRenderer;
@@ -3123,7 +3125,9 @@ function renderFeedEntry(
                         }
                         bubbleColor={userBubbleColor}
                       >
-                        <UserMessageContent
+                        <MessageBodyWithOrigin
+                          sender={message.linkedSender}
+                          host={props.markdownHost}
                           text={renderedText}
                           environmentId={props.environmentId}
                           context={message.context}
@@ -3746,37 +3750,90 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
   return null;
 }
 
-export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
-  const gt = useGT();
-  const locale = useLocale();
-  const m = useMessages();
-  const formatMessageTime = useMessageTimeFormatter();
-  // Reading stops on leaving the thread: when another thread shows, or this one closes. Screens
-  // opened over it, such as a file preview, keep it reading.
-  const readsHere = useCallback(
-    () =>
-      readAloudController
-        .getSnapshot()
-        .id?.startsWith(`${props.environmentId}:${props.threadId}:`) === true,
-    [props.environmentId, props.threadId],
+interface MarkdownHost {
+  readonly markdownLinkRequest: { current: AbortController | null };
+  readonly markdownLinkScope: string;
+  readonly openPreview: (
+    scope: string,
+    media: { file: FilePreviewSource } | { video: VideoPreviewSource },
+  ) => void;
+  readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly onInlinePlaybackStart: () => void;
+  readonly fileShareSourceIdentifier: string;
+  readonly showToast: (message: string) => void;
+  readonly markdownStyles: MarkdownStyleSets;
+  readonly cancelPendingWorkRowCopy: () => void;
+}
+
+function MessageBodyWithOrigin({
+  sender,
+  host,
+  ...body
+}: UserMessageContentProps & {
+  sender: ScopedThreadRef | undefined;
+  host: MarkdownHost;
+}) {
+  return sender ? (
+    <LinkedMessageBody sender={sender} host={host} body={body} />
+  ) : (
+    <UserMessageContent {...body} />
   );
-  useFocusEffect(
-    useCallback(() => {
-      if (readAloudController.getSnapshot().id && !readsHere()) readAloudController.stop();
-    }, [readsHere]),
+}
+
+function LinkedMessageBody({
+  sender,
+  host,
+  body,
+}: {
+  sender: ScopedThreadRef;
+  host: MarkdownHost;
+  body: UserMessageContentProps;
+}) {
+  const thread = useAtomValue(environmentThreadShells.threadWorkspaceAtom(sender));
+  const project = useProject(
+    thread ? scopeProjectRef(sender.environmentId, thread.projectId) : null,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the thread stops its reading, which outlives the screen otherwise.
-  useEffect(
-    () => () => {
-      if (readsHere()) readAloudController.stop();
+  const { markdownLinkHandlers, renderMarkdownImage } = useThreadMarkdown(
+    {
+      environmentId: sender.environmentId,
+      threadId: sender.threadId,
+      detailRef: sender,
+      workspaceRoot: thread?.worktreePath ?? project?.workspaceRoot ?? null,
     },
-    [readsHere],
+    host,
+    {},
   );
-  const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
-  const workflowOpening = useWorkflowOpening(props.detailRef);
-  const guestShare = useThreadGuestShare(props.detailRef);
-  const deviceType = useDeviceType();
-  const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
+  return (
+    <UserMessageContent
+      {...body}
+      reply={undefined}
+      linkHandlers={markdownLinkHandlers}
+      renderImage={renderMarkdownImage}
+    />
+  );
+}
+
+function useThreadMarkdown(
+  props: Pick<
+    ThreadFeedProps,
+    "environmentId" | "threadId" | "workspaceRoot" | "detailRef" | "skills"
+  >,
+  host: MarkdownHost,
+  storedMediaSizes: Record<string, { readonly width: number; readonly height: number }>,
+) {
+  const {
+    markdownLinkRequest,
+    markdownLinkScope,
+    openPreview,
+    onPressPreview,
+    onInlinePlaybackStart,
+    fileShareSourceIdentifier,
+    showToast,
+    markdownStyles,
+    cancelPendingWorkRowCopy,
+  } = host;
+  const gt = useGT();
+  const m = useMessages();
   const openPullRequest = useOpenPullRequest();
   const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
@@ -3785,166 +3842,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Without the tunnel, loopback links fall through to the system browser like any other link.
   const deviceLoopbackUrl = (href: string) =>
     previewTunnelOff ? null : loopbackUrlForDevice(href);
-  // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
-  const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
-  const focused = useIsFocused();
-  if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
-  const { themeAppearance } = useAppearancePreferences();
-  const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
-  const headerMaterialVisibleRef = useRef(false);
-  const { width: windowWidth, fontScale } = useWindowDimensions();
-  const { appearance } = useAppearancePreferences();
-  const workRowSizing = deriveThreadWorkLogSizing({
-    baseFontSize: appearance.baseFontSize,
-    fontScale,
-  });
-  const settledPaneWidth = useWorkspaceSettledContentWidth();
-  const splitLayout = (props.layoutVariant ?? "compact") !== "compact";
-  const [initialSplitViewport] = useState(() =>
-    splitLayout && lastSplitViewport?.windowWidth === windowWidth ? lastSplitViewport : null,
-  );
-  const [measuredViewportWidth, setViewportWidth] = useState(() =>
-    splitLayout ? (initialSplitViewport?.width ?? 0) : windowWidth,
-  );
-  const viewportWidth =
-    settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
-  const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
-  const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
-  const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
-  const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const disclosureSettleFrameRef = useRef<number | null>(null);
-  const disclosureSettleSecondFrameRef = useRef<number | null>(null);
-  const reflowAnchorRef = useRef<
-    (ThreadFeedReflowAnchor & { readonly rowTopOffset: number }) | null
-  >(null);
-  const reflowFrameRef = useRef<number | null>(null);
-  const reduceMotion = useReduceMotionEnabled();
-  const [interactionState, setInteractionState] = useState<{
-    readonly copiedRowId: string | null;
-    readonly expandedWorkGroups: Record<string, boolean>;
-    readonly expandedWorkRows: Record<string, boolean>;
-    readonly runFolds: RunFolds;
-    readonly revealedMessageId: MessageId | null;
-  }>({
-    copiedRowId: null,
-    expandedWorkGroups: {},
-    expandedWorkRows: {},
-    runFolds: INITIAL_RUN_FOLDS,
-    revealedMessageId: null,
-  });
-  const { copiedRowId, expandedWorkGroups, expandedWorkRows, runFolds, revealedMessageId } =
-    interactionState;
-  const expandedTurnIds = runFolds.expandedRunIds;
-  const markdownLinkRequest = useRef<AbortController | null>(null);
-  const onInlinePlaybackStart = () => {
-    markdownLinkRequest.current?.abort();
-  };
-  const cancelPendingWorkRowCopy = () => {
-    notifyClipboardWriteStart();
-  };
-  useFocusEffect(
-    useCallback(
-      () => () => {
-        markdownLinkRequest.current?.abort();
-        workRowCopyRef.current?.cancel();
-      },
-      [],
-    ),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to app clipboard writes so a slow work-row detail fetch never overwrites a newer copy
-  useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
-  // A preview belongs to the thread and presentation it was opened from: a change closes it and
-  // aborts a pending lookup.
-  const markdownLinkScope = JSON.stringify([
-    props.environmentId,
-    props.threadId,
-    props.contentPresentation.kind,
-  ]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A scope change (thread or presentation) aborts pending link lookups and copy detail fetches opened from the old scope.
-  useLayoutEffect(
-    () => () => {
-      markdownLinkRequest.current?.abort();
-      workRowCopyRef.current?.cancel();
-    },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-run cleanup whenever scope changes
-    [markdownLinkScope],
-  );
-  const [preview, setPreview] = useState<{
-    readonly scope: string;
-    readonly file: FilePreviewSource | null;
-    readonly video: VideoPreviewSource | null;
-  } | null>(null);
-  if (preview !== null && preview.scope !== markdownLinkScope) setPreview(null);
-  const expandedFile = preview?.scope === markdownLinkScope ? preview.file : null;
-  const expandedVideo = preview?.scope === markdownLinkScope ? preview.video : null;
-  const openPreview = (
-    scope: string,
-    media: { file: FilePreviewSource } | { video: VideoPreviewSource },
-  ) =>
-    setPreview((current) => {
-      const live = current?.scope === scope ? current : null;
-      return {
-        scope,
-        file: "file" in media ? media.file : (live?.file ?? null),
-        video: "video" in media ? media.video : (live?.video ?? null),
-      };
-    });
-  const closeFilePreview = () =>
-    setPreview((current) => (current === null ? null : { ...current, file: null }));
-  const closeVideoPreview = () =>
-    setPreview((current) => (current === null ? null : { ...current, video: null }));
-  const [toast, setToast] = useState<{ message: string; until: number } | null>(null);
-  const toastExpired = useDeadlinePassed(toast?.until ?? null);
-  const showToast = useStableCallback((message: string) =>
-    setToast({ message, until: Date.now() + 2_000 }),
-  );
-  const copyThought = async (text: string) => {
-    if (await tryCopyTextWithHaptic(text)) showToast(gt`Copied`);
-    else Dialog.alert(gt`Could not copy`, gt`Try again.`);
-  };
-  const fileShareSourceIdentifier = useId();
   const shareFileChip = useFileChipShare(
     props.environmentId,
     props.threadId,
     fileShareSourceIdentifier,
     () => showToast(gt`Saved to Photos`),
   );
-  const horizontalPadding = splitLayout ? 20 : 16;
-  const contentLeftInset = props.contentSideInsets?.left ?? 0;
-  const contentRightInset = props.contentSideInsets?.right ?? 0;
-  const usableViewportWidth = Math.max(0, viewportWidth - contentLeftInset - contentRightInset);
-  const contentHorizontalPadding = deriveCenteredContentHorizontalPadding({
-    viewportWidth: usableViewportWidth,
-    maxContentWidth: props.contentMaxWidth ?? null,
-    minimumPadding: horizontalPadding,
-  });
-  const contentWidth = Math.max(0, usableViewportWidth - contentHorizontalPadding * 2);
-  const userBubbleMaxWidth = contentWidth * 0.85;
-  const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
-  const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
-  const barInset = useBarInset();
-  const columnTopInset = useContentTopInset();
-  const bottomContentInset = props.contentBottomInset ?? 18;
-  const usesNativeAutomaticInsets =
-    props.usesAutomaticContentInsets === true && Platform.OS === "ios";
-  // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
-  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
-  const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
-
-  const theme = useUniwindTheme();
-  const iconSubtleColor = theme["--color-icon-subtle"];
-  const { buttonSize: androidButtonSize, smallIconSize: androidIconSize } =
-    useAndroidControlSizing();
-  const replyActionSize = useMemo(
-    () =>
-      Platform.OS === "android"
-        ? { button: androidButtonSize, icon: androidIconSize }
-        : { button: 28, icon: 13 },
-    [androidButtonSize, androidIconSize],
-  );
-  const screenColor = theme["--color-screen"];
-  const userBubbleColor = theme["--color-user-bubble"];
   const openSkillInstructions = (path: string) => {
     void Haptics.selectionAsync();
     navigation.navigate("ThreadFile", {
@@ -4452,16 +4355,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     },
   };
-  // The image renderer is shared by every row; a size key names one host file, so merge them.
-  const storedMediaSizes = useMemo(() => {
-    const sizes: Record<string, { readonly width: number; readonly height: number }> = {};
-    for (const entry of props.feed) {
-      if (entry.type === "message" && entry.message.mediaSizes) {
-        Object.assign(sizes, entry.message.mediaSizes);
-      }
-    }
-    return sizes;
-  }, [props.feed]);
   const renderMarkdownImage: MarkdownImageRenderer = (image) => {
     const media = resolveMarkdownMediaPreview(image.href, {
       environmentId: props.environmentId,
@@ -4547,6 +4440,234 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     );
   };
+  return {
+    markdownLinkHandlers,
+    renderMarkdownImage,
+    windowsDrivePaths,
+    resolveImageSource,
+    previewTunnelOff,
+  };
+}
+
+export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const m = useMessages();
+  const formatMessageTime = useMessageTimeFormatter();
+  // Reading stops on leaving the thread: when another thread shows, or this one closes. Screens
+  // opened over it, such as a file preview, keep it reading.
+  const readsHere = useCallback(
+    () =>
+      readAloudController
+        .getSnapshot()
+        .id?.startsWith(`${props.environmentId}:${props.threadId}:`) === true,
+    [props.environmentId, props.threadId],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      if (readAloudController.getSnapshot().id && !readsHere()) readAloudController.stop();
+    }, [readsHere]),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the thread stops its reading, which outlives the screen otherwise.
+  useEffect(
+    () => () => {
+      if (readsHere()) readAloudController.stop();
+    },
+    [readsHere],
+  );
+  const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
+  const workflowOpening = useWorkflowOpening(props.detailRef);
+  const guestShare = useThreadGuestShare(props.detailRef);
+  const deviceType = useDeviceType();
+  const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
+  // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
+  const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
+  const focused = useIsFocused();
+  if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
+  const { themeAppearance } = useAppearancePreferences();
+  const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
+  const headerMaterialVisibleRef = useRef(false);
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const { appearance } = useAppearancePreferences();
+  const workRowSizing = deriveThreadWorkLogSizing({
+    baseFontSize: appearance.baseFontSize,
+    fontScale,
+  });
+  const settledPaneWidth = useWorkspaceSettledContentWidth();
+  const splitLayout = (props.layoutVariant ?? "compact") !== "compact";
+  const [initialSplitViewport] = useState(() =>
+    splitLayout && lastSplitViewport?.windowWidth === windowWidth ? lastSplitViewport : null,
+  );
+  const [measuredViewportWidth, setViewportWidth] = useState(() =>
+    splitLayout ? (initialSplitViewport?.width ?? 0) : windowWidth,
+  );
+  const viewportWidth =
+    settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
+  const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
+  const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
+  const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
+  const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disclosureSettleFrameRef = useRef<number | null>(null);
+  const disclosureSettleSecondFrameRef = useRef<number | null>(null);
+  const reflowAnchorRef = useRef<
+    (ThreadFeedReflowAnchor & { readonly rowTopOffset: number }) | null
+  >(null);
+  const reflowFrameRef = useRef<number | null>(null);
+  const reduceMotion = useReduceMotionEnabled();
+  const [interactionState, setInteractionState] = useState<{
+    readonly copiedRowId: string | null;
+    readonly expandedWorkGroups: Record<string, boolean>;
+    readonly expandedWorkRows: Record<string, boolean>;
+    readonly runFolds: RunFolds;
+    readonly revealedMessageId: MessageId | null;
+  }>({
+    copiedRowId: null,
+    expandedWorkGroups: {},
+    expandedWorkRows: {},
+    runFolds: INITIAL_RUN_FOLDS,
+    revealedMessageId: null,
+  });
+  const { copiedRowId, expandedWorkGroups, expandedWorkRows, runFolds, revealedMessageId } =
+    interactionState;
+  const expandedTurnIds = runFolds.expandedRunIds;
+  const markdownLinkRequest = useRef<AbortController | null>(null);
+  const onInlinePlaybackStart = () => {
+    markdownLinkRequest.current?.abort();
+  };
+  const cancelPendingWorkRowCopy = () => {
+    notifyClipboardWriteStart();
+  };
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        markdownLinkRequest.current?.abort();
+        workRowCopyRef.current?.cancel();
+      },
+      [],
+    ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to app clipboard writes so a slow work-row detail fetch never overwrites a newer copy
+  useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
+  // A preview belongs to the thread and presentation it was opened from: a change closes it and
+  // aborts a pending lookup.
+  const markdownLinkScope = JSON.stringify([
+    props.environmentId,
+    props.threadId,
+    props.contentPresentation.kind,
+  ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A scope change (thread or presentation) aborts pending link lookups and copy detail fetches opened from the old scope.
+  useLayoutEffect(
+    () => () => {
+      markdownLinkRequest.current?.abort();
+      workRowCopyRef.current?.cancel();
+    },
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-run cleanup whenever scope changes
+    [markdownLinkScope],
+  );
+  const [preview, setPreview] = useState<{
+    readonly scope: string;
+    readonly file: FilePreviewSource | null;
+    readonly video: VideoPreviewSource | null;
+  } | null>(null);
+  if (preview !== null && preview.scope !== markdownLinkScope) setPreview(null);
+  const expandedFile = preview?.scope === markdownLinkScope ? preview.file : null;
+  const expandedVideo = preview?.scope === markdownLinkScope ? preview.video : null;
+  const openPreview = (
+    scope: string,
+    media: { file: FilePreviewSource } | { video: VideoPreviewSource },
+  ) =>
+    setPreview((current) => {
+      const live = current?.scope === scope ? current : null;
+      return {
+        scope,
+        file: "file" in media ? media.file : (live?.file ?? null),
+        video: "video" in media ? media.video : (live?.video ?? null),
+      };
+    });
+  const closeFilePreview = () =>
+    setPreview((current) => (current === null ? null : { ...current, file: null }));
+  const closeVideoPreview = () =>
+    setPreview((current) => (current === null ? null : { ...current, video: null }));
+  const [toast, setToast] = useState<{ message: string; until: number } | null>(null);
+  const toastExpired = useDeadlinePassed(toast?.until ?? null);
+  const showToast = useStableCallback((message: string) =>
+    setToast({ message, until: Date.now() + 2_000 }),
+  );
+  const copyThought = async (text: string) => {
+    if (await tryCopyTextWithHaptic(text)) showToast(gt`Copied`);
+    else Dialog.alert(gt`Could not copy`, gt`Try again.`);
+  };
+  const fileShareSourceIdentifier = useId();
+  const horizontalPadding = splitLayout ? 20 : 16;
+  const contentLeftInset = props.contentSideInsets?.left ?? 0;
+  const contentRightInset = props.contentSideInsets?.right ?? 0;
+  const usableViewportWidth = Math.max(0, viewportWidth - contentLeftInset - contentRightInset);
+  const contentHorizontalPadding = deriveCenteredContentHorizontalPadding({
+    viewportWidth: usableViewportWidth,
+    maxContentWidth: props.contentMaxWidth ?? null,
+    minimumPadding: horizontalPadding,
+  });
+  const contentWidth = Math.max(0, usableViewportWidth - contentHorizontalPadding * 2);
+  const userBubbleMaxWidth = contentWidth * 0.85;
+  const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
+  const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
+  const barInset = useBarInset();
+  const columnTopInset = useContentTopInset();
+  const bottomContentInset = props.contentBottomInset ?? 18;
+  const usesNativeAutomaticInsets =
+    props.usesAutomaticContentInsets === true && Platform.OS === "ios";
+  // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
+  const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
+  const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
+
+  const theme = useUniwindTheme();
+  const iconSubtleColor = theme["--color-icon-subtle"];
+  const { buttonSize: androidButtonSize, smallIconSize: androidIconSize } =
+    useAndroidControlSizing();
+  const replyActionSize = useMemo(
+    () =>
+      Platform.OS === "android"
+        ? { button: androidButtonSize, icon: androidIconSize }
+        : { button: 28, icon: 13 },
+    [androidButtonSize, androidIconSize],
+  );
+  const screenColor = theme["--color-screen"];
+  const userBubbleColor = theme["--color-user-bubble"];
+  const onPressPreview = useStableCallback((source: FilePreviewSource) => {
+    markdownLinkRequest.current?.abort();
+    openPreview(markdownLinkScope, { file: source });
+  });
+
+  // The image renderer is shared by every row; a size key names one host file, so merge them.
+  const storedMediaSizes = useMemo(() => {
+    const sizes: Record<string, { readonly width: number; readonly height: number }> = {};
+    for (const entry of props.feed) {
+      if (entry.type === "message" && entry.message.mediaSizes) {
+        Object.assign(sizes, entry.message.mediaSizes);
+      }
+    }
+    return sizes;
+  }, [props.feed]);
+  const markdownStyles = useMarkdownStyles();
+  const markdownHost = {
+    markdownLinkRequest,
+    markdownLinkScope,
+    openPreview,
+    onPressPreview,
+    onInlinePlaybackStart,
+    fileShareSourceIdentifier,
+    showToast,
+    markdownStyles,
+    cancelPendingWorkRowCopy,
+  };
+  const {
+    markdownLinkHandlers,
+    renderMarkdownImage,
+    windowsDrivePaths,
+    resolveImageSource,
+    previewTunnelOff,
+  } = useThreadMarkdown(props, markdownHost, storedMediaSizes);
   const renderViewedImage: ViewedImageRenderer = (
     path,
     storedSize,
@@ -4583,7 +4704,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       </MarkdownImageAvailableWidthContext>
     ) : null;
   };
-  const markdownStyles = useMarkdownStyles();
+
   const renderReasoning: RenderReasoning = (text, options) => (
     <AssistantMarkdownContent
       markdown={text}
@@ -5341,11 +5462,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }));
   };
 
-  const onPressPreview = useStableCallback((source: FilePreviewSource) => {
-    markdownLinkRequest.current?.abort();
-    openPreview(markdownLinkScope, { file: source });
-  });
-
   // Without this, every row above the viewport is assumed to be
   // estimatedItemSize tall, and scrolling up through unmeasured content
   // corrects each row's height as it mounts — the feed visibly jumps.
@@ -5563,6 +5679,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleTurnFold,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
+            markdownHost,
             markdownLinkHandlers,
             renderMarkdownImage,
             renderViewedImage,
