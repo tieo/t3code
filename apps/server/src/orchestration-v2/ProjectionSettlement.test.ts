@@ -808,7 +808,7 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       .map((row) => row.detail)
       .join("\n");
     assert.include(sweepPlan, "orchestration_v2_projection_threads_active_shell_idx");
-    assert.notInclude(sweepPlan, "TEMP B-TREE");
+    assert.notInclude(sweepPlan, "TEMP B-TREE", sweepPlan);
 
     const singlePlan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${candidateQueries[1]!}`,
@@ -817,7 +817,7 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       .map((row) => row.detail)
       .join("\n");
     assert.include(singlePlan, "SEARCH t USING INDEX");
-    assert.notInclude(singlePlan, "TEMP B-TREE");
+    assert.notInclude(singlePlan, "TEMP B-TREE", singlePlan);
 
     assert.deepEqual(
       sweep.map((thread) => thread.id),
@@ -906,5 +906,137 @@ it.effect("sql: excludes threads with held user queues from auto-settlement cand
       heldNotificationThread,
       "thread with only held automatic notification may still auto-settle",
     );
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: candidates classify human participation and preserve snooze reason", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const message = Effect.fn(function* (
+      threadId: ThreadId,
+      id: string,
+      overrides: {
+        readonly createdBy: "user" | "agent";
+        readonly creationSource: "web" | "mcp";
+        readonly scheduledTaskId?: ScheduledTaskId;
+      },
+    ) {
+      yield* store.apply({
+        id: EventId.make(`event:candidate-message:${id}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          createdBy: overrides.createdBy,
+          creationSource: overrides.creationSource,
+          id: MessageId.make(id),
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          text: "prompt",
+          attachments: [],
+          streaming: false,
+          createdAt: old,
+          updatedAt: old,
+          ...(overrides.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: overrides.scheduledTaskId }),
+        },
+      });
+    });
+    const runtimeRequest = Effect.fn(function* (
+      threadId: ThreadId,
+      id: string,
+      status: "pending" | "resolved",
+    ) {
+      yield* store.apply({
+        id: EventId.make(`event:candidate-request:${id}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          id: RuntimeRequestId.make(id),
+          nodeId: NodeId.make(`node:${id}`),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status,
+          responseCapability: { type: "not_resumable", reason: "Process stopped" },
+          createdAt: old,
+          resolvedAt: status === "resolved" ? now : null,
+        },
+      });
+    });
+
+    // A human-created snoozed thread keeps its reason and history origin everywhere.
+    const human = yield* createThread("human-snoozed", {
+      historyOrigin: "native",
+      snoozedUntil: DateTime.add(now, { days: 1 }),
+      snoozedAt: now,
+      snoozeReason: "waiting on CI",
+    });
+    yield* createRun(human);
+
+    // Agent-created threads stay agent-only unless a human actually participated. An agent
+    // MCP prompt and a scheduled user-role message are not human participation.
+    const agentMcp = yield* createThread("agent-mcp-only", { createdBy: "agent" });
+    yield* createRun(agentMcp);
+    yield* message(agentMcp, `message:${agentMcp}`, { createdBy: "agent", creationSource: "mcp" });
+
+    const agentScheduled = yield* createThread("agent-scheduled-only", { createdBy: "agent" });
+    yield* createRun(agentScheduled);
+    yield* message(agentScheduled, `message:${agentScheduled}`, {
+      createdBy: "user",
+      creationSource: "web",
+      scheduledTaskId: ScheduledTaskId.make("task:candidate"),
+    });
+
+    const agentUserMessage = yield* createThread("agent-user-message", { createdBy: "agent" });
+    yield* createRun(agentUserMessage);
+    yield* message(agentUserMessage, `message:${agentUserMessage}`, {
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const agentResolved = yield* createThread("agent-resolved-input", { createdBy: "agent" });
+    yield* createRun(agentResolved);
+    yield* runtimeRequest(agentResolved, `request:${agentResolved}`, "resolved");
+
+    // A waiting run behind a pending decide card stays a candidate for legacy repair.
+    const waiting = yield* createThread("agent-waiting-decision", { createdBy: "agent" });
+    yield* createRun(waiting, "waiting");
+    yield* runtimeRequest(waiting, `request:${waiting}`, "pending");
+
+    const candidates = yield* store.getSettlementCandidates();
+    const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+    assert.equal(byId.get(human)?.hasHumanParticipation, true);
+    assert.equal(byId.get(agentMcp)?.hasHumanParticipation, false);
+    assert.equal(byId.get(agentScheduled)?.hasHumanParticipation, false);
+    assert.equal(byId.get(agentUserMessage)?.hasHumanParticipation, true);
+    assert.equal(byId.get(agentResolved)?.hasHumanParticipation, true);
+    assert.include(
+      candidates.map((candidate) => candidate.id),
+      waiting,
+    );
+    assert.equal(byId.get(waiting)?.pendingRuntimeRequest?.kind, "user_input");
+
+    const humanCandidate = byId.get(human)!;
+    assert.equal(humanCandidate.snoozeReason, "waiting on CI");
+    assert.equal(humanCandidate.historyOrigin, "native");
+    assert.isFalse("lastErrorClass" in humanCandidate);
+    assert.isFalse("usageLimitResetAt" in humanCandidate);
+    assert.isFalse("snoozeReason" in byId.get(agentMcp)!);
+
+    const shell = yield* store.getShellSnapshot({ location: "active" });
+    assert.equal(
+      shell.threads.find((thread) => thread.id === human)?.snoozeReason,
+      "waiting on CI",
+    );
+    const memory = ProjectionStore.threadShellFromProjection(
+      yield* store.getThreadProjection(human),
+    );
+    assert.equal(memory.snoozeReason, "waiting on CI");
+    assert.isFalse("snoozeReason" in shell.threads.find((thread) => thread.id === agentMcp)!);
   }).pipe(Effect.provide(layerSql)),
 );

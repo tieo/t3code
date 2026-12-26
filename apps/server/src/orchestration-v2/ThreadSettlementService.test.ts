@@ -50,6 +50,8 @@ type SettlementShell = OrchestrationV2ThreadShell &
     | "latestRunQueueHoldReason"
     | "latestRunQueueRetryAt"
     | "latestAssistantTextTail"
+    | "hasHumanParticipation"
+    | "hasReviewOutput"
   >;
 
 function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
@@ -357,7 +359,6 @@ describe("threadWaitSnoozeUntil", () => {
     ).toEqual({
       untilMs: NOW_MS + 60 * 60 * 1_000 + ThreadSettlementService.USAGE_LIMIT_SNOOZE_BUFFER_MS,
       signal: "usage-limit-reset",
-      eventBound: true,
     });
   });
 
@@ -380,35 +381,21 @@ describe("threadWaitSnoozeUntil", () => {
     ).toBeNull();
   });
 
-  it("snoozes a held queued run until its retry time, but never a stop-held run", () => {
-    const held = {
-      status: "queued" as const,
-      latestRunId: RunId.make("run-held"),
-      latestRunQueueHeld: true,
-      latestRunQueueHoldReason: "failure" as const,
-      latestRunQueueRetryAt: at(10 * 60 * 1_000),
-    };
-    expect(ThreadSettlementService.threadWaitSnoozeUntil(shell(held), NOW_MS)).toEqual({
-      untilMs: NOW_MS + 10 * 60 * 1_000 + ThreadSettlementService.QUEUE_RETRY_SNOOZE_BUFFER_MS,
-      signal: "queue-retry",
-      eventBound: true,
-    });
-    expect(
-      ThreadSettlementService.threadWaitSnoozeUntil(
-        shell({ ...held, latestRunQueueHoldReason: "stop" as const }),
-        NOW_MS,
-      ),
-    ).toBeNull();
-    expect(
-      ThreadSettlementService.threadWaitSnoozeUntil(
-        shell({ ...held, latestRunQueueRetryAt: null }),
-        NOW_MS,
-      ),
-    ).toEqual({
-      untilMs: NOW_MS + ThreadSettlementService.CLOCK_WAIT_SNOOZE_MS,
-      signal: "queue-held",
-      eventBound: false,
-    });
+  it("leaves queued work to queue recovery, including retries and stop holds", () => {
+    for (const reason of ["failure", "stop", "usageLimit", "restart"] as const) {
+      expect(
+        ThreadSettlementService.threadWaitSnoozeUntil(
+          shell({
+            status: "queued",
+            latestRunId: RunId.make("held"),
+            latestRunQueueHeld: true,
+            latestRunQueueHoldReason: reason,
+            latestRunQueueRetryAt: at(60_000),
+          }),
+          NOW_MS,
+        ),
+      ).toBeNull();
+    }
   });
 
   it("snoozes a completed thread waiting only on a pull-request watch", () => {
@@ -425,9 +412,8 @@ describe("threadWaitSnoozeUntil", () => {
         NOW_MS,
       ),
     ).toEqual({
-      untilMs: NOW_MS + ThreadSettlementService.CLOCK_WAIT_SNOOZE_MS,
+      untilMs: NOW_MS - 60_000 + ThreadSettlementService.WAITING_SNOOZE_TOTAL_MS,
       signal: "pr-watch",
-      eventBound: false,
     });
   });
 
@@ -456,54 +442,24 @@ describe("threadWaitSnoozeUntil", () => {
     ).toBe("pr-watch");
   });
 
-  it("snoozes a signal-less finished thread only after a full idle day", () => {
+  it("keeps answers visible without a wake and never hides a decision behind a wait", () => {
     const finished = {
       status: "completed" as const,
       latestRunId: RunId.make("run-done"),
       latestRunCompletedAt: at(-2 * DAY_MS),
     };
-    expect(ThreadSettlementService.threadWaitSnoozeUntil(shell(finished), NOW_MS)).toEqual({
-      untilMs: NOW_MS + ThreadSettlementService.IDLE_DEFAULT_SNOOZE_MS,
-      signal: "idle-default",
-      eventBound: true,
-    });
-    expect(
-      ThreadSettlementService.threadWaitSnoozeUntil(
-        shell({ ...finished, latestRunCompletedAt: at(-60 * 60 * 1_000) }),
-        NOW_MS,
-      ),
-    ).toBeNull();
-    // A wake an hour ago counts as activity: the thread stays visible another day.
-    expect(
-      ThreadSettlementService.threadWaitSnoozeUntil(
-        shell({ ...finished, lastSnoozeWakeAt: at(-60 * 60 * 1_000) }),
-        NOW_MS,
-      ),
-    ).toBeNull();
-  });
-
-  it("snoozes behind a sole decide card, never behind other questions, relays, or delegates", () => {
-    const finished = {
-      status: "completed" as const,
-      latestRunId: RunId.make("run-done"),
-      latestRunCompletedAt: at(-2 * DAY_MS),
-    };
+    expect(ThreadSettlementService.threadWaitSnoozeUntil(shell(finished), NOW_MS)).toBeNull();
     const decide = {
       id: RuntimeRequestId.make("req-1"),
       kind: "user_input" as const,
       createdAt: at(-60_000),
     };
-    // A blocking decide card with nothing else owed snoozes until answered.
     expect(
       ThreadSettlementService.threadWaitSnoozeUntil(
         shell({ ...finished, pendingRuntimeRequest: decide }),
         NOW_MS,
       ),
-    ).toEqual({
-      untilMs: ThreadSettlementService.DECIDE_CARD_SNOOZE_UNTIL_MS,
-      signal: "decide-card",
-      eventBound: true,
-    });
+    ).toBeNull();
     // The same card beside other owed work, or an async (non-blocking) question, stays visible.
     expect(
       ThreadSettlementService.threadWaitSnoozeUntil(
@@ -576,6 +532,7 @@ describe("resolveAutoSettlementAt", () => {
     const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
     const thread = shell({
       branch: "planning",
+      latestRunId: RunId.make("planning"),
       latestUserMessageAt: at(-6 * 60_000),
       latestRunId: RunId.make("run-done"),
       latestRunCompletedAt: at(-100),
@@ -988,6 +945,10 @@ describe("delegated limit recovery sweep", () => {
 
   const runInitialSweep = (options: {
     readonly candidates: ReadonlyArray<ProjectionStore.ProjectionSettlementCandidate>;
+    readonly releaseJob?: ThreadId;
+    readonly jobs?: ReadonlyArray<
+      import("@t3tools/shared/orchestrationV2PendingBackgroundWork").ThreadJobHold
+    >;
     readonly recoveries?: ReadonlyArray<ProjectionStore.ProjectionLimitRecoveryCandidate>;
     readonly autoResumeLimitedThreads?: boolean;
     readonly hasRunInterruptRequest?: boolean;
@@ -996,6 +957,8 @@ describe("delegated limit recovery sweep", () => {
       readonly role: "user" | "assistant";
       readonly createdBy: "user" | "agent";
       readonly streaming: boolean;
+      readonly runId?: RunId;
+      readonly attachments?: readonly [];
       readonly text: string;
       readonly updatedAt: DateTime.Utc;
     }>;
@@ -1006,6 +969,9 @@ describe("delegated limit recovery sweep", () => {
         const dispatched: Array<OrchestrationV2ServerCommand> = [];
         const warnings: Array<unknown> = [];
         const readCandidates = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<ThreadId>();
+        const released = yield* Deferred.make<void>();
+        const reads: Array<ThreadId | undefined> = [];
         const logger = Logger.make(({ logLevel, message }) => {
           if (logLevel === "Warn") warnings.push(message);
         });
@@ -1028,8 +994,21 @@ describe("delegated limit recovery sweep", () => {
               }),
           } as unknown as Orchestrator.OrchestratorV2["Service"]),
           Layer.succeed(ProjectionStore.ProjectionStoreV2, {
-            getSettlementCandidates: () =>
-              Deferred.succeed(readCandidates, undefined).pipe(Effect.as(options.candidates)),
+            getSettlementCandidates: (id?: ThreadId) =>
+              Effect.gen(function* () {
+                reads.push(id);
+                if (id === undefined) {
+                  yield* Deferred.succeed(readCandidates, undefined);
+                  return options.candidates;
+                }
+                yield* Deferred.succeed(released, undefined);
+                return options.candidates.filter((candidate) => candidate.id === id);
+              }),
+            getThreadShell: () => Effect.succeed(null),
+            getThreadJobHolds: () =>
+              Deferred.isDone(release).pipe(
+                Effect.map((ended) => (ended ? [] : (options.jobs ?? []))),
+              ),
             getLimitRecoveryCandidates: () => Effect.succeed(options.recoveries ?? []),
             hasRunInterruptRequest: () => Effect.succeed(options.hasRunInterruptRequest ?? false),
             getThreadRecords: () => Effect.succeed({ messages: options.messages ?? [] }),
@@ -1048,6 +1027,7 @@ describe("delegated limit recovery sweep", () => {
           ),
           Layer.succeed(TerminalManager.TerminalManager, {
             hasActiveSubprocess: () => Effect.succeed(false),
+            subscribeMetadata: () => Effect.succeed(() => {}),
           } as unknown as TerminalManager.TerminalManager["Service"]),
           Layer.succeed(
             ProjectSetupScriptRunner.ProjectSetupScriptRunner,
@@ -1065,10 +1045,16 @@ describe("delegated limit recovery sweep", () => {
         );
         return yield* Effect.gen(function* () {
           const service = yield* ThreadSettlementService.make;
-          yield* service.start();
+          yield* service.start(Stream.fromEffect(Deferred.await(release)));
           yield* Deferred.await(readCandidates);
           yield* service.drain;
-          return { dispatched, warnings };
+          if (options.releaseJob !== undefined) {
+            yield* TestClock.adjust("12 minutes");
+            yield* Deferred.succeed(release, options.releaseJob);
+            yield* Deferred.await(released);
+            yield* service.drain;
+          }
+          return { dispatched, warnings, reads };
         }).pipe(Effect.provide(layer));
       }),
     );
@@ -1186,6 +1172,7 @@ describe("delegated limit recovery sweep", () => {
         candidates: [
           shell({
             id: ThreadId.make("thread-owed"),
+            status: "completed",
             latestRunId: runId,
             latestRunCompletedAt: at(-60_000),
             snoozedAt: at(-DAY_MS),
@@ -1225,77 +1212,137 @@ describe("delegated limit recovery sweep", () => {
     }),
   );
 
-  it.effect("snoozes a held queued run until its retry time", () =>
+  it.effect("repairs old automatic sleeps after restart and preserves a manual one", () =>
     Effect.gen(function* () {
+      const sleeping = {
+        status: "waiting" as const,
+        snoozedUntil: at(DAY_MS),
+        snoozedAt: at(-30_000),
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("req-decide"),
+          kind: "user_input" as const,
+          createdAt: at(-60_000),
+        },
+      };
       const result = yield* runInitialSweep({
         candidates: [
+          shell({ ...sleeping, id: ThreadId.make("decide"), snoozeReason: "signal:decide-card" }),
+          shell({ ...sleeping, id: ThreadId.make("manual"), snoozeReason: "tomorrow" }),
           shell({
-            id: ThreadId.make("thread-held"),
-            status: "queued",
-            latestRunId: RunId.make("run-held"),
-            latestRunRequestedAt: at(-60_000),
-            latestRunQueueHeld: true,
-            latestRunQueueHoldReason: "failure",
-            latestRunQueueRetryAt: at(10 * 60 * 1_000),
-          }),
-        ],
-      });
-      expect(result.dispatched.map((command) => command.type)).toEqual(["thread.snooze"]);
-      const command = result.dispatched[0];
-      if (command?.type === "thread.snooze") {
-        expect(Date.parse(command.snoozedUntil)).toBe(
-          NOW_MS + 10 * 60 * 1_000 + ThreadSettlementService.QUEUE_RETRY_SNOOZE_BUFFER_MS,
-        );
-      }
-    }),
-  );
-
-  it.effect("snoozes a signal-less finished thread idle past the default threshold", () =>
-    Effect.gen(function* () {
-      const result = yield* runInitialSweep({
-        candidates: [
-          shell({
-            id: ThreadId.make("thread-idle"),
+            id: ThreadId.make("finished"),
             status: "completed",
-            latestRunId: RunId.make("run-done"),
+            latestRunId: runId,
             latestRunCompletedAt: at(-2 * DAY_MS),
+            snoozeReason: "signal:idle-default",
+            snoozedUntil: at(DAY_MS),
           }),
         ],
       });
-      const command = result.dispatched[0];
-      expect(command?.type).toBe("thread.snooze");
-      if (command?.type === "thread.snooze") {
-        expect(Date.parse(command.snoozedUntil)).toBe(
-          NOW_MS + ThreadSettlementService.IDLE_DEFAULT_SNOOZE_MS,
-        );
-      }
+      expect(result.dispatched).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "thread.unsnooze", threadId: "decide" }),
+          expect.objectContaining({ type: "thread.unsnooze", threadId: "finished" }),
+        ]),
+      );
+      expect(result.dispatched).toHaveLength(2);
     }),
   );
 
-  it.effect("snoozes a sole decide card until answered", () =>
+  it.effect("waits for a durable job but surfaces results and sign-in requests alongside it", () =>
     Effect.gen(function* () {
+      const completed = {
+        status: "completed" as const,
+        latestRunId: runId,
+        latestRunCompletedAt: at(-60_000),
+      };
       const result = yield* runInitialSweep({
+        jobs: [{ jobId: "build", label: "Build", running: true, wake: "pending", endedAtMs: null }],
         candidates: [
+          shell({ ...completed, id: ThreadId.make("build") }),
+          shell({ ...completed, id: ThreadId.make("report"), hasReviewOutput: true }),
           shell({
-            id: ThreadId.make("thread-decide"),
-            status: "waiting",
-            latestRunId: RunId.make("run-decide"),
-            latestRunRequestedAt: at(-60_000),
-            pendingRuntimeRequest: {
-              id: RuntimeRequestId.make("req-decide"),
-              kind: "user_input",
-              createdAt: at(-30_000),
-            },
+            ...completed,
+            id: ThreadId.make("review"),
+            latestAssistantTextTail: "The new build is ready for you to try.",
+          }),
+          shell({
+            ...completed,
+            id: ThreadId.make("login"),
+            pendingBackgroundTasks: [
+              { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+            ],
           }),
         ],
       });
-      expect(result.dispatched.map((command) => command.type)).toEqual(["thread.snooze"]);
-      const command = result.dispatched[0];
-      if (command?.type === "thread.snooze") {
-        expect(Date.parse(command.snoozedUntil)).toBe(
-          ThreadSettlementService.DECIDE_CARD_SNOOZE_UNTIL_MS,
-        );
-      }
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({
+          type: "thread.snooze",
+          threadId: "build",
+          snoozeReason: "signal:job",
+        }),
+      ]);
+    }),
+  );
+
+  it.effect("a job receipt wakes just its thread without intervening sweeps", () =>
+    Effect.gen(function* () {
+      const id = ThreadId.make("job-wait");
+      const result = yield* runInitialSweep({
+        releaseJob: id,
+        jobs: [{ jobId: "build", label: "Build", running: true, wake: "none", endedAtMs: null }],
+        candidates: [
+          shell({
+            id,
+            status: "completed",
+            latestRunId: runId,
+            latestRunCompletedAt: at(-60_000),
+            snoozedAt: at(-59_000),
+            snoozeReason: "signal:job",
+            snoozedUntil: at(ThreadSettlementService.WAITING_SNOOZE_TOTAL_MS - 60_000),
+          }),
+        ],
+      });
+      expect(result.reads).toEqual([undefined, id]);
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({ type: "thread.unsnooze", threadId: id }),
+      ]);
+    }),
+  );
+
+  it.effect("settles only unattended completions and protects results for the user", () =>
+    Effect.gen(function* () {
+      const completed = {
+        status: "completed" as const,
+        latestRunId: runId,
+        latestRunCompletedAt: at(-60_000),
+        hasHumanParticipation: false,
+      };
+      const result = yield* runInitialSweep({
+        candidates: [
+          shell({ ...completed, id: ThreadId.make("routine") }),
+          shell({ ...completed, id: ThreadId.make("human"), hasHumanParticipation: true }),
+          shell({
+            ...completed,
+            id: ThreadId.make("review"),
+            latestAssistantTextTail: "Ready for review.",
+          }),
+          shell({ ...completed, id: ThreadId.make("unknown"), latestRunId: RunId.make("another") }),
+        ],
+        messages: [
+          {
+            role: "assistant",
+            createdBy: "agent",
+            streaming: false,
+            text: "Health check passed.",
+            updatedAt: at(-60_000),
+            runId,
+            attachments: [],
+          },
+        ],
+      });
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({ type: "thread.auto-settle", threadId: "routine" }),
+      ]);
     }),
   );
 
