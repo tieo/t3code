@@ -7,10 +7,10 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-// The build host declares one Android SDK in the user's Nix profile.
-const SDK =
-  process.env.ANDROID_HOME ||
-  `/etc/profiles/per-user/${NodeOS.userInfo().username}/libexec/android-sdk`;
+// Keep Gradle, Ninja and signing tools on the same SDK across host profile switches.
+const SDK = NodeFS.realpathSync(
+  process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || "/etc/t3-build/android-sdk",
+);
 const BUILD_TOOLS = NodePath.join(SDK, "build-tools/37.0.0");
 const KEY_DIR = NodePath.join(NodeOS.homedir(), ".config/t3-android-signing");
 // SHA-256 of the fork certificate (CN=T3 Code fork, O=tieo).
