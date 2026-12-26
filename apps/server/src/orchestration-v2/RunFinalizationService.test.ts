@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -277,6 +278,10 @@ it.effect("retries a turn-end status read while another Git process holds the in
   let attempts = 0;
   let locked = true;
   let recovered = 0;
+  const reports: Array<unknown> = [];
+  const logger = Logger.make(({ logLevel, message }) => {
+    if (logLevel === "Error") reports.push(message);
+  });
   const lockedFor = (cwd: string) =>
     new GitCommandError({
       operation: "GitVcsDriver.statusDetails.indexPath",
@@ -285,6 +290,7 @@ it.effect("retries a turn-end status read while another Git process holds the in
       detail: "Git index is locked. Status will resume when the index lock is removed.",
     });
   const layer = RunFinalization.layerObserver.pipe(
+    Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(WorkspaceEntries.WorkspaceEntries, {
@@ -336,6 +342,7 @@ it.effect("retries a turn-end status read while another Git process holds the in
     yield* passRetries;
     assert.isTrue(Exit.isSuccess(yield* Fiber.join(refreshed)));
     assert.equal(attempts, 3);
+    assert.deepEqual(reports, []);
 
     const stale = yield* observer
       .refresh({ cwd: "/home/user/stale", threadId, runId })
@@ -345,11 +352,17 @@ it.effect("retries a turn-end status read while another Git process holds the in
       (yield* Fiber.join(stale)).message,
       "Failed to refresh workspace 'stale': GitCommandError: Git command failed",
     );
+    // A second checkpoint in the same workspace shares the pending read and alert.
+    yield* observer.refreshRepositories({ threadId, cwds: ["/home/user/stale"] });
+    yield* passRetries;
+    assert.lengthOf(reports, 1);
+    assert.include(JSON.stringify(reports[0]), "Git index still locked");
     assert.equal(recovered, 0);
     locked = false;
     yield* TestClock.adjust("30 seconds");
     assert.equal(recovered, 1);
     yield* TestClock.adjust("1 minute");
     assert.equal(recovered, 1);
+    assert.lengthOf(reports, 1);
   }).pipe(Effect.provide(layer));
 });
