@@ -14169,7 +14169,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               id: `effect:${command.commandId}:provider-turn.start`,
               commandId: command.commandId,
               threadId: thread.id,
-              request: { type: "provider-turn.start", runId: reserved },
+              request: { type: "provider-turn.start" as const, runId: reserved },
             },
           ]);
         } else if (next === "departed") {

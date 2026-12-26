@@ -28,13 +28,14 @@ export const layerPressure = Layer.effect(
   }),
 );
 
-export const underPressure = (time: Effect.Effect<number | undefined>) =>
-  Effect.gen(function* () {
-    const updated = yield* time;
-    if (updated === undefined) return false;
-    const age = (yield* Clock.currentTimeMillis) - updated;
-    return age >= 0 && age <= 15_000;
-  });
+export const underPressure = Effect.fn("RunPlacement.underPressure")(function* (
+  time: Effect.Effect<number | undefined>,
+) {
+  const updated = yield* time;
+  if (updated === undefined) return false;
+  const age = (yield* Clock.currentTimeMillis) - updated;
+  return age >= 0 && age <= 15_000;
+});
 
 // The peer services depend on orchestration. Bind their admission hook once the
 // routes exist, before activation lets the outbox claim starts.

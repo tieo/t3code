@@ -2182,9 +2182,7 @@ const make = Effect.gen(function* () {
           },
           true,
         ).pipe(
-          Effect.onExit((exit) =>
-            exit._tag === "Failure" ? releaseReservation(target) : Effect.void,
-          ),
+          Effect.onError(() => releaseReservation(target)),
           Effect.result,
         );
         if (result._tag === "Failure") {

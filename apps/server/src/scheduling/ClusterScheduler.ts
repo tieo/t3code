@@ -1,4 +1,4 @@
-import { type EnvironmentId, type HostNodeSnapshot, type ProjectId } from "@t3tools/contracts";
+import { type HostNodeSnapshot, type ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
