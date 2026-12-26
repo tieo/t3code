@@ -2480,6 +2480,9 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       );
     };
 
+    // Keep Gradle's memory peak separate from full validation on the same host.
+    // attachAndroid reports any build failure alongside the validation result.
+    await Promise.allSettled(pendingAndroid);
     const followUps: Array<Promise<void>> = [attachAndroid()];
     if (
       !dryRun &&
