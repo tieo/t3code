@@ -6,6 +6,7 @@ import {
   NodeId,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -583,6 +584,7 @@ function staleStartEffect() {
 
 function sweepLayer(input: {
   readonly run: unknown;
+  readonly attempt?: unknown;
   readonly failed: Ref.Ref<
     ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
   >;
@@ -595,7 +597,11 @@ function sweepLayer(input: {
         Ref.update(input.terminalized, (existing) => [...existing, effectId]).pipe(Effect.as(true)),
     } as never),
     Layer.succeed(ProjectionStore.ProjectionStoreV2, {
-      getRun: () => Effect.succeed(input.run as never),
+      getTurnStartContext: () =>
+        Effect.succeed({
+          runs: input.run === undefined ? [] : [input.run],
+          attempts: input.attempt === undefined ? [] : [input.attempt],
+        } as never),
     } as never),
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
@@ -633,6 +639,7 @@ it.effect(
               activeAttemptId: staleAttemptId,
               rootNodeId: staleRootNodeId,
             },
+            attempt: { id: staleAttemptId, status: "pending", providerTurnId: null },
             failed,
             terminalized,
           }),
@@ -995,4 +1002,33 @@ it.effect(
         );
       }).pipe(Effect.provide(layerEnv));
     }),
+);
+
+it.effect("sweeping leaves a starting run whose attempt already reached the provider alone", () =>
+  Effect.gen(function* () {
+    const failed = yield* Ref.make<
+      ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
+    >([]);
+    const terminalized = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* EffectWorker.sweepStaleStarts.pipe(
+      Effect.provide(
+        sweepLayer({
+          run: {
+            status: "starting",
+            activeAttemptId: staleAttemptId,
+            rootNodeId: staleRootNodeId,
+          },
+          attempt: {
+            id: staleAttemptId,
+            status: "pending",
+            providerTurnId: ProviderTurnId.make("provider-turn:stale-start"),
+          },
+          failed,
+          terminalized,
+        }),
+      ),
+    );
+    assert.deepEqual(yield* Ref.get(failed), []);
+    assert.deepEqual(yield* Ref.get(terminalized), []);
+  }),
 );

@@ -374,16 +374,19 @@ export interface EffectOutboxV2Shape {
     readonly error: string;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   /**
-   * Unsettled provider-turn starts whose row has not changed since `beforeIso`. A claimed start
-   * that hangs never bumps `updated_at`, and a retry bumps it, so this keys on last progress.
+   * Unsettled provider-turn starts created before `beforeIso`. Keyed on creation, not last
+   * retry: a start retrying on a delay (breaker refusals every minute) keeps bumping
+   * `updated_at` without ever reaching the provider, so only row age plus the attempt's own
+   * pending state (checked by the sweeper) separates a wedged start from a progressing one.
    */
   readonly listStaleStartEffects: (input: {
     readonly beforeIso: string;
     readonly limit?: number;
   }) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
   /**
-   * Fails a start row the sweeper has given up on, in any unsettled state. The `beforeIso`
-   * recheck keeps a worker that progressed since the listing from losing its settlement.
+   * Fails a start row the sweeper has given up on, in any unsettled state. Callers settle the
+   * run first; a worker that completes its attempt afterwards loses settlement ownership here,
+   * which is safe because the run is already terminal.
    */
   readonly terminalizeStaleStartEffect: (input: {
     readonly effectId: string;
@@ -1042,8 +1045,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             FROM orchestration_v2_effect_outbox
             WHERE effect_type IN ('provider-turn.start', 'provider-turn.restart')
               AND status IN ('pending', 'running')
-              AND updated_at <= ${beforeIso}
-            ORDER BY updated_at ASC, effect_id ASC
+              AND created_at <= ${beforeIso}
+            ORDER BY created_at ASC, effect_id ASC
             LIMIT ${limit ?? 50}
           `.pipe(NodeSqliteClient.readOnly);
           return yield* decodeRows("list-stale-starts", rows);
@@ -1069,7 +1072,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE effect_id = ${effectId}
               AND effect_type IN ('provider-turn.start', 'provider-turn.restart')
               AND status IN ('pending', 'running')
-              AND updated_at <= ${beforeIso}
+              AND created_at <= ${beforeIso}
             RETURNING effect_id
           `;
           if (rows.length === 1) {

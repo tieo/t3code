@@ -257,6 +257,24 @@ export const layerExecutorWithOptions = (
           runId,
           refusal,
         });
+        if (!willRetry) {
+          // Last attempt: waiting out the breaker would loop this run in `starting` forever,
+          // one refusal a minute. Settle it by the durable run ids instead.
+          const durableRun = yield* projectionStore.getRun(effect.threadId, runId);
+          if (
+            durableRun?.status === "starting" &&
+            durableRun.activeAttemptId !== null &&
+            durableRun.rootNodeId !== null
+          ) {
+            return yield* providerTurnStart.failStartingRun({
+              threadId: effect.threadId,
+              runId,
+              attemptId: durableRun.activeAttemptId,
+              rootNodeId: durableRun.rootNodeId,
+              message: refusal,
+            });
+          }
+        }
         return yield* new OrchestrationEffectExecutionError({
           effectId: effect.id,
           effectType: effect.request.type,
@@ -297,13 +315,20 @@ export const layerExecutorWithOptions = (
           return [decision, decision.nextState] as const;
         });
         if (!admission.allowed) {
+          // Under severe load the paced delay alone keeps hundreds of deferred wakes cycling
+          // every minute or so, each re-entering admission. Stretch it so the queue churn
+          // stops sustaining the overload that keeps deferring it.
+          const severeDeferral =
+            health.saturated || health.loadPerCpu >= 2.5
+              ? Math.min(240_000, admission.retryDelayMs * 4)
+              : admission.retryDelayMs;
           yield* Effect.logInfo("Deferring automatic wake under elevated host load", {
             effectId: effect.id,
             threadId: effect.threadId,
             runId,
             senderKey: target.senderKey,
             reason: admission.reason,
-            retryDelayMs: admission.retryDelayMs,
+            retryDelayMs: severeDeferral,
             load1: health.load1,
             cpus: health.cpus,
             loadPerCpu: health.loadPerCpu,
@@ -312,7 +337,7 @@ export const layerExecutorWithOptions = (
             effectId: effect.id,
             effectType: effect.request.type,
             cause: admission.detail,
-            retryDelayMs: admission.retryDelayMs,
+            retryDelayMs: severeDeferral,
             deferred: true,
           });
         }
@@ -1659,9 +1684,9 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
 export const runDaemon = runDaemonWithOptions();
 
 /**
- * A start row that has not changed in this long has stopped making progress: claimed execution
- * that hangs never bumps `updated_at`, while every retry does. Twenty minutes is far past the
- * 120 s start timeout and the breaker retry delays, so a live start never reaches it.
+ * A start whose row is older than this and whose attempt still has no provider turn has stopped
+ * making progress, however often it retried in between. Twenty minutes is far past the 120 s
+ * start timeout and the bounded start-retry delays, so a live start never reaches it.
  */
 const STALE_START_AFTER = Duration.minutes(20);
 const STALE_START_SWEEP_INTERVAL = Duration.minutes(1);
@@ -1690,8 +1715,22 @@ export const sweepStaleStarts = Effect.gen(function* () {
     }
     const runId = request.runId;
     yield* Effect.gen(function* () {
-      const run = yield* projectionStore.getRun(effect.threadId, runId);
+      const context = yield* projectionStore.getTurnStartContext(effect.threadId, runId);
+      const run = context.runs.find((candidate) => candidate.id === runId);
       if (run !== undefined && run.status !== "starting") return;
+      // A start can retry for a long time without progress: breaker refusals re-enter every
+      // minute with the attempt still pending and no provider turn assigned. Only an attempt
+      // that left pending or holds a provider turn counts as progress worth waiting for.
+      const attempt =
+        run?.activeAttemptId !== null && run?.activeAttemptId !== undefined
+          ? context.attempts.find((candidate) => candidate.id === run.activeAttemptId)
+          : undefined;
+      if (
+        attempt !== undefined &&
+        (attempt.status !== "pending" || attempt.providerTurnId !== null)
+      ) {
+        return;
+      }
       if (run !== undefined && run.activeAttemptId !== null && run.rootNodeId !== null) {
         yield* providerTurnStart.failStartingRun({
           threadId: effect.threadId,
