@@ -47,9 +47,9 @@ import {
   type ToolGroupSummaryKind,
   type ViewedImage,
   liveThoughtLine,
-  type MachineTurnMessageFields,
-  machineAuthoredAnswerIds,
-  messageIsMachineAuthored,
+  filteredHistoryFallback,
+  finalAnswerMessageIds,
+  isPendingQuestion,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -1790,6 +1790,7 @@ function workShownAsFinalAnswerOnly(
   return (
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
+    isPendingQuestion(payload) ||
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
     (payload?.type === "notification" && payload.outcome === "failed") ||
@@ -1797,27 +1798,6 @@ function workShownAsFinalAnswerOnly(
     work.sourceActivityKind === "runtime.error" ||
     (work.itemType === "error" && work.toolLifecycleStatus !== "completed")
   );
-}
-
-function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): ReadonlySet<string> {
-  const ids = new Set<string>();
-  let awaitingReply = false;
-  let candidate: string | null = null;
-  for (const entry of entries) {
-    if (entry.kind === "work" && entry.entry.itemType === "reasoning") continue;
-    const reply = entry.kind === "message" && entry.message.role === "assistant" ? entry : null;
-    if (candidate !== null && reply !== null) ids.add(candidate);
-    candidate = null;
-    if (timelineEntryIsSteer(entry)) {
-      awaitingReply = true;
-    } else if (entry.kind === "message" && entry.message.role === "user") {
-      awaitingReply = false;
-    } else if (reply !== null && awaitingReply) {
-      candidate = reply.message.id;
-      awaitingReply = false;
-    }
-  }
-  return ids;
 }
 
 export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
@@ -1880,50 +1860,19 @@ function timelineRowEntries(
       ? deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null)
       : null;
     const answeringFrom = answering ? lastResponseBoundaryIndex(entries) + 1 : entries.length;
-    const terminalIds = deriveTerminalAssistantMessageIds(entries);
-    const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
-    const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
-    const foldRetainedIds = deriveFoldRetainedAssistantEntryIds(entries);
-    const machineAnswerIds = machineAuthoredAnswerIds(
-      entries.flatMap((entry): ReadonlyArray<MachineTurnMessageFields> => {
-        if (entry.kind === "message") return [entry.message];
-        if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) {
-          return [
-            {
-              id: entry.id,
-              role: "user",
-              runId: entry.entry.runId ?? null,
-              createdBy: "user" as const,
-            },
-          ];
-        }
-        return [];
-      }),
-    );
-    shown = entries.filter((entry, index) => {
-      if (entry.kind !== "message") {
-        return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
-      }
-      const { message } = entry;
-      // Answers to machine-started turns go with their hidden prompts; a steer answer or a
-      // message the user revealed still shows, since the user took part in that turn.
-      if (
-        machineAnswerIds.has(message.id) &&
-        message.id !== input.revealedMessageId &&
-        !steerAnswerIds.has(message.id)
-      ) {
-        return false;
-      }
-      return (
-        (message.role !== "assistant" && !messageIsMachineAuthored(message)) ||
-        message.id === input.revealedMessageId ||
-        steerAnswerIds.has(message.id) ||
-        retainedReplyIds.has(entry.id) ||
-        ((terminalIds.has(message.id) || foldRetainedIds.has(entry.id)) &&
-          index < answeringFrom &&
-          (answeringRunId === null || message.runId !== answeringRunId))
-      );
+    const visibleIds = finalAnswerMessageIds(entries, {
+      answeringFrom,
+      answeringRunId,
+      revealedMessageId: input.revealedMessageId,
+      retainedReplyIds: retainedAssistantReplyEntryIds(entries),
+      foldRetainedIds: deriveFoldRetainedAssistantEntryIds(entries),
+      isReasoning: (entry) => entry.kind === "work" && entry.entry.itemType === "reasoning",
     });
+    shown = entries.filter((entry) =>
+      entry.kind === "message"
+        ? visibleIds.has(entry.message.id)
+        : workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds),
+    );
   } else if (visibility !== "showAll") {
     shown = entries.filter(
       (entry) =>
@@ -2025,11 +1974,12 @@ export function deriveMessagesTimelineRows(
       embeddedResultRunIds.add(entry.runId);
     }
   }
-  const isPendingApproval = (entry: WorkLogEntry) => {
+  const isStandaloneRequest = (entry: WorkLogEntry) => {
     const item = entry.projectedItem?.item;
     return (
-      item?.type === "approval_request" &&
-      input.pendingApprovalRequestIds?.has(item.requestId) === true
+      (item?.type === "approval_request" &&
+        input.pendingApprovalRequestIds?.has(item.requestId) === true) ||
+      (input.toolCallVisibility === "zen" && isPendingQuestion(item))
     );
   };
   const revertTurnCountByUserMessageId = input.supportsConversationRollback
@@ -2131,9 +2081,9 @@ export function deriveMessagesTimelineRows(
       }
     }
   }
-  if (input.pendingApprovalRequestIds?.size) {
+  if (input.pendingApprovalRequestIds?.size || input.toolCallVisibility === "zen") {
     for (const entry of timelineEntries) {
-      if (entry.kind === "work" && isPendingApproval(entry.entry)) {
+      if (entry.kind === "work" && isStandaloneRequest(entry.entry)) {
         collapsedEntryIds.delete(entry.id);
         collapsedSupersededEntryIds.delete(entry.id);
       }
@@ -2271,7 +2221,7 @@ export function deriveMessagesTimelineRows(
         isStandaloneNotification(entry.entry) ||
         entry.entry.itemType === "todo_list" ||
         entry.entry.questionAnswer !== undefined ||
-        isPendingApproval(entry.entry) ||
+        isStandaloneRequest(entry.entry) ||
         !runIdIsActiveResponse(entry.entry.runId) ||
         entry.entry.sourceActivityKind === "context-compaction" ||
         collapsedEntryIds.has(entry.id) ||
@@ -2605,7 +2555,7 @@ export function deriveMessagesTimelineRows(
 
     if (timelineEntry.kind === "work") {
       if (
-        isPendingApproval(timelineEntry.entry) ||
+        isStandaloneRequest(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
         timelineEntry.entry.tone === "error" ||
@@ -2643,7 +2593,7 @@ export function deriveMessagesTimelineRows(
             isStandaloneNotification(nextEntry.entry) ||
             nextEntry.entry.itemType === "todo_list" ||
             nextEntry.entry.questionAnswer !== undefined ||
-            isPendingApproval(nextEntry.entry) ||
+            isStandaloneRequest(nextEntry.entry) ||
             activeWorkEntryIds.has(nextEntry.id) ||
             collapsedEntryIds.has(nextEntry.id) ||
             collapsedSupersededEntryIds.has(nextEntry.id) ||
@@ -3042,6 +2992,33 @@ export function deriveMessagesTimelineRows(
   const result = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
+  // Grouping can also remove the last activity, so check the rows the list will render.
+  if (result.length === 0) {
+    const fallback = filteredHistoryFallback(input.timelineEntries);
+    if (!fallback) return [];
+    if (fallback.kind === "work") {
+      return [
+        {
+          kind: "work",
+          id: fallback.id,
+          createdAt: fallback.createdAt,
+          groupedEntries: [fallback.entry],
+          isExpandedToolGroup: false,
+        },
+      ];
+    }
+    if (fallback.kind === "message") {
+      return [
+        {
+          ...fallback,
+          showAssistantMeta: false,
+          showAssistantCopyButton: false,
+          assistantCopyStreaming: fallback.message.streaming,
+        },
+      ];
+    }
+    return [fallback];
+  }
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
       return { ...row, continuesWorkLog: true };

@@ -14716,6 +14716,7 @@
   "a21254b9f28477f8": [["repository"], "에 대한 ", ["label"], " 계정"],
   "a21b972592cbd8b3": "타이포그래피 텍스트 그레이스케일 안티 앨리어싱 macOS 얇게",
   "a21dc78925a16ea3": "준비된 업데이트를 설치하지 않고 데스크톱 앱이 다시 시작되었습니다.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], "에서 아직 이 기기를 승인하지 않았습니다."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "사용량 한도가 초기화될 때까지 스레드를 미룹니다. 초기화 후 에이전트를 계속하려면 자동 재개를 사용하세요.",
@@ -21392,7 +21393,6 @@
     ]
   ],
   "ea21c65daf87e2cb": "이 보기의 이름을 입력하세요.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea2aa53884b638f2": "링크 기본 브라우저 앱 내 브라우저 외부 열기",
   "ea2c2eef08b6ce84": "아직 이벤트가 없습니다.",
   "ea32f6cc2405afb2": "디스크의 폴더 탐색",

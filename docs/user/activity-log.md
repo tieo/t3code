@@ -12,14 +12,14 @@ The activity log shows what an agent is doing during a turn—shell commands, fi
 
 Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Settings → Appearance → Tool calls in chat** (mobile) to reduce noise in the conversation. This setting applies per device or browser.
 
-| Mode                   | Behavior                                                                                                                                                                                                                                                                          |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Show all** (default) | Shows all tool calls and summaries.                                                                                                                                                                                                                                               |
-| **Hide successful**    | Shows a call while it runs and keeps it only if it fails.                                                                                                                                                                                                                         |
-| **Hide all**           | Hides every tool call and shows **Thinking** while the agent works.                                                                                                                                                                                                               |
-| **Final answers only** | Also hides intermediate agent messages, prompts sent for you by hooks, scheduled tasks, or other agents together with their replies, and notification activity, showing only your prompt and the agent's final reply once the turn ends (plus any reply finished before a steer). |
+| Mode                   | Behavior                                                                                                                                                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Show all** (default) | Shows all tool calls and summaries.                                                                                                                                                                                                                |
+| **Hide successful**    | Shows a call while it runs and keeps it only if it fails.                                                                                                                                                                                          |
+| **Hide all**           | Hides every tool call and shows **Thinking** while the agent works.                                                                                                                                                                                |
+| **Final answers only** | Shows your messages, final replies, and messages sent directly to you during a turn. Hides progress updates, automated prompts, and routine notifications. Final replies stay visible even when another agent, hook, or schedule started the turn. |
 
-Approvals, questions, and errors are always shown. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
+Approvals, questions, and errors are always shown. If filtering would leave the conversation empty, the latest message or activity stays visible. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
 
 ## Screen reader announcements
 

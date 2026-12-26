@@ -15500,6 +15500,7 @@
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
   "a21b972592cbd8b3": "typographie texte niveaux de gris anticrénelage macos fin",
   "a21dc78925a16ea3": "L’app de bureau a repris sans installer la mise à jour préparée.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "a227eea5ea2a3ac2": "Other options",
   "a2311e0445c5d648": "Reporte les fils jusqu’à la réinitialisation de leurs limites d’utilisation. Activez la reprise automatique pour que l’agent continue après la réinitialisation.",
@@ -22623,7 +22624,6 @@
     ]
   ],
   "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea2aa53884b638f2": "liens navigateur par défaut navigateur intégré externe ouvrir",
   "ea2c2eef08b6ce84": "Aucun événement pour l’instant.",
   "ea32f6cc2405afb2": "Parcourir un dossier sur le disque",

@@ -23,6 +23,7 @@ import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts"
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
+import fc from "fast-check";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -732,6 +733,93 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
     streaming: false,
   };
 }
+
+it("keeps populated histories, answers and questions visible after every event in Final answers only", () => {
+  const turn = fc.record({
+    author: fc.constantFrom("user", "agent", "system", "scheduled"),
+    runless: fc.boolean(),
+    events: fc.array(fc.constantFrom("work", "commentary", "steer", "question", "async", "final"), {
+      maxLength: 6,
+    }),
+  });
+  fc.assert(
+    fc.property(fc.array(turn, { minLength: 1, maxLength: 5 }), (turns) => {
+      const history: OrchestrationV2ProjectedTurnItem[] = [];
+      const required: string[] = [];
+      const automatedPrompts = new Set<string>();
+      const cache = createThreadFeedCache();
+      const display = { toolCallVisibility: "zen", revealedMessageId: null } as const;
+      const expanded = new Set<RunId>();
+      for (const [index, { author, events, runless }] of turns.entries()) {
+        const runId = runless ? null : RunId.make(`run-${index}`);
+        for (const event of ["prompt", ...events]) {
+          const ordinal = history.length;
+          const id = TurnItemId.make(`item-${ordinal}`);
+          const messageId = MessageId.make(`message-${ordinal}`);
+          let item: OrchestrationV2TurnItem;
+          if (event === "prompt" || event === "steer") {
+            const human = author === "user" || event === "steer";
+            item = {
+              ...userMessage(),
+              messageId,
+              inputIntent: event === "steer" ? "steer" : "turn_start",
+              createdBy:
+                human || author === "scheduled" ? "user" : author === "agent" ? "agent" : "system",
+              creationSource: human ? "web" : author === "agent" ? "mcp" : "server",
+              ...(!human && author === "scheduled"
+                ? { scheduledTaskId: ScheduledTaskId.make("task") }
+                : {}),
+            };
+            if (human) required.push(messageId);
+            else automatedPrompts.add(messageId);
+          } else if (event === "work") {
+            item = command();
+          } else if (event === "question") {
+            item = {
+              ...base(id, "2026-06-20T00:00:02.000Z", ordinal),
+              type: "user_input_request",
+              status: "waiting",
+              requestId: RuntimeRequestId.make(id),
+              questions: [{ id: "model", header: "Model", question: "Which model?", options: [] }],
+            };
+            required.push(id);
+          } else {
+            item = {
+              ...assistantMessage(),
+              messageId,
+              ...(event === "async"
+                ? { delivery: "async" }
+                : { phase: event === "final" ? "final_answer" : "commentary" }),
+            };
+            if (event !== "commentary") required.push(messageId);
+          }
+          history.push(projected({ ...item, id, ordinal, runId }, ordinal));
+          const feed = buildThreadFeed(history.slice(), { cache });
+          const rows = deriveThreadFeedPresentation(
+            feed,
+            null,
+            expanded,
+            expanded,
+            null,
+            false,
+            cache,
+            display,
+          );
+          expect(rows.length).toBeGreaterThan(0);
+          const visible = rows.flatMap((row): string[] =>
+            row.type === "activity-group"
+              ? row.activities.map((a) => a.projectedItem.item.id)
+              : [row.id],
+          );
+          expect(visible).toEqual(expect.arrayContaining(required));
+          if (required.length > 0) {
+            expect(visible.some((id) => automatedPrompts.has(id))).toBe(false);
+          }
+        }
+      }
+    }),
+  );
+});
 
 it("keeps a completed server turn check available in one disclosure", () => {
   const prompt = {
@@ -2115,7 +2203,7 @@ describe("buildThreadFeed", () => {
     const running = { runId, status: "running" as const, startedAt: at(1), completedAt: null };
     const rows = (
       items: ReadonlyArray<OrchestrationV2TurnItem>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
       latestRun: ThreadFeedLatestRun | null = null,
     ) =>
       deriveThreadFeedPresentation(
@@ -2220,8 +2308,7 @@ describe("buildThreadFeed", () => {
       text: "hook",
       createdBy: "system",
     };
-    // The answer to a machine-started turn goes with its hidden prompt, not after it.
-    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user"]);
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
     const scheduledPrompt: OrchestrationV2TurnItem = {
       ...userMessage(at(7)),
       id: TurnItemId.make("scheduled"),
@@ -2229,7 +2316,7 @@ describe("buildThreadFeed", () => {
       text: "scheduled",
       scheduledTaskId: ScheduledTaskId.make("task-1"),
     };
-    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user"]);
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
     const otherSessionPrompt: OrchestrationV2TurnItem = {
       ...userMessage(at(8)),
       id: TurnItemId.make("other-session"),
@@ -2245,7 +2332,18 @@ describe("buildThreadFeed", () => {
       text: "other-answer",
       runId: RunId.make("other-run"),
     };
-    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual(["user", "final"]);
+    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual([
+      "user",
+      "final",
+      "other-answer",
+    ]);
+    expect(rows([otherSessionPrompt, step, passed, final], "zen")).toEqual(["final"]);
+    expect(rows([otherSessionPrompt], "zen")).toEqual(["other-session"]);
+    expect(rows([passed], "showAll")).toEqual(["fold", "passed"]);
+    for (const mode of ["hideAll", "hideSuccessful", "zen"] as const) {
+      expect(rows([passed], mode)).toHaveLength(1);
+      expect(rows([], mode)).toEqual([]);
+    }
     const mcpRunId = RunId.make("mcp-run");
     const mcpRequestId = RuntimeRequestId.make("req-drone");
     const mcpPrompt: OrchestrationV2TurnItem = {

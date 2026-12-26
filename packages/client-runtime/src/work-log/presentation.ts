@@ -532,31 +532,24 @@ export function workEntryHiddenByToolCallVisibility(
   return entry.toolLifecycleStatus === "completed" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
-/** Prompts a machine sent for the user — hooks, scheduled tasks, system notices — are not what the user sent. */
-export function messageIsMachineAuthored(message: {
-  readonly role: string;
-  readonly createdBy?: OrchestrationV2Actor | undefined;
-  readonly scheduledTaskId?: ScheduledTaskId | undefined;
-}): boolean {
-  return (
-    message.role === "system" ||
-    message.scheduledTaskId !== undefined ||
-    (message.createdBy !== undefined && message.createdBy !== "user")
-  );
-}
-
-export interface MachineTurnMessageFields {
+interface TimelineMessage {
   readonly id: string;
   readonly role: string;
-  readonly runId?: string | null | undefined;
-  readonly createdBy?: OrchestrationV2Actor | undefined;
-  readonly creationSource?: string | undefined;
-  readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  readonly runId: string | null;
+  readonly createdBy?: OrchestrationV2Actor;
+  readonly creationSource?: string;
+  readonly scheduledTaskId?: ScheduledTaskId;
   readonly inputIntent?: string | undefined;
+  readonly projectedItem?: { readonly item: OrchestrationV2TurnItem };
 }
 
-/** A server turn-end check continues the user's own turn; it does not start a machine turn. */
-export function messageIsTurnCheckPrompt(message: MachineTurnMessageFields): boolean {
+interface FinalAnswerEntry {
+  readonly id: string;
+  readonly message?: TimelineMessage;
+  readonly projectedItem?: { readonly item: OrchestrationV2TurnItem };
+}
+
+export function messageIsTurnCheckPrompt(message: TimelineMessage): boolean {
   return (
     message.role === "user" &&
     message.createdBy === "agent" &&
@@ -565,42 +558,83 @@ export function messageIsTurnCheckPrompt(message: MachineTurnMessageFields): boo
   );
 }
 
-function messageStartsMachineTurn(message: MachineTurnMessageFields): boolean {
-  return (
-    message.role !== "assistant" &&
-    !messageIsTurnCheckPrompt(message) &&
-    messageIsMachineAuthored(message)
-  );
-}
-
-/**
- * Answers to machine-started turns (hook, scheduled, system, or another session's prompt).
- * Final-answers-only hides the prompt, so the answer goes with it rather than showing alone.
- * Errors, questions, and approvals are work rows and still break through.
- */
-export function machineAuthoredAnswerIds(
-  messages: ReadonlyArray<MachineTurnMessageFields>,
+/** The prompt author describes the prompt alone. A reply has no audience field. */
+export function finalAnswerMessageIds<T extends FinalAnswerEntry>(
+  entries: ReadonlyArray<T>,
+  options: {
+    readonly start?: number;
+    readonly answeringFrom: number;
+    readonly answeringRunId: string | null;
+    readonly revealedMessageId: string | null | undefined;
+    readonly retainedReplyIds?: ReadonlySet<string>;
+    readonly foldRetainedIds: ReadonlySet<string>;
+    readonly isReasoning: (entry: T) => boolean;
+  },
 ): ReadonlySet<string> {
-  const latestPromptByRunId = new Map<string, MachineTurnMessageFields>();
-  const answerIds = new Set<string>();
-  let awaitingPrompt: MachineTurnMessageFields | null = null;
-  for (const message of messages) {
-    if (message.role !== "assistant") {
-      const isSteer =
-        message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer";
-      if (isSteer && messageIsMachineAuthored(message)) continue;
-      if (message.runId != null) latestPromptByRunId.set(message.runId, message);
-      if (!messageIsTurnCheckPrompt(message)) awaitingPrompt = message;
+  const visible = new Set<string>();
+  const terminal = new Map<string, string>();
+  let runlessResponse = 0;
+  let awaitingSteerReply = false;
+  let candidate: string | null = null;
+  for (let index = options.start ?? 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (options.isReasoning(entry)) continue;
+    const message = entry.message;
+    if (candidate !== null && message?.role === "assistant") visible.add(candidate);
+    candidate = null;
+    if (!message) continue;
+    if (message.id === options.revealedMessageId) visible.add(message.id);
+    if (message.role === "user") {
+      runlessResponse += 1;
+      const human =
+        message.scheduledTaskId === undefined &&
+        (message.createdBy === undefined || message.createdBy === "user");
+      if (human) visible.add(message.id);
+      awaitingSteerReply =
+        human &&
+        (message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer");
       continue;
     }
-    const initiator =
-      (message.runId == null ? undefined : latestPromptByRunId.get(message.runId)) ??
-      awaitingPrompt;
-    if (initiator !== null && initiator !== undefined && messageStartsMachineTurn(initiator)) {
-      answerIds.add(message.id);
+    if (message.role !== "assistant") continue;
+    const item = (entry.projectedItem ?? message.projectedItem)?.item;
+    if (item?.type === "assistant_message" && item.delivery === "async") {
+      visible.add(message.id);
+      continue;
+    }
+    if (awaitingSteerReply) {
+      candidate = message.id;
+      awaitingSteerReply = false;
+    }
+    if (
+      (item?.type === "assistant_message" && item.phase === "final_answer") ||
+      options.retainedReplyIds?.has(entry.id)
+    )
+      visible.add(message.id);
+    // Providers without phases identify their answer only by its position in a settled run.
+    const key = message.runId ?? `runless:${runlessResponse}`;
+    if (
+      index >= options.answeringFrom ||
+      (options.answeringRunId !== null && message.runId === options.answeringRunId)
+    ) {
+      terminal.delete(key);
+    } else {
+      terminal.set(key, message.id);
+      if (options.foldRetainedIds.has(entry.id)) visible.add(message.id);
     }
   }
-  return answerIds;
+  for (const id of terminal.values()) visible.add(id);
+  return visible;
+}
+
+/** A populated history must not become an empty conversation when its last row is filtered. */
+export function filteredHistoryFallback<T extends FinalAnswerEntry>(
+  entries: ReadonlyArray<T>,
+): T | undefined {
+  return entries.findLast((entry) => entry.message !== undefined) ?? entries.at(-1);
+}
+
+export function isPendingQuestion(item: OrchestrationV2TurnItem | undefined): boolean {
+  return item?.type === "user_input_request" && isOrchestrationV2WorkActive(item.status);
 }
 
 function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean {

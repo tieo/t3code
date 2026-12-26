@@ -49,9 +49,9 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
-  type MachineTurnMessageFields,
-  machineAuthoredAnswerIds,
-  messageIsMachineAuthored,
+  filteredHistoryFallback,
+  finalAnswerMessageIds,
+  isPendingQuestion,
   messageIsTurnCheckPrompt as isTurnCheckPrompt,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -2123,6 +2123,7 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
   const item = activity.projectedItem.item;
   return (
     activity.prominent ||
+    isPendingQuestion(item) ||
     activity.workEntry.questionAnswer !== undefined ||
     item.type === "compaction" ||
     item.type === "handoff" ||
@@ -2218,71 +2219,6 @@ function startsResponse(feed: ReadonlyArray<ThreadFeedEntry>, index: number): bo
     const previous = feed[index - 1];
     return !previous || feedEntryRunId(previous) !== entry.runId;
   });
-}
-
-function zenAnswerMessageIds(
-  feed: ReadonlyArray<ThreadFeedEntry>,
-  start: number,
-  answering: boolean,
-  answeringRunId: RunId | null,
-  foldRetainedAssistantIds: ReadonlySet<string>,
-  machineAnswerIds: ReadonlySet<string>,
-): ReadonlySet<MessageId> {
-  const replies: Array<{ readonly message: ThreadFeedMessage; readonly index: number }> = [];
-  const lastReplyByResponse = new Map<string, MessageId>();
-  const keptAnswers = new Set(finalAnswerIds(feed));
-  const steerCandidateIds = new Set<MessageId>();
-  let userMessages = 0;
-  let awaitingReply = false;
-  let candidate: MessageId | null = null;
-  let answeringFrom = answering ? start : feed.length;
-  for (let index = start; index < feed.length; index += 1) {
-    const entry = feed[index]!;
-    if (
-      entry.type === "activity-group" &&
-      entry.activities.every((activity) => activity.workEntry.itemType === "reasoning")
-    ) {
-      continue;
-    }
-    const reply =
-      entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
-    if (candidate !== null && reply !== null) {
-      keptAnswers.add(candidate);
-      steerCandidateIds.add(candidate);
-    }
-    candidate = null;
-    if (answering && startsResponse(feed, index)) answeringFrom = index + 1;
-    if (entry.type === "message" && entry.message.role === "user") {
-      userMessages += 1;
-      awaitingReply = isSteerMessage(entry.message);
-    } else if (reply !== null) {
-      replies.push({ message: reply, index });
-      const isAsync =
-        reply.projectedItem?.item.type === "assistant_message" &&
-        reply.projectedItem.item.delivery === "async";
-      if (!isAsync) {
-        lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
-        if (awaitingReply) {
-          candidate = reply.id;
-          awaitingReply = false;
-        }
-      }
-    }
-  }
-  const terminal = new Set(lastReplyByResponse.values());
-  return new Set(
-    replies
-      .filter(
-        ({ message, index }) =>
-          // Answers to machine-started turns go with their hidden prompts, steer answers aside.
-          (!machineAnswerIds.has(message.id) || steerCandidateIds.has(message.id)) &&
-          (keptAnswers.has(message.id) ||
-            ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
-              index < answeringFrom &&
-              (answeringRunId === null || message.runId !== answeringRunId))),
-      )
-      .map(({ message }) => message.id),
-  );
 }
 
 function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
@@ -2480,35 +2416,19 @@ export function deriveThreadFeedPresentation(
     separateSubagentWakeRunIds(latestRun),
   );
   const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(groupsByRunId);
-  const zenAnswerIds = zen
-    ? zenAnswerMessageIds(
-        feed,
+  const visibleMessageIds = zen
+    ? finalAnswerMessageIds(feed, {
         start,
-        answering,
-        answering ? activeRunId : null,
-        foldRetainedAssistantIds,
-        machineAuthoredAnswerIds(
-          feed.flatMap((entry): ReadonlyArray<MachineTurnMessageFields> => {
-            if (entry.type === "message") return [entry.message];
-            if (entry.type === "activity-group") {
-              const answer = entry.activities.find(
-                (activity) => activity.workEntry.questionAnswer !== undefined,
-              );
-              if (answer !== undefined) {
-                return [
-                  {
-                    id: answer.id,
-                    role: "user",
-                    runId: answer.runId ?? entry.runId ?? null,
-                    createdBy: "user" as const,
-                  },
-                ];
-              }
-            }
-            return [];
-          }),
-        ),
-      )
+        answeringFrom: answering
+          ? feed.findLastIndex((_, index) => startsResponse(feed, index)) + 1
+          : feed.length,
+        answeringRunId: answering ? activeRunId : null,
+        revealedMessageId,
+        foldRetainedIds: foldRetainedAssistantIds,
+        isReasoning: (entry) =>
+          entry.type === "activity-group" &&
+          entry.activities.every((activity) => activity.workEntry.itemType === "reasoning"),
+      })
     : null;
   const trailingActivityGroupIds = new Set<string>();
   for (const [runId, group] of groupsByRunId) {
@@ -2553,17 +2473,9 @@ export function deriveThreadFeedPresentation(
       if (shown === null) continue;
       entry = shown;
     } else if (
-      zenAnswerIds !== null &&
+      visibleMessageIds !== null &&
       entry.type === "message" &&
-      entry.message.role === "assistant" &&
-      entry.message.id !== revealedMessageId &&
-      !zenAnswerIds.has(entry.message.id)
-    ) {
-      continue;
-    } else if (
-      zenAnswerIds !== null &&
-      entry.type === "message" &&
-      messageIsMachineAuthored(entry.message) &&
+      !visibleMessageIds.has(entry.message.id) &&
       // Turn-check prompts stay available in their disclosure fold; the fold hides them.
       !isTurnCheckPrompt(entry.message)
     ) {
@@ -2811,6 +2723,14 @@ export function deriveThreadFeedPresentation(
               : { ...visibleEntry, activities };
       }
       if (visibleEntry === null) continue;
+      if (
+        zen &&
+        visibleEntry.type === "activity-group" &&
+        visibleEntry.activities.some((activity) => isPendingQuestion(activity.projectedItem.item))
+      ) {
+        result.push(visibleEntry);
+        continue;
+      }
       appendPresentedFeedEntry(
         result,
         visibleEntry,
@@ -2892,6 +2812,10 @@ export function deriveThreadFeedPresentation(
     });
   }
   result.push(...pendingSteers);
+  if (result.length === 0) {
+    const fallback = filteredHistoryFallback(feed);
+    if (fallback) result.push(fallback);
+  }
   // Reused rows are final: the user message after them never continues a work log.
   for (let index = tailStart; index < result.length; index += 1) {
     const row = result[index]!;

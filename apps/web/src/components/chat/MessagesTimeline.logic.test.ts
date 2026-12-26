@@ -136,6 +136,19 @@ describe("deriveMessagesTimelineRows", () => {
           .flatMap((row) => row.groupedEntries)
           .some((entry) => entry.itemType === "approval_request"),
       ).toBe(false);
+      const quietRows = deriveMessagesTimelineRows({
+        timelineEntries: entries,
+        toolCallVisibility: "zen",
+        pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
+        isWorking: true,
+        runningRunId: fixture.runId,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      expect(quietRows.filter((row) => row.kind === "work").map((row) => row.id)).toEqual([
+        "approval",
+        "input",
+      ]);
       const approvalOnlyRows = deriveMessagesTimelineRows({
         timelineEntries: entries.slice(1, 2),
         pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
@@ -1545,8 +1558,9 @@ describe("v2 run and attempt history", () => {
     });
     const command = (
       id: string,
-      status: "completed" | "failed",
+      status: "completed" | "failed" | "idle",
       second: number,
+      commandRunId: RunId | null = runId,
     ): TimelineEntry => ({
       id,
       kind: "work",
@@ -1554,7 +1568,7 @@ describe("v2 run and attempt history", () => {
       entry: {
         id,
         createdAt: at(second),
-        runId,
+        runId: commandRunId,
         label: "Ran command",
         tone: "tool",
         itemType: "command_execution",
@@ -1572,7 +1586,7 @@ describe("v2 run and attempt history", () => {
     const ended = { ...running, turnEnded: true };
     const rows = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
     ) =>
       deriveMessagesTimelineRows({
@@ -1659,8 +1673,7 @@ describe("v2 run and attempt history", () => {
       ...hook,
       message: { ...hook.message, createdBy: "system" },
     };
-    // The answer to a machine-started turn goes with its hidden prompt, not after it.
-    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user"]);
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
     const scheduled = message("scheduled", "user", 7) as Extract<
       TimelineEntry,
       { kind: "message" }
@@ -1669,7 +1682,7 @@ describe("v2 run and attempt history", () => {
       ...scheduled,
       message: { ...scheduled.message, scheduledTaskId: ScheduledTaskId.make("task-1") },
     };
-    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user"]);
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
     const otherSession = message("other-session", "user", 8) as Extract<
       TimelineEntry,
       { kind: "message" }
@@ -1690,7 +1703,19 @@ describe("v2 run and attempt history", () => {
       ...otherAnswerEntry,
       message: { ...otherAnswerEntry.message, runId: RunId.make("other-run") },
     };
-    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual(["user", "final"]);
+    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual([
+      "user",
+      "final",
+      "other-answer",
+    ]);
+    expect(rows([otherSessionPrompt, step, passed, final], "zen")).toEqual(["final"]);
+    expect(rows([otherSessionPrompt], "zen")).toEqual(["other-session"]);
+    const unassigned = command("idle", "idle", 8, null);
+    for (const mode of ["showAll", "hideAll", "hideSuccessful", "zen"] as const) {
+      expect(rows([unassigned], mode)).toEqual(["idle"]);
+      expect(rows([], mode)).toEqual([]);
+      expect(rows([passed], mode).length).toBeGreaterThan(0);
+    }
     const mcpRunId = RunId.make("mcp-run");
     const mcpPrompt: TimelineEntry = {
       ...otherSessionPrompt,

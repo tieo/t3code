@@ -7081,6 +7081,7 @@
       }
     ]
   ],
+  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "In Nachrichten",
   "7b0aa21dde485b57": "Öffnen",
   "7b0f8e7797f72fc3": ["Setzt die Unterhaltung auf den Stand vor ", ["time"], " zurück"],
@@ -9093,7 +9094,6 @@
       }
     ]
   ],
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "branch-präfix",
   "99bc9942d9be21fe": "ntfy für Benachrichtigungen installieren",
   "99cbd8bf436ad5dd": "In Aktivität anzeigen",
@@ -9670,6 +9670,7 @@
   "a20baba0c6f9c47f": "Umgebung verbinden",
   "a2195e7a986c1341": "Ausstehend",
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
+  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "a23040dd4c83ab42": [
     [
@@ -13910,7 +13911,6 @@
     ]
   ],
   "ea21c65daf87e2cb": "Gib einen Namen für diese Ansicht ein.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea27dee4af84c962": "Unvollständiger Diff",
   "ea32f6cc2405afb2": "Einen Ordner auf der Festplatte durchsuchen",
   "ea335a9d9bd63e36": ["Automatisierung: ", ["summary"]],
