@@ -2226,7 +2226,11 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     const line = output.split("\n").find((entry) => entry.startsWith(BROWSER_PREFIX));
     if (!line) throw new Error(`Web browser tests on ${host} did not return a receipt`);
     const receipt: { sha: string; imageId: string } = JSON.parse(line.slice(BROWSER_PREFIX.length));
-    if (receipt.sha !== sha) {
+    if (
+      receipt.sha !== sha ||
+      typeof receipt.imageId !== "string" ||
+      receipt.imageId.length === 0
+    ) {
       throw new Error("Web browser tests ran on another commit or release image");
     }
     // Gate receipt cross-check: required and sha/image-matched when checks
@@ -2252,7 +2256,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     } else if (!checksFailed) {
       throw new Error(`Release on ${host} did not return a gate receipt`);
     }
-    if (gate !== undefined && gate.sha !== sha) {
+    if (
+      gate !== undefined &&
+      (gate.sha !== sha || typeof gate.imageId !== "string" || gate.imageId.length === 0)
+    ) {
       throw new Error("Web browser tests ran on another commit or release image");
     }
     if (gate !== undefined && receipt.imageId !== gate.imageId) {
