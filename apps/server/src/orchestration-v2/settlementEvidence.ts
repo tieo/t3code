@@ -52,7 +52,6 @@ const partialVerification: ReadonlyArray<RegExp> = [
   /\bmostly\s+(?:done|verified|working)\b/iu,
   /\bpartly\s+verified\b/iu,
   /\bpartially\s+(?:done|verified|complete)\b/iu,
-  /\bunverified\s+on\b/iu,
   /\bno\s+\w+\s+on\s+(?:nasx\d+|pc\d+|the\s+\w+\s+host)\b/iu,
   /\b(?:host|machine|laptop|instance|provider|binary)\s+unreachable\b/iu,
   /\bunreachable\s+(?:the\s+)?whole\s+(?:session|time)\b/iu,
@@ -149,6 +148,22 @@ const compileOnlyNotRun: ReadonlyArray<RegExp> = [
   /\bby\s+compiling(?:\s+it)?,?\s+not\s+(?:by\s+)?running\b/iu,
 ];
 
+const authorWorkNoun =
+  /\b(?:half|halves|parts?|changes?|fix|patch|build|deploy(?:ment)?|server|browser|app|code|tests?|checks?|feature|implementation|migration|work)\b/iu;
+
+/**
+ * Whether an "unverified" sentence is about the author's own work product.
+ * External subjects ("its columns remain unverified") are research findings
+ * (limits of public evidence), not the author's unfinished work.
+ */
+function isAuthorWorkUnverified(normalized: string): boolean {
+  if (authorWorkNoun.test(normalized)) return true;
+  if (/\b(?:my|our)\s+(?:\w+\s+){0,3}unverified\b/iu.test(normalized)) return true;
+  if (/\b(?:i|we)\b[^.!?]*\bunverified\b/iu.test(normalized)) return true;
+  if (/\b(?:shipped|pushed|deployed|implemented|fixed)\b/iu.test(normalized)) return true;
+  return false;
+}
+
 /** Quoted gate output can mention unverified work without making a claim about this thread. */
 function openUnverifiedSentence(sentences: string[]): string | null {
   for (const sentence of sentences) {
@@ -160,6 +175,7 @@ function openUnverifiedSentence(sentences: string[]): string | null {
       ) {
         continue;
       }
+      if (!isAuthorWorkUnverified(normalized)) continue;
       return sentence;
     }
     if (compileOnlyNotRun.some((pattern) => pattern.test(normalized))) {

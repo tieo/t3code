@@ -170,6 +170,21 @@ describe("settlement evidence gate", () => {
     expect(gate("Nothing is unverified.").allowed).toBe(true);
   });
 
+  it("allows delivered research reporting limits of public evidence (tv incident my3r6e6i-ab8fd51a)", () => {
+    // Two completed read-only reviews on tv were refused only because their
+    // findings state that external subjects remain unverified in public data.
+    expect(gate("Different physical rigs within Dartscribe remain unverified.").allowed).toBe(true);
+    expect(
+      gate(
+        "Playback availability, actual camera viewpoint, arm visibility and individual release frames remain unverified.",
+      ).allowed,
+    ).toBe(true);
+    expect(gate("Its internal columns remain unverified.").allowed).toBe(true);
+    // The author's own work product left unverified still refuses.
+    expect(gate("The deploy remains unverified.").allowed).toBe(false);
+    expect(gate("My change is unverified.").allowed).toBe(false);
+  });
+
   it("allows a report that quotes gate strings and identifiers in code spans", () => {
     // 2026-12-26: a verified-ancestry report quoted the gate's own reason
     // string and identifier, plus another thread's refusal, and the gate
