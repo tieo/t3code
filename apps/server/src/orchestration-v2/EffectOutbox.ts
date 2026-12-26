@@ -61,6 +61,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.start"),
+    fromQueue: Schema.optionalKey(Schema.Literal(true)),
     runId: RunId,
   }),
   Schema.Struct({

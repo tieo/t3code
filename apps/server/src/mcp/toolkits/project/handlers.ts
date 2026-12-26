@@ -628,7 +628,11 @@ const launchesThread = McpToolAccess.startsThreads(
         input.environmentId === undefined &&
         linkOrigin === undefined &&
         input.delegatedFrom === undefined &&
-        input.workflowRun === undefined
+        input.workflowRun === undefined &&
+        attachments.length === 0 &&
+        strategy?.type === "worktree" &&
+        strategy.startFromOrigin === true &&
+        !ClusterScheduler.referencesLocalPath(input.message ?? "")
       ) {
         const [schedulerOpt, forwardingOpt, rawSettings] = yield* Effect.all(
           [
@@ -650,10 +654,11 @@ const launchesThread = McpToolAccess.startsThreads(
             kind: "new_thread",
             weight: "light",
             minMemGiB: 1.5,
-            seatGroup: "personal",
-            provider:
-              rawSettings?.providerInstances[modelSelection.instanceId]?.driver ??
-              modelSelection.instanceId,
+            seatGroup:
+              rawSettings.providerInstances[modelSelection.instanceId]?.seatGroup === "work"
+                ? "work"
+                : "personal",
+            provider: modelSelection.instanceId,
             seatId: modelSelection.instanceId,
             currentHostId: scope.environmentId,
           });
@@ -670,16 +675,18 @@ const launchesThread = McpToolAccess.startsThreads(
               projectId,
             );
             if (remoteProjectId !== null) {
-              const forwarded = yield* forwardingOpt.value
-                .call(scope, ProjectToolkit.tools.t3_thread_launch, decision.environmentId, {
+              // A missing reply can mean the remote turn is already running.
+              return yield* forwardingOpt.value.call(
+                scope,
+                ProjectToolkit.tools.t3_thread_launch,
+                decision.environmentId,
+                {
                   ...input,
+                  workspaceStrategy: strategy,
                   environmentId: decision.environmentId,
                   projectId: remoteProjectId,
-                })
-                .pipe(Effect.option);
-              if (Option.isSome(forwarded)) {
-                return forwarded.value;
-              }
+                },
+              );
             }
           }
         }
@@ -927,7 +934,24 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,
-            ...(workspace === undefined ? {} : { workspace }),
+            ...(workspace === undefined
+              ? {}
+              : {
+                  workspace: (id) => {
+                    if (
+                      input.source.handoffId.startsWith("place-") &&
+                      (!provider || !ClusterScheduler.isUsableProviderSeat(provider))
+                    ) {
+                      return Effect.fail(
+                        new OrchestratorMcpFailure({
+                          code: "invalid_request",
+                          message: "The selected provider is no longer signed in here.",
+                        }),
+                      );
+                    }
+                    return workspace(id);
+                  },
+                }),
           })
           .pipe(
             Effect.mapError(

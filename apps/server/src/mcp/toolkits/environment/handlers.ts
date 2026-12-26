@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import { PressureHoldTime, underPressure } from "../../../scheduling/RunPlacement.ts";
 import * as ClusterScheduler from "../../../scheduling/ClusterSchedulerTag.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
@@ -343,8 +344,9 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                   label: descriptor.label,
                   settings: current,
                   resources: snapshot,
-                  activeRuns: 0,
-                  draining: false,
+                  activeRuns: yield* yield* ClusterScheduler.makeActiveRunsCount,
+                  loadAverage: (yield* HostResources.HostSystemProbes).loadavg()[0],
+                  draining: yield* underPressure(yield* PressureHoldTime),
                   providers,
                 });
               }),

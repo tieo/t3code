@@ -400,9 +400,11 @@ export const HostNodeSnapshot = Schema.Struct({
   seatGroups: Schema.Array(HostSeatGroup),
   /** Provider drivers and instance IDs with at least one enabled, installed, authenticated/usable seat. */
   usableProviders: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  unknownProviderSeats: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   maxConcurrentRuns: PositiveInt,
   sampledAtMs: NonNegativeInt,
   cores: PositiveInt,
+  loadAverage: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
   cpuUsedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   memTotalGiB: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
   memAvailableGiB: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),

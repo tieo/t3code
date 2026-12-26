@@ -1,3 +1,5 @@
+import * as RunPlacement from "../../scheduling/RunPlacement.ts";
+import * as ClusterScheduler from "../../scheduling/ClusterScheduler.ts";
 import * as ThreadPull from "./ThreadPull.ts";
 import * as PullProtocol from "./PullProtocol.ts";
 import * as PullHttp from "./PullHttp.ts";
@@ -24,6 +26,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -83,21 +86,6 @@ import * as ThreadHandoff from "./ThreadHandoff.ts";
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-
-it("placement host roles come from configured labels, heavy first to the heavy host", () => {
-  const roles = { light: ["orchestration-box"], heavy: ["build-box"], overflow: ["spare-box"] };
-  expect(ThreadHandoff.placementHostRole("Orchestration-Box", roles)).toBe("light");
-  expect(ThreadHandoff.placementHostRole("build-box", roles)).toBe("heavy");
-  expect(ThreadHandoff.placementHostRole("spare-box", roles)).toBe("overflow");
-  expect(ThreadHandoff.placementHostRole("laptop", roles)).toBe("other");
-  expect(ThreadHandoff.placementHostRole(undefined, roles)).toBe("other");
-  expect(ThreadHandoff.placementTargetRank("light", true)).toBeNull();
-  expect(ThreadHandoff.placementTargetRank("heavy", true)).toBe(0);
-  expect(ThreadHandoff.placementTargetRank("overflow", true)).toBe(1);
-  expect(ThreadHandoff.placementTargetRank("light", false)).toBe(0);
-  expect(ThreadHandoff.placementThreadHeavy(0)).toBe(false);
-  expect(ThreadHandoff.placementThreadHeavy(3)).toBe(true);
-});
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   VcsProcess.VcsProcess.pipe(
@@ -279,9 +267,42 @@ const idleProbes: FakeHostProbes = {
 const overloadedProbes: FakeHostProbes = {
   ...idleProbes,
   freemem: () => 12_000_000_000,
-  loadavg: () => [48, 0, 0],
+  loadavg: () => [33, 0, 0],
   availableParallelism: () => 12,
 };
+
+const resourcesFor = (probes: FakeHostProbes) =>
+  Layer.effect(
+    HostResources.HostResources,
+    Effect.map(HostResources.HostResources, (resources) => ({
+      ...resources,
+      read: Clock.currentTimeMillis.pipe(
+        Effect.map((sampledAt) => ({
+          sampledAt,
+          cpuCount: probes.availableParallelism(),
+          cpuUtilization: Math.min(1, probes.loadavg()[0]! / probes.availableParallelism()),
+          totalMemoryBytes: probes.totalmem(),
+          availableMemoryBytes: probes.freemem(),
+        })),
+      ),
+    })),
+  ).pipe(Layer.provide(HostResources.layer), Layer.provide(NativeTelemetryClient.layerTest()));
+
+const signedIn = ProviderRegistryMock.layer([
+  {
+    instanceId: modelSelection.instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "2026-10-01T00:00:00.000Z",
+    models: [{ slug: "gpt-6.3-astra", name: "Astra", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  },
+]);
 
 /** The box: its real tools on a real /mcp, with uploads, on its own repo. */
 const serveBox = (
@@ -339,18 +360,14 @@ const serveBox = (
     );
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
-      McpHttpServer.layerProjectRegistration,
+      McpHttpServer.layerProjectRegistration.pipe(Layer.provide(signedIn)),
       McpHttpServer.layerAttachmentToolkit,
       ...(environmentProbes === undefined
         ? []
         : [
             McpHttpServer.layerEnvironmentToolkit.pipe(
-              Layer.provide(
-                HostResources.layer.pipe(
-                  Layer.provide(Layer.succeed(HostResources.HostSystemProbes, environmentProbes)),
-                  Layer.provide(NativeTelemetryClient.layerTest()),
-                ),
-              ),
+              Layer.provide(signedIn),
+              Layer.provide(resourcesFor(environmentProbes)),
             ),
           ]),
     ).pipe(
@@ -382,6 +399,7 @@ const makeLaptop = (
   afterSettleReadsTurns?: Effect.Effect<void>,
   descriptor = laptop,
   serverSettingsOverrides?: { readonly handoffAutoAccept?: boolean },
+  probes?: FakeHostProbes,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(
@@ -391,6 +409,7 @@ const makeLaptop = (
       ServerSettings.layerTest(serverSettingsOverrides),
     ).pipe(Layer.build);
     const path = yield* Path.Path;
+    const placement = probes === undefined ? Layer.empty : RunPlacement.layer;
     const core = yield* layerOrchestration(
       "laptop",
       laptopRepo,
@@ -398,6 +417,7 @@ const makeLaptop = (
       holdTurn,
       serverSettingsOverrides,
     ).pipe(
+      Layer.provideMerge(placement),
       Layer.provideMerge(
         ServerSecretStore.layer.pipe(
           Layer.provideMerge(
@@ -500,7 +520,17 @@ const makeLaptop = (
             ),
           );
     const layerHere = Layer.merge(
-      ThreadHandoff.layer,
+      ThreadHandoff.layer.pipe(
+        Layer.provide(
+          probes === undefined
+            ? Layer.empty
+            : ClusterScheduler.layer.pipe(
+                Layer.provide(signedIn),
+                Layer.provide(Layer.succeed(HostResources.HostSystemProbes, probes)),
+                Layer.provide(resourcesFor(probes)),
+              ),
+        ),
+      ),
       ThreadPull.layer.pipe(
         Layer.provide(HandoffImport.layer),
         Layer.provide(ThreadImportService.layer),
@@ -513,25 +543,7 @@ const makeLaptop = (
             ),
           ),
         ),
-        Layer.provide(
-          ProviderRegistryMock.layer([
-            {
-              instanceId: modelSelection.instanceId,
-              driver: ProviderDriverKind.make("codex"),
-              enabled: true,
-              installed: true,
-              version: null,
-              status: "ready" as const,
-              auth: { status: "authenticated" as const },
-              checkedAt: "2026-10-01T00:00:00.000Z",
-              models: [
-                { slug: "gpt-6.3-astra", name: "Astra", isCustom: false, capabilities: null },
-              ],
-              slashCommands: [],
-              skills: [],
-            },
-          ]),
-        ),
+        Layer.provide(signedIn),
       ),
     ).pipe(
       Layer.provideMerge(forwarding),
@@ -2200,69 +2212,111 @@ it.live("handoffAutoAccept: a message the user wrote still calls the move off", 
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("balance moves a settled thread to a freer linked environment with no card", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(
-        boxRepo,
-        path.join(root, "box-state"),
-        turns,
-        undefined,
-        undefined,
-        idleProbes,
-      );
-      const a = yield* makeLaptop(
-        laptopRepo,
-        turns,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { handoffAutoAccept: true },
-      );
-      yield* linkTo(a.links, b, "full-access");
-      yield* createThread(a, laptopRepo);
-      yield* a.orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("command:send:balance"),
-        threadId,
-        messageId: MessageId.make("message:balance"),
-        text: "Hold this conversation here.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-      });
-      yield* idle(a.orchestrator, threadId);
-      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
-      // This host reports overload through its probes; the box reports spare
-      // capacity through its own. Passes repeat until the thread departs: one
-      // pass can lose its peer probe under load and move nothing, which the
-      // production tick simply retries on the next pass.
-      yield* Stream.tick("1 second").pipe(
-        Stream.mapEffect(() =>
-          a.handoff
-            .balance()
-            .pipe(Effect.provideService(HostResources.HostSystemProbes, overloadedProbes)),
-        ),
-        Stream.mapEffect(() => a.orchestrator.getThreadProjection(threadId)),
-        Stream.filter((projection) => projection.thread.handoff?.state === "departed"),
-        Stream.runHead,
-        Effect.flatMap(Effect.fromOption),
-        Effect.orDie,
-      );
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      if (moved?.state !== "departed") return yield* Effect.die("not departed");
-      yield* idle(b.orchestrator, moved.threadId);
-      expect((yield* Ref.get(turns)).at(-1)?.text).toContain("moved here from another machine");
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
+it.live.each([
+  { turn: "new", queued: false, ignored: false },
+  { turn: "lost reply", queued: false, ignored: false },
+  { turn: "host file", queued: false, ignored: false },
+  { turn: "refused import", queued: false, ignored: false },
+  { turn: "queued", queued: true, ignored: false },
+  { turn: "workspace with ignored data", queued: false, ignored: true },
+])(
+  "places a $turn turn before provider start at load 33 on 12 cores",
+  ({ turn, queued, ignored }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(
+          boxRepo,
+          path.join(root, "box-state"),
+          turns,
+          undefined,
+          undefined,
+          idleProbes,
+        );
+        const release = yield* Deferred.make<void>();
+        const a = yield* makeLaptop(
+          laptopRepo,
+          turns,
+          queued ? Deferred.await(release) : undefined,
+          turn === "lost reply" ? yield* Ref.make(1) : undefined,
+          turn === "refused import"
+            ? fs
+                .writeFileString(path.join(laptopRepo, ".gitignore"), "unsaved.txt\n")
+                .pipe(Effect.orDie)
+            : undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { handoffAutoAccept: true },
+          overloadedProbes,
+        );
+        yield* createThread(a, laptopRepo);
+        if (queued) {
+          yield* a.orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:send:first"),
+            threadId,
+            messageId: MessageId.make("message:first"),
+            text: "Finish the first request.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* until(a.orchestrator, threadId, (p) =>
+            p.runs.some((run) => run.status === "running"),
+          );
+        }
+        yield* linkTo(a.links, b, "full-access");
+        if (ignored)
+          yield* fs.writeFileString(path.join(laptopRepo, ".gitignore"), "unsaved.txt\n");
+        yield* fs.writeFileString(path.join(laptopRepo, "unsaved.txt"), "local data");
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:balance"),
+          threadId,
+          messageId: MessageId.make("message:balance"),
+          text:
+            turn === "host file"
+              ? "Read the 3,963 records in /var/lib/local/sessions."
+              : "Check the uncommitted file.",
+          attachments: [],
+          dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
+        });
+        if (queued) {
+          expect((yield* a.orchestrator.getThreadProjection(threadId)).runs.at(-1)?.status).toBe(
+            "queued",
+          );
+          yield* Deferred.succeed(release, undefined);
+        }
+        const source = yield* idle(a.orchestrator, threadId);
+        const moved = source.thread.handoff;
+        if (ignored || turn === "host file" || turn === "refused import") {
+          if (turn === "refused import") expect(moved?.state).toBe("failed");
+          else expect(moved).toBeUndefined();
+          expect((yield* Ref.get(turns)).map((turn) => turn.threadId)).toEqual([threadId]);
+          return;
+        }
+        expect(moved?.state).toBe("departed");
+        if (moved?.state !== "departed") return yield* Effect.die("not departed");
+        const target = yield* idle(b.orchestrator, moved.threadId);
+        expect(
+          yield* fs.readFileString(path.join(target.thread.worktreePath!, "unsaved.txt")),
+        ).toBe("local data");
+        expect((yield* Ref.get(turns)).map((turn) => turn.threadId)).toEqual(
+          queued ? [threadId, moved.threadId] : [moved.threadId],
+        );
+        expect(
+          target.messages.filter((m) => m.text === "Check the uncommitted file."),
+        ).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a pending move settled too early departs on the watcher tick, no later turn needed", () =>

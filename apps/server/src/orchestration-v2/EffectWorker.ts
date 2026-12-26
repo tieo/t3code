@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlError from "effect/sql/SqlError";
 
+import * as RunPlacement from "../scheduling/RunPlacement.ts";
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import {
   increment,
@@ -145,6 +146,7 @@ export class OrchestrationEffectExecutorV2 extends Context.Service<
 >()("t3/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
 
 export interface OrchestrationEffectExecutorOptions {
+  readonly pressureHoldTime?: Effect.Effect<number | undefined>;
   readonly readHostHealth?: () => HostHealth;
   readonly wakeBurstConfig?: Partial<WakeBurstLimiterConfig>;
 }
@@ -180,6 +182,8 @@ export const layerExecutorWithOptions = (
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const placement = yield* Effect.serviceOption(RunPlacement.RunPlacement);
+    const holdTime = executorOptions.pressureHoldTime ?? (yield* RunPlacement.PressureHoldTime);
     const readHealth = executorOptions.readHostHealth ?? readHostHealth;
     const wakeBurstConfig: WakeBurstLimiterConfig = {
       ...DEFAULT_WAKE_BURST_LIMITER_CONFIG,
@@ -208,6 +212,43 @@ export const layerExecutorWithOptions = (
       willRetry: boolean,
       launchSlot?: LaunchSlot,
     ) {
+      const runMessage = yield* projectionStore
+        .getRunMessage(effect.threadId, runId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (
+        Option.isSome(placement) &&
+        effect.request.type === "provider-turn.start" &&
+        runMessage !== undefined &&
+        runMessage.role === "user"
+      ) {
+        const place = yield* Deferred.await(placement.value);
+        if (
+          yield* place(
+            effect.threadId,
+            runId,
+            runMessage,
+            effect.request.fromQueue ? "queued" : "immediate",
+            effect.attemptCount > 1,
+          )
+        )
+          return;
+      }
+      if (
+        effect.request.type === "provider-turn.start" &&
+        (yield* RunPlacement.underPressure(holdTime))
+      ) {
+        yield* Effect.logInfo("Deferring local provider start under host pressure", {
+          threadId: effect.threadId,
+          runId,
+        });
+        return yield* new OrchestrationEffectExecutionError({
+          effectId: effect.id,
+          effectType: effect.request.type,
+          cause: "Host pressure",
+          retryDelayMs: 3_000,
+          deferred: true,
+        });
+      }
       const refusal = yield* breakerRefusalNow;
       if (refusal !== null) {
         yield* Effect.logWarning("Refusing provider turn start: circuit breaker open", {
@@ -222,9 +263,6 @@ export const layerExecutorWithOptions = (
           retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
         });
       }
-      const runMessage = yield* projectionStore
-        .getRunMessage(effect.threadId, runId)
-        .pipe(Effect.orElseSucceed(() => undefined));
       const automaticWake = runMessage !== undefined && isAutomaticWakeMessage(runMessage);
       if (automaticWake) {
         const health = readHealth();

@@ -1,5 +1,4 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
-import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -4745,7 +4744,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             id: `effect:${commandId}:provider-turn.start:${queuedRun.id}:${yield* idAllocator.allocate.event({ threadId, commandId })}`,
             commandId,
             threadId,
-            request: { type: "provider-turn.start", runId: queuedRun.id },
+            request: { type: "provider-turn.start", runId: queuedRun.id, fromQueue: true },
           },
         ],
       );
@@ -11229,33 +11228,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    // Turn-start backpressure: consult ClusterPlacement when local capacity is exhausted.
-    let clusterBackpressured = false;
-    if (
-      queueBehindRun === undefined &&
-      startsOrQueuesRun &&
-      !isBufferedProviderNotification({ ...command, delegatedCompletion }) &&
-      command.restartContinuationOfRunId === undefined &&
-      command.manualContinuationOfRunId === undefined
-    ) {
-      const schedulerOpt = yield* Effect.serviceOption(ClusterScheduler.ClusterScheduler);
-      if (Option.isSome(schedulerOpt)) {
-        const localNode = yield* schedulerOpt.value.localSnapshot;
-        const sentByPerson = command.createdBy === "user" && command.scheduledTaskId === undefined;
-        const decision = yield* schedulerOpt.value.chooseHostFromCache({
-          kind: sentByPerson ? "user_local_interactive" : "resumed_thread",
-          weight: projection.runs.length >= 3 ? "heavy" : "light",
-          minMemGiB: 1.5,
-          seatGroup: "personal",
-          seatId: destination.instanceId,
-          currentHostId: localNode.environmentId,
-        });
-        if (decision.kind === "queue") {
-          clusterBackpressured = true;
-        }
-      }
-    }
-    const shouldQueue = (queueBehindRun !== undefined || clusterBackpressured) && startsOrQueuesRun;
+    const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -14133,6 +14106,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.handoff.update" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const projection = yield* projectionStore
         .getThreadRecords(command.threadId, ["runs"])
@@ -14161,13 +14135,83 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
-      if (
-        next === "departing" &&
-        projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
-      ) {
-        return yield* reject("A thread moves only while no turn runs or waits on it.");
-      }
+      const reserved =
+        thread.handoff?.state === "departing" ? thread.handoff.placementRunId : undefined;
+      const placing =
+        command.handoff?.state === "departing" ? command.handoff.placementRunId : undefined;
       const now = yield* DateTime.now;
+      if (next === "departing") {
+        const busy = projection.runs.filter((run) => isActiveRun(run) || run.status === "queued");
+        const candidate = busy[0];
+        if (
+          placing === undefined
+            ? busy.length > 0
+            : busy.length !== 1 ||
+              candidate?.id !== placing ||
+              candidate.status !== "starting" ||
+              candidate.startedAt !== null ||
+              thread.pinnedAt != null ||
+              thread.archivedAt !== null ||
+              (current === "departing" && reserved !== placing)
+        ) {
+          return yield* reject("A thread moves only while no turn runs or waits on it.");
+        }
+      }
+      if (reserved !== undefined && next !== "departing") {
+        const run = projection.runs.find((r) => r.id === reserved);
+        if (run?.status !== "starting" || run.startedAt !== null)
+          return yield* reject("The reserved turn changed during placement.");
+        if (next === "failed") {
+          // A definitive refusal releases the same turn, including across restart.
+          yield* Ref.update(effects, (pending) => [
+            ...pending,
+            {
+              id: `effect:${command.commandId}:provider-turn.start`,
+              commandId: command.commandId,
+              threadId: thread.id,
+              request: { type: "provider-turn.start", runId: reserved },
+            },
+          ]);
+        } else if (next === "departed") {
+          const { attempts, nodes } = yield* projectionStore
+            .getThreadRecords(thread.id, ["attempts", "nodes"], { runIds: [reserved] })
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: thread.id, cause }),
+              ),
+            );
+          const base = {
+            threadId: thread.id,
+            runId: reserved,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+          };
+          const emitEvent = emit(events, command);
+          yield* emitEvent({
+            ...base,
+            type: "run.updated",
+            payload: { ...run, status: "cancelled", completedAt: now },
+          });
+          for (const attempt of attempts) {
+            if (attempt.id === run.activeAttemptId)
+              yield* emitEvent({
+                ...base,
+                type: "run-attempt.updated",
+                nodeId: attempt.rootNodeId,
+                payload: { ...attempt, status: "cancelled", completedAt: now },
+              });
+          }
+          for (const node of nodes) {
+            if (node.id === run.rootNodeId)
+              yield* emitEvent({
+                ...base,
+                type: "node.updated",
+                nodeId: node.id,
+                payload: { ...node, status: "cancelled", completedAt: now },
+              });
+          }
+        } else return yield* reject("The reserved turn still needs a handoff result.");
+      }
       if (command.acceptRequestId !== undefined) {
         const handoff = command.handoff;
         if (handoff?.state !== "pending" && handoff?.state !== "departing") {
@@ -21454,7 +21498,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchRemoteDelegatedTaskRequest(command, events);
         break;
       case "thread.handoff.update":
-        yield* dispatchThreadHandoffUpdate(command, events);
+        yield* dispatchThreadHandoffUpdate(command, events, effects);
         break;
       case "thread.link-origin.adopt":
         yield* dispatchThreadLinkOriginAdopt(command, events);

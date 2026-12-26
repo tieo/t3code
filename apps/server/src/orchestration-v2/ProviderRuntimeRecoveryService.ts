@@ -266,6 +266,36 @@ export const make = Effect.gen(function* () {
       continueAfterRestart: boolean,
       stoppedThisPass: ReadonlyMap<string, RecoverySession> = new Map(),
     ) {
+      // An uncertain import must be reconciled by the handoff journal before any resend.
+      if (
+        stored.thread.handoff?.state === "departing" &&
+        stored.thread.handoff.placementRunId !== undefined
+      ) {
+        const cancelledEffectIds = yield* outbox
+          .cancelUnsettled({
+            threadId: stored.thread.id,
+            effectTypes: ["provider-turn.start"],
+            reason: "The handoff journal owns this reserved start.",
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: stored.thread.id,
+                  cause,
+                }),
+            ),
+          );
+        return {
+          terminalizedRuns: 0,
+          stoppedSessions: 0,
+          closedRequests: 0,
+          retiredEffects: cancelledEffectIds.length,
+          cancelledEffectIds,
+          resends: [],
+        };
+      }
       const now = yield* DateTime.now;
       const projection = yield* rewindUnacceptedRuns(stored);
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;

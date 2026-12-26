@@ -10,11 +10,45 @@ import {
   ZERO_HOST_PSI,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type { PlacementDecision, PlacementWorkload } from "./ClusterPlacement.ts";
+
+export const makeActiveRunsCount = Effect.serviceOption(SqlClient.SqlClient).pipe(
+  Effect.map((sqlOption) =>
+    Option.match(sqlOption, {
+      onNone: () => Effect.succeed(0),
+      onSome: (sql) => {
+        let hasJobs = false;
+        return Effect.gen(function* () {
+          if (!hasJobs) {
+            // The jobs service creates its table on activation. A server without it runs no jobs.
+            hasJobs =
+              (yield* sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 't3_jobs'`)
+                .length > 0;
+          }
+          const jobs = hasJobs
+            ? sql`(SELECT COUNT(*) FROM t3_jobs WHERE state = 'running')`
+            : sql`0`;
+          const rows = yield* sql<{ readonly count: number }>`SELECT COUNT(*) + ${jobs} AS count
+            FROM orchestration_v2_projection_runs WHERE status IN ('preparing', 'starting', 'running', 'waiting', 'queued')`;
+          return Number(rows[0]!.count);
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Unable to count local work", { cause }).pipe(Effect.as(undefined)),
+          ),
+        );
+      },
+    }),
+  ),
+);
+
+export const referencesLocalPath = (text: string) =>
+  /(?:^|[\s("'`])(?:~?\/[\w.-]+\/|[A-Za-z]:[\\/])/.test(text);
 
 const GIB = 1024 ** 3;
 
@@ -45,9 +79,7 @@ export function isUsableProviderSeat(
   if (!provider.enabled || !provider.installed) return false;
   if (provider.status === "error" || provider.status === "disabled") return false;
   if (provider.availability === "unavailable") return false;
-  if (provider.auth.status === "unauthenticated") return false;
-  if (provider.auth.status === "unknown" && provider.status !== "ready") return false;
-  return true;
+  return provider.auth.status === "authenticated";
 }
 
 export function usableProvidersOf(
@@ -84,7 +116,8 @@ export function buildLocalHostNodeSnapshot(input: {
     readonly psi?: HostNodeSnapshot["psi"] | undefined;
     readonly uiActive?: boolean | undefined;
   };
-  readonly activeRuns: number;
+  readonly loadAverage?: number | undefined;
+  readonly activeRuns: number | undefined;
   readonly draining: boolean;
   readonly providers?: ReadonlyArray<UsableProviderSeatInput> | undefined;
 }): HostNodeSnapshot {
@@ -114,18 +147,24 @@ export function buildLocalHostNodeSnapshot(input: {
     capabilities: input.settings.hostCapabilities,
     seatGroups: [...seatGroups],
     ...(input.providers !== undefined
-      ? { usableProviders: [...usableProvidersOf(input.providers)] }
+      ? {
+          usableProviders: [...usableProvidersOf(input.providers)],
+          unknownProviderSeats: input.providers
+            .filter((p) => p.enabled && p.installed && p.auth.status === "unknown")
+            .map((p) => p.instanceId),
+        }
       : {}),
     maxConcurrentRuns,
     sampledAtMs: Math.max(0, Math.floor(input.resources.sampledAt)),
     cores,
+    ...(input.loadAverage === undefined ? {} : { loadAverage: input.loadAverage }),
     cpuUsedPercent,
     memTotalGiB,
     memAvailableGiB,
     psi: input.resources.psi ?? ZERO_HOST_PSI,
-    activeRuns: Math.max(0, Math.floor(input.activeRuns)),
+    activeRuns: Math.max(0, Math.floor(input.activeRuns ?? 0)),
     uiActive: input.resources.uiActive === true,
-    draining: input.draining,
+    draining: input.draining || input.activeRuns === undefined,
   };
 }
 

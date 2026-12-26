@@ -1,16 +1,10 @@
-import {
-  defaultMaxConcurrentRuns,
-  type EnvironmentId,
-  type HostNodeSnapshot,
-  type ProjectId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type HostNodeSnapshot, type ProjectId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as SqlClient from "effect/sql/SqlClient";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -24,12 +18,13 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
+import { underPressure, PressureHoldTime } from "./RunPlacement.ts";
 import { chooseHost as chooseHostPure } from "./ClusterPlacement.ts";
 import {
+  makeActiveRunsCount,
   buildLocalHostNodeSnapshot,
   ClusterScheduler,
   type ClusterSchedulerShape,
-  inferRolesFromLegacyLabels,
 } from "./ClusterSchedulerTag.ts";
 
 export { ClusterScheduler };
@@ -52,153 +47,93 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const providerRegistryOption = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
-  const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const refresh = yield* Semaphore.make(1);
+  const activeRunsCount = yield* makeActiveRunsCount;
+  const pressureHoldTime = yield* PressureHoldTime;
 
+  const probes = yield* HostResources.HostSystemProbes;
   const drainingRef = yield* Ref.make(false);
   const peerCacheRef = yield* Ref.make<CachedPeerSnapshots | null>(null);
 
-  const activeRunsCount = Option.match(sqlOption, {
-    onNone: () => Effect.succeed(0),
-    onSome: (sql) =>
-      Effect.all(
+  const localSnapshot: Effect.Effect<HostNodeSnapshot> = Effect.gen(function* () {
+    const [descriptor, settings, resources, activeRuns, draining, pressure, providers] =
+      yield* Effect.all(
         [
-          sql<{
-            readonly count: number;
-          }>`SELECT COUNT(*) AS count FROM orchestration_v2_projection_runs WHERE status IN ('preparing', 'starting', 'running', 'waiting', 'queued')`.pipe(
-            Effect.map((rows) => Number(rows[0]?.count ?? 0)),
-            Effect.orElseSucceed(() => 0),
-          ),
-          sql<{
-            readonly count: number;
-          }>`SELECT COUNT(*) AS count FROM t3_jobs WHERE state = 'running'`.pipe(
-            Effect.map((rows) => Number(rows[0]?.count ?? 0)),
-            Effect.orElseSucceed(() => 0),
-          ),
+          environment.getDescriptor,
+          settingsService.getSettings.pipe(Effect.orDie),
+          hostResources.read,
+          activeRunsCount,
+          Ref.get(drainingRef),
+          underPressure(pressureHoldTime),
+          Option.match(providerRegistryOption, {
+            onNone: () => Effect.undefined,
+            onSome: (registry) => registry.getProviders.pipe(Effect.orElseSucceed(() => undefined)),
+          }),
         ],
         { concurrency: "unbounded" },
-      ).pipe(Effect.map(([runs, jobs]) => runs + jobs)),
-  });
-
-  const localSnapshot: Effect.Effect<HostNodeSnapshot> = Effect.gen(function* () {
-    const [descriptor, settings, resources, activeRuns, draining, providers] = yield* Effect.all(
-      [
-        environment.getDescriptor,
-        settingsService.getSettings.pipe(Effect.orDie),
-        hostResources.read,
-        activeRunsCount,
-        Ref.get(drainingRef),
-        Option.match(providerRegistryOption, {
-          onNone: () => Effect.undefined,
-          onSome: (registry) => registry.getProviders.pipe(Effect.orElseSucceed(() => undefined)),
-        }),
-      ],
-      { concurrency: "unbounded" },
-    );
+      );
     return buildLocalHostNodeSnapshot({
       environmentId: descriptor.environmentId,
+      loadAverage: probes.loadavg()[0],
       label: descriptor.label,
       settings,
       resources,
       activeRuns,
-      draining,
+      draining: draining || pressure,
       providers,
     });
   });
 
-  const synthesizePeerSnapshot = (
-    peerId: EnvironmentId,
-    read: {
-      readonly label: string;
-      readonly machine?: {
-        readonly pressure: { readonly memory: string; readonly cpu: string };
-        readonly cpuCount: number;
-        readonly cpuUsedPercent: number | null;
-        readonly memoryAvailableGb: number;
-        readonly memoryTotalGb: number;
-      };
-      readonly node?: HostNodeSnapshot;
-    },
-    localSettings: ServerSettings,
-    nowMs: number,
-  ): HostNodeSnapshot | null => {
-    if (read.node !== undefined) {
-      return read.node;
-    }
-    const machine = read.machine;
-    if (machine === undefined) return null;
-    const cores = Math.max(1, Math.floor(machine.cpuCount));
-    const memSevere = machine.pressure.memory === "severe";
-    const memElevated = machine.pressure.memory === "elevated";
-    const cpuElevated = machine.pressure.cpu === "elevated" || machine.pressure.cpu === "severe";
-    return {
-      environmentId: peerId,
-      ...(read.label.trim() !== "" ? { label: read.label.trim() } : {}),
-      roles: [...inferRolesFromLegacyLabels(read.label, localSettings)],
-      capabilities: { gpu: "none", emulator: false, nixBuilder: false },
-      seatGroups: ["personal"],
-      maxConcurrentRuns: defaultMaxConcurrentRuns(cores),
-      sampledAtMs: nowMs,
-      cores,
-      cpuUsedPercent: machine.cpuUsedPercent ?? 0,
-      memTotalGiB: Math.max(0, Math.round((machine.memoryTotalGb / 1.073741824) * 100) / 100),
-      memAvailableGiB: Math.max(
-        0,
-        Math.round((machine.memoryAvailableGb / 1.073741824) * 100) / 100,
-      ),
-      psi: {
-        cpu: { some10: cpuElevated ? 25 : 0, full10: 0 },
-        memory: { some10: memElevated ? 10 : memSevere ? 20 : 0, full10: memSevere ? 12 : 0 },
-        io: { some10: 0, full10: 0 },
-      },
-      activeRuns: 0,
-      uiActive: false,
-      draining: false,
-    };
-  };
-
   const clusterSnapshots: ClusterSchedulerShape["clusterSnapshots"] = Effect.fn(
     "ClusterScheduler.clusterSnapshots",
   )(function* (scope) {
-    const [local, nowMs, cached, linked, localSettings] = yield* Effect.all(
-      [
-        localSnapshot,
-        Clock.currentTimeMillis,
-        Ref.get(peerCacheRef),
-        links.list.pipe(Effect.orElseSucceed(() => [])),
-        settingsService.getSettings.pipe(Effect.orDie),
-      ],
-      { concurrency: "unbounded" },
-    );
-    const peerIds = linked
-      .map((link) => link.environmentId)
-      .filter((environmentId) => environmentId !== local.environmentId);
-    if (peerIds.length === 0) {
-      return [local];
-    }
-    if (cached !== null && nowMs - cached.sampledAtMs <= CLUSTER_CACHE_TTL_MS) {
-      return [local, ...cached.peers];
-    }
-    const fetched = yield* Effect.forEach(
-      peerIds,
-      (peerId) =>
-        forwarding
-          .call(scope, EnvironmentToolkit.tools.t3_environment_read, peerId, {
-            environmentId: peerId,
-          })
-          .pipe(
-            Effect.timeoutOption(PEER_SNAPSHOT_TIMEOUT),
-            Effect.map((result) =>
-              result._tag === "Some"
-                ? synthesizePeerSnapshot(peerId, result.value, localSettings, nowMs)
-                : null,
-            ),
-            Effect.orElseSucceed(() => null),
+    const local = yield* localSnapshot;
+    return yield* refresh.withPermits(1)(
+      Effect.gen(function* () {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const cached = yield* Ref.get(peerCacheRef);
+        if (cached !== null && nowMs - cached.sampledAtMs <= CLUSTER_CACHE_TTL_MS)
+          return [local, ...cached.peers];
+        const linked = yield* links.names.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("ClusterScheduler.links unavailable", { cause }).pipe(Effect.as([])),
           ),
-      { concurrency: "unbounded" },
+        );
+        const peerIds = linked
+          .map((link) => link.environmentId)
+          .filter((environmentId) => environmentId !== local.environmentId);
+        if (peerIds.length === 0) return [local];
+        const fetched = yield* Effect.forEach(
+          peerIds,
+          (peerId) =>
+            forwarding
+              .call(scope, EnvironmentToolkit.tools.t3_environment_read, peerId, {
+                environmentId: peerId,
+              })
+              .pipe(
+                Effect.timeoutOption(PEER_SNAPSHOT_TIMEOUT),
+                Effect.flatMap((result) => {
+                  if (Option.isSome(result) && result.value.node?.environmentId === peerId)
+                    return Effect.succeed(result.value.node);
+                  return Effect.logInfo("ClusterScheduler.peer skipped", {
+                    peerId,
+                    reason: Option.isNone(result) ? "timeout" : "missing_snapshot",
+                  }).pipe(Effect.as(null));
+                }),
+                Effect.catch((failure) =>
+                  Effect.logInfo("ClusterScheduler.peer skipped", {
+                    peerId,
+                    reason: failure.code,
+                  }).pipe(Effect.as(null)),
+                ),
+              ),
+          { concurrency: "unbounded" },
+        );
+        const peers = fetched.filter((node): node is HostNodeSnapshot => node !== null);
+        yield* Ref.set(peerCacheRef, { sampledAtMs: nowMs, peers });
+        return [local, ...peers];
+      }),
     );
-    const peers = fetched.filter((node): node is HostNodeSnapshot => node !== null);
-    yield* Ref.set(peerCacheRef, { sampledAtMs: nowMs, peers });
-    return [local, ...peers];
   });
 
   const resolveWorkloadProvider = Effect.fn("ClusterScheduler.resolveWorkloadProvider")(function* (
@@ -248,7 +183,10 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    const nodes = cached === null ? [local] : [local, ...cached.peers];
+    const nodes =
+      cached === null || nowMs - cached.sampledAtMs > CLUSTER_CACHE_TTL_MS
+        ? [local]
+        : [local, ...cached.peers];
     return chooseHostPure(resolvedWorkload, nodes, nowMs);
   });
 

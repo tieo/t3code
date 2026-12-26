@@ -1,5 +1,6 @@
 import {
   CommandId,
+  MessageId,
   EventId,
   threadMoveMessageId,
   type OrchestrationV2AppThread,
@@ -255,15 +256,19 @@ const make = Effect.gen(function* () {
   const startContinuation = (
     threadId: ThreadId,
     input: Parameters<ThreadImportService["Service"]["importThread"]>[0],
-  ): Effect.Effect<RunId | null> =>
-    input.continuationPrompt === undefined
+  ): Effect.Effect<RunId | null> => {
+    // The pending prompt is visible work. Only a generic continuation is a move divider.
+    const messageId = input.source.handoffId.startsWith("place-")
+      ? MessageId.make(`${threadId}:placed`)
+      : threadMoveMessageId(threadId);
+    return input.continuationPrompt === undefined
       ? Effect.succeed(null)
       : threads
           .dispatch({
             type: "message.dispatch",
             commandId: CommandId.make(`command:thread-import:${threadId}:continue`),
             threadId,
-            messageId: threadMoveMessageId(threadId),
+            messageId,
             // Names where the thread came from; clients draw this message as the move's divider.
             linkedSender: {
               environmentId: input.source.environmentId,
@@ -285,9 +290,7 @@ const make = Effect.gen(function* () {
             }),
             Effect.flatMap(() => threads.getThreadRecords(threadId, ["runs"])),
             Effect.map(
-              (records) =>
-                records.runs.find((run) => run.userMessageId === threadMoveMessageId(threadId))
-                  ?.id ?? null,
+              (records) => records.runs.find((run) => run.userMessageId === messageId)?.id ?? null,
             ),
             // The thread already exists. Confirm the import even if its first run could not start.
             Effect.catch((cause) =>
@@ -296,6 +299,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+  };
 
   return ThreadImportService.of({ importThread });
 });

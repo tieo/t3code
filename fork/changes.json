@@ -1,6 +1,17 @@
 {
   "changes": [
     {
+      "id": "cluster-turn-placement",
+      "summary": "Place ready turns on linked hosts before provider start using live load and authenticated seats",
+      "terms": [
+        "cluster scheduler",
+        "cross-host balancing",
+        "turn placement",
+        "thread handoff load"
+      ],
+      "upstream": []
+    },
+    {
       "id": "final-answers-machine-prompts",
       "summary": "Final answers only also hides machine-sent prompts (hooks, scheduled tasks, turn-end checks, other agents) together with their replies, and completed notifications",
       "terms": [

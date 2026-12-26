@@ -160,15 +160,22 @@ export function scoreNode(node: HostNodeSnapshot, workload: PlacementWorkload): 
       ? Math.min(1, Math.max(0, 1 - node.memAvailableGiB / node.memTotalGiB))
       : 1;
   const psiTerm = node.psi.cpu.some10 * 2.5 + node.psi.memory.some10 * 4.0;
+  // CPU utilization tops out at 100%. Count the additional runnable backlog once
+  // the host is busy, without mistaking isolated disk waits for CPU saturation.
+  const backlog =
+    cpuPercent >= 45 || node.psi.cpu.some10 > 0
+      ? Math.max(0, (node.loadAverage ?? 0) / node.cores - 1) * 50
+      : 0;
   const concurrencyTerm = (node.activeRuns / Math.max(1, node.maxConcurrentRuns)) * 45;
   const locality =
     workload.currentHostId !== undefined && node.environmentId === workload.currentHostId
       ? localityBonus(workload)
       : 0;
   return (
-    rolePenalty(node.roles, workload.weight) +
+    (workload.kind === "resumed_thread" ? 0 : rolePenalty(node.roles, workload.weight)) +
     (cpuPercent / 100) * 50 +
     memUsedRatio * 60 +
+    backlog +
     psiTerm +
     concurrencyTerm -
     locality
@@ -178,6 +185,7 @@ export function scoreNode(node: HostNodeSnapshot, workload: PlacementWorkload): 
 type StaticRejection =
   | "pinned_host_mismatch"
   | "seat_group_isolated"
+  | "provider_auth_unknown"
   | "provider_not_authenticated"
   | "missing_capabilities"
   | "insufficient_total_memory";
@@ -202,7 +210,9 @@ function checkStaticEligibility(
     return "seat_group_isolated";
   }
   if (!matchesProviderEligibility(node, workload)) {
-    return "provider_not_authenticated";
+    return workload.seatId && node.unknownProviderSeats?.includes(workload.seatId)
+      ? "provider_auth_unknown"
+      : "provider_not_authenticated";
   }
   if (!matchesCapabilities(node, workload.requiredCapabilities)) {
     return "missing_capabilities";
@@ -256,6 +266,7 @@ function summarizeStaticRejectReason(
   workload: PlacementWorkload,
   reasons: ReadonlySet<StaticRejection>,
 ): string {
+  if (reasons.has("provider_auth_unknown")) return "provider_auth_unknown";
   if (workload.pinnedHostId !== undefined) {
     if (reasons.has("seat_group_isolated")) return "pinned_host_seat_group_isolated";
     if (reasons.has("provider_not_authenticated")) return "pinned_host_provider_not_authenticated";
@@ -282,6 +293,7 @@ export function chooseHost(
   workload: PlacementWorkload,
   nodes: ReadonlyArray<HostNodeSnapshot>,
   nowMs: number,
+  refused?: (id: EnvironmentId, reason: string) => void,
 ): PlacementDecision {
   const uniqueNodes = deduplicateNodes(nodes);
   if (uniqueNodes.length === 0) {
@@ -303,6 +315,7 @@ export function chooseHost(
   for (const node of uniqueNodes) {
     const failure = checkStaticEligibility(node, workload, requiredSeatGroup, requiredMemGiB);
     if (failure !== null) {
+      refused?.(node.environmentId, failure);
       staticFailures.add(failure);
     } else {
       staticallyEligible.push(node);
@@ -321,6 +334,8 @@ export function chooseHost(
     const transientFailure = checkTransientEligibility(node, workload, requiredMemGiB, nowMs);
     if (transientFailure === null) {
       admitted.push({ node, score: scoreNode(node, workload) });
+    } else {
+      refused?.(node.environmentId, transientFailure);
     }
   }
 

@@ -166,6 +166,7 @@ export class HandoffGit extends Context.Service<
   {
     /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
     readonly canPack: (cwd: string) => Effect.Effect<boolean>;
+    readonly canPlace: (cwd: string) => Effect.Effect<boolean, HandoffGitError>;
     /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
@@ -174,6 +175,7 @@ export class HandoffGit extends Context.Service<
       readonly cwd: string;
       readonly handoffId: string;
       readonly outDir: string;
+      readonly requireCompleteWorkspace?: boolean;
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
       /** A new subagent checkout, or a branch carried by a previous move. */
       readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
@@ -1355,12 +1357,33 @@ const make = Effect.gen(function* () {
   const canPack: HandoffGit["Service"]["canPack"] = (cwd) =>
     ok(cwd, ["rev-parse", "--verify", "HEAD"]).pipe(Effect.orElseSucceed(() => false));
 
+  const includesAllFiles = Effect.fn("HandoffGit.includesAllFiles")(function* (topLevel: string) {
+    // An ignored directory can hold local databases, secrets or generated inputs.
+    const ignored = yield* git(
+      topLevel,
+      ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+      { outputMode: "truncate" },
+    );
+    return ignored.stdout === "" && !ignored.stdoutTruncated;
+  });
+  const canPlace = Effect.fn("HandoffGit.canPlace")(function* (cwd: string) {
+    const topLevel = yield* outPath(cwd, ["rev-parse", "--show-toplevel"]);
+    return path.resolve(cwd) === topLevel && (yield* includesAllFiles(topLevel));
+  });
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     if (!(yield* canPack(input.cwd))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
     // Resolve the repository root first so every whole-tree check covers sibling directories too.
     const topLevel = yield* outPath(input.cwd, ["rev-parse", "--show-toplevel"]);
+    if (input.requireCompleteWorkspace) {
+      if ((input.trackedFolders?.length ?? 0) > 0 || !(yield* includesAllFiles(topLevel)))
+        return yield* new HandoffGitStepError({
+          step: "placement",
+          detail: "The workspace includes files outside the Git snapshot.",
+        });
+    }
     const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
     for (const folder of input.trackedFolders ?? []) {
       yield* requireCleanTrackedRepository(folder, topLevel);
@@ -2381,7 +2404,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, pack, apply });
+  return HandoffGit.of({ canPack, canPlace, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

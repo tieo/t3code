@@ -13,6 +13,7 @@ import {
   VcsProcessExitError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -875,10 +876,12 @@ it.effect(
           });
         }),
       ).pipe(Layer.provide(baseRuntime));
+      let heldSince: number | undefined;
       let healthSnapshot = classifyHostHealth(15, 12);
       const layerExecutor = Layer.fresh(
         EffectWorker.layerExecutorWithOptions({
           readHostHealth: () => healthSnapshot,
+          pressureHoldTime: Effect.sync(() => heldSince),
         }),
       ).pipe(
         Layer.provide(
@@ -953,7 +956,8 @@ it.effect(
           assert.equal(deferredFourth.value.attemptCount, 0);
         }
 
-        // Direct human user message proceeds immediately even while automatic wakes are deferred.
+        // Host pressure also defers direct messages. A stopped monitor cannot hold them forever.
+        heldSince = (yield* Clock.currentTimeMillis) - 13_000;
         yield* outbox.enqueue([
           {
             id: "effect:human-direct",
@@ -962,6 +966,12 @@ it.effect(
             request: { type: "provider-turn.start", runId: humanRunId },
           },
         ]);
+        yield* worker.drain(5);
+        assert.deepEqual(yield* Ref.get(started), afterBurst);
+        const held = Option.getOrThrow(yield* outbox.get("effect:human-direct"));
+        assert.equal(held.attemptCount, 0);
+        assert.equal(held.status, "pending");
+        yield* TestClock.adjust(Duration.seconds(3));
         yield* worker.drain(5);
         const afterHuman = yield* Ref.get(started);
         assert.deepEqual(

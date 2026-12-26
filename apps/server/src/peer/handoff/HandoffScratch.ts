@@ -28,7 +28,12 @@ const unsupported = new ThreadHandoffError({
 });
 
 export const pack = Effect.fn("HandoffScratch.pack")(
-  function* (root: string, folder: string | null, outDir: string) {
+  function* (
+    root: string,
+    folder: string | null,
+    outDir: string,
+    requireCompleteWorkspace = false,
+  ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     // Never walk the shared scratch root, a replacement symlink, or an unrelated workspace.
@@ -67,8 +72,14 @@ export const pack = Effect.fn("HandoffScratch.pack")(
           name === "node_modules" ||
           name === ".env" ||
           name.startsWith(".env.")
-        )
+        ) {
+          if (requireCompleteWorkspace)
+            return yield* new ThreadHandoffError({
+              reason: "refused",
+              message: "The scratch folder contains files excluded from transfer.",
+            });
           continue;
+        }
         if (invalidName(name)) {
           return yield* new ThreadHandoffError({
             reason: "refused",

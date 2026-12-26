@@ -103,12 +103,13 @@ function nativeHost(museHome?: string) {
 
 it.layer(layerTest)("MuseDriver usage", (it) => {
   it.effect(
-    "keeps the newest complete account report across late reports and refresh without probing for usage",
+    "requires a valid allowance for sign in and keeps the newest complete account report",
     () =>
       Effect.gen(function* () {
         const hosts: ReturnType<typeof nativeHost>[] = [];
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        using spawn = vi.spyOn(spawner, "spawn").mockImplementation(() =>
+        let allowance: string | undefined;
+        using spawn = vi.spyOn(spawner, "spawn").mockImplementation((command) =>
           Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
@@ -118,7 +119,13 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
               stdin: Sink.drain,
-              stdout: Stream.encodeText(Stream.make("muse 1.0.3-R2198.1")),
+              stdout: Stream.encodeText(
+                Stream.make(
+                  "args" in command && command.args.includes("usage") && allowance !== undefined
+                    ? allowance
+                    : "muse 1.0.3-R2198.1",
+                ),
+              ),
               stderr: Stream.empty,
               all: Stream.empty,
               getInputFd: () => Sink.drain,
@@ -148,6 +155,11 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         yield* Stream.take(instance.snapshot.streamChanges, 1).pipe(Stream.runDrain);
         expect((yield* instance.snapshot.getSnapshot).status).toBe("ready");
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        expect((yield* instance.snapshot.getSnapshot).auth.status).toBe("unknown");
+        const window = { usedPercent: 1, resetsAtMs: 1791447761610 };
+        allowance = JSON.stringify({ allowance: { window, weekly: window } });
+        expect((yield* instance.snapshot.refresh).auth.status).toBe("authenticated");
+        allowance = undefined;
         const policy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",

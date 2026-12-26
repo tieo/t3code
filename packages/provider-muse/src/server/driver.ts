@@ -1,7 +1,13 @@
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import {
+  DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+  ProviderDriverKind,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
+import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
@@ -118,7 +124,7 @@ export const MuseDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-    // Only a running CLI reports usage; status probes cannot fetch it.
+    // A turn may publish a newer account report while a status probe runs.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
     const withLatestUsage = (provider: ServerProvider) =>
@@ -174,7 +180,7 @@ export const MuseDriver: ProviderDriver<
           env: processEnvironment,
         }),
       );
-      const [out] = yield* Effect.all(
+      const [out, exitCode] = yield* Effect.all(
         [
           child.stdout.pipe(
             Stream.decodeText(),
@@ -190,7 +196,7 @@ export const MuseDriver: ProviderDriver<
       yield* child.kill().pipe(Effect.ignore);
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       return (
-        museUsageJsonToLimits(out, checkedAt) ??
+        (exitCode === 0 ? museUsageJsonToLimits(out, checkedAt) : null) ??
         makeUnavailableUsageLimits({
           checkedAt,
           reason: "probeFailed",
@@ -212,6 +218,27 @@ export const MuseDriver: ProviderDriver<
         ),
       ),
     );
+    // A signed-out CLI still serves cached models. Only the account's own
+    // allowance or a recent live session report establishes authentication.
+    const verifyAccount = Effect.fn("MuseDriver.verifyAccount")(function* (
+      provider: ServerProvider,
+    ) {
+      if (!provider.enabled || provider.status !== "ready" || provider.auth.status !== "unknown")
+        return provider;
+      const limits = provider.usageLimits;
+      const now = yield* Clock.currentTimeMillis;
+      const age = limits ? now - Date.parse(limits.checkedAt) : Infinity;
+      const usage =
+        limits && age >= 0 && age < Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL)
+          ? limits
+          : yield* checkUsageLimits;
+      if (usage.unavailable || !usage.windows.length) return provider;
+      return {
+        ...provider,
+        auth: { ...provider.auth, status: "authenticated" as const },
+        usageLimits: usage,
+      };
+    });
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<MuseSettings>>({
       // Status refresh respects update checks; explicit updates use the resolver below.
       resolveMaintenance: (options) =>
@@ -232,6 +259,7 @@ export const MuseDriver: ProviderDriver<
       checkProvider: checkMuseProviderStatus(effectiveConfig, processEnvironment, cwd).pipe(
         Effect.map(stampIdentity),
         Effect.flatMap(withLatestUsage),
+        Effect.flatMap(verifyAccount),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),

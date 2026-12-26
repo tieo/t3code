@@ -385,7 +385,22 @@ describe("ClusterScheduler Stage 3 integration", () => {
         },
       ],
     });
-    expect(snapshot.usableProviders).toEqual(["antigravity", "muse"]);
+    expect(snapshot.usableProviders).toEqual(["antigravity"]);
+    expect(snapshot.unknownProviderSeats).toEqual(["muse", "muse-broken"]);
+    expect(
+      chooseHost(
+        {
+          kind: "resumed_thread",
+          weight: "light",
+          seatId: "muse",
+          provider: "muse",
+          seatGroup: "personal",
+          minMemGiB: 1.5,
+        },
+        [snapshot],
+        NOW_MS,
+      ),
+    ).toEqual({ kind: "reject", reason: "provider_auth_unknown" });
   });
 
   it.effect(
