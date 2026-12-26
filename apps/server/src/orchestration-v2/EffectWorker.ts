@@ -84,7 +84,7 @@ const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecuti
 
 // Pressure deferrals back off exponentially (deferred retries preserve
 // attemptCount, so the streak count lives here keyed by effect id).
-export const PRESSURE_DEFERRAL_BASE_MS = 3_000;
+const PRESSURE_DEFERRAL_BASE_MS = 3_000;
 export const PRESSURE_DEFERRAL_MAX_MS = 240_000;
 
 export const pressureDeferralRetryDelayMs = (consecutiveDeferrals: number): number =>

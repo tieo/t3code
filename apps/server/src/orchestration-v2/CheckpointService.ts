@@ -641,7 +641,7 @@ export const layer: Layer.Layer<
               })
             : Effect.void,
         ),
-        Effect.map(() => {}),
+        Effect.asVoid,
         Effect.mapError(
           (cause) =>
             new CheckpointBaselineCaptureError({
