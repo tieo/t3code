@@ -577,6 +577,7 @@ describe("resolveAutoSettlementAt", () => {
     const thread = shell({
       branch: "planning",
       latestUserMessageAt: at(-6 * 60_000),
+      latestRunId: RunId.make("run-done"),
       latestRunCompletedAt: at(-100),
       pullRequests: [link],
     });
