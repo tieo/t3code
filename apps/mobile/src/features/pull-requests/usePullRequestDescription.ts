@@ -16,6 +16,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
+import { msg } from "gt-react-native";
 
 /** The description with checkbox ticks shown before the host confirms them. */
 export function usePullRequestDescription(
@@ -47,7 +48,9 @@ export function usePullRequestDescription(
       const cause = squashAtomCommandFailure(response);
       Dialog.alert(
         gt`Could not save the description`,
-        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
+          : gt`Try again.`,
       );
     }
     if (savesRunning.current === 0) refreshDetail();

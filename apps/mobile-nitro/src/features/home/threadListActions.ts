@@ -245,7 +245,11 @@ async function runUndoPlan(
               threadEnvironment.snooze,
               {
                 environmentId: thread.environmentId,
-                input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+                input: {
+                  threadId: thread.id,
+                  snoozedUntil: step.snoozedUntil,
+                  snoozeReason: "user",
+                },
               },
               { reportFailure: false },
             ),
@@ -475,7 +479,14 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.snooze,
-      { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
+      {
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.id,
+          snoozedUntil,
+          snoozeReason: "user",
+        },
+      },
       { reportFailure: false },
     );
     if (result._tag === "Failure") {
@@ -1104,7 +1115,14 @@ export async function snoozeThreads(
         const result = await runAtomCommand(
           appAtomRegistry,
           threadEnvironment.snooze,
-          { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
+          {
+            environmentId: thread.environmentId,
+            input: {
+              threadId: thread.id,
+              snoozedUntil,
+              snoozeReason: "user",
+            },
+          },
           { reportFailure: false },
         );
         if (result._tag === "Failure") {

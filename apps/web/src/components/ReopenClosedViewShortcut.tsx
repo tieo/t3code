@@ -57,6 +57,7 @@ import { toastManager } from "./ui/toast";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { readWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { msg } from "gt-react";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -364,7 +365,7 @@ export function ReopenClosedViewShortcut() {
         toastManager.add({
           type: "error",
           title: gt`Could not reopen view`,
-          description: thrownErrorMessage(error, m) ?? String(error),
+          description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
         });
       });
   });

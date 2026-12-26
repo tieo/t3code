@@ -129,13 +129,14 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   });
   const onError = vi.fn();
   const platform = createBrowserVoiceInputPlatform({
-    prepared,
+    getPrepared: () => prepared,
     hasAudioConsent: () => true,
     getStreamingEnabled: () => streaming,
     getTranscriptionOptions: () => options,
     getMicrophoneId: () => "",
     onLevel() {},
     onText() {},
+    onInstallProgress() {},
     onError,
   });
   const commitDraft = vi.fn();
@@ -235,7 +236,8 @@ it("streams the opening audio in order when the destination becomes ready during
   microphone.feed(continuing);
   await platform.recorder.stop();
   expect(feed.mock.calls).toEqual([[opening], [continuing]]);
-  expect(platform.recorder.uri).toBeNull();
+  // The streamed audio is also kept, so a stream that dies can still be uploaded.
+  expect(platform.recorder.uri).not.toBeNull();
   await expect(transcription.streaming?.finish({ signal: abort.signal })).resolves.toBe("hello");
 });
 
@@ -276,7 +278,7 @@ it.each([
     });
     const abort = new AbortController();
     const platform = createBrowserVoiceInputPlatform({
-      prepared,
+      getPrepared: () => prepared,
       hasAudioConsent: () => true,
       getStatusListener: () => onStatus,
       getStreamingEnabled: () => enabled,
@@ -288,6 +290,7 @@ it.each([
       getMicrophoneId: () => "",
       onLevel() {},
       onText() {},
+      onInstallProgress() {},
       onError() {},
     });
     using _abort = {

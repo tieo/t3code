@@ -1,0 +1,749 @@
+/**
+ * Plan a same-tag Android attach against already-published assets (name ->
+ * "sha256:<hex>" digest): matching assets are skipped, missing assets are
+ * uploaded, and any digest mismatch throws before any write so published
+ * APK bytes are never replaced.
+ */
+function androidAttachPlan(existingDigests, expectedDigests) {
+  const upload = [];
+  const skip = [];
+  for (const [name, expected] of Object.entries(expectedDigests)) {
+    const existing = existingDigests?.[name];
+    if (existing === undefined) {
+      upload.push(name);
+      continue;
+    }
+    if (existing !== `sha256:${expected}`) {
+      throw new Error(
+        `Published asset ${name} digest ${existing} does not match the built ${expected}; refusing to replace published bytes`,
+      );
+    }
+    skip.push(name);
+  }
+  return { upload, skip };
+}
+
+/**
+ * Attach Android assets to an existing release without overwriting: uploads
+ * only missing assets, then updates SHA256SUMS last only when its digest
+ * differs from the built one. A digest mismatch throws before any write.
+ */
+async function attachAndroidAssets({
+  existingDigests,
+  expectedDigests,
+  sumsDigest,
+  uploadAssets,
+  uploadSums,
+}) {
+  const plan = androidAttachPlan(existingDigests, expectedDigests);
+  if (plan.upload.length > 0) {
+    await uploadAssets(plan.upload);
+  }
+  let sumsUpdated = false;
+  if (existingDigests?.SHA256SUMS !== `sha256:${sumsDigest}`) {
+    await uploadSums();
+    sumsUpdated = true;
+  }
+  return { uploaded: plan.upload, skipped: plan.skip, sumsUpdated };
+}
+
+/**
+ * Merge built checksum entries into the published SHA256SUMS text: every
+ * published entry is preserved, expected entries not already present are
+ * appended, and a digest conflict or malformed published line throws before
+ * any write. Returns merged text with a trailing newline.
+ */
+function mergeSumsEntries(publishedText, expectedEntries) {
+  const lines = [];
+  const publishedByName = new Map();
+  for (const raw of String(publishedText ?? "").split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
+    if (!match) {
+      throw new Error(`Published SHA256SUMS line is malformed: ${line}; refusing to overwrite it`);
+    }
+    const [, digest, name] = match;
+    const prior = publishedByName.get(name);
+    if (prior !== undefined && prior !== digest) {
+      throw new Error(
+        `Published SHA256SUMS has conflicting entries for ${name}; refusing to overwrite it`,
+      );
+    }
+    if (prior === undefined) {
+      publishedByName.set(name, digest);
+      lines.push(line);
+    }
+  }
+  for (const { name, sha256 } of expectedEntries) {
+    if (!/^[a-f0-9]{64}$/.test(sha256 ?? "")) {
+      throw new Error(`Built checksum entry for ${name} is not a SHA-256 digest`);
+    }
+    const published = publishedByName.get(name);
+    if (published !== undefined) {
+      if (published !== sha256) {
+        throw new Error(
+          `Published SHA256SUMS entry for ${name} (${published}) does not match the built ${sha256}; refusing to overwrite published bytes`,
+        );
+      }
+      continue;
+    }
+    lines.push(`${sha256}  ${name}`);
+    publishedByName.set(name, sha256);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function releaseProfile(profile, full) {
+  if (full && profile !== undefined && profile !== "safe") {
+    throw new Error("--full requires the safe release profile");
+  }
+  const value = full ? "safe" : (profile ?? "fast");
+  if (value !== "fast" && value !== "medium" && value !== "safe") {
+    throw new Error("--profile must be fast, medium, or safe");
+  }
+  return value;
+}
+
+function matchingReleaseImage(checkImage, archiveImage) {
+  return (
+    typeof checkImage === "string" &&
+    /^(?:sha256:)?[a-f0-9]{64}$/.test(checkImage) &&
+    checkImage === archiveImage
+  );
+}
+
+function archiveFromReceipts(sha, gate, archive) {
+  const name = `t3-${archive.version}-linux-x64.tar.gz`;
+  const tagPrefix = `fork-v${archive.version}-`;
+  const tagCommit = archive.tag.startsWith(tagPrefix) ? archive.tag.slice(tagPrefix.length) : "";
+  if (
+    archive.sha !== sha ||
+    gate.sha !== sha ||
+    !matchingReleaseImage(gate.imageId, archive.imageId) ||
+    !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(archive.version) ||
+    !/^[a-f0-9]{7,40}$/.test(tagCommit) ||
+    !sha.startsWith(tagCommit) ||
+    archive.files.length !== 2 ||
+    !archive.files.includes(name) ||
+    !archive.files.includes("SHA256SUMS")
+  ) {
+    throw new Error("Archive and release gate receipts do not match the requested release");
+  }
+  return name;
+}
+
+function publishedCliCheckBase({ release, sums, refs, target, isAncestor }) {
+  const fail = (message) => {
+    throw new Error(`${message}. Pass --check-base with an explicit ancestor`);
+  };
+  const tag = release?.tagName;
+  const match = /^fork-v(\d+\.\d+\.\d+(?:-[\w.]+)?)-([a-f0-9]{7,40})$/.exec(tag);
+  if (!match || release.isDraft !== false || !Array.isArray(release.assets)) {
+    return fail("The latest release is not a published CLI archive");
+  }
+
+  const name = `t3-${match[1]}-linux-x64.tar.gz`;
+  const archive = release.assets.find((asset) => asset?.name === name);
+  const digest = /^sha256:([a-f0-9]{64})$/.exec(archive?.digest)?.[1];
+  if (
+    !digest ||
+    !release.assets.some((asset) => asset?.name === "SHA256SUMS") ||
+    !sums.trim().split("\n").includes(`${digest}  ${name}`)
+  ) {
+    return fail("The latest CLI archive checksum could not be verified");
+  }
+
+  const tagRef = `refs/tags/${tag}`;
+  const hashes = new Map(
+    refs
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [sha, ref] = line.split("\t");
+        return [ref, sha];
+      }),
+  );
+  const sha = hashes.get(`${tagRef}^{}`) ?? hashes.get(tagRef);
+  if (
+    !/^[a-f0-9]{40}$/.test(sha) ||
+    !sha.startsWith(match[2]) ||
+    sha === target ||
+    !isAncestor(sha, target)
+  ) {
+    return fail(`Published release ${tag} is not a strict ancestor of the candidate`);
+  }
+  return sha;
+}
+
+// The release planner only narrows a complete, successful baseline. A change to
+// the workspace graph or test scripts must first establish another baseline.
+function selectSuites(names, receipt, fingerprint, changes, ci) {
+  if (
+    !receipt ||
+    !/^[a-f0-9]{40}$/.test(receipt.sha) ||
+    receipt.fingerprint !== fingerprint ||
+    !Array.isArray(receipt.passed) ||
+    receipt.passed.length !== names.length ||
+    !names.every((name) => receipt.passed.includes(name))
+  )
+    return names;
+
+  const packages = ci.readWorkspace();
+  const tested = new Set(packages.filter((pkg) => pkg.hasTest).map((pkg) => pkg.name));
+  if (!names.every((name) => tested.has(name))) return names;
+  const paths = changes(receipt.sha);
+  if (!Array.isArray(paths) || paths.some((path) => !path || /[\r\n]/.test(path))) return names;
+  const { affected } = ci.decide(paths, packages, false);
+  return names.filter((name) => affected.includes(name));
+}
+
+function validationSuites(names, receipt, sha, fingerprint) {
+  if (
+    !receipt ||
+    receipt.sha !== sha ||
+    receipt.fingerprint !== fingerprint ||
+    !Array.isArray(receipt.passed) ||
+    new Set(receipt.passed).size !== receipt.passed.length ||
+    !receipt.passed.every((name) => names.includes(name))
+  )
+    return names;
+  return names.filter((name) => !receipt.passed.includes(name));
+}
+
+// Remaining validation sets whose peak was measured on the release host, installation included.
+// Suite count alone cannot tell these checks from a browser or server suite, so a set
+// gets a smaller reservation only when all its suites sit inside one measured set.
+const SMALL_SUITES = [
+  "@t3tools/oxlint-plugin-t3code",
+  "@t3tools/task-cache",
+  "effect-acp",
+  "effect-codex-app-server",
+];
+const MEASURED_VALIDATION = [
+  { peakGiB: 2.26, suites: SMALL_SUITES },
+  // fork-validation-169fe41, heavy-queue job mxn2c8yj076b1a.
+  {
+    peakGiB: 2.94,
+    suites: [...SMALL_SUITES, "@t3tools/contracts", "@t3tools/secret-provider-core"],
+  },
+];
+const HEADROOM = 1.2;
+
+// The key carries the reservation, so a validation queued under one sizing never runs
+// after the sizing changed; the fingerprint ties it to the measured toolchain's lockfile.
+function smallValidationKey(remaining, fingerprint) {
+  if (remaining.length === 0 || !/^[a-f0-9]{64}$/.test(fingerprint)) return undefined;
+  const covering = MEASURED_VALIDATION.filter((set) =>
+    remaining.every((name) => set.suites.includes(name)),
+  ).toSorted((a, b) => a.peakGiB - b.peakGiB)[0];
+  if (!covering) return undefined;
+  return `${fingerprint}:${Math.ceil(covering.peakGiB * HEADROOM)}`;
+}
+
+// The reservation in GiB a key from smallValidationKey stands for.
+/**
+ * The output of an earlier Android build of `sha` that finished, from the receipts its build kept
+ * beside its APKs (each the APK lines, then the build's receipt line). Undefined when none did.
+ */
+function reusableAndroid(text, sha, buildPrefix, apkPrefix) {
+  let apks = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith(apkPrefix)) {
+      apks.push(line);
+      continue;
+    }
+    if (!line.startsWith(buildPrefix)) continue;
+    const group = apks;
+    apks = [];
+    try {
+      const receipt = JSON.parse(line.slice(buildPrefix.length));
+      const built = group.map((entry) => JSON.parse(entry.slice(apkPrefix.length)));
+      if (
+        receipt.sha === sha &&
+        built.length === 2 &&
+        built.every((apk) => apk.sha === sha && /^[a-f0-9]{64}$/.test(apk.sha256))
+      ) {
+        return [...group, line].join("\n");
+      }
+    } catch {
+      // A receipt cut short by a full disk or a kill is no build to reuse.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A release step's memory ask in GiB from heavy-queue's records of its last runs on the build host:
+ * a quarter above the highest peak, in half GiB steps, held at what the batch slice holds. The
+ * fallback stands until two runs carry a peak. Labels once carried the commit, so both count.
+ */
+function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
+  const label = `fork-${kind}`;
+  const peaks = records
+    .filter(
+      (record) =>
+        (record.label === label || record.label?.startsWith(`${label}-`)) &&
+        typeof record.peakGB === "number",
+    )
+    .slice(-STEP_RUNS)
+    .map((record) => record.peakGB);
+  const wanted = peaks.length < 2 ? fallback : Math.ceil(Math.max(...peaks) * 1.25 * 2) / 2;
+  return Math.min(wanted, ceiling);
+}
+const STEP_RUNS = 5;
+
+/**
+ * The checks step's ask: measured fork-checks peaks when at least two runs
+ * carry one (a quarter above the highest), else the recorded asks, else the
+ * fallback. Historical asks alone never hold the ask up: an old worst-case
+ * reservation once kept 16 GiB asked while the hardware sat idle behind it.
+ */
+function checksMemAsk(records, asked, fallback, ceiling = Number.POSITIVE_INFINITY) {
+  const peaks = records.filter(
+    (record) =>
+      (record.label === "fork-checks" || record.label?.startsWith("fork-checks-")) &&
+      typeof record.peakGB === "number",
+  );
+  const wanted =
+    peaks.length >= 2
+      ? stepMem(records, "checks", fallback, ceiling)
+      : asked.length > 0
+        ? Math.max(...asked)
+        : fallback;
+  return Math.min(wanted, ceiling);
+}
+
+/**
+ * The largest memory ask in GiB a release step makes on a batch slice whose MemoryMax is
+ * memoryMax bytes: a GiB below the slice, since work outside heavy-queue holds some of the slice
+ * and an ask of the whole slice would wait for it to be empty.
+ */
+function askCeiling(memoryMax) {
+  return /^\d+$/.test(memoryMax.trim())
+    ? Math.floor(Number(memoryMax) / 2 ** 30) - 1
+    : Number.POSITIVE_INFINITY;
+}
+
+/**
+ * The largest CPU ask (whole cores) a batch step makes on a batch slice whose
+ * CPUQuotaPerSecUSec is `cpuQuota` (e.g. "12s", "6s", "1500ms", "1min 30s", "infinity").
+ */
+function cpuAskCeiling(cpuQuota) {
+  const text = String(cpuQuota ?? "").trim();
+  if (!text || text === "infinity") return Number.POSITIVE_INFINITY;
+  let seconds = 0;
+  let matched = false;
+  for (const part of text.split(/\s+/)) {
+    const match = /^(\d+(?:\.\d+)?)(min|ms|us|s)$/.exec(part);
+    if (!match) return Number.POSITIVE_INFINITY;
+    matched = true;
+    const value = Number(match[1]);
+    const unit = match[2];
+    if (unit === "min") seconds += value * 60;
+    else if (unit === "s") seconds += value;
+    else if (unit === "ms") seconds += value / 1000;
+    else if (unit === "us") seconds += value / 1_000_000;
+  }
+  if (!matched || !Number.isFinite(seconds) || seconds <= 0) return Number.POSITIVE_INFINITY;
+  return Math.max(1, Math.floor(seconds));
+}
+
+/**
+ * The checks step's CPU ask: up to `maxCpus` cores, bounded by the build host's
+ * batch.slice CPUQuotaPerSecUSec so it never exceeds host CPU governance.
+ */
+function checksCpuAsk(cpuCeiling, maxCpus = 12, fallback = 8) {
+  return Number.isFinite(cpuCeiling)
+    ? Math.max(1, Math.min(maxCpus, Math.floor(cpuCeiling)))
+    : fallback;
+}
+
+function validationKeyMem(key) {
+  const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
+  return match ? match[1] : undefined;
+}
+
+const ANDROID_INPUT_PREFIXES = [
+  "apps/mobile/",
+  "apps/mobile-nitro/",
+  "packages/client-runtime/",
+  "packages/contracts/",
+  "packages/shared/",
+  "native/libghostty-vt/",
+  "patches/",
+];
+const ANDROID_INPUT_FILES = new Set([
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "package.json",
+  "fork/releaser/android.ts",
+]);
+const ANDROID_APPS = ["@t3tools/mobile", "@t3tools/mobile-nitro"];
+
+function androidInputPrefixes(packages) {
+  const prefixes = new Set(ANDROID_INPUT_PREFIXES);
+  if (!Array.isArray(packages)) return prefixes;
+  const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
+  const seen = new Set();
+  const queue = [...ANDROID_APPS];
+  while (queue.length > 0) {
+    const name = queue.pop();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const pkg = byName.get(name);
+    if (!pkg) continue;
+    if (typeof pkg.dir === "string" && pkg.dir) prefixes.add(`${pkg.dir.replace(/\/+$/, "")}/`);
+    for (const dep of pkg.deps ?? []) queue.push(dep);
+  }
+  return prefixes;
+}
+
+/** Whether any changed path can affect the signed Android APKs; malformed lists fail open. */
+function androidInputsChanged(paths, packages) {
+  if (!Array.isArray(paths) || paths.some((file) => !file || /[\r\n]/.test(file))) return true;
+  const prefixes = [...androidInputPrefixes(packages)];
+  return paths.some(
+    (file) => ANDROID_INPUT_FILES.has(file) || prefixes.some((prefix) => file.startsWith(prefix)),
+  );
+}
+
+/**
+ * Most recently published non-draft fork release carrying apks.json and both Android APKs
+ * whose commit is a strict ancestor of `target`.
+ */
+function latestAndroidReleaseBase({ releases, target, isAncestor }) {
+  if (!Array.isArray(releases)) return undefined;
+  const ordered = releases
+    .filter((release) => release && release.draft === false)
+    .toSorted(
+      (a, b) =>
+        (Date.parse(b.published_at || b.created_at || "") || 0) -
+        (Date.parse(a.published_at || a.created_at || "") || 0),
+    );
+  for (const release of ordered) {
+    const tag = release.tag_name;
+    const match =
+      typeof tag === "string"
+        ? /^fork-v\d+\.\d+\.\d+(?:-[\w.]+)?-([a-f0-9]{7,40})$/.exec(tag)
+        : null;
+    if (!match || !Array.isArray(release.assets)) continue;
+    const names = release.assets
+      .map((asset) => asset?.name)
+      .filter((name) => typeof name === "string");
+    if (
+      !names.includes("apks.json") ||
+      !names.some((name) => /^t3code-mobile-android-\d+\.apk$/.test(name)) ||
+      !names.some((name) => /^t3code-nitro-android-\d+\.apk$/.test(name))
+    ) {
+      continue;
+    }
+    const sha = release.target_commitish;
+    if (
+      typeof sha === "string" &&
+      /^[a-f0-9]{40}$/.test(sha) &&
+      sha.startsWith(match[1]) &&
+      sha !== target &&
+      isAncestor(sha, target)
+    ) {
+      return { tag, sha };
+    }
+  }
+  return undefined;
+}
+
+// Coalescing: a release for a rev on main supersedes older same-kind release
+// units (ancestors of the new rev, or diverged revs no longer on main), so
+// concurrent descendant/diverged builds do not starve the queue. A rev that
+// is not itself on main never cancels anything.
+function shouldCancelSupersededRelease({
+  sameRev,
+  otherIsAncestorOfNew,
+  otherIsAncestorOfMain,
+  newIsAncestorOfMain,
+  otherAndroidPending = false,
+  newCliOnly = false,
+}) {
+  if (sameRev || !newIsAncestorOfMain) return false;
+  // A CLI-only successor (Android skipped by flag or by unchanged mobile
+  // inputs) must not cancel an ancestor whose Android delivery is still
+  // pending: nobody would ever upload those APKs (ef8b34b lost its Android
+  // build to a --skip-android successor on 2026-12-24).
+  if (otherAndroidPending && newCliOnly) return false;
+  return otherIsAncestorOfNew || !otherIsAncestorOfMain;
+}
+
+/**
+ * Whether a release log shows a published CLI whose Android delivery has not
+ * completed and was not deliberately skipped. Deliberate skips log
+ * "Skipping Android APKs", so they never hold a successor up.
+ */
+function androidDeliveryPending(logText) {
+  const text = String(logText ?? "");
+  if (!/"published"\s*:\s*true/.test(text)) return false;
+  if (text.includes("FORK_RELEASE_ANDROID ")) return false;
+  if (text.includes("Skipping Android APKs")) return false;
+  return true;
+}
+
+// A starter is stale when a newer same-kind unit for a descendant rev on main
+// is already active: starting anyway would run two tip builds at once.
+function isStaleReleaseStarter({ sameRev, newIsAncestorOfOther, otherIsAncestorOfMain }) {
+  return !sameRev && newIsAncestorOfOther && otherIsAncestorOfMain;
+}
+
+function releasePriority(value) {
+  const priority = value ?? "normal";
+  if (priority !== "normal" && priority !== "p0") {
+    throw new Error("--priority must be p0 or normal");
+  }
+  return priority;
+}
+
+function releaseUnitRev(unitName) {
+  const match =
+    /^fork-release-(connector-)?([a-f0-9]{7,40})(?:-[^.]*?)?\.service$/.exec(unitName) ??
+    /^fork-release-(connector-)?([a-f0-9]{7,40})(?:-[^.]*?)?$/.exec(unitName);
+  if (!match) return null;
+  return {
+    kind: match[1] === undefined ? "release" : "connector",
+    short: match[2],
+    trial: unitName.includes("-trial"),
+    priority: unitName
+      .replace(/\.service$/, "")
+      .split("-")
+      .includes("p0")
+      ? "p0"
+      : "normal",
+  };
+}
+
+// Queued heavy-queue jobs of lower priority (or of a superseded rev) may be
+// preempted by a p0/tip build; a running job never is.
+function shouldPreemptPendingReleaseJob({ state, otherPriority, newPriority, superseded }) {
+  if (state === "running") return false;
+  if (superseded) return true;
+  return newPriority === "p0" && otherPriority !== "p0";
+}
+
+function pendingReleaseJobsToCancel(jobs, { supersededShas = [], newPriority = "normal" } = {}) {
+  if (!Array.isArray(jobs)) return [];
+  const cancelled = [];
+  for (const job of jobs) {
+    if (!job || typeof job.id !== "string" || typeof job.label !== "string") continue;
+    if (!job.label.startsWith("fork-")) continue;
+    const sha = /--sha ([a-f0-9]{7,40})/.exec(typeof job.cmd === "string" ? job.cmd : "")?.[1];
+    const superseded =
+      sha !== undefined &&
+      supersededShas.some((other) => other.startsWith(sha) || sha.startsWith(other));
+    if (
+      shouldPreemptPendingReleaseJob({
+        state: job.state,
+        otherPriority: job.priority === "p0" ? "p0" : "normal",
+        newPriority,
+        superseded,
+      })
+    ) {
+      cancelled.push(job.id);
+    }
+  }
+  return cancelled;
+}
+
+// `systemctl --user list-jobs --no-legend` lines: "<id> <unit> <type> <state>".
+// Queued-but-not-started units sit here, invisible to list-units --state=active.
+function systemdJobsForUnits(text) {
+  const jobs = [];
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const [id, unit] = line.trim().split(/\s+/);
+    if (/^\d+$/.test(id ?? "") && unit?.startsWith("fork-release-")) jobs.push({ id, unit });
+  }
+  return jobs;
+}
+
+/**
+ * Gate-failure taxonomy: FAIL/assertions are real reds; timeouts, OOM kills and
+ * transport failures retry once; anything else stops as unknown.
+ */
+function classifyGateFailure({ exitCode, logText } = {}) {
+  const text = String(logText ?? "").replace(/\u001b\[[0-9;]*m/g, "");
+  const steps = [];
+  const summary = text.split("check:changed summary")[1] ?? "";
+  for (const line of summary.split("\n")) {
+    const [outcome, step, time] = line.trim().split(/\s{2,}/);
+    if (outcome === "FAIL" || outcome === "TIMEOUT") {
+      steps.push({ step: step ?? "unknown", outcome, time: time ?? "" });
+    }
+  }
+  const files = [
+    ...new Set(
+      text
+        .split("\n")
+        .filter((line) => /FAIL|AssertionError|✗|×/.test(line))
+        .flatMap((line) =>
+          [...line.matchAll(/[\w/@][\w/@.-]*\.(?:test|spec)\.[tj]sx?/g)].map((m) => m[0]),
+        ),
+    ),
+  ];
+  const failedSteps = steps.filter((step) => step.outcome === "FAIL").map((step) => step.step);
+  const flakeSignal = steps.find((step) => step.outcome === "TIMEOUT")
+    ? `check:changed step timed out: ${steps.find((step) => step.outcome === "TIMEOUT").step}`
+    : /heavy-queue had no room|QUEUE_GAVE_UP/.test(text)
+      ? "heavy-queue had no room"
+      : exitCode === 124 || exitCode === 137
+        ? `killed or timed out (exit ${exitCode})`
+        : /\bOOMKilled\b|Out of memory|Killed process|signal SIG(KILL|TERM)\b/.test(text)
+          ? "out of memory"
+          : /\b(?:ETIMEDOUT|ECONNRESET|ENOSPC|EAI_AGAIN)\b|timed out|TimeoutError|fetch failed|network/i.test(
+                text,
+              )
+            ? "timeout or transport failure"
+            : undefined;
+  const red = failedSteps.length > 0 || files.length > 0 || /AssertionError/.test(text);
+  const kind = red ? "red" : flakeSignal ? "flake" : "unknown";
+  return {
+    kind,
+    retry: kind === "flake",
+    steps: steps.map((step) => `${step.step}: ${step.outcome} ${step.time}`.trim()),
+    files,
+    reason: red
+      ? failedSteps.length > 0
+        ? `check:changed failed: ${failedSteps.join(", ")}`
+        : "assertion failures in the gate log"
+      : (flakeSignal ?? "no FAIL, assertion, or infra signal in the gate log"),
+  };
+}
+
+// Oldest releaser commit a launch may run from. A checkout predating the
+// serializer has no supersede logic at all and would silently bypass
+// coalescing (the 17:58:02 tip launch from e379e2d), so current code refuses
+// to act from such a checkout instead of launching unserialized.
+const REQUIRED_RELEASER_REV = "cd16d3e6dc56a7ab7a6b5223b54e891b2ef84f38";
+
+/**
+ * Why this checkout must refuse to launch, or undefined when it may proceed.
+ * `containsRequired` is whether REQUIRED_RELEASER_REV is an ancestor of (or
+ * equal to) the checkout's HEAD; unknown ancestry (unresolvable revs) refuses
+ * too — an unverified checkout may not launch a tip build.
+ */
+function staleCheckoutReason({ headRev, containsRequired }) {
+  if (typeof headRev !== "string" || !/^[a-f0-9]{40}$/.test(headRev)) {
+    return "cannot resolve this checkout's revision";
+  }
+  if (containsRequired === true) return undefined;
+  return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (${REQUIRED_RELEASER_REV.slice(0, 7)})`;
+}
+
+// The systemd unit this process runs in, parsed from /proc/self/cgroup, or
+// undefined outside a unit. A launcher that names its systemd-run unit
+// fork-release-<rev> collides with the child unit releaseInUnit would spawn:
+// active() then sees the launcher itself and follows it forever.
+function systemdUnitFromCgroup(text) {
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const segments = line.split(":").at(-1)?.split("/").filter(Boolean) ?? [];
+    // The innermost segment is this process's own unit/scope.
+    const own = segments.at(-1);
+    if (own && /\.(?:service|scope)$/.test(own)) return own;
+  }
+  return undefined;
+}
+
+/** True when the unit this process runs in is the very unit it would spawn. */
+function releaseUnitCollision(ownUnit, targetUnit) {
+  const normalize = (unit) =>
+    typeof unit === "string" ? unit.replace(/\.(?:service|scope)$/, "") : undefined;
+  const own = normalize(ownUnit);
+  return own !== undefined && own === normalize(targetUnit);
+}
+
+/** Publication identity ignoring priority (kind, rev, profile, trial-ness):
+ * a second caller joins the existing unit instead of starting a duplicate.
+ * Undefined for non-release units. */
+function publicationKey(unitName) {
+  const parsed = releaseUnitRev(unitName);
+  if (parsed === null) return undefined;
+  const base = String(unitName)
+    .replace(/^fork-release-/, "")
+    .replace(/\.service$/, "");
+  const rest = base
+    .slice(base.indexOf(parsed.short) + parsed.short.length)
+    .split("-")
+    .filter((token) => token && token !== "p0" && token !== "trial");
+  return [parsed.kind, parsed.short, rest.join("-"), parsed.trial ? "trial" : "live"].join(":");
+}
+
+const GATE_FAILURE_PREFIX = "FORK_GATE_FAILURE ";
+
+/** The last taxonomy line a release log published, or undefined when it published none. */
+function lastGateFailure(logText) {
+  const lines = String(logText ?? "")
+    .split("\n")
+    .filter((line) => line.includes(GATE_FAILURE_PREFIX));
+  const last = lines[lines.length - 1];
+  if (last === undefined) return undefined;
+  try {
+    return JSON.parse(last.slice(last.indexOf(GATE_FAILURE_PREFIX) + GATE_FAILURE_PREFIX.length));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Indexes of the exact IPv6-only pairing case in one suite's failed list:
+ * file segment ends in pair.test.ts exactly and the last segment is the
+ * case name exactly, so near-miss files and second IPv6-named cases stay.
+ */
+function pairIpv6FailureIndexes(failedTests) {
+  const indexes = [];
+  failedTests.forEach((test, index) => {
+    const segments = test.split(">").map((segment) => segment.trim());
+    const file = segments[0] ?? "";
+    const base = file.split("/").at(-1);
+    const last = segments.at(-1) ?? "";
+    if (
+      base === "pair.test.ts" &&
+      last === "publishes an IPv6-only server through Tailscale Serve when pairing"
+    ) {
+      indexes.push(index);
+    }
+  });
+  return indexes;
+}
+
+module.exports = {
+  pairIpv6FailureIndexes,
+  REQUIRED_RELEASER_REV,
+  staleCheckoutReason,
+  androidAttachPlan,
+  attachAndroidAssets,
+  mergeSumsEntries,
+  androidDeliveryPending,
+  androidInputsChanged,
+  askCeiling,
+  checksCpuAsk,
+  cpuAskCeiling,
+  archiveFromReceipts,
+  classifyGateFailure,
+  isStaleReleaseStarter,
+  lastGateFailure,
+  latestAndroidReleaseBase,
+  matchingReleaseImage,
+  pendingReleaseJobsToCancel,
+  publicationKey,
+  publishedCliCheckBase,
+  releasePriority,
+  releaseUnitCollision,
+  releaseProfile,
+  reusableAndroid,
+  selectSuites,
+  stepMem,
+  checksMemAsk,
+  systemdJobsForUnits,
+  systemdUnitFromCgroup,
+  validationSuites,
+  releaseUnitRev,
+  shouldCancelSupersededRelease,
+  shouldPreemptPendingReleaseJob,
+  smallValidationKey,
+  validationKeyMem,
+};

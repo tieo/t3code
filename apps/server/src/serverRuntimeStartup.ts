@@ -55,6 +55,7 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { watchServerShutdown } from "./serverShutdown.ts";
 import { forkParked, forkParkedFiber } from "./serverActivation.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as HealthTelemetry from "./telemetry/HealthTelemetry.ts";
@@ -549,6 +550,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
   const healthTelemetry = yield* Effect.serviceOption(HealthTelemetry.HealthTelemetry);
 
+  yield* watchServerShutdown;
   const commandGate = yield* makeCommandGate;
   const httpListening = yield* Deferred.make<void>();
   const effectWorkerFiber = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);

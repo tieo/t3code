@@ -26,6 +26,7 @@ export interface IncomingShareInboxDependencies {
   readonly cleanupReplayedPayloads?: (payloads: ReadonlyArray<SharePayload>) => Promise<void>;
   readonly idForPayloads: (payloads: ReadonlyArray<SharePayload>) => Promise<string>;
   readonly now: () => string;
+  readonly onRedelivery?: (shareId: string) => void;
   readonly onClearError?: (error: unknown) => void;
   readonly onCleanupError?: (error: unknown) => void;
 }
@@ -68,11 +69,22 @@ export class IncomingShareInbox {
     });
   }
 
-  private clearNativePayloads(): void {
+  private unacknowledgedId: string | null = null;
+
+  private clearNativePayloads(shareId: string): void {
     try {
       this.dependencies.clearPayloads();
+      this.unacknowledgedId = null;
     } catch (error) {
+      this.unacknowledgedId = shareId;
       this.dependencies.onClearError?.(error);
+      // Expo on Android clears its intent before deleting cached files. A cache
+      // error can therefore leave the slot ready for a new, identical handoff.
+      try {
+        if (this.dependencies.getPayloads().length === 0) this.unacknowledgedId = null;
+      } catch (readError) {
+        this.dependencies.onClearError?.(readError);
+      }
     }
   }
 
@@ -88,8 +100,9 @@ export class IncomingShareInbox {
     return this.runExclusive(async () => {
       const payloads = options.ingestNative ? this.dependencies.getPayloads() : [];
       // A resume without a native handoff has nothing new to read.
-      if (options.ingestNative && payloads.length === 0 && this.drafts !== null) {
-        return this.drafts;
+      if (options.ingestNative && payloads.length === 0) {
+        this.unacknowledgedId = null;
+        if (this.drafts !== null) return this.drafts;
       }
       const loaded = await this.dependencies.loadDrafts();
       const persisted = sortAndDedupeIncomingShares(loaded);
@@ -99,12 +112,20 @@ export class IncomingShareInbox {
 
       // Payload-derived ids reuse the inbox item after a crash between durable write and native acknowledgement.
       const shareId = await this.dependencies.idForPayloads(payloads);
-      if (loaded.some((draft) => draft.id === shareId)) {
+      // The import can consume its draft before native acknowledgement succeeds.
+      if (this.unacknowledgedId === shareId) {
+        this.clearNativePayloads(shareId);
+        return this.drafts ?? persisted;
+      }
+      const existing = persisted.find((draft) => draft.id === shareId);
+      if (existing) {
         if (this.dependencies.cleanupReplayedPayloads) {
           await this.cleanup(() => this.dependencies.cleanupReplayedPayloads!(payloads));
         }
-        this.clearNativePayloads();
-        return persisted;
+        this.clearNativePayloads(shareId);
+        this.dependencies.onRedelivery?.(shareId);
+        // Prefer the explicit selection without changing its timestamp or reservation.
+        return [existing, ...persisted.filter((draft) => draft.id !== shareId)];
       }
 
       const built = await this.dependencies.buildDraft({
@@ -115,7 +136,7 @@ export class IncomingShareInbox {
       const { draft } = built;
       if (!hasIncomingShareContent(draft)) {
         await this.cleanup(built.cleanup);
-        this.clearNativePayloads();
+        this.clearNativePayloads(shareId);
         throw new Error(
           draft.warnings[0] ??
             (await getMessages())(msg("The shared content is not supported by the composer.")),
@@ -132,7 +153,7 @@ export class IncomingShareInbox {
         throw error;
       }
       await this.cleanup(built.cleanup);
-      this.clearNativePayloads();
+      this.clearNativePayloads(shareId);
       return sortAndDedupeIncomingShares([draft, ...persisted]);
     });
   }
@@ -159,7 +180,8 @@ export class IncomingShareInbox {
       if (target.destination) {
         if (
           target.destination.environmentId !== destination.environmentId ||
-          target.destination.projectId !== destination.projectId
+          target.destination.projectId !== destination.projectId ||
+          target.destination.threadId !== destination.threadId
         ) {
           throw new Error(
             m(msg("The shared content is already reserved for another project draft.")),
@@ -191,7 +213,8 @@ export class IncomingShareInbox {
       }
       if (
         target.destination.environmentId !== expectedDestination.environmentId ||
-        target.destination.projectId !== expectedDestination.projectId
+        target.destination.projectId !== expectedDestination.projectId ||
+        target.destination.threadId !== expectedDestination.threadId
       ) {
         throw new Error(
           (await getMessages())(

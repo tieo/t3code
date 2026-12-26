@@ -4,7 +4,6 @@ import { useNavigation } from "@react-navigation/native";
 import { vcsActionLabelText } from "@t3tools/client-runtime/state/vcs";
 import { useGT, useMessages } from "gt-react-native";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Cause from "effect/Cause";
 import { AuthFilesystemReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentProject,
@@ -16,6 +15,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
 import { ThreadHeader } from "./ThreadHeader";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 
 export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
@@ -80,7 +80,7 @@ export function DraftThreadHeader(props: {
           if (!canWriteGit || !props.cwd) return;
           const result = await pull({ environmentId, input: { cwd: props.cwd } });
           if (AsyncResult.isFailure(result))
-            Dialog.alert(gt`Could not pull`, String(Cause.squash(result.cause)));
+            Dialog.alert(gt`Could not pull`, causeDisplayText(result.cause, messages));
         },
         onRunAction: async (input) => {
           if (!canWriteGit || !props.cwd) return null;
@@ -90,7 +90,7 @@ export function DraftThreadHeader(props: {
             actionId: uuidv4(),
           });
           if (AsyncResult.isFailure(result)) {
-            Dialog.alert(gt`Git action failed`, String(Cause.squash(result.cause)));
+            Dialog.alert(gt`Git action failed`, causeDisplayText(result.cause, messages));
             return null;
           }
           return result.value;

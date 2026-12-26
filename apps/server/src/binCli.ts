@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Cause from "effect/Cause";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -16,6 +17,15 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
+import type { agendaCommand } from "./cli/agenda.ts";
+import type { redactCommand } from "./cli/redact.ts";
+import type { exportCommand } from "./cli/export.ts";
+import type { jobCommand } from "./cli/jobs.ts";
+import type { migratePathsCommand } from "./cli/migratePaths.ts";
+import type { probeCommand } from "./cli/probe.ts";
+import { PROBE_DESCRIPTION } from "./cli/probeDescription.ts";
+import type { providersCommand } from "./cli/providers.ts";
+import type { settingsCommand } from "./cli/settings.ts";
 import type { appCommand } from "./cli/app.ts";
 import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
@@ -50,6 +60,7 @@ import {
   keepOutboundFetchOnHttp1,
   trustSystemCertificates,
 } from "./outboundHttp.ts";
+import { CLI_LOCK_TIMEOUT_MESSAGE, isLockTimeout } from "./persistence/cliLockTimeout.ts";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -132,6 +143,14 @@ type LoadedCliSubcommand =
   | typeof browserCommand
   | typeof projectCommand
   | typeof threadCommand
+  | typeof jobCommand
+  | typeof providersCommand
+  | typeof settingsCommand
+  | typeof exportCommand
+  | typeof agendaCommand
+  | typeof redactCommand
+  | typeof probeCommand
+  | typeof migratePathsCommand
   | typeof feedbackCommand
   | typeof usageCommand
   | typeof workflowCommand
@@ -241,10 +260,42 @@ function makeSubcommandEntries(
       load: () => import("./cli/usage.ts").then((m) => m.usageCommand),
     },
     {
+      name: "job",
+      description: "Long commands that outlive T3 restarts and wake their thread when done.",
+      load: () => import("./cli/jobs.ts").then((m) => m.jobCommand),
+    },
+    {
+      name: "providers",
+      description:
+        "Each provider instance's signed-in account, home and usage limits, read from the running server.",
+      load: () => import("./cli/providers.ts").then((m) => m.providersCommand),
+    },
+    {
+      name: "settings",
+      description: "Read and change the running server's settings.",
+      load: () => import("./cli/settings.ts").then((m) => m.settingsCommand),
+    },
+    {
       name: "feedback",
       description:
         "Send feedback about T3 Code to the T3 team. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
       load: () => import("./cli/feedback.ts").then((m) => m.feedbackCommand),
+    },
+    {
+      name: "export",
+      description: "Export this machine's T3 Code data for other tools.",
+      load: () => import("./cli/export.ts").then((m) => m.exportCommand),
+    },
+    {
+      name: "agenda",
+      description: "The Agenda's assistant, run from the command line.",
+      load: () => import("./cli/agenda.ts").then((m) => m.agendaCommand),
+    },
+    {
+      name: "redact",
+      description:
+        "Remove a secret from the event log, projections, search, attachments, logs and provider transcripts. Stop the server and every agent CLI first. Reads the value from a hidden prompt or from standard input.",
+      load: () => import("./cli/redact.ts").then((m) => m.redactCommand),
     },
     {
       name: "workflow",
@@ -321,6 +372,17 @@ function makeSubcommandEntries(
       description:
         "Inspect this T3 Code data directory and repair it. Pauses and restarts the background service as needed.",
       load: () => import("./cli/doctor.ts").then((m) => m.doctorCommand),
+    },
+    {
+      name: "probe",
+      description: PROBE_DESCRIPTION,
+      load: () => import("./cli/probe.ts").then((m) => m.probeCommand),
+    },
+    {
+      name: "migrate-paths",
+      description:
+        "Rewrite the folder paths T3 Code stored (projects, worktrees, sessions, settings) after folders moved on disk, then run git worktree repair in each moved worktree. Needs the server stopped; backs up the database and settings first.",
+      load: () => import("./cli/migratePaths.ts").then((m) => m.migratePathsCommand),
     },
     {
       name: "policy",
@@ -453,6 +515,15 @@ export function runCli() {
       proceed
         ? makeCli({ args }).pipe(
             Effect.flatMap((command) => Command.run(command, { version: packageJson.version })),
+            Effect.catchIf(isLockTimeout, () =>
+              Console.error(CLI_LOCK_TIMEOUT_MESSAGE).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    process.exitCode = 1;
+                  }),
+                ),
+              ),
+            ),
           )
         : Effect.sync(() => {
             process.exitCode = 130;

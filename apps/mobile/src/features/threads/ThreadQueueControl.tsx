@@ -51,6 +51,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { threadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import {
   beginQueuedRunEdit,
   isQueuedRunEditSaving,
@@ -201,6 +202,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
+      const shownThread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))
+        ?.projection.thread;
       beginQueuedRunEdit(
         threadKey,
         {
@@ -208,9 +211,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           messageId: entry.messageId,
           originalText: entry.text,
           modelSelection: entry.message?.followsThreadSelection
-            ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                .thread.modelSelection ?? entry.run.modelSelection)
+            ? (shownThread?.modelSelection ?? entry.run.modelSelection)
             : entry.run.modelSelection,
+          ...(shownThread ? { modelPickBasis: threadModelSelection(shownThread) } : {}),
           followsThreadSelection: entry.message?.followsThreadSelection === true,
           existingAttachments: entry.attachments,
           ...(entry.context ? { context: entry.context } : {}),

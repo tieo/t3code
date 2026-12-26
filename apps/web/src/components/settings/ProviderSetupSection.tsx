@@ -14,7 +14,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ANTIGRAVITY_AUTH_METHODS, type AntigravityAuthMethod } from "@t3tools/contracts/settings";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, msg } from "gt-react";
 import { useRef, useState } from "react";
 import { Trash2Icon } from "lucide-react";
 
@@ -186,7 +186,7 @@ function ProviderSetupActions({
         const failure = squashAtomCommandFailure(result);
         setError(
           failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
+            ? (thrownErrorMessage(failure, m) ?? m(msg("Try again.")))
             : gt`Provider setup failed.`,
         );
       }

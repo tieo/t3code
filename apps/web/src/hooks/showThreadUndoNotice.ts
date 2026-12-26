@@ -14,6 +14,7 @@ import { announce, cancelAnnouncement } from "../lib/announce";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 type UndoResult =
   | AtomCommandResult<unknown, unknown>
@@ -25,6 +26,8 @@ type UndoOptions = {
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
   commit?: () => void;
+  /** The thread the action changed, told to undo listeners once the undo succeeded. */
+  target?: ScopedThreadRef;
 };
 
 type UndoNotice = {
@@ -230,8 +233,9 @@ function refreshNotice() {
               return;
             }
             claim.finish();
-            if (result._tag === "Success") undone++;
-            else if (!isAtomCommandInterrupted(result)) {
+            if (result._tag === "Success") {
+              undone++;
+            } else if (!isAtomCommandInterrupted(result)) {
               reportFailure(squashAtomCommandFailure(result));
             }
           } catch (error) {

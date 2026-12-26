@@ -39,6 +39,7 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
+import { msg } from "gt-react-native";
 
 export function PullRequestDiscussionScreen({
   route,
@@ -111,7 +112,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
           : gt`The provider could not complete this action.`,
       );
     }

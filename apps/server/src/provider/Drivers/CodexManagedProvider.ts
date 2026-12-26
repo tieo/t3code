@@ -34,7 +34,10 @@ import {
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  ignoreCauseUnlessInterrupted,
+  makeManagedServerProvider,
+} from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   type ProviderDriverCreateInput,
@@ -327,7 +330,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   yield* runtime.auth.controller.subscribe("managed-codex-snapshot").pipe(
     Stream.filter((state) => ["idle", "succeeded", "failed", "cancelled"].includes(state.phase)),
     // Sign-out interrupts in-flight probes; keep listening for its subsequent idle refresh.
-    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Stream.runForEach(() => snapshot.refresh.pipe(ignoreCauseUnlessInterrupted)),
     Effect.forkScoped,
   );
   // An update lookup or a finished update changes what is offered or installed.
@@ -337,7 +340,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         previous.version === next.version && previous.installedVersion === next.installedVersion,
     ),
     Stream.drop(1),
-    Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Stream.runForEach(() => snapshot.refresh.pipe(ignoreCauseUnlessInterrupted)),
     Effect.forkScoped,
   );
   const resolveRuntime = runtime.auth.controller.withAccess!(runtime.resolve);
@@ -361,6 +364,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         models,
         resolveRuntime: runtime.resolve,
         skillNamesByCwd,
+        historyHomePath: runtime.homePath,
       }),
   });
   const nativeGeneration = yield* makeCodexTextGeneration(
@@ -396,6 +400,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         "generateTranscriptionPostProcessing",
         nativeGeneration.generateTranscriptionPostProcessing(value),
       ),
+    generateAgendaText: (value) =>
+      protect("generateAgendaText", nativeGeneration.generateAgendaText(value)),
   };
   return {
     instanceId,

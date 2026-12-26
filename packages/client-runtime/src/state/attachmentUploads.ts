@@ -12,6 +12,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
+import { reportClientError } from "../errorReporting.ts";
 
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
@@ -149,6 +150,12 @@ export function createAttachmentUploadRegistry<Request>(options: {
       Effect.tap(() => Effect.sync(() => setOwnStatus(owner, key.id, { status: "ready" }))),
       Effect.tapError((error) =>
         Effect.sync(() => {
+          // A handled failure that only sets composer state never reaches the intake;
+          // the reporter dedupes repeats for a day, so retries stay one issue.
+          reportClientError(
+            { kind: "attachment-upload", error: error.cause },
+            options.environmentId(request),
+          );
           owner.started = false;
           if (
             owner.lostConnection &&

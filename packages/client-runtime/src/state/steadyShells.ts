@@ -11,7 +11,8 @@ import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connectio
 import { shellRuntime, threadRuntimeIsActive } from "./models.ts";
 import { sameData } from "./sameData.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
-import { pendingSubagentRequestsByThread, sameQuietThread } from "./threadShell.ts";
+import { sameQuietThread } from "./threadShell.ts";
+import { pendingSubagentRequestsByThread } from "@t3tools/shared/subagentRequests";
 
 /**
  * How long fresh rows wait for environments that are still catching up. Each environment gets

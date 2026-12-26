@@ -15,11 +15,13 @@ import {
   withSettingsSecrets,
   type SettingsSecretSlot,
 } from "@t3tools/contracts/settingsSecretValue";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -33,8 +35,10 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
+import { restrictProviderModels } from "./providerStatusCache.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { ProviderAdapterOpenSessionError } from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderDriverError } from "./Errors.ts";
 
 export class ProviderInstanceRegistry extends Context.Service<
   ProviderInstanceRegistry,
@@ -79,6 +83,8 @@ const entryEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boole
 const withoutPresentation = ({
   displayName: _displayName,
   accentColor: _accentColor,
+  badgeIcon: _badgeIcon,
+  seatGroup: _seatGroup,
   usageAccess: _usageAccess,
   ...runtime
 }: ProviderInstanceConfig) => runtime;
@@ -104,7 +110,8 @@ function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): bool
 }
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
-// instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
+// instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too. Drivers never
+// see the badge icon, so it is always stamped here.
 const withLivePresentation = (
   instance: ProviderInstance,
   created: ProviderInstanceConfig,
@@ -122,6 +129,18 @@ const withLivePresentation = (
       const stamped = value || (key === "displayName" ? defaultSnapshotDisplayName : undefined);
       if (stamped) next[key] = stamped;
       else delete next[key];
+    }
+    if (current.badgeIcon) next.badgeIcon = current.badgeIcon;
+    else delete next.badgeIcon;
+    if (current.modelAllowlist !== undefined) {
+      next.modelAllowlist = current.modelAllowlist;
+      next.models = restrictProviderModels(snapshot.models, current.modelAllowlist);
+      if (snapshot.updateRequiredModels !== undefined) {
+        next.updateRequiredModels = restrictProviderModels(
+          snapshot.updateRequiredModels,
+          current.modelAllowlist,
+        );
+      }
     }
     return next;
   };
@@ -141,7 +160,22 @@ const withLivePresentation = (
       streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(restamp)),
     },
     ...(snapshotForCwd
-      ? { snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.map(restamp)) }
+      ? {
+          snapshotForCwd: (cwd, options) =>
+            snapshotForCwd(cwd, options).pipe(
+              Effect.map((snapshot) => ({
+                ...restamp(snapshot),
+                ...(snapshot.workspaceModels === undefined
+                  ? {}
+                  : {
+                      workspaceModels: restrictProviderModels(
+                        snapshot.workspaceModels,
+                        current.modelAllowlist,
+                      ),
+                    }),
+              })),
+            ),
+        }
       : {}),
   };
   const setPresentation = (entry: ProviderInstanceConfig) => {
@@ -320,6 +354,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: blocked,
       }),
     };
@@ -333,6 +368,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName ?? PROVIDER_DISPLAY_NAMES[entry.driver],
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason:
           entry.driver === "grok"
             ? "The legacy Grok Build ACP integration was retired. You can read existing threads and start new work with Grok Build."
@@ -358,6 +394,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: `Invalid config for instance '${rawInstanceId}': ${detail}`,
       }),
     };
@@ -373,6 +410,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: "Reading secrets…",
       }),
     };
@@ -396,6 +434,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
+        badgeIcon: entry.badgeIcon,
         reason: `Could not read ${unreadable.join(", ")} from its secret provider. Unlock it, then refresh.`,
       }),
     };
@@ -417,25 +456,62 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
           ? typedConfig
           : withSettingsSecrets(typedConfig, secrets.config),
     })
-    .pipe(Effect.provideService(Scope.Scope, childScope), Effect.result);
+    .pipe(
+      Effect.provideService(Scope.Scope, childScope),
+      // Shutdown interrupts in-flight creates. The entry never went live, and
+      // logging that interruption as a creation failure buries real failures.
+      Effect.catchCauseIf(Cause.hasInterruptsOnly, () =>
+        Effect.fail(
+          new ProviderDriverError({
+            driver: entry.driver,
+            instanceId,
+            detail: "interrupted",
+          }),
+        ),
+      ),
+      Effect.result,
+    );
+
   if (createResult._tag === "Failure") {
-    yield* Effect.logError("Failed to create provider instance", {
-      instanceId: rawInstanceId,
-      driver: entry.driver,
-      detail: createResult.failure.detail,
-    });
-    yield* Scope.close(childScope, Exit.void).pipe(Effect.ignore);
-    return {
-      kind: "unavailable" as const,
-      secrets,
-      snapshot: yield* buildUnavailableProviderSnapshot({
-        driverKind: entry.driver,
-        instanceId,
-        displayName: entry.displayName,
-        accentColor: entry.accentColor,
-        reason: `Driver '${entry.driver}' failed to create instance: ${createResult.failure.detail}`,
+    const interrupted = createResult.failure.detail === "interrupted";
+    if (!interrupted) {
+      yield* Effect.logError("Failed to create provider instance", {
+        instanceId: rawInstanceId,
+        driver: entry.driver,
+        detail: createResult.failure.detail,
+      });
+      yield* Scope.close(childScope, Exit.void).pipe(Effect.ignore);
+      return {
+        kind: "unavailable" as const,
+        secrets,
+        snapshot: yield* buildUnavailableProviderSnapshot({
+          driverKind: entry.driver,
+          instanceId,
+          displayName: entry.displayName,
+          accentColor: entry.accentColor,
+          badgeIcon: entry.badgeIcon,
+          reason: `Driver '${entry.driver}' failed to create instance: ${createResult.failure.detail}`,
+        }),
+      };
+    }
+    // The fiber stays interrupted after catching, so recovery runs uninterruptibly.
+    return yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* Scope.close(childScope, Exit.void).pipe(Effect.ignore);
+        return {
+          kind: "unavailable" as const,
+          secrets,
+          snapshot: yield* buildUnavailableProviderSnapshot({
+            driverKind: entry.driver,
+            instanceId,
+            displayName: entry.displayName,
+            accentColor: entry.accentColor,
+            badgeIcon: entry.badgeIcon,
+            reason: `Driver '${entry.driver}' failed to create instance: creation interrupted.`,
+          }),
+        };
       }),
-    };
+    );
   }
 
   // Added after the driver's finalizers so it runs first: sessions learn of teardown before
@@ -620,10 +696,9 @@ const makeReconcile = <R>(input: {
             if (existing.entry.usageAccess !== entry.usageAccess) {
               const { snapshot } = existing.instance;
               // The user changed access, so read now instead of waiting out a provider's interval.
-              yield* (snapshot.refreshUsage?.({ fresh: true }) ?? snapshot.refresh).pipe(
-                Effect.ignore,
-                Effect.forkIn(existing.scope),
-              );
+              yield* (
+                snapshot.refreshUsage?.({ fresh: true, accessChanged: true }) ?? snapshot.refresh
+              ).pipe(Effect.ignore, Effect.forkIn(existing.scope));
             }
           }
           continue;
@@ -867,7 +942,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
   if (startupReferences.length > 0) {
     // The read waits outside the lock so other mutations are not held for a vault prompt; a
     // configuration saved meanwhile has already reconciled itself.
-    yield* Effect.gen(function* () {
+    const startupFiber = yield* Effect.gen(function* () {
       yield* (yield* SecretResolver.SecretResolver).read(startupReferences);
       yield* semaphore.withPermits(1)(
         Effect.gen(function* () {
@@ -876,6 +951,9 @@ export const makeProviderInstanceRegistry = Effect.fn(
         }),
       );
     }).pipe(Effect.provideContext(driverContext), Effect.forkScoped);
+    // Observe the interruption ourselves at scope close: an unawaited forked
+    // fiber dying interrupted is reported as a failure by the runtime.
+    yield* Effect.addFinalizer(() => Fiber.interrupt(startupFiber).pipe(Effect.asVoid));
   }
 
   const registry: ProviderInstanceRegistry["Service"] = {

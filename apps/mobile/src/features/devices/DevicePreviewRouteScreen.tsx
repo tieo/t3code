@@ -8,7 +8,6 @@ import {
 } from "@t3tools/client-runtime/state/device";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as Cause from "effect/Cause";
 import { useMessages, msg, T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
@@ -46,6 +45,7 @@ import {
   type ThreadDevicePreview,
 } from "./threadDevicePreviews";
 import { createShakeDetector } from "./shakeDetector";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 
 const OVERLAY_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const OVERLAY_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
@@ -148,7 +148,7 @@ export function DevicePreviewScreen({
       },
     }).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
+      Dialog.alert(m(msg("Could not shut down device")), causeDisplayText(result.cause, m));
     }
   };
 

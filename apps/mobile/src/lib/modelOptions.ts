@@ -8,7 +8,7 @@ import { msg, type M, mSource } from "gt-react-native";
 
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
-import type { ModelCapabilities } from "@t3tools/contracts/model";
+import { type ModelCapabilities, PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -18,6 +18,13 @@ import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
+import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
+import { normalizeProviderBadgeIcon } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  type ModelUsageState,
+  modelUsageState,
+  nextUsageChange,
+} from "@t3tools/shared/usageLimits";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(m: M, organization: string | undefined, label: string): string {
@@ -41,6 +48,7 @@ export type ModelOption = {
   readonly providerBadge?: {
     readonly displayName: string;
     readonly accentColor?: string;
+    readonly badgeIcon?: string;
     readonly showBadge: boolean;
     readonly initials: string;
   };
@@ -48,6 +56,8 @@ export type ModelOption = {
   readonly isLegacy: boolean;
   readonly isUnavailable?: boolean;
   readonly isRetired?: boolean;
+  /** What the instance's usage readings say about this model; picking it stays possible. */
+  readonly usage?: ModelUsageState;
   readonly isHidden?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly selection: ModelSelection;
@@ -74,9 +84,10 @@ function providerDisplayLabel(provider: {
   readonly instanceId: string;
 }): string {
   if (provider.displayName) return provider.displayName;
-  if (provider.driver === "codex") return "Codex";
-  if (provider.driver === "claudeAgent") return "Claude";
-  if (provider.driver === "pi") return "Pi";
+  if (isProviderDriverKind(provider.driver)) {
+    const label = PROVIDER_DISPLAY_NAMES[provider.driver];
+    if (label) return label;
+  }
   return provider.instanceId;
 }
 
@@ -344,7 +355,10 @@ export function withStoredThreadModelOptions(
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
 // settings each rebuild options for every model it offers, hundreds with some providers.
-const modelOptionsCache = new WeakMap<T3ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+const modelOptionsCache = new WeakMap<
+  T3ServerConfig,
+  { expiresAt: number; byArguments: Map<string, ReadonlyArray<ModelOption>> }
+>();
 
 export function buildModelOptions(
   config: T3ServerConfig | null | undefined,
@@ -355,6 +369,7 @@ export function buildModelOptions(
 ): ReadonlyArray<ModelOption> {
   if (!config) {
     return computeModelOptions(
+      Date.now(),
       config,
       fallbackModelSelection,
       providerInstanceId,
@@ -362,11 +377,13 @@ export function buildModelOptions(
       includeHidden,
     );
   }
-  let byArguments = modelOptionsCache.get(config);
-  if (!byArguments) {
-    byArguments = new Map();
-    modelOptionsCache.set(config, byArguments);
+  const now = Date.now();
+  let cache = modelOptionsCache.get(config);
+  if (!cache || now >= cache.expiresAt) {
+    cache = { expiresAt: nextUsageChange(config.providers, now), byArguments: new Map() };
+    modelOptionsCache.set(config, cache);
   }
+  const { byArguments } = cache;
   const key = JSON.stringify([
     fallbackModelSelection,
     providerInstanceId ?? null,
@@ -376,6 +393,7 @@ export function buildModelOptions(
   let options = byArguments.get(key);
   if (!options) {
     options = computeModelOptions(
+      now,
       config,
       fallbackModelSelection,
       providerInstanceId,
@@ -388,6 +406,7 @@ export function buildModelOptions(
 }
 
 function computeModelOptions(
+  now: number,
   config: T3ServerConfig | null | undefined,
   fallbackModelSelection: ModelSelection | null,
   providerInstanceId: ModelSelection["instanceId"] | undefined,
@@ -430,6 +449,7 @@ function computeModelOptions(
     const accentColor = normalizeProviderAccentColor(
       snapshot?.accentColor ?? instance?.accentColor,
     );
+    const badgeIcon = normalizeProviderBadgeIcon(snapshot?.badgeIcon ?? instance?.badgeIcon);
     const entry = {
       instanceId,
       displayName: resolveProviderInstanceDisplayName({
@@ -444,7 +464,8 @@ function computeModelOptions(
     return {
       displayName: entry.displayName,
       ...(accentColor ? { accentColor } : {}),
-      showBadge: shouldShowInstanceBadge({ ...entry, accentColor }, badgeEntries),
+      ...(badgeIcon ? { badgeIcon } : {}),
+      showBadge: shouldShowInstanceBadge({ ...entry, accentColor, badgeIcon }, badgeEntries),
       initials: resolveProviderInstanceInitials(entry, badgeEntries),
     };
   };
@@ -499,6 +520,7 @@ function computeModelOptions(
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
+        usage: modelUsageState(provider, model.slug, now),
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
@@ -566,13 +588,44 @@ function computeModelOptions(
         provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
           : {}),
+        ...(provider ? { usage: modelUsageState(provider, slug, now) } : {}),
         capabilities: model?.capabilities ?? null,
         selection: fallbackModelSelection,
       });
     }
   }
 
-  return [...options.values()];
+  const seats = modelPickerSeats(
+    config?.settings,
+    config?.providers ?? [],
+    fallbackModelSelection,
+    now,
+    projectId,
+  );
+  // Manage hidden models edits preferences for one concrete instance at a time.
+  if (includeHidden)
+    return [...options.values()].filter((option) => seats.visible(option.selection.instanceId));
+  return seats
+    .project([...options.values()], (option) => ({
+      provider: option.selection.instanceId,
+      model: option.slug,
+    }))
+    .map((option) => {
+      const id = option.selection.instanceId;
+      const label = seats.labelOf(id);
+      return label
+        ? {
+            ...option,
+            providerKey: seats.tabOf(id),
+            providerLabel: label,
+            providerBadge: {
+              displayName: label,
+              showBadge: false,
+              initials: option.providerBadge?.initials ?? "",
+            },
+          }
+        : option;
+    });
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

@@ -25,6 +25,7 @@ import {
   providersByEnvironmentIgnoringCheckedAtAtom,
 } from "./server";
 import { usePreparedConnection } from "./session";
+import { hostFilterOptions } from "@t3tools/client-runtime/state/host-filter";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
   readonly environmentId: EnvironmentId;
@@ -216,4 +217,13 @@ export function useEnvironmentMachine(environmentId: EnvironmentId | null) {
 
 export function useConnectedEnvironmentIds() {
   return useAtomValue(environmentSummaries.connectedEnvironmentIdsAtom);
+}
+
+const hostFilterOptionsAtom = Atom.make((get) =>
+  hostFilterOptions(get(environmentSummaries.environmentsAtom)),
+);
+
+/** The hosts every thread list filter offers, with their connection state. */
+export function useHostFilterOptions() {
+  return useAtomValue(hostFilterOptionsAtom);
 }

@@ -72,6 +72,7 @@ import { readProject } from "../state/entities";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+import { reportClientError as reportToErrorIntake } from "@t3tools/client-runtime/errorReporting";
 
 // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
 // page must stay on its result instead of falling through to the hosted app.
@@ -129,7 +130,10 @@ export const Route = createRootRoute({
   },
   component: RootRouteView,
   errorComponent: RootRouteErrorView,
-  onCatch: (error) => reportClientError("router.error", error),
+  onCatch: (error) => {
+    reportClientError("router.error", error);
+    reportToErrorIntake({ kind: "render", error });
+  },
   notFoundComponent: RootRouteNotFoundView,
   head: () => ({
     meta: [{ name: "title", content: APP_DISPLAY_NAME }],

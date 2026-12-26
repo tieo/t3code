@@ -155,7 +155,8 @@ function extractTriggerAccessibility(
 export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
   const { scale, menuWidth: desiredMenuWidth, menuItemHeight } = useAndroidControlSizing();
   const [anchor, setAnchor] = useState<AnchorSnapshot | null>(null);
-  const [path, setPath] = useState<readonly MenuAction[]>([]);
+  // Submenu ids, resolved against the current actions so an item kept open shows its new state.
+  const [path, setPath] = useState<readonly string[]>([]);
   const [overlay, setOverlay] = useState<OverlayFrame | null>(null);
   const windowHinge = use(WindowHingeContext);
   // State, not a ref: `open` reaches render-prop children, and the compiler
@@ -198,7 +199,10 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
     return true;
   });
 
-  const parent = path[path.length - 1] ?? null;
+  const parent = path.reduce<MenuAction | null>(
+    (level, id) => (level?.subactions ?? props.actions).find((action) => action.id === id) ?? null,
+    null,
+  );
   const levelActions = (parent?.subactions ?? props.actions).filter(
     (action) => !(action.attributes?.hidden ?? false),
   );
@@ -239,10 +243,10 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
 
   const onPressItem = (action: MenuAction) => {
     if ((action.subactions?.length ?? 0) > 0) {
-      setPath((current) => [...current, action]);
+      if (action.id !== undefined) setPath((current) => [...current, action.id!]);
       return;
     }
-    close();
+    if (!(action.attributes?.keepsMenuPresented ?? false)) close();
     if (action.id !== undefined) {
       props.onPressAction?.({
         nativeEvent: { event: action.id },

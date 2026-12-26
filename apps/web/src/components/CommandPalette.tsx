@@ -73,6 +73,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayoutGridIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -86,8 +87,10 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  PencilLineIcon,
   WorkflowIcon,
 } from "lucide-react";
+import { sessionEditorModeKey, useSessionEditorMode } from "../state/sessionEditorMode";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -141,6 +144,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { toggleAgenda } from "./agenda/agendaStore";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { useNewProject } from "../hooks/useNewProject";
@@ -277,6 +281,11 @@ import {
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
+import { useHostScope } from "../hooks/useHostScope";
+import {
+  HOST_FILTER_GROUP,
+  useCommandPaletteHostFilterItem,
+} from "./CommandPaletteHostFilterItems";
 import {
   PORT_FORWARD_GROUP_PREFIX,
   useCommandPalettePortForwardItem,
@@ -621,6 +630,10 @@ function OpenCommandPaletteDialog(props: {
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
+  const canEditSession = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
     fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
@@ -660,6 +673,11 @@ function OpenCommandPaletteDialog(props: {
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const hostFilterItem = useCommandPaletteHostFilterItem();
+  const hostScope = useHostScope();
+  const hostScopeLabels = hostScope.options.flatMap((option) =>
+    hostScope.shown?.includes(option.environmentId) ? [option.label] : [],
+  );
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -806,6 +824,7 @@ function OpenCommandPaletteDialog(props: {
         id,
       );
     },
+    hostScope: hostScope.shown,
   });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
     ...targetProject,
@@ -1146,6 +1165,13 @@ function OpenCommandPaletteDialog(props: {
           : null,
         projectGroupByTargetKey,
         locationByEnvironmentId: projectEnvironmentLocationById,
+        hiddenHostTargetKeys: new Set(
+          projectPickerEntries.flatMap((entry) =>
+            entry.onHiddenHostsOnly
+              ? [`${entry.targetProject.environmentId}:${entry.targetProject.id}`]
+              : [],
+          ),
+        ),
         pin: projectPin,
         runProject: async (project) => {
           await handleNewThread(scopeProjectRef(project.environmentId, project.id));
@@ -1718,6 +1744,22 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (activeThread && canEditSession && !activeDraftThread) {
+    actionItems.push({
+      kind: "action",
+      value: "edit-session",
+      title: gt`Edit session`,
+      searchTerms: ["transcript", "memory", "messages", "history"],
+      icon: <PencilLineIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.editSession",
+      run: async () => {
+        useSessionEditorMode
+          .getState()
+          .toggle(sessionEditorModeKey(activeThread.environmentId, activeThread.id));
+      },
+    });
+  }
+
   if (activeThreadKey !== null && supportsThreadFind) {
     actionItems.push({
       kind: "action",
@@ -2025,6 +2067,7 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);
+  if (hostFilterItem) actionItems.push(hostFilterItem);
 
   actionItems.push(themeEditorItem);
 
@@ -2140,6 +2183,27 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:agenda",
+    searchTerms: [
+      "agenda",
+      "catch up",
+      "zen",
+      "overview",
+      "sessions",
+      "requests",
+      "results",
+      "status",
+      "waiting",
+      "approvals",
+    ],
+    title: gt`Agenda`,
+    icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "zen.overview",
+    run: async () => toggleAgenda(),
+  });
+
   for (const direction of [1, -1] as const) {
     const title =
       direction === 1 ? gt`Focus Next Workspace Area` : gt`Focus Previous Workspace Area`;
@@ -2243,8 +2307,8 @@ function OpenCommandPaletteDialog(props: {
                 {
                   value: NEW_THREAD_IN_GROUP,
                   label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
-                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                  // Adding a project ends the list, where a new thread's project is chosen.
+                  items: [...projectThreadItems, addProjectAction],
                 },
               ]
             : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
@@ -2253,7 +2317,9 @@ function OpenCommandPaletteDialog(props: {
                 ? changeThemeItem.groups
                 : currentView?.groups[0]?.value === "appearance"
                   ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+                  : currentView?.groups[0]?.value === HOST_FILTER_GROUP && hostFilterItem
+                    ? hostFilterItem.groups
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -2298,6 +2364,9 @@ function OpenCommandPaletteDialog(props: {
           : allThreadItems,
       threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
       leadingMessageValue,
+      ...(hostScopeLabels.length === 0 || isLinkedThreadSearch
+        ? {}
+        : { threadsLabel: gt`Threads on ${{ hosts: hostScopeLabels.join(", ") }}` }),
       now: searchNow,
     },
     messages,

@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { useMessages, useGT } from "gt-react-native";
@@ -17,6 +13,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CopyTextButton } from "./CopyTextButton";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 
 export function ProposedPlanCard(props: {
   readonly environmentId: EnvironmentId;
@@ -51,10 +48,9 @@ export function ProposedPlanCard(props: {
       setSaving(false);
     });
     if (result._tag === "Success") {
-      Dialog.alert(gt`Plan saved to workspace`, result.value.relativePath);
+      Dialog.notice(gt`Plan saved to workspace`, result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      Dialog.alert(gt`Could not save plan`, errorDisplayMessage(error, m) ?? String(error));
+      Dialog.alert(gt`Could not save plan`, causeDisplayText(result.cause, m));
     }
   };
 

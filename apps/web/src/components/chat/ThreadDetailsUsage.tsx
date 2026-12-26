@@ -107,9 +107,8 @@ export function ThreadDetailsUsage({
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
-  const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
-
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const quotas = resolveThreadHttpQuotas(providerInstanceId, sources, provider ?? undefined);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
   const windows =

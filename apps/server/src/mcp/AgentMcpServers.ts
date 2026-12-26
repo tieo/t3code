@@ -254,7 +254,7 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const enabledInstances = (
   providerInstances: ProviderInstanceConfigMap,
-  driver: "claudeAgent" | "codex" | "githubCopilot",
+  driver: "claudeAgent" | "codex" | "githubCopilot" | "muse",
 ) =>
   Object.values(providerInstances).filter(
     (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
@@ -312,6 +312,18 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       (instance) => variable(instance, "COPILOT_HOME") || copilotHome,
     ),
   ].map((folder) => path.join(folder, "mcp-config.json"));
+  const museFiles: Array<string> = [];
+  for (const instance of enabledInstances(providerInstances, "muse")) {
+    const xdg = variable(instance, "XDG_CONFIG_HOME");
+    const instanceHome = variable(instance, "HOME");
+    const base =
+      xdg.length > 0
+        ? xdg
+        : instanceHome.length > 0
+          ? path.join(instanceHome, ".config")
+          : path.join(home, ".config");
+    museFiles.push(path.join(base, "muse", "settings.json"));
+  }
   const unique = (files: Array<string>) => [...new Set(files)];
   return [
     ...unique(claudeFiles).map((file) => ({
@@ -325,6 +337,14 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       driver: ProviderDriverKind.make("codex"),
       path: file,
       parse: parseCodexToml,
+    })),
+    // Muse's settings.json carries its servers in the shared shape, with
+    // http entries typed streamable-http, which the shared parser reads too.
+    ...unique(museFiles).map((file) => ({
+      agent: "Muse",
+      driver: ProviderDriverKind.make("muse"),
+      path: file,
+      parse: parseMcpServersJson,
     })),
     {
       agent: "Grok Build",
@@ -349,6 +369,13 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       agent: "Antigravity",
       driver: ProviderDriverKind.make("antigravity"),
       path: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
+      parse: parseMcpServersJson,
+    },
+    // The IDE above and the agy CLI keep separate files.
+    {
+      agent: "Antigravity",
+      driver: ProviderDriverKind.make("antigravity"),
+      path: path.join(home, ".gemini", "config", "mcp_config.json"),
       parse: parseMcpServersJson,
     },
     {

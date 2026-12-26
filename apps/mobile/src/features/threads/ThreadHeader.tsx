@@ -10,7 +10,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -40,12 +39,20 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import { Platform } from "react-native";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
+import type { ReactNode } from "react";
+import { openAgenda } from "../agenda/openAgenda";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
   readonly title: string;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
+  /** Android draws it in place of the title and subtitle; iOS shows `subtitle`. */
+  readonly titleContent?: ReactNode;
+  /** Opens the sync details where the header has no room to show them, on iOS. */
+  readonly syncAction?: AppBarAction;
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
@@ -123,11 +130,27 @@ export function ThreadHeader(props: {
             }
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](thread) });
+    if (menu.settle) {
+      titleMenu.push({
+        id: menu.settle,
+        title: gt({ context: "verb, thread action" })`Settle`,
+        icon: "checkmark",
+        onPress: () => void triage.settleThread(thread),
+      });
+    }
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (!props.draft)
+    actions.push({
+      accessibilityLabel: Platform.OS === "android" ? gt`Agenda` : gt`Opens the Zen overview`,
+      icon: Platform.OS === "android" ? "checklist" : "water.waves",
+      iconScale: 20 / 24,
+      separateBackground: false,
+      onPress: openAgenda,
+    });
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
@@ -153,11 +176,12 @@ export function ThreadHeader(props: {
           input: { cwd: props.cwd, editor: "devin" },
         });
         if (AsyncResult.isFailure(result)) {
-          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
+          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, causeDisplayText(result.cause, m));
         }
       },
     });
   }
+  if (props.syncAction) actions.unshift(props.syncAction);
   const threadMenu =
     gitMenu && props.activityMenu
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
@@ -170,6 +194,7 @@ export function ThreadHeader(props: {
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
+      titleContent={props.titleContent}
       onBackToList={goBack}
       backInSplitView={
         props.onReturnToThread

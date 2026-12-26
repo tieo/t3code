@@ -5,7 +5,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
@@ -48,6 +48,7 @@ import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
 import { providerClients } from "./providerDriverMeta";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
+import { ProviderBadgeIconPicker } from "./ProviderBadgeIconPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
 import { deriveProviderSettingsFields } from "@t3tools/client-runtime/provider-settings-form";
@@ -207,7 +208,8 @@ export function AddProviderInstanceDialog({
     accentColor: "",
     instanceIdOverride: null,
   };
-  const { label, accentColor, instanceIdOverride } = identityByDriver[driver] ?? defaultIdentity;
+  const { label, accentColor, badgeIcon, instanceIdOverride } =
+    identityByDriver[driver] ?? defaultIdentity;
   const instanceId = newProviderInstanceId({ driver, label, instanceIdOverride }, existingIds);
   const driverSettingsFields = deriveProviderSettingsFields(driverOption, undefined, m);
   const instanceIdError = newProviderInstanceIdProblem(instanceId, existingIds, m);
@@ -357,7 +359,7 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
-    const nextInstance = newProviderInstance({
+    const draftInstance = newProviderInstance({
       driver,
       label,
       accentColor,
@@ -365,6 +367,7 @@ export function AddProviderInstanceDialog({
       config: configByDriver[driver],
       environment: isLocalAcp ? localEnvironment : [],
     });
+    const nextInstance = { ...draftInstance, ...(badgeIcon ? { badgeIcon } : {}) };
     const brandedId = ProviderInstanceId.make(instanceId);
     setIsSaving(true);
     const result = await persistProviderInstance({
@@ -380,7 +383,7 @@ export function AddProviderInstanceDialog({
         title: gt`Could not add provider instance`,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`The settings update failed.`,
       });
       return;
@@ -701,6 +704,17 @@ export function AddProviderInstanceDialog({
                       value={accentColor || undefined}
                       onCommit={(value) => setIdentityDraft({ accentColor: value })}
                       layout="inline"
+                    />
+                  }
+                />
+                <SettingsRow
+                  title={gt`Badge`}
+                  description={gt`Shown on the logo in place of the initials.`}
+                  control={
+                    <ProviderBadgeIconPicker
+                      displayName={label || driverOption.label}
+                      value={badgeIcon}
+                      onCommit={(value) => setIdentityDraft({ badgeIcon: value })}
                     />
                   }
                 />

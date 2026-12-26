@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSelfUpdateInput } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
+import { squashCause } from "../errors/interrupts.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -77,7 +78,7 @@ export function createOutdatedServerUpdateCommand<E>(
               stage: currentStage,
               fromVersion,
               targetVersion,
-              ...serverUpdateFailure(Cause.squash(exit.cause)),
+              ...serverUpdateFailure(squashCause(exit.cause)),
             });
           }),
         ),

@@ -129,6 +129,7 @@ import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as ServerConfig from "./config.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
@@ -143,6 +144,7 @@ import * as ServerSettings from "./serverSettings.ts";
 
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import * as ShellThreadReads from "./orchestration-v2/ShellThreadReads.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -599,6 +601,7 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
           }).pipe(Effect.flatMap(consume));
     });
     const items = yield* subscription.pipe(
+      Effect.provide(ShellThreadReads.layer),
       provideServiceOverride(ThreadManagement.ThreadManagementService, {
         ensureLegacyTranscript: () => Effect.void,
         getShellSnapshot: () => Effect.die("shell resume must not load a full snapshot"),
@@ -739,7 +742,7 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     const active = yield* insert("thread", "thread:active", 1);
     const missing = yield* insert("thread", "thread:missing", 0);
 
-    const shellReads: Array<ReadonlyArray<string> | undefined> = [];
+    const shellReads: Array<ReadonlyArray<string> | string> = [];
     let batchFails = false;
     const collect = (afterSequence: number) =>
       subscribeOrchestrationV2Shell({ afterSequence, requestCompletionMarker: true }).pipe(
@@ -749,11 +752,12 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
             Stream.runCollect,
           ),
         ),
+        Effect.provide(ShellThreadReads.layer),
         provideServiceOverride(ThreadManagement.ThreadManagementService, {
           listActiveSubagentThreadIds: () => Effect.succeed([]),
           getShellSnapshot: (options) =>
             Effect.suspend(() => {
-              shellReads.push(options?.threadIds);
+              shellReads.push(options?.threadIds ?? []);
               return batchFails
                 ? Effect.fail(
                     new Orchestrator.OrchestratorProjectionError({
@@ -770,7 +774,7 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
             }),
           getThreadShell: (threadId) =>
             Effect.sync(() => {
-              shellReads.push([`scalar:${threadId}`]);
+              shellReads.push(threadId);
               return threadId === "thread:missing"
                 ? null
                 : shell(threadId, threadId === "thread:archived" ? archivedDate : null);
@@ -822,17 +826,18 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     assert.deepEqual(yield* collectSummary(active), [
       ["thread.removed", missing, "thread:missing"],
     ]);
-    assert.deepEqual(shellReads, [["scalar:thread:missing"]]);
+    assert.deepEqual(shellReads, ["thread:missing"]);
 
     shellReads.length = 0;
     batchFails = true;
     assert.deepEqual(yield* collectSummary(after), expectedGroup);
     assert.deepEqual(shellReads, [
       ["thread:archived", "thread:active", "thread:missing"],
-      ["scalar:thread:archived"],
-      ["scalar:thread:active"],
-      ["scalar:thread:missing"],
+      "thread:archived",
+      "thread:active",
+      "thread:missing",
     ]);
+    batchFails = false;
 
     // Past the event replay's cap, the published-event log replays one row per changed key.
     let longGapHead = 0;
@@ -846,7 +851,6 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
         .pipe(Stream.runCollect),
     );
     shellReads.length = 0;
-    batchFails = false;
     const longGapItems = Array.from(yield* collect(after));
     assert.deepEqual(
       longGapItems.flatMap((item): ReadonlyArray<ReadonlyArray<string | number>> =>
@@ -872,6 +876,126 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     });
     assert.deepEqual(shellReads, [["thread:archived", "thread:missing", "thread:active"]]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "shell subscribers that receive one live event group share one read of its threads",
+  () => {
+    const reads: Array<ReadonlyArray<string> | string> = [];
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const now = "2026-10-27T00:00:00.000Z";
+      const insert = (threadId: string, version: number) =>
+        sql<{ sequence: number }>`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        ${`${threadId}:${version}`}, 'thread', ${threadId}, ${version},
+        'provider-session.detached', ${now}, 'server',
+        ${JSON.stringify({ providerSessionId: "session:shell-shared", detachedAt: now })}, '{}', 2
+      ) RETURNING sequence
+    `.pipe(Effect.map(([row]) => row!.sequence));
+      const head = yield* insert("thread:shared", 0);
+      const shared = yield* insert("thread:shared", 1);
+      const other = yield* insert("thread:other", 0);
+      const liveEvents = yield* store
+        .readApplicationEvents({ afterSequence: head, throughSequence: other })
+        .pipe(Stream.runCollect);
+      const subscribers = 4;
+      const collected = yield* Effect.forEach(
+        Array.from({ length: subscribers }),
+        () =>
+          subscribeOrchestrationV2Shell({
+            afterSequence: head,
+            requestCompletionMarker: true,
+          }).pipe(
+            Effect.flatMap((stream) =>
+              stream.pipe(
+                Stream.takeUntil(
+                  (item) => item.kind === "thread.updated" && item.sequence === other,
+                ),
+                Stream.runCollect,
+              ),
+            ),
+          ),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+          ...store,
+          latestApplicationSequence: Effect.succeed(head),
+          streamProjectedApplicationEvents: ({ filter, project }) =>
+            Stream.fromIterable(liveEvents).pipe(
+              Stream.filter((event) => filter?.(event) ?? true),
+              Stream.map(project),
+            ),
+        }),
+      );
+
+      for (const items of collected) {
+        assert.deepEqual(
+          Array.from(items).flatMap((item) =>
+            item.kind === "thread.updated" ? [[item.sequence, item.thread.id]] : [],
+          ),
+          [
+            [shared, "thread:shared"],
+            [other, "thread:other"],
+          ],
+        );
+      }
+      assert.deepEqual(reads, [["thread:shared", "thread:other"]]);
+    }).pipe(
+      Effect.provide(ShellThreadReads.layer),
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        listActiveSubagentThreadIds: () => Effect.succeed([]),
+        getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
+          Effect.sync(() => {
+            const threadIds = options?.threadIds ?? [];
+            reads.push(threadIds);
+            return {
+              schemaVersion: 1,
+              snapshotSequence: Number.MAX_SAFE_INTEGER,
+              threads: threadIds.map(
+                (id) =>
+                  ({
+                    id: ThreadId.make(id),
+                    archivedAt: null,
+                  }) as unknown as OrchestrationV2ThreadShell,
+              ),
+              archivedThreads: [],
+            };
+          }),
+        getThreadShell: (threadId: string) =>
+          Effect.sync(() => {
+            reads.push(threadId);
+            return {
+              id: ThreadId.make(threadId),
+              archivedAt: null,
+            } as unknown as OrchestrationV2ThreadShell;
+          }),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Effect.provideService(ProjectStore.ProjectStoreV2, {
+        listShells: () => Effect.succeed([]),
+      } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+      Effect.provideService(ProjectService.ProjectService, {
+        getShell: () => Effect.succeedNone,
+      } as unknown as ProjectService.ProjectService["Service"]),
+      Effect.provideServiceEffect(
+        ProjectEnrichment.ProjectEnrichmentService,
+        PubSub.unbounded().pipe(
+          Effect.map(
+            (changes) =>
+              ({
+                subscribeChanges: PubSub.subscribe(changes),
+              }) as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+          ),
+        ),
+      ),
+      Effect.scoped,
+      Effect.provide(ReplayTestLayer),
+    );
+  },
 );
 
 it.effect(
@@ -956,6 +1080,7 @@ it.effect(
         subscribeOrchestrationV2Shell(input).pipe(
           Effect.flatMap(Stream.runCollect),
           Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, eventStore),
+          Effect.provide(ShellThreadReads.layer),
           provideServiceOverride(ThreadManagement.ThreadManagementService, {
             listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
             listActiveShellIndex: () => Effect.succeed([]),
@@ -1086,6 +1211,7 @@ it.effect(
               ...store,
               streamProjectedApplicationEvents: () => Stream.empty,
             }),
+            Effect.provide(ShellThreadReads.layer),
             provideServiceOverride(ThreadManagement.ThreadManagementService, {
               listActiveSubagentThreadIds: () => Effect.succeed([subagentId]),
             }),
@@ -1354,6 +1480,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
             Stream.runCollect,
           ),
         ),
+        Effect.provide(ShellThreadReads.layer),
         provideServiceOverride(ThreadManagement.ThreadManagementService, {
           listActiveSubagentThreadIds: () => Effect.succeed([middle.id, child.id]),
           getThreadShell: (threadId) =>
@@ -1584,6 +1711,7 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
       afterSequence: 0,
       requestCompletionMarker: true,
     }).pipe(
+      Effect.provide(ShellThreadReads.layer),
       provideServiceOverride(ThreadManagement.ThreadManagementService, {
         listActiveSubagentThreadIds: () => Effect.succeed([]),
       }),
@@ -2935,6 +3063,7 @@ it.effect.each([
         return items;
       });
       const exit = yield* subscription.pipe(
+        Effect.provide(ShellThreadReads.layer),
         provideServiceOverride(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
           getThreadSnapshot: () => Effect.die("snapshot"),
@@ -3534,6 +3663,7 @@ it.effect.each(["thread", "shell"] as const)(
         return stream;
       }).pipe(
         Effect.provideService(Statement.CurrentTransformer, gateReplayRead),
+        Effect.provide(ShellThreadReads.layer),
         provideServiceOverride(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
           getThreadSnapshot: () => Effect.die("snapshot"),
@@ -3661,6 +3791,7 @@ it.effect.each([
         );
       });
       const exit = yield* subscription.pipe(
+        Effect.provide(ShellThreadReads.layer),
         provideServiceOverride(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
           getThreadSnapshot: () => Effect.die("snapshot"),
@@ -4658,6 +4789,77 @@ it.effect(
       if (changedBootstrap.type !== "compactSnapshot") return;
       assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
       yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect(
+  "subscribeServerConfig hands the client error-reporting DSN to a legacy session granted diagnostics through orchestration read",
+  () =>
+    Effect.gen(function* () {
+      const services = Layer.mergeAll(
+        layerServerConfigRpcServices("dsn-gate-test"),
+        overrideService(ServerConfig.ServerConfig, {
+          errorReporting: {
+            dsn: "https://server-key@example.invalid/1",
+            clientDsn: "https://client-key@example.invalid/2",
+            sampleRate: 1,
+            minLevel: "Error",
+            environment: "production",
+          },
+        }),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+      );
+      const compactOptions = {
+        keybindingsOverridesOnly: true,
+        keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+        modelCapabilityProfiles: true,
+        sparseSettings: true,
+        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        providerStatusDeltas: true,
+        checkStampDeltas: true,
+        discoveryDeltas: true,
+      };
+      const snapshotFor = (id: string, scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+        Effect.gen(function* () {
+          const events = yield* Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+          const requestId = RpcMessage.RequestId("config-dsn");
+          const streamQueues = new Map([[requestId, events]]);
+          const unaryReplies = yield* Queue.unbounded<
+            readonly [string, CompactConfigRpcSuccess],
+            CompactConfigRpcError
+          >();
+          const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+            ...WS_RPC_SERVER_OPTIONS,
+            onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
+          }).pipe(
+            Effect.provide(
+              makeServerConfigRpcLayer(id, scopes).pipe(
+                Layer.provide(services),
+                Layer.merge(RpcAuthorization.layer(scopes)),
+              ),
+            ),
+          );
+          yield* server.write(0, {
+            _tag: "Request",
+            id: requestId,
+            tag: WS_METHODS.subscribeServerConfig,
+            payload: compactOptions,
+            headers: Headers.empty,
+          });
+          const bootstrap = yield* Queue.take(events);
+          assert.equal(bootstrap.type, "compactSnapshot");
+          if (bootstrap.type !== "compactSnapshot") return undefined;
+          return expandCompactServerConfig(bootstrap.config);
+        });
+
+      const legacy = yield* snapshotFor("dsn-gate-legacy", [AuthOrchestrationReadScope]);
+      assert.equal(
+        legacy?.observability?.errorReporting?.dsn,
+        "https://client-key@example.invalid/2",
+      );
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 

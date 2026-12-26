@@ -617,6 +617,7 @@ const quiet: HostResources.PressureSample = {
   darwinMemoryLevel: null,
   cpuSome: 0,
   ioFull: 0,
+  agentsIoFull: 0,
   loadPerCpu: null,
   cpuIdle: null,
   diskFreeBytes: 500 * GiB,
@@ -630,6 +631,7 @@ const unread: HostResources.PressureSample = {
   darwinMemoryLevel: null,
   cpuSome: null,
   ioFull: null,
+  agentsIoFull: null,
   loadPerCpu: null,
   cpuIdle: null,
   diskFreeBytes: null,
@@ -682,7 +684,19 @@ describe("pressure levels", () => {
     {
       name: "storage stalling every task",
       previous: {},
-      sample: { ...quiet, ioFull: 12 },
+      sample: { ...quiet, ioFull: 12, agentsIoFull: 12 },
+      expected: { io: "elevated" },
+    },
+    {
+      name: "another service stalling the disk while the agents run freely",
+      previous: {},
+      sample: { ...quiet, ioFull: 11.9, agentsIoFull: 0.01 },
+      expected: {},
+    },
+    {
+      name: "storage stalling every task, without an agents slice",
+      previous: {},
+      sample: { ...quiet, ioFull: 12, agentsIoFull: null },
       expected: { io: "elevated" },
     },
     {
@@ -705,6 +719,65 @@ describe("pressure levels", () => {
     // Host-wide `full` tracks one cgroup throttled at its own limit while the agents never wait.
     const sample = { ...quiet, memorySome: 35, memoryFull: 33, agentsMemoryFull: 0 };
     expect(HostResources.nextPressureLevels(levels({}), sample).memory).not.toBe("severe");
+  });
+
+  it("does not report low memory while most RAM is available, whatever host PSI says", () => {
+    // A healthy MemAvailable share gates the level off even when host PSI sat above the entry
+    // threshold: host PSI counts foreign cgroups at their own limits, so only the agents
+    // slice's own stalls, or a genuinely short host, may raise it.
+    const healthyShare = { memoryAvailableShare: 0.59 };
+    expect(
+      HostResources.nextPressureLevels(levels({}), {
+        ...quiet,
+        ...healthyShare,
+        memoryFull: 2.5,
+        agentsMemoryFull: 1.8,
+      }).memory,
+    ).toBe("none");
+    // The same healthy sample also clears a level an earlier stall raised: 1.8 is below
+    // the elevated exit point (5 * EXIT_RATIO), so the warning does not stick.
+    expect(
+      HostResources.nextPressureLevels(levels({ memory: "elevated" }), {
+        ...quiet,
+        ...healthyShare,
+        memoryFull: 2.5,
+        agentsMemoryFull: 1.8,
+      }).memory,
+    ).toBe("none");
+    // A real agents-slice stall still warns at a healthy host share.
+    expect(
+      HostResources.nextPressureLevels(levels({}), {
+        ...quiet,
+        ...healthyShare,
+        agentsMemoryFull: 6,
+      }).memory,
+    ).toBe("elevated");
+    // The cause a client may name follows the same gate: a healthy share means only the
+    // agents slice raised the level, a short one means the host itself is short.
+    expect(
+      HostResources.memoryCauseForLevel("elevated", {
+        ...quiet,
+        ...healthyShare,
+        agentsMemoryFull: 6,
+      }),
+    ).toBe("agents-slice");
+    expect(
+      HostResources.memoryCauseForLevel("elevated", {
+        ...quiet,
+        memoryAvailableShare: 0.05,
+        memoryFull: 3,
+      }),
+    ).toBe("host-shortage");
+    expect(HostResources.memoryCauseForLevel("none", quiet)).toBeUndefined();
+    // And host PSI counts again once the host itself is genuinely short.
+    expect(
+      HostResources.nextPressureLevels(levels({}), {
+        ...quiet,
+        memoryAvailableShare: 0.05,
+        memoryFull: 3,
+        agentsMemoryFull: 1.8,
+      }).memory,
+    ).toBe("elevated");
   });
 
   it("does not call the CPU overloaded while only a job outside T3 waits on its own cpu.max", () => {
@@ -1273,5 +1346,89 @@ describe("HostResources pressure on macOS", () => {
         "none",
       ]);
     }).pipe(Effect.provide(layerDarwin({ memoryPressureLevel: answersOnce(4) }))),
+  );
+});
+
+describe("HostResources Linux PSI, MemAvailable, and uiActive", () => {
+  it.effect("samples Linux PSI avg10 and /proc/meminfo MemAvailable on headless hosts", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* read;
+
+      assert.strictEqual(snapshot.availableMemoryBytes, 3 * GiB);
+      expect(snapshot.psi).toEqual({
+        cpu: { some10: 12.5, full10: 0 },
+        memory: { some10: 3.25, full10: 1.5 },
+        io: { some10: 4.1, full10: 0.75 },
+      });
+      assert.strictEqual(snapshot.uiActive, false);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/meminfo": [
+            `MemTotal: ${4 * 1024 * 1024} kB\nMemAvailable: ${3 * 1024 * 1024} kB\n`,
+          ],
+          "/proc/pressure/cpu": ["some avg10=12.50 avg60=8.00 avg300=4.00 total=100\n"],
+          "/proc/pressure/memory": [
+            "some avg10=3.25 avg60=1.00 avg300=0.50 total=100\nfull avg10=1.50 avg60=0.50 avg300=0.10 total=50\n",
+          ],
+          "/proc/pressure/io": [
+            "some avg10=4.10 avg60=2.00 avg300=1.00 total=100\nfull avg10=0.75 avg60=0.25 avg300=0.05 total=20\n",
+          ],
+          "/run/systemd/seats/seat0": ["IS_SEAT0=1\nCAN_GRAPHICAL=1\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "detects active graphical desktop sessions as uiActive and idle/locked as inactive",
+    () =>
+      Effect.gen(function* () {
+        const snapshot = yield* read;
+        assert.strictEqual(snapshot.uiActive, true);
+
+        const nowMs = 1_700_000_000_000;
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive(
+            "TYPE=wayland\nSTATE=active\nREMOTE=0\nLOCKED_HINT=no\nIDLE_HINT=no\n",
+            nowMs,
+          ),
+          true,
+        );
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive(
+            `TYPE=wayland\nSTATE=active\nREMOTE=0\nIDLE_HINT=yes\nIDLE_SINCE_HINT=${(nowMs - 6 * 60 * 1000) * 1000}\n`,
+            nowMs,
+          ),
+          false,
+        );
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive(
+            `TYPE=wayland\nSTATE=active\nREMOTE=0\nIDLE_HINT=yes\nIDLE_SINCE_HINT=${(nowMs - 2 * 60 * 1000) * 1000}\n`,
+            nowMs,
+          ),
+          true,
+        );
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive(
+            "TYPE=x11\nSTATE=active\nREMOTE=0\nLOCKED_HINT=yes\n",
+            nowMs,
+          ),
+          false,
+        );
+        assert.strictEqual(
+          HostResources.parseSystemdSessionUiActive("TYPE=tty\nSTATE=active\nREMOTE=0\n", nowMs),
+          false,
+        );
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            ...unlimitedCgroup,
+            "/run/systemd/seats/seat0": ["IS_SEAT0=1\nACTIVE=2\n"],
+            "/run/systemd/sessions/2": ["TYPE=wayland\nSTATE=active\nREMOTE=0\n"],
+          }),
+        ),
+      ),
   );
 });

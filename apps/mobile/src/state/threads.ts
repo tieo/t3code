@@ -26,6 +26,8 @@ import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
 import { threadOutboxManager } from "./thread-outbox";
+import { createSettledThreadPrefetcher } from "@t3tools/client-runtime/state/threads";
+import { useEffect } from "react";
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
@@ -157,6 +159,28 @@ export function startOpeningEnvironmentThread(environmentId: EnvironmentId, thre
   if (detailRef === null) return;
   const release = appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
   setTimeout(release, OPENING_THREAD_HOLD_MS);
+}
+
+const settledThreadPrefetcher = createSettledThreadPrefetcher({
+  registry: appAtomRegistry,
+  stateAtom: environmentThreads.stateAtom,
+});
+
+/**
+ * While `enabled`, loads a settled thread's detail in the background so opening it
+ * renders loaded, live data instead of waiting on the host. List rows mount only
+ * near the viewport, so the mount follows the row's visibility.
+ */
+export function useSettledThreadPrefetch(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  enabled: boolean,
+) {
+  const { environmentId, threadId } = ref;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the thread subscription while the settled row is visible
+  useEffect(() => {
+    if (!enabled) return;
+    return settledThreadPrefetcher.acquire({ environmentId, threadId });
+  }, [enabled, environmentId, threadId]);
 }
 
 /** Saves each listed thread's latest page as it stops working, whatever screen shows. */

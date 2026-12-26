@@ -1,3 +1,4 @@
+import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
@@ -110,6 +111,21 @@ export function showAlert(
   title: string,
   message: string,
   actions: ReadonlyArray<AlertAction> = [],
+): Promise<number> {
+  // Without a choice to make it tells of a failure; news goes through `notice`.
+  if (actions.length <= 1) reportShownFailure("alert", title, message);
+  return present(title, message, actions);
+}
+
+/** An alert for something that went well. */
+export function notice(title: string, message: string): void {
+  void present(title, message, []);
+}
+
+function present(
+  title: string,
+  message: string,
+  actions: ReadonlyArray<AlertAction>,
 ): Promise<number> {
   native ??= new T3UIKit();
   return native.alert(

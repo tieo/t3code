@@ -6,6 +6,12 @@ import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+
+/** What each page holds besides its row's label, so search finds a setting by its own name. */
+const PROVIDER_SEARCH_TERMS: ReadonlyArray<string> = Object.entries(PROVIDER_DISPLAY_NAMES).flatMap(
+  ([driver, label]) => (label === undefined ? [driver] : [driver, label]),
+);
 
 /** What each page holds besides its row's label, so search finds a setting by its own name. */
 const SETTINGS_SEARCH_TERMS = {
@@ -40,6 +46,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`alerts`,
     msg({ context: "settings search keyword" })`live activity`,
     msg({ context: "settings search keyword" })`agent activity`,
+    "ntfy",
+    "unifiedpush",
   ],
   SettingsAppearance: [
     msg("Color scheme"),
@@ -67,7 +75,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`hide tool calls`,
     msg({ context: "settings search keyword" })`commands edits searches`,
     msg({ context: "settings search keyword" })`work log`,
-    msg({ context: "settings search keyword" })`zen`,
     msg({ context: "settings search keyword" })`final answers only`,
   ],
   SettingsThreadRows: [
@@ -217,11 +224,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsProviderAccounts: [
     msg({ context: "settings search keyword" })`provider accounts`,
-    "codex",
-    "claude",
-    "cursor",
-    "opencode",
-    "copilot",
+    ...PROVIDER_SEARCH_TERMS,
     msg({ context: "settings search keyword" })`sign in`,
     msg({ context: "settings search keyword" })`login`,
     msg({ context: "settings search keyword" })`auth`,

@@ -3,7 +3,6 @@ import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProjectListEntriesError, type ProjectEntry } from "@t3tools/contracts/project";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import * as Atom from "effect/reactivity/Atom";
@@ -15,6 +14,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 const isProjectListEntriesError = Schema.is(ProjectListEntriesError);
 
@@ -267,7 +267,7 @@ export function useFileTreeEntries(input: {
             ),
           };
         }
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         return {
           ...current,
           loading,
@@ -275,7 +275,7 @@ export function useFileTreeEntries(input: {
           errors: new Map(current.errors).set(
             directoryPath,
             error instanceof Error
-              ? (errorDisplayMessage(error, m) ?? error.message)
+              ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
               : m(msg("Files unavailable")),
           ),
         };

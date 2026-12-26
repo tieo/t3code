@@ -8,8 +8,9 @@ import {
   savedChatGptAccounts,
   signInChoices,
 } from "@t3tools/client-runtime/chatgpt-accounts";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
-import { useMessages, T, useGT, Var } from "gt-react-native";
+import { useMessages, T, useGT, Var, msg } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -143,7 +144,7 @@ export function ProviderAccount({
       const failure = squashAtomCommandFailure(result);
       setError(
         failure instanceof Error
-          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          ? (errorDisplayMessage(failure, m) ?? m(msg("Try again.")))
           : gt`Could not update provider sign-in.`,
       );
     }
@@ -203,29 +204,31 @@ export function ProviderAccount({
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
   const status =
-    active || state?.phase === "cancelled"
+    active || state?.phase === "failed" || state?.phase === "cancelled"
       ? signInHint === null
         ? state.message
         : m(signInHint)
-      : !provider.enabled
-        ? gt`Turned off`
-        : signedIn
-          ? gt`Signed in`
-          : isDiscovering
-            ? gt`Discovering sign-in methods…`
-            : signedOutOfAgent
-              ? gt`Signed out`
-              : needsExternalSetup
-                ? gt`Sign in outside ${{ product: "T3 Code" }}`
-                : install !== null && install.kind !== "offer"
-                  ? install.status
-                  : isProviderCheckPending(provider)
-                    ? gt`Checking…`
-                    : !provider.installed
-                      ? gt`Not installed`
-                      : usesCredentials
-                        ? gt`Connect to load models`
-                        : gt`Not signed in`;
+      : provider.unknownSince !== undefined
+        ? gt`Status unknown since ${{ time: formatMessageTimestamp(provider.unknownSince) }}`
+        : !provider.enabled
+          ? gt`Turned off`
+          : signedIn
+            ? gt`Signed in`
+            : isDiscovering
+              ? gt`Discovering sign-in methods…`
+              : signedOutOfAgent
+                ? gt`Signed out`
+                : needsExternalSetup
+                  ? gt`Sign in outside ${{ product: "T3 Code" }}`
+                  : install !== null && install.kind !== "offer"
+                    ? install.status
+                    : isProviderCheckPending(provider)
+                      ? gt`Checking…`
+                      : !provider.installed
+                        ? gt`Not installed`
+                        : usesCredentials
+                          ? gt`Connect to load models`
+                          : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,

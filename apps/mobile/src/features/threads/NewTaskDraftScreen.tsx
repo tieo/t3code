@@ -21,7 +21,6 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
-import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -90,12 +89,7 @@ import {
   resolveNewTaskBranchLabel,
   resolveNewTaskWorkspaceLabel,
 } from "./new-task-context-presentation";
-import {
-  handedShareIdAtom,
-  incomingShareImports,
-  noHandedShareIdAtom,
-  useIncomingShare,
-} from "../sharing/IncomingShareProvider";
+import { incomingShareImports, useIncomingShare } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -104,6 +98,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
 // so the project and environment pickers move into the composer controls instead.
@@ -231,7 +226,7 @@ export function NewTaskDraftScreen(props: {
   ) => {
     const result = await action();
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(title, errorDisplayMessage(error, m) ?? gt`An error occurred.`);
     }
   };
@@ -244,7 +239,7 @@ export function NewTaskDraftScreen(props: {
       input: { projectId: removed.id },
     });
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         gt`Failed to remove project`,
         errorDisplayMessage(error, m) ?? gt`An error occurred.`,
@@ -321,7 +316,6 @@ export function NewTaskDraftScreen(props: {
     !incomingShare &&
     !hasImportedIncomingShare,
   );
-  // The route's share was prepared for the draft's initial project; a handed share joins whichever project is selected.
   const importTargetFor = (share: typeof incomingShare, requireInitialProject: boolean) => {
     if (flowKey === undefined || !flow.draftKey || !selectedProject || !share) return null;
     if (
@@ -362,20 +356,6 @@ export function NewTaskDraftScreen(props: {
     };
   };
   const shareImportTarget = props.incomingShareId ? importTargetFor(incomingShare, true) : null;
-  const handedShareId = useAtomValue(
-    flowKey === undefined ? noHandedShareIdAtom : handedShareIdAtom(flowKey),
-  );
-  // A share handed to this open draft merges in once the route's own share has finished. Not while
-  // submitting: the post-submit clear would drop content the queued message doesn't contain.
-  const handedShareImportTarget =
-    handedShareId && handedShareId !== props.incomingShareId && !incomingShare && !flow.submitting
-      ? importTargetFor(getShare(handedShareId), false)
-      : null;
-  useAtomValue(
-    handedShareImportTarget === null
-      ? idleShareImportPhaseAtom
-      : incomingShareImports.phaseAtom(handedShareImportTarget),
-  );
   const shareImportPhase = useAtomValue(
     shareImportTarget === null
       ? idleShareImportPhaseAtom

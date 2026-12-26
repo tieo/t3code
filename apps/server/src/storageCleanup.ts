@@ -127,6 +127,58 @@ const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
 const WORKTREE_BYTES_ENTRY_LIMIT = 2_000_000;
+
+// Stable keys for the free-text reasons a sweep keeps something, so journal readers can count them.
+const KEPT_REASON_CATEGORIES: ReadonlyArray<readonly [string, RegExp]> = [
+  ["submodule", /submodule/],
+  ["uncommitted-changes", /uncommitted changes|local changes exceed/],
+  ["local-files", /local files|ignored files/],
+  ["open-terminal", /terminal/],
+  ["settle-script-queued", /settle script/],
+  ["running", /running or has pending work|session is still open/],
+  ["not-settled-yet", /^(settled moments ago|inactive for|settled for|not settled)/],
+  ["deletion-pending", /deletion is still pending/],
+  ["shared", /^shared by/],
+  ["changed-since-check", /changed since check/],
+  ["unmerged-commits", /commits beyond|commits not on/],
+  ["no-rules", /no rules apply|no remote is configured/],
+  ["unavailable", /unavailable/],
+  ["inspection-limit", /inspection limit|inspected/],
+];
+
+function keptReasonCategory(reason: string) {
+  const text = reason.toLowerCase();
+  return KEPT_REASON_CATEGORIES.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
+}
+
+// Automatic sweeps start at most once per interval: event triggers under
+// churn otherwise chain multi-minute sweeps back-to-back (2026-12-26).
+// Manual runNow bypasses the pacing.
+export const AUTOMATIC_SWEEP_MIN_INTERVAL_MS = 15 * 60 * 1000;
+
+export function automaticSweepDelayMs(lastStartedAt: number | null, now: number): number {
+  return lastStartedAt === null
+    ? 0
+    : Math.max(0, lastStartedAt + AUTOMATIC_SWEEP_MIN_INTERVAL_MS - now);
+}
+
+export function sweepSummaryFields(
+  trigger: StorageCleanupReport["trigger"],
+  entries: ReadonlyArray<StorageCleanupReportEntry>,
+  freedBytes: number,
+  durationMs: number,
+) {
+  const keptByReason: Record<string, number> = {};
+  let removed = 0;
+  for (const entry of entries) {
+    if (entry.outcome === "removed") removed++;
+    else {
+      const category = entry.outcome === "failed" ? "failed" : keptReasonCategory(entry.reason);
+      keptByReason[category] = (keptByReason[category] ?? 0) + 1;
+    }
+  }
+  return { trigger, removed, freedBytes, keptByReason, durationMs };
+}
 const isGitCommandError = Schema.is(GitCommandError);
 const errorCode = (error: PlatformError.PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
@@ -3044,12 +3096,34 @@ const make = Effect.gen(function* () {
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
     };
     yield* SubscriptionRef.set(reportRef, latestReport);
+    const summary = sweepSummaryFields(
+      trigger,
+      entries,
+      bytesFreed,
+      (yield* Clock.currentTimeMillis) - now,
+    );
+    for (const entry of entries) {
+      if (entry.outcome === "kept")
+        yield* Effect.logDebug("storage cleanup kept worktree", {
+          threadId: entry.threadId,
+          reason: entry.reason,
+        });
+    }
+    if (entries.length > 0) yield* Effect.logInfo("storage cleanup sweep finished", summary);
     return latestReport;
   });
   const automaticSweepQueued = yield* Ref.make(false);
+  const automaticSweepTrailing = yield* Ref.make(false);
+  let lastAutomaticSweepStartedAt: number | null = null;
   const worker = yield* makeDrainableWorker(
     (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
-      (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
+      (completion === undefined
+        ? Ref.set(automaticSweepQueued, false).pipe(
+            Effect.andThen(Clock.currentTimeMillis),
+            Effect.tap((now) => Effect.sync(() => (lastAutomaticSweepStartedAt = now))),
+          )
+        : Effect.void
+      ).pipe(
         Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
         Effect.exit,
         Effect.flatMap((exit) =>
@@ -3064,8 +3138,32 @@ const make = Effect.gen(function* () {
         ),
       ),
   );
+  // Pacing lives at enqueue time, not inside the serial worker (a sleeping
+  // automatic job would block manual runNow behind it): too soon, one
+  // trailing sweep waits for the interval end; events coalesce into it.
   const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(
-    Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue(undefined))),
+    Effect.flatMap((queued) =>
+      queued
+        ? Effect.void
+        : Effect.gen(function* () {
+            const delayMs = automaticSweepDelayMs(
+              lastAutomaticSweepStartedAt,
+              yield* Clock.currentTimeMillis,
+            );
+            if (delayMs <= 0) {
+              yield* worker.enqueue(undefined);
+              return;
+            }
+            const trailing = yield* Ref.getAndSet(automaticSweepTrailing, true);
+            if (trailing) return;
+            yield* forkParked(
+              Effect.sleep(`${delayMs} millis`).pipe(
+                Effect.andThen(Ref.set(automaticSweepTrailing, false)),
+                Effect.andThen(worker.enqueue(undefined)),
+              ),
+            );
+          }),
+    ),
   );
   const runNow = Effect.gen(function* () {
     const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError>();

@@ -328,6 +328,16 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(MobileTelemetry, make);
 
+/** A relay deployed without Axiom has nowhere to forward to: the route answers 404 and reads no body. */
+export const layerDisabled = Layer.succeed(
+  MobileTelemetry,
+  MobileTelemetry.of({
+    handle: Effect.fn("relay.mobile_telemetry.disabled")(() =>
+      Effect.succeed(errorResponse(404, "telemetry_disabled")),
+    ),
+  }),
+);
+
 /** Raw so the body is read once, capped. */
 export const layerApi = HttpApiBuilder.group(
   RelayApi,

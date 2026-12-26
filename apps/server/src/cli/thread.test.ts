@@ -28,12 +28,21 @@ import {
 } from "../serverRuntimeState.ts";
 import {
   launchModelSelection,
+  locateThreadFederated,
   readLatestMessages,
   resolveProject,
   threadCommand,
   ThreadToolSessionConnector,
   type ThreadTools,
   waitForRun,
+} from "./thread.ts";
+import * as Schema from "effect/Schema";
+import {
+  latestRunError,
+  queueListing,
+  shownMessages,
+  ThreadToolFailedError,
+  withEnvironment,
 } from "./thread.ts";
 
 const provideToolSession = (call: McpToolSession["call"]) =>
@@ -327,7 +336,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
   ),
 );
 
-it.effect("send answers the question a thread waits on instead of queuing behind it", () =>
+it.effect("send queues an out-of-band message while the thread waits for an answer", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -340,30 +349,31 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-    let requestIds = ["request-1"];
-    let questions: ReadonlyArray<Record<string, unknown>> = [];
+    const alert = "1 job killed for lack of memory";
     const withSession = provideToolSession((tool, args) => {
       calls.push({ tool, args });
-      if (tool === "t3_thread_send") {
+      if (tool === "t3_pending_request") {
+        const action = (args as { readonly action: string }).action;
         return Effect.succeed({
-          structuredContent: {
-            threadId,
-            messageId: "message-1",
-            runId,
-            status: "queued",
-            delivery: "queued",
-          },
+          structuredContent:
+            action === "list"
+              ? { requestIds: ["request-1"] }
+              : action === "read"
+                ? { requestId: "request-1", questions: [{ id: "layout" }] }
+                : { sequence: 7 },
         });
       }
-      if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
-      const action = (args as { readonly action: string }).action;
+      if (tool !== "t3_thread_send") return Effect.die(`unexpected ${tool} call`);
       return Effect.succeed({
-        structuredContent:
-          action === "list"
-            ? { requestIds }
-            : action === "read"
-              ? { requestId: "request-1", questions }
-              : { sequence: 7 },
+        structuredContent: {
+          threadId,
+          messageId: "message-alert",
+          runId: "run-alert",
+          status: "queued",
+          delivery: "queued",
+          queuePosition: 2,
+          queueLength: 2,
+        },
       });
     });
     const send = (message: string, ...flags: ReadonlyArray<string>) =>
@@ -375,77 +385,12 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         baseDir,
         ...flags,
       ]).pipe(withSession);
-    const fixed = {
-      id: "color",
-      allowCustomAnswer: false,
-      options: [
-        { label: "Blue", value: "blue" },
-        { label: '" blue "', value: " blue " },
-      ],
-    };
-    for (const { question, message, answer } of [
-      { question: { id: "color", options: [] }, message: " blue ", answer: " blue " },
-      { question: fixed, message: "Blue", answer: "blue" },
-      // Provider values that differ only in whitespace stay distinct.
-      { question: fixed, message: " blue ", answer: " blue " },
-      { question: { ...fixed, multiSelect: true }, message: "blue", answer: ["blue"] },
-      {
-        question: { ...fixed, multiSelect: true, allowCustomAnswer: true },
-        message: "Blue",
-        answer: ["blue"],
-      },
-    ]) {
-      questions = [question];
-      yield* send(message);
-      assert.deepStrictEqual(calls.at(-1)?.args, {
-        action: "respond",
-        threadId,
-        requestId: "request-1",
-        answers: { color: answer },
-      });
-    }
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
+    yield* send(alert);
+    assert.deepStrictEqual(calls, [
+      { tool: "t3_thread_send", args: { threadId, message: alert, mode: "queue" } },
+    ]);
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), "Queued at position 2 of 2.");
 
-    const unanswered = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`;
-    for (const { pending, message, detail } of [
-      {
-        pending: [
-          { id: "color", options: [] },
-          { id: "size", options: [] },
-        ],
-        message: "blue",
-        detail: `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
-      },
-      { pending: [fixed], message: "red", detail: unanswered },
-      { pending: [fixed], message: "blue ", detail: unanswered },
-      {
-        pending: [{ ...fixed, multiSelect: true, minSelections: 2 }],
-        message: "blue",
-        detail: unanswered,
-      },
-      {
-        pending: [{ ...fixed, multiSelect: true, minSelections: 2, allowCustomAnswer: true }],
-        message: "blue",
-        detail: unanswered,
-      },
-    ]) {
-      questions = pending;
-      const error = yield* Effect.flip(send(message));
-      assert.strictEqual(error.message, detail);
-      assert.deepStrictEqual(calls.at(-1)?.args, {
-        action: "read",
-        threadId,
-        requestId: "request-1",
-      });
-    }
-
-    // An answer would continue the session --fresh asks to leave.
-    questions = [{ id: "color", options: [] }];
-    const refused = yield* Effect.flip(send("blue", "--fresh"));
-    assert.match(refused.message, /waiting on a question.*--fresh/);
-    assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
-
-    requestIds = [];
     yield* send("Start over", "--fresh");
     assert.deepStrictEqual(calls.at(-1), {
       tool: "t3_thread_send",
@@ -756,7 +701,7 @@ const laterRunReads = (
       { runId: laterRun, ordinal: 2 },
     ],
   },
-  { thread: {}, items, nextPosition: null, hasMore: false },
+  { thread: {}, items, nextPosition: null, hasMore: false, earlierPosition: null },
 ];
 
 it.effect("--wait lasts until background work the agent waits on wakes it and that run ends", () =>
@@ -810,7 +755,7 @@ it.effect(
             { runId: wakeRun, ordinal: 2, status },
           ],
         },
-        { thread: {}, items: [], nextPosition: null, hasMore: false },
+        { thread: {}, items: [], nextPosition: null, hasMore: false, earlierPosition: null },
       ];
       const { tools } = scriptedTools({
         t3_thread_wait: [
@@ -899,7 +844,33 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
       }),
     });
     const calls: Array<unknown> = [];
+    let compactWindowTokens: number | null = null;
     let modelSelection: unknown = { instanceId: "codex", model: "gpt-5.4" };
+    const withSession = provideToolSession((tool, args) => {
+      if (tool !== "t3_thread_configure") return Effect.die(`unexpected ${tool} call`);
+      calls.push(args);
+      const input = args as {
+        readonly modelSelection?: unknown;
+        readonly compactWindowTokens?: number | null;
+      };
+      if (input.compactWindowTokens !== undefined) {
+        compactWindowTokens = input.compactWindowTokens;
+        return Effect.succeed({ structuredContent: { sequence: 4 } });
+      }
+      if (input.modelSelection !== undefined) {
+        modelSelection = input.modelSelection;
+        return Effect.succeed({ structuredContent: { sequence: 3 } });
+      }
+      return Effect.succeed({
+        structuredContent: {
+          threadId,
+          modelSelection,
+          compactWindowTokens,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        },
+      });
+    });
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "configure",
       threadId,
@@ -911,25 +882,7 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
       "reasoningEffort=high",
       "--base-dir",
       baseDir,
-    ]).pipe(
-      provideToolSession((tool, args) => {
-        if (tool !== "t3_thread_configure") return Effect.die(`unexpected ${tool} call`);
-        calls.push(args);
-        const input = args as { readonly modelSelection?: unknown };
-        if (input.modelSelection !== undefined) {
-          modelSelection = input.modelSelection;
-          return Effect.succeed({ structuredContent: { sequence: 3 } });
-        }
-        return Effect.succeed({
-          structuredContent: {
-            threadId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-          },
-        });
-      }),
-    );
+    ]).pipe(withSession);
     assert.deepStrictEqual(calls, [
       {
         threadId,
@@ -941,7 +894,37 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
       },
       { threadId },
     ]);
-    assert.strictEqual((yield* TestConsole.logLines).at(-1), "codex/gpt-5.5  reasoningEffort=high");
+    assert.strictEqual(
+      (yield* TestConsole.logLines).at(-1),
+      "codex/gpt-5.5  reasoningEffort=high  compact-window=provider default",
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "configure",
+      threadId,
+      "--compact-window",
+      "196000",
+      "--base-dir",
+      baseDir,
+      "--json",
+    ]).pipe(withSession);
+    assert.deepStrictEqual(calls.slice(2), [
+      { threadId, compactWindowTokens: 196_000 },
+      { threadId },
+    ]);
+    assert.strictEqual(
+      JSON.parse(String((yield* TestConsole.logLines).at(-1))).compactWindowTokens,
+      196_000,
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "configure",
+      threadId,
+      "--clear-compact-window",
+      "--base-dir",
+      baseDir,
+      "--json",
+    ]).pipe(withSession);
+    assert.deepStrictEqual(calls.slice(4), [{ threadId, compactWindowTokens: null }, { threadId }]);
+    assert.isNull(JSON.parse(String((yield* TestConsole.logLines).at(-1))).compactWindowTokens);
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -1086,6 +1069,89 @@ it.effect("show reads the end of a long thread, not its whole history", () =>
   }),
 );
 
+/**
+ * Serves t3_thread_read like the server: forward pages from `afterPosition`, and with `runId`
+ * that run's newest items. A server without the run filter refuses `runId` the way Effect's MCP
+ * server words an unknown argument.
+ */
+const activityTools = (
+  types: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>,
+  options: { readonly runFilter: boolean } = { runFilter: true },
+) => {
+  const items = types.map((item, position) => ({
+    ...item,
+    position,
+    itemId: `item-${position}`,
+    text: `${item.type} of ${item.runId}`,
+    textTruncated: false,
+  }));
+  let reads = 0;
+  const call = ((tool: string, input: unknown) => {
+    reads++;
+    const args = input as {
+      readonly afterPosition?: number;
+      readonly runId?: RunId;
+      readonly limit: number;
+    };
+    if (args.runId !== undefined) {
+      if (!options.runFilter) {
+        return Effect.fail(
+          new ThreadToolFailedError({
+            tool,
+            detail: `The server refused the arguments: Invalid parameters for tool 't3_thread_read': Unknown argument "runId". Accepted arguments: threadId`,
+          }),
+        );
+      }
+      const own = items.filter((item) => item.runId === args.runId);
+      return Effect.succeed({
+        thread: { itemCount: items.length },
+        recentRuns: [],
+        items: own.slice(Math.max(0, own.length - args.limit)),
+        nextPosition: null,
+        hasMore: false,
+      });
+    }
+    const after = args.afterPosition ?? -1;
+    const page = items.slice(after + 1, after + 1 + args.limit);
+    return Effect.succeed({
+      thread: { itemCount: items.length },
+      recentRuns: [],
+      items: page,
+      nextPosition: page.at(-1)?.position ?? null,
+      hasMore: (page.at(-1)?.position ?? items.length) < items.length - 1,
+    });
+  }) as ThreadTools["call"];
+  return { tools: { call } satisfies ThreadTools, reads: () => reads };
+};
+
+it.effect("a failed run's error is read from that run alone, not the thread's history", () =>
+  Effect.gen(function* () {
+    const earlier = RunId.make("run-0");
+    const history = Array.from({ length: 20_000 }, () => ({ runId: earlier, type: "tool_call" }));
+    const thread = { threadId, status: "failed", latestRunId: runId } as const;
+    const timeline = [
+      ...history,
+      { runId, type: "tool_call" },
+      { runId, type: "error" },
+      // A long turn of the earlier run sorts among this run's items.
+      { runId: earlier, type: "error" },
+      ...Array.from({ length: 3 }, () => ({ runId, type: "tool_call" })),
+    ];
+
+    const filtered = activityTools(timeline);
+    assert.strictEqual(yield* latestRunError(filtered.tools, thread), `error of ${runId}`);
+    assert.strictEqual(filtered.reads(), 1);
+
+    const silent = activityTools([...history, { runId, type: "tool_call" }]);
+    assert.isNull(yield* latestRunError(silent.tools, thread));
+    assert.strictEqual(silent.reads(), 1);
+
+    // A server without the run filter is read whole, as before.
+    const older = activityTools(timeline, { runFilter: false });
+    assert.strictEqual(yield* latestRunError(older.tools, thread), `error of ${runId}`);
+  }),
+);
+
 it.effect("show widens back to the first item when the thread has fewer messages", () =>
   Effect.gen(function* () {
     const { tools, latest } = timelineTools([
@@ -1206,4 +1272,170 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("--environment sends thread commands and their lookups to the linked environment", () =>
+  Effect.gen(function* () {
+    const calls: Array<{ tool: string; args: Readonly<Record<string, unknown>> }> = [];
+    const local: ThreadTools = {
+      call: (tool, args) => {
+        calls.push({ tool, args });
+        return Effect.succeed(undefined as never);
+      },
+    };
+    const remote = withEnvironment(local, "env-laptop");
+    yield* remote.call("t3_pending_request", { threadId: "t1", action: "list" }, Schema.Unknown);
+    yield* remote.call("t3_thread_send", { threadId: "t1", message: "hi" }, Schema.Unknown);
+    yield* remote.call("t3_thread_read", { threadId: "t1" }, Schema.Unknown);
+    yield* remote.call("t3_queue", { threadId: "t1", action: "list" }, Schema.Unknown);
+    yield* remote.call("t3_project_list", {}, Schema.Unknown);
+    yield* remote.call("t3_feedback", { text: "x" }, Schema.Unknown);
+    assert.deepStrictEqual(calls, [
+      {
+        tool: "t3_pending_request",
+        args: { threadId: "t1", action: "list", environmentId: "env-laptop" },
+      },
+      {
+        tool: "t3_thread_send",
+        args: { threadId: "t1", message: "hi", environmentId: "env-laptop" },
+      },
+      { tool: "t3_thread_read", args: { threadId: "t1", environmentId: "env-laptop" } },
+      { tool: "t3_queue", args: { threadId: "t1", action: "list", environmentId: "env-laptop" } },
+      { tool: "t3_project_list", args: { environmentId: "env-laptop" } },
+      { tool: "t3_feedback", args: { text: "x" } },
+    ]);
+  }),
+);
+
+const queueEntry = (position: number, text: string) => ({
+  queuedRunId: `run-${position}`,
+  position,
+  messageId: `message-${position}`,
+  queuedAt: "2026-12-11T13:51:37.000Z",
+  source: "mcp",
+  createdBy: "agent",
+  text,
+  truncated: false,
+});
+
+it.effect("show lists a thread's queued messages after the delivered ones, in queue order", () =>
+  Effect.gen(function* () {
+    // The queue arrives in two pages, as a long one does.
+    const { tools, calls } = scriptedTools({
+      t3_queue: [
+        { items: [queueEntry(1, "first waiting"), queueEntry(2, "second waiting")], nextCursor: 2 },
+        { items: [queueEntry(3, "third waiting")], nextCursor: null },
+      ],
+    });
+    const delivered = {
+      itemId: "item-1",
+      type: "user_message",
+      createdBy: "user",
+      runId,
+      messageId: "message-0",
+      text: "already delivered",
+      textTruncated: false,
+    } as never;
+
+    const messages = yield* shownMessages(tools, threadId, [delivered]);
+
+    assert.deepStrictEqual(
+      messages.map((entry) => [entry.state, entry.messageId, entry.text]),
+      [
+        ["delivered", "message-0", "already delivered"],
+        ["queued", "message-1", "first waiting"],
+        ["queued", "message-2", "second waiting"],
+        ["queued", "message-3", "third waiting"],
+      ],
+    );
+    assert.deepStrictEqual(
+      messages.map((entry) => ("position" in entry ? entry.position : undefined)),
+      [undefined, 1, 2, 3],
+    );
+    assert.deepStrictEqual(
+      calls.map((entry) => entry.args),
+      [
+        { threadId, action: "list", cursor: 0, limit: 100 },
+        { threadId, action: "list", cursor: 2, limit: 100 },
+      ],
+    );
+  }),
+);
+
+it.effect("queue cuts each message to its first 120 characters", () =>
+  Effect.gen(function* () {
+    const { tools } = scriptedTools({
+      t3_queue: [
+        {
+          items: [queueEntry(1, "x".repeat(300)), queueEntry(2, "short")],
+          nextCursor: null,
+        },
+      ],
+    });
+
+    const items = yield* queueListing(tools, threadId);
+
+    assert.deepStrictEqual(
+      items.map((item) => [
+        item.position,
+        String(item.messageId),
+        item.text.length,
+        item.textTruncated,
+      ]),
+      [
+        [1, "message-1", 120, true],
+        [2, "message-2", 5, false],
+      ],
+    );
+  }),
+);
+
+it.effect(
+  "locateThreadFederated finds a remote thread across linked environments when absent locally",
+  () =>
+    Effect.gen(function* () {
+      const calls: Array<{
+        readonly tool: string;
+        readonly args: Readonly<Record<string, unknown>>;
+      }> = [];
+      const tools: ThreadTools = {
+        call: (tool, args, _schema) => {
+          calls.push({ tool, args });
+          if (tool === "t3_thread_read" && args.environmentId === undefined) {
+            return Effect.fail(new ThreadToolFailedError({ tool, detail: "Thread not found." }));
+          }
+          if (tool === "t3_environment_links") {
+            return Effect.succeed({
+              environmentId: "env-hub",
+              links: [
+                { environmentId: "env-worker", label: "worker", access: "full-access" },
+                { environmentId: "env-desktop", label: "desktop", access: "full-access" },
+              ],
+              notListed: "",
+            } as never);
+          }
+          if (tool === "t3_thread_read" && args.environmentId === "env-desktop") {
+            return Effect.succeed({ thread: { id: threadId }, messages: [] } as never);
+          }
+          return Effect.fail(new ThreadToolFailedError({ tool, detail: "Thread not found." }));
+        },
+      };
+
+      const nonFederated = yield* locateThreadFederated(tools, threadId, false);
+      assert.strictEqual(nonFederated.exists, false);
+
+      const federated = yield* locateThreadFederated(tools, threadId, true);
+      assert.deepStrictEqual(federated, {
+        exists: true,
+        threadId,
+        environmentId: "env-desktop",
+        label: "desktop",
+        local: false,
+      });
+      assert.isTrue(
+        calls.some(
+          (call) => call.tool === "t3_thread_read" && call.args.environmentId === "env-desktop",
+        ),
+      );
+    }),
 );

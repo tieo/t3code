@@ -3,6 +3,7 @@
 // Fails when a committed GT catalog drifts from the source: `gt generate --check` would write a
 // different en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -43,6 +44,15 @@ for (const app of APPS) {
     }
     drifted = true;
     console.error(`${app}: catalog check failed\n${gt.stdout}${gt.stderr}`);
+  }
+  // Sorted keys keep two branches that add different keys from conflicting on rebase.
+  const dir = NodePath.join(root, app, "src/i18n/translations");
+  for (const file of NodeFS.readdirSync(dir).filter((name) => name.endsWith(".json"))) {
+    const keys = Object.keys(JSON.parse(NodeFS.readFileSync(NodePath.join(dir, file), "utf8")));
+    if (keys.some((key, index) => index > 0 && keys[index - 1]! > key)) {
+      failed = true;
+      console.error(`${app}/${file}: keys are not sorted`);
+    }
   }
 }
 

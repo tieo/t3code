@@ -76,6 +76,20 @@ export const layer = Layer.effectDiscard(
         request.clearIfCurrent?.() ?? request.dispatchIfCurrent?.(Effect.void) ?? Effect.void,
       );
 
+    const readDelegatedCompletionDelivery = (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+      completion: NonNullable<
+        ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
+      >,
+    ) =>
+      threads
+        .getThreadRecords(request.threadId, ["messages", "runs", "providerTurns"], {
+          messageIds: [completion.messageId],
+        })
+        .pipe(
+          Effect.map((projection) => currentDelegatedCompletionDelivery(projection, completion)),
+        );
+
     const followRun = Effect.fn("ProviderContinuationService.followRun")(function* (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
       messageId: MessageId,
@@ -194,7 +208,7 @@ export const layer = Layer.effectDiscard(
             return;
           }
           const commandId = yield* ids.allocate.command({
-            fixtureName: "delegated-completion",
+            family: "delegated-completion",
             commandName: "dispatch",
           });
           yield* threads
@@ -231,7 +245,7 @@ export const layer = Layer.effectDiscard(
                         (taskId) =>
                           ids.allocate
                             .command({
-                              fixtureName: "delegated-completion",
+                              family: "delegated-completion",
                               commandName: "dispose-disabled",
                             })
                             .pipe(
@@ -300,19 +314,33 @@ export const layer = Layer.effectDiscard(
         dispatchContinuation(request).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
+              const completion = request.delegatedCompletion;
+              // Another delivery path can take or replace the delivery between this read and the
+              // dispatch's own check. That lost race leaves nothing to deliver, so it is no failure.
+              if (completion !== undefined) {
+                const current = yield* readDelegatedCompletionDelivery(request, completion).pipe(
+                  Effect.orElseSucceed(() => "unknown" as const),
+                );
+                if (current === undefined) {
+                  yield* Effect.logInfo(
+                    "orchestration-v2.provider-continuation.delegated-completion-superseded",
+                    { threadId: request.threadId, parentRunId: completion.parentRunId },
+                  );
+                  retryAttempts.delete(delegatedCompletionRetryKey(request, completion));
+                  return;
+                }
+              }
               yield* Effect.logWarning("orchestration-v2.provider-continuation.dispatch-failed", {
                 threadId: request.threadId,
                 providerThreadId: request.providerThreadId,
                 cause,
               });
-              if (request.delegatedCompletion !== undefined) {
-                const completion = request.delegatedCompletion;
+              if (completion !== undefined) {
                 const retryKey = delegatedCompletionRetryKey(request, completion);
                 const retryDelay = nextRetryDelay(retryKey);
                 yield* Effect.gen(function* () {
                   yield* Effect.sleep(`${retryDelay} millis`);
-                  const projection = yield* readContinuation(request);
-                  if (currentDelegatedCompletionDelivery(projection, completion) !== undefined) {
+                  if ((yield* readDelegatedCompletionDelivery(request, completion)) !== undefined) {
                     yield* requests.offer(request);
                   } else {
                     retryAttempts.delete(retryKey);

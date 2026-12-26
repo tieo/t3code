@@ -1600,4 +1600,64 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.assertClosed;
     }),
   );
+
+  // One model refresh per test: two launches in one test could sum past
+  // the project timeout under load, which was this test's flake. The
+  // published snapshot is awaited on the stream, never assumed.
+  const tokenFileAuthTest = (
+    name: string,
+    tokenContents: (secretToken: string) => string,
+    expectedEmail: string | undefined,
+  ) =>
+    it.effect.skipIf(windowsHost)(name, () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ usageAccess: Effect.succeed(true) });
+        const tokenPath = h.path.join(
+          h.profileDirectory,
+          "antigravity-acp",
+          "antigravity-oauth-token",
+        );
+        const secretToken = "ya29.super-secret-antigravity-token";
+        yield* h.fs.makeDirectory(h.path.dirname(tokenPath), { recursive: true });
+        yield* h.fs.writeFileString(tokenPath, tokenContents(secretToken));
+
+        const published = (snapshot: ServerProvider) =>
+          snapshot.auth.status === "authenticated" && snapshot.auth.email === expectedEmail;
+        const pull = yield* Stream.toPull(
+          h.instance.snapshot.streamChanges.pipe(Stream.filter(published)),
+        );
+        yield* h.refresh();
+        let snapshot = yield* h.instance.snapshot.getSnapshot;
+        if (!published(snapshot)) {
+          const [next] = yield* pull;
+          if (!next) return yield* Effect.die("Antigravity did not publish the expected auth.");
+          snapshot = next;
+        }
+        expect(snapshot.auth).toEqual({
+          status: "authenticated",
+          type: "oauth-personal",
+          label: "Google account",
+          ...(expectedEmail === undefined ? {} : { email: expectedEmail }),
+        });
+        expect(JSON.stringify(snapshot)).not.toContain(secretToken);
+        yield* h.assertClosed;
+      }),
+    );
+
+  tokenFileAuthTest(
+    "reports id_token_email from the profile token file without exposing the token",
+    (secretToken) =>
+      JSON.stringify({
+        auth_method: "consumer",
+        id_token_email: "alice@example.com",
+        token: secretToken,
+      }),
+    "alice@example.com",
+  );
+
+  tokenFileAuthTest(
+    "falls back to the generic label without id_token_email and without exposing the token",
+    (secretToken) => JSON.stringify({ auth_method: "consumer", token: secretToken }),
+    undefined,
+  );
 });

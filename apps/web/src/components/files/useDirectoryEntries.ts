@@ -3,7 +3,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { useMessages, msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
@@ -12,6 +11,7 @@ import { environmentCatalog } from "~/connection/catalog";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const m = useMessages();
@@ -133,7 +133,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
           });
         } else {
           loaded.current.delete(directoryPath);
-          const cause = Cause.squash(result.cause);
+          const cause = squashCause(result.cause);
           setErrors((previous) =>
             new Map(previous).set(
               directoryPath,

@@ -1,4 +1,5 @@
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
+import { DEFAULT_REASONING_CHOICES } from "@t3tools/client-runtime/contract-labels";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -94,7 +95,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
 interface Choice<T> {
   readonly value: T;
   readonly title: string | Msg;
-  readonly description: string | Msg;
+  readonly description?: string | Msg;
 }
 
 const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
@@ -636,7 +637,7 @@ export function ServerSettingsScreen() {
           <ChoiceRow
             key={String(option.value)}
             title={m(option.title)}
-            description={m(option.description)}
+            {...(option.description === undefined ? {} : { description: m(option.description) })}
             selected={!(nullable && isMixed(key)) && uniform(key) === option.value}
             disabled={disabledFor(key)}
             onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
@@ -717,6 +718,13 @@ export function ServerSettingsScreen() {
         {page === "threads" ? (
           <>
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
+            {!projectSelected
+              ? choices(
+                  "defaultReasoningLevel",
+                  m(msg("Default reasoning level")),
+                  DEFAULT_REASONING_CHOICES,
+                )
+              : null}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
             {projectSelected ? null : (
@@ -756,6 +764,15 @@ export function ServerSettingsScreen() {
                   m(
                     msg(
                       "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
+                    ),
+                  ),
+                )}
+                {toggle(
+                  "moveLimitedThreads",
+                  m(msg("Move to an account with room")),
+                  m(
+                    msg(
+                      "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
                     ),
                   ),
                 )}

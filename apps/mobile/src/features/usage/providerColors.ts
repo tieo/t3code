@@ -11,5 +11,7 @@ export function providerColors(scheme: "light" | "dark"): Record<UsageProviderKi
     pi: "#4d9f8a",
     githubCopilot: "#be62bb",
     muse: "#0866ff",
+    fx: scheme === "dark" ? "#a1a1aa" : "#52525b",
+    kiro: "#b45309",
   };
 }

@@ -31,6 +31,9 @@ import {
   readHtmlRenderSelection,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderMockPin,
+  readHtmlRenderMockStates,
+  type HtmlRenderMockPinEvent,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
@@ -182,6 +185,7 @@ export function BrowserDocumentFrame(props: {
   readonly pdf: boolean;
   readonly isLocalFile?: boolean;
   readonly htmlRender?: boolean;
+  readonly onUnhandledEscape?: (() => void) | undefined;
   readonly threadRef?: ScopedThreadRef | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
   readonly documentKey?: string | undefined;
@@ -212,6 +216,7 @@ export function BrowserDocumentFrame(props: {
       src={props.src}
       title={props.title}
       threadRef={props.threadRef}
+      onUnhandledEscape={props.onUnhandledEscape}
       className="min-h-0 flex-1"
       {...(props.onComplete ? { onComplete: props.onComplete } : {})}
     />
@@ -221,6 +226,7 @@ export function BrowserDocumentFrame(props: {
       documentKey={key}
       src={props.src}
       title={props.title}
+      onUnhandledEscape={props.onUnhandledEscape}
     />
   );
 }
@@ -278,6 +284,7 @@ function FileDocument(props: {
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
+  readonly onUnhandledEscape: (() => void) | undefined;
 }) {
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
     shown: { key: props.documentKey, src: props.src },
@@ -307,12 +314,21 @@ function FileDocument(props: {
     );
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
     const position = readFilePreviewScroll(event.data);
+    const shown = shownFrame.current;
     if (position !== undefined) {
-      if (event.source === shownFrame.current?.contentWindow) {
+      if (event.source === shown?.contentWindow) {
         scroll.current = position;
         restoreOnLoad.current = null;
         savedScrolls.set(positionKey, position);
       }
+    } else if (
+      props.onUnhandledEscape &&
+      shown !== null &&
+      event.source === shown.contentWindow &&
+      shown.ownerDocument.activeElement === shown &&
+      readHtmlRenderKeyDown(event.data)?.key === "Escape"
+    ) {
+      props.onUnhandledEscape();
     } else if (
       next !== null &&
       event.source === nextFrame.current?.contentWindow &&
@@ -321,7 +337,7 @@ function FileDocument(props: {
       reveal(next);
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll reports
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- receives scroll and unhandled Escape from the sandboxed frames
   useEffect(() => {
     const onMessage = (event: MessageEvent) => onFrameMessage(event);
     view.addEventListener("message", onMessage);
@@ -385,11 +401,17 @@ export function HtmlRenderDocument(props: {
   readonly awaitingHeight?: boolean;
   /** The page has reported in and finished loading, so it is not an error or cut page. */
   readonly onComplete?: () => void;
-  readonly onUnhandledEscape?: () => void;
+  readonly onUnhandledEscape?: (() => void) | undefined;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  /** The states a mock page can show, each time they or the shown one change. */
+  readonly onMockStates?:
+    | ((states: NonNullable<ReturnType<typeof readHtmlRenderMockStates>>) => void)
+    | undefined;
+  /** Pins the reader adds, notes or removes on the page. */
+  readonly onMockPin?: ((pin: HtmlRenderMockPinEvent) => void) | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
@@ -515,7 +537,7 @@ export function HtmlRenderDocument(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
-  // Links, keys and images require frame focus and recent reader activity: a page can take
+  // Links, keys, images and pins require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
@@ -523,6 +545,11 @@ export function HtmlRenderDocument(props: {
     if (size !== undefined) {
       report("hasHeight");
       props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
+      return;
+    }
+    const mockStates = readHtmlRenderMockStates(event.data);
+    if (mockStates !== undefined) {
+      props.onMockStates?.(mockStates);
       return;
     }
     const active = frame.ownerDocument.activeElement;
@@ -544,6 +571,11 @@ export function HtmlRenderDocument(props: {
     }
     const view = frame.ownerDocument.defaultView ?? window;
     if (view.navigator.userActivation?.isActive === false) return;
+    const pin = readHtmlRenderMockPin(event.data);
+    if (pin !== undefined) {
+      props.onMockPin?.(pin);
+      return;
+    }
     const linkRequest = readHtmlRenderLinkRequest(event.data);
     if (linkRequest !== undefined) {
       open(linkRequest.url, linkRequest);
@@ -559,7 +591,7 @@ export function HtmlRenderDocument(props: {
           return;
         }
         frame.dispatchEvent(
-          new view.KeyboardEvent("keydown", { ...key, view, bubbles: true, cancelable: true }),
+          new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true }),
         );
       }
       return;
@@ -574,11 +606,10 @@ export function HtmlRenderDocument(props: {
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (frame === null) return;
+    const view = frame.ownerDocument.defaultView ?? window;
     const onMessage = (event: MessageEvent) => {
       if (event.source === frame.contentWindow) onFrameMessage(frame, event);
     };
-    // A frame in a thread pop-out posts to the pop-out's window.
-    const view = frame.ownerDocument.defaultView ?? window;
     view.addEventListener("message", onMessage);
     return () => view.removeEventListener("message", onMessage);
   }, [frameRef]);
@@ -599,10 +630,7 @@ export function HtmlRenderDocument(props: {
           report("hasLoaded");
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
-          if (
-            props.onUnhandledEscape !== undefined &&
-            frame.ownerDocument.activeElement === frame
-          ) {
+          if (props.onUnhandledEscape !== undefined && document.activeElement === frame) {
             frame.contentWindow?.focus();
           }
           // Covers a theme change that landed while the page was loading.

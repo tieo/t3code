@@ -54,6 +54,9 @@ import {
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
+// A blocked route re-probes on this cadence instead of parking until a wakeup: the
+// forward it waits on can come back (its relay restarted) while nobody touches the app.
+const BLOCKED_REPROBE_DELAY_MS = RETRY_MAX_DELAY_MS;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -222,6 +225,7 @@ export interface EnvironmentSupervisorOptions {
   readonly initiallyDesired?: boolean;
   /** Route that connected last session; tried first on cold start. */
   readonly initialPreferredRouteId?: Option.Option<string>;
+  readonly persisted?: boolean;
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
@@ -383,11 +387,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
-  // The primary environment served this client or runs beside it on loopback,
-  // so the device reporting offline (often wrongly) never parks it. The report
-  // still probes its live session, like any other network change.
+  // A device with only loopback can still reach a local tunnel and the app's own server. The
+  // primary environment served this client or runs beside it on loopback, so the device reporting
+  // offline (often wrongly) never parks it. The report still probes its live session, like any
+  // other network change.
+  const canConnectOffline =
+    target._tag === "PrimaryConnectionTarget" ||
+    usableRoutes(entry).some((route) => connectionRouteKind(route) === "loopback");
   const targetNetwork = (network: NetworkStatus): NetworkStatus =>
-    network === "offline" && target._tag === "PrimaryConnectionTarget" ? "unknown" : network;
+    network === "offline" && canConnectOffline ? "unknown" : network;
   const initialIntent: SupervisorIntent = {
     desired: options?.initiallyDesired ?? false,
     network: targetNetwork(yield* connectivity.status),
@@ -796,14 +804,28 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Thread lists compare `confirmedResumes` with the count they saw last, so every later state
   // keeps it.
   let confirmedResumes = 0;
+  let wasConnected = false;
+  let disconnectedAt: number | undefined;
   // These and `reportProgress` are untraced: they run per event inside the attempt's span, and
   // a traced call captures a stack each time.
   const setState = (next: SupervisorConnectionState) =>
-    setIfChanged(
-      state,
-      confirmedResumes === 0 ? next : { ...next, confirmedResumes },
-      sameConnectionState,
-    );
+    Effect.flatMap(Clock.currentTimeMillis, (now) => {
+      if (next.phase === "connected") {
+        wasConnected = true;
+        disconnectedAt = undefined;
+      } else if (wasConnected && disconnectedAt === undefined) {
+        disconnectedAt = now;
+      }
+      return setIfChanged(
+        state,
+        {
+          ...next,
+          ...(confirmedResumes === 0 ? {} : { confirmedResumes }),
+          ...(disconnectedAt === undefined ? {} : { disconnectedAt }),
+        },
+        sameConnectionState,
+      );
+    });
   const confirmResume = Effect.suspend(() => {
     confirmedResumes += 1;
     return SubscriptionRef.update(state, (current) => ({ ...current, confirmedResumes }));
@@ -1110,7 +1132,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   let wokeDuringSetup = false;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
-    // A primary attempt keeps running through an offline report, so the
+    // A local attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
     let deviceOffline = (yield* connectivity.status) === "offline";
     for (;;) {
@@ -1126,7 +1148,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
           break;
         case "NetworkChanged":
-          if (target._tag !== "PrimaryConnectionTarget") {
+          if (!canConnectOffline) {
             if (next.network === "offline" && !ignoreOffline) {
               return false;
             }
@@ -1771,6 +1793,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let backoffFailures = 0;
     let retryAfterWake = false;
     let approvalWaits = 0;
+    let loopbackFailures = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
@@ -1778,6 +1801,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       backoffFailures = 0;
       retryAfterWake = false;
       approvalWaits = 0;
+      loopbackFailures = 0;
       pendingRetry = Option.none();
     };
     let replacing = false;
@@ -1860,7 +1884,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (!outcome.established) {
         latestFailure = error;
       }
-      if (error._tag === "ConnectionBlockedError") {
+      // A saved local forward may have been retired. Once retries hit the delay cap,
+      // park without disabling the registration, then re-probe on a cadence (below).
+      const savedForwardFailure =
+        options?.persisted === true &&
+        !outcome.established &&
+        error.reason === "network" &&
+        (yield* currentRoutes).every(
+          (route) =>
+            route.target._tag === "BearerConnectionTarget" &&
+            connectionRouteKind(route) === "loopback",
+        );
+      loopbackFailures = savedForwardFailure ? loopbackFailures + 1 : 0;
+      if (
+        error._tag === "ConnectionBlockedError" ||
+        RETRY_BASE_DELAY_MS * 2 ** loopbackFailures >= RETRY_MAX_DELAY_MS
+      ) {
         const blockedIntent = yield* Ref.get(intent);
         yield* setState({
           desired: blockedIntent.desired,
@@ -1873,10 +1912,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        const applicationActivated = yield* waitForSignal;
-        if (applicationActivated) {
-          resetRetryLadder();
-        }
+        // Signals wake the wait early; the delay bounds it, so a forward that
+        // recovers is retried even if nobody focuses the app. Disconnect and
+        // offline intents are re-read at the top of the loop either way.
+        yield* waitForRetrySignal(BLOCKED_REPROBE_DELAY_MS);
+        resetRetryLadder();
         continue;
       }
 

@@ -13,7 +13,6 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
-import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";
@@ -42,7 +41,7 @@ import {
   matrixStateLabel,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
-import { errorDisplayMessage } from "./errors/index.ts";
+import { errorDisplayMessage, squashCause } from "./errors/index.ts";
 import { formatRelativeTimeLabel } from "./relativeTime.ts";
 import { environmentRequestFailure } from "./rpc/http.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
@@ -121,7 +120,7 @@ export function createAccessEnvironmentsAtom(input: {
               : session !== null && !canRead
                 ? "denied"
                 : "pending",
-        failure: failed === null ? null : { error: Cause.squash(failed.cause) },
+        failure: failed === null ? null : { error: squashCause(failed.cause) },
         retrying: failed?.waiting ?? false,
         canWrite,
         canCreateLink:

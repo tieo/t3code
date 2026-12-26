@@ -162,7 +162,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     var(--sidebar-content-inset) + 0.5rem - (var(--workspace-titlebar-control-size) - 1rem) / 2
   );
   --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
+  --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem + var(--agenda-width, 0px));
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
@@ -191,13 +191,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@media (width >= 48rem) {
+  :root:has([data-agenda-panel]) {
+    --agenda-width: min(35vw, 27rem);
+  }
+}
+
 .wco {
   --native-titlebar-height: env(titlebar-area-height, 0px);
   --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));
   --workspace-controls-top: env(titlebar-area-y, 0px);
   --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
   --workspace-controls-right: calc(
-    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem +
+      var(--agenda-width, 0px)
   );
   --workspace-native-controls-inset: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
@@ -228,6 +235,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
+  --text-reading: 0.9375rem;
+  --text-reading--line-height: 1.625;
+  --text-question: 1.3125rem;
+  --text-question--line-height: 1.3;
+  /* Between text-2xl (24px) and text-3xl (30px) for a question that heads a screen of its own. */
+  --text-display: 1.75rem;
+  --text-display--line-height: 1.36;
   /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
      (composer context, pills). */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
@@ -296,6 +310,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-guest: var(--guest);
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
+  --color-owed-foreground: var(--owed-foreground);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-ring: var(--contrast-ring);
   --color-input: var(--contrast-input);
@@ -1277,6 +1292,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @utility pt-safe {
   padding-top: max(env(safe-area-inset-top), 0px);
 }
+@utility mb-safe {
+  margin-bottom: env(safe-area-inset-bottom);
+}
 @utility pb-safe {
   padding-bottom: max(env(safe-area-inset-bottom), 0px);
 }
@@ -1359,6 +1377,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --guest: var(--color-fuchsia-500);
   --guest-foreground: var(--color-fuchsia-600);
   --guest-surface: color-mix(in srgb, var(--guest) 14%, var(--message-surface));
+  /* What an agent still owes the user, in Zen's overview. */
+  --owed-foreground: var(--color-violet-600);
   --success: var(--color-emerald-500);
   --success-foreground: var(--color-emerald-700);
   --warning: var(--color-amber-500);
@@ -1419,6 +1439,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       --assistant-citation-highlight-peak: 80%;
     }
     --guest-foreground: var(--color-fuchsia-300);
+    --owed-foreground: var(--color-violet-300);
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
@@ -2648,6 +2669,52 @@ code {
   --diff-deletion: var(--destructive);
   --diff-addition-foreground: light-dark(var(--color-emerald-700), var(--color-emerald-400));
   --diff-deletion-foreground: light-dark(var(--color-red-700), var(--color-red-400));
+}
+
+.conversation-orb {
+  display: inline-block;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 68% 46%, #5eebce 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #12768a 0%, #14294b 56%, #0c1831 82%);
+  box-shadow:
+    inset 0 0 0 1px #91e8e43b,
+    0 0 1.4em #158f9859;
+  transition: transform 280ms ease-out;
+}
+
+.conversation-orb[data-phase="speaking"] {
+  background:
+    radial-gradient(ellipse at 63% 41%, #d2a6ff 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #5d50cd 0%, #25214e 58%, #13182b 82%);
+  box-shadow:
+    inset 0 0 0 1px #cbadff69,
+    0 0 1.4em #7554ca63;
+  transform: scale(1.05);
+}
+
+.conversation-orb:is(
+  [data-phase="starting"],
+  [data-phase="transcribing"],
+  [data-phase="waiting"],
+  [data-phase="sending"]
+) {
+  background:
+    radial-gradient(ellipse at 63% 41%, #a4d5ff 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #415cb9 0%, #232b56 58%, #13182b 82%);
+  box-shadow:
+    inset 0 0 0 1px #a4cbfe59,
+    0 0 1.4em #466bbc61;
+}
+
+.conversation-orb[data-phase="paused"] {
+  filter: saturate(0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-orb {
+    transition: none;
+  }
 }
 
 /* Chat width setting. Comfortable keeps the default --chat-content-max-width,

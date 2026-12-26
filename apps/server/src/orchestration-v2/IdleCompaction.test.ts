@@ -838,7 +838,11 @@ describe("IdleCompactionService", () => {
     {
       label: "the user snoozed",
       seed: records,
-      command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
+      command: {
+        type: "thread.snooze",
+        snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)),
+        snoozeReason: "test: snooze",
+      },
     },
     { label: "the user settled", seed: records, command: { type: "thread.settle" } },
     {

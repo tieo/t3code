@@ -1,6 +1,10 @@
+import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
+
 /** The question fields answer handling reads. Web and mobile question types both fit it. */
 export interface PendingUserInputQuestion {
   readonly id: string;
+  readonly decision?: OrchestrationV2UserInputQuestion["decision"];
+  readonly question?: string | undefined;
   readonly options: ReadonlyArray<{ readonly label: string; readonly value?: string | undefined }>;
   readonly multiSelect?: boolean | undefined;
   readonly minSelections?: number | undefined;
@@ -9,9 +13,32 @@ export interface PendingUserInputQuestion {
   readonly required?: boolean | undefined;
 }
 
+export function pendingQuestionPage<Q extends PendingUserInputQuestion>(
+  questions: readonly Q[],
+  index: number,
+) {
+  const count = questions.length;
+  const question = questions[index] ?? questions[0];
+  if (count < 2 || !question?.decision) return { visible: questions, page: null };
+  return {
+    visible: [question],
+    page: { index: questions[index] ? index : 0, count },
+  };
+}
+
+export function decisionRecommendation(question: PendingUserInputQuestion | null) {
+  const advice = question?.decision?.recommendation;
+  if (!advice) return undefined;
+  const option = question?.options[advice.choice - 1];
+  return option ? { ...advice, label: option.label } : undefined;
+}
+
 export interface PendingUserInputDraftAnswer {
   readonly selectedOptionValues?: ReadonlyArray<string>;
   readonly customAnswer?: string;
+  /** The question this draft answers, kept so an unsent answer rescued into the
+   * thread draft still says which question it belongs to. */
+  readonly questionText?: string;
   readonly attachmentCount?: number;
   readonly attachmentsBlocked?: boolean;
 }
@@ -29,6 +56,7 @@ function resolvePendingUserInputOptionValue(
   question: PendingUserInputQuestion,
   value: string,
 ): string | null {
+  if (typeof value !== "string") return null;
   if (question.options.some((option) => option.value === value)) {
     return value;
   }
@@ -76,6 +104,10 @@ export function resolvePendingUserInputAnswer(
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
   if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
+    if (question.decision) {
+      const [choice] = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+      if (choice) return `${choice}\n${customAnswer}`;
+    }
     return customAnswer;
   }
   if (question.required === false && question.options.length === 0) {
@@ -98,6 +130,20 @@ export function resolvePendingUserInputAnswer(
   return selectedOptionValues[0] ?? fallback;
 }
 
+/**
+ * An unsent draft answer as rescued into the thread draft: under its question when
+ * the question text was captured, so several answers keep their mapping. Null while
+ * the draft holds no text.
+ */
+export function formatUnsentPendingUserInputAnswer(
+  draft: PendingUserInputDraftAnswer | undefined,
+): string | null {
+  const answer = normalizeDraftAnswer(draft?.customAnswer);
+  if (answer === null) return null;
+  const questionText = draft?.questionText?.trim();
+  return questionText ? `${questionText}\n${answer}` : answer;
+}
+
 export function setPendingUserInputCustomAnswer(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
@@ -108,11 +154,13 @@ export function setPendingUserInputCustomAnswer(
   }
 
   const selectedOptionValues =
-    question.initialAnswer !== undefined || customAnswer.trim().length > 0
+    question.initialAnswer !== undefined || (!question.decision && customAnswer.trim().length > 0)
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  const questionText = question.question ?? draft?.questionText;
   return {
     customAnswer,
+    ...(questionText !== undefined ? { questionText } : {}),
     ...(selectedOptionValues && selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
   };
 }
@@ -122,7 +170,11 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (
+    !question.decision &&
+    question.allowCustomAnswer !== false &&
+    normalizeDraftAnswer(draft?.customAnswer)
+  ) {
     return false;
   }
 
@@ -146,6 +198,10 @@ export function togglePendingUserInputOptionSelection(
     return draft ?? {};
   }
 
+  if (question.decision) {
+    const selected = isPendingUserInputOptionSelected(question, draft, resolvedOptionValue);
+    return { ...draft, selectedOptionValues: selected ? [] : [resolvedOptionValue] };
+  }
   if (question.multiSelect) {
     const selectedOptionValues = normalizeSelectedOptionValues(
       question,

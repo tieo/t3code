@@ -1,4 +1,5 @@
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { isProviderCheckPending } from "./state/providerInstanceDisplay.ts";
@@ -29,18 +30,30 @@ function isAntigravitySignInUnchecked(provider: ServerProvider): boolean {
 }
 
 export function getProviderStatusKey(provider: ServerProvider | undefined): ProviderStatusKey {
+  if (provider?.unknownSince !== undefined) return "neutral";
   if (provider && !provider.enabled) return "disabled";
   if (provider && isAntigravitySignInUnchecked(provider)) return "neutral";
   return provider?.status ?? "warning";
 }
 
-export function getProviderSummary(provider: ServerProvider | undefined, resolve: M = mSource) {
+export function getProviderSummary(
+  provider: ServerProvider | undefined,
+  resolve: M = mSource,
+  formatTime: (iso: string) => string = formatMessageTimestamp,
+) {
   if (!provider) {
     return {
       headline: resolve(msg("Checking provider status")),
       detail: resolve(
         msg("Waiting for the server to report installation and authentication details."),
       ),
+    };
+  }
+  // The last check could not run, so every other field is the reading from before then.
+  if (provider.unknownSince !== undefined) {
+    return {
+      headline: resolve(msg`Status unknown since ${{ time: formatTime(provider.unknownSince) }}`),
+      detail: null,
     };
   }
   if (!provider.enabled || provider.status === "disabled") {
@@ -117,9 +130,10 @@ export function getProviderInstanceSummary(
   provider: ServerProvider | undefined,
   enabled: boolean,
   resolve: M = mSource,
+  formatTime?: (iso: string) => string,
 ) {
   return enabled
-    ? getProviderSummary(provider && { ...provider, enabled }, resolve)
+    ? getProviderSummary(provider && { ...provider, enabled }, resolve, formatTime)
     : { headline: resolve(msg({ context: "provider status" })`Disabled`), detail: null };
 }
 

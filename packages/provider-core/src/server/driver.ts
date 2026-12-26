@@ -27,6 +27,10 @@ import type { ProviderDriverError } from "./errors.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import type { ProviderUsageReader } from "./usage.ts";
+import type {
+  ProviderCredentialScope,
+  ProviderNativeSignIn,
+} from "@t3tools/contracts/providerReadout";
 
 export interface ProviderDriverMetadata {
   readonly displayName: string;
@@ -35,6 +39,14 @@ export interface ProviderDriverMetadata {
   /** Defaults to true; false rejects multiple instances of a global resource. */
   readonly supportsMultipleInstances?: boolean;
   readonly hasDefaultInstance?: boolean;
+  /** Where the native sign-in lives with the driver's default configuration. */
+  readonly credentialScope?: ProviderCredentialScope;
+  readonly nativeSignIn?: ProviderNativeSignIn;
+}
+
+export function acceptsProviderHome(driver: { readonly defaultConfig: () => unknown }): boolean {
+  const defaults = driver.defaultConfig();
+  return typeof defaults === "object" && defaults !== null && "homePath" in defaults;
 }
 
 export type ProviderWorkspaceSnapshot = ServerProvider &
@@ -52,9 +64,15 @@ export interface ProviderInstance {
   readonly displayName: string | undefined;
   readonly accentColor?: string | undefined;
   readonly enabled: boolean;
+  /**
+   * The absolute folder this instance's provider keeps its sign-in and state in on this host,
+   * resolved as the provider resolves it. Absent for a driver without a home per instance.
+   */
+  readonly homePath?: string;
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,
+    options?: { readonly catalogOnly?: boolean },
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   /** `snapshotForCwd` can return `workspaceModels`. Without it, model lookups skip the scan. */
   readonly listsWorkspaceModels?: boolean;

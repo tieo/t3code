@@ -174,6 +174,8 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.isFalse(
         configState.keybindings.some((entry) => String(entry.command) === "invalid.command"),
       );
+      // Entry 2 names a command this build does not know: it is kept in the
+      // file and logged, but reports no issue (version skew, not user error).
       assert.deepEqual(configState.issues, [
         {
           kind: "keybindings.invalid-entry",
@@ -182,25 +184,28 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         },
         {
           kind: "keybindings.invalid-entry",
-          index: 2,
+          index: 3,
           message: configState.issues[1]?.message ?? "",
         },
         {
           kind: "keybindings.invalid-entry",
-          index: 3,
+          index: 4,
           message: configState.issues[2]?.message ?? "",
         },
         {
           kind: "keybindings.invalid-entry",
-          index: 4,
+          index: 5,
           message: configState.issues[3]?.message ?? "",
         },
-        {
-          kind: "keybindings.invalid-entry",
-          index: 5,
-          message: configState.issues[4]?.message ?? "",
-        },
       ]);
+      assert.isFalse(
+        configState.issues.some(
+          (issue) => issue.kind === "keybindings.invalid-entry" && issue.index === 2,
+        ),
+      );
+      assert.isTrue(
+        configState.issues.every((issue) => !issue.message.includes("workspace.focusNext")),
+      );
       assert.deepEqual(
         configState.keybindings
           .filter((entry) => entry.command === "commandPalette.toggle")
@@ -374,7 +379,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       const custom = { key: "mod+j", command: "script.custom-action.run", note: "mine" };
-      yield* fs.writeFileString(keybindingsConfigPath, JSON.stringify([custom]));
+      yield* fs.writeFileString(
+        keybindingsConfigPath,
+        JSON.stringify([{ key: "mod+b", command: "sidebar.toggle" }, custom]),
+      );
 
       const keybindings = yield* Keybindings.Keybindings;
       yield* keybindings.syncDefaultKeybindingsOnStartup;
@@ -389,6 +397,12 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           message.includes("skipping default keybinding due to shortcut conflict"),
         ),
       );
+      assert.isFalse(
+        messages.some((message) =>
+          message.includes("default keybinding rule already defined in user config"),
+        ),
+      );
+      assert.strictEqual(persisted.filter((entry) => entry.command === "sidebar.toggle").length, 1);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(layerKeybindings(), Logger.layer([logger], { mergeWithExisting: false })),
@@ -588,7 +602,9 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         key: "mod+shift+r",
         command: "script.run-tests.run",
       });
-      assert.equal(saved.issues.length, 2);
+      // The future-command entry is kept (see persisted below) but quiet;
+      // only the bad-shortcut entry reports an issue.
+      assert.equal(saved.issues.length, 1);
       assert.deepEqual(yield* persisted, [
         { key: "mod+r", command: "script.run-tests.run", note: "mine" },
         futureCommand,
@@ -609,7 +625,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.deepEqual(removed.issues, issues);
       assert.deepEqual(
         issues.map((issue) => issue.kind === "keybindings.invalid-entry" && issue.index),
-        [0, 1],
+        [1],
       );
     }).pipe(Effect.provide(layerKeybindings())),
   );

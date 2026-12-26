@@ -1,4 +1,5 @@
 import Constants from "expo-constants";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { Observe } from "expo-observe";
 
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
@@ -19,7 +20,10 @@ if (!__DEV__) {
   const hermes: PromiseRejectionTracker | undefined = Reflect.get(globalThis, "HermesInternal");
   hermes?.enablePromiseRejectionTracker?.({
     allRejections: true,
-    onUnhandled: (_id, rejection) => Observe.reportError(rejection),
+    onUnhandled: (_id, rejection) => {
+      Observe.reportError(rejection);
+      reportClientError({ kind: "unhandled", error: rejection });
+    },
   });
 }
 

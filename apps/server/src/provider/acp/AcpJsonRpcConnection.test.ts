@@ -4,12 +4,14 @@ import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 import * as NodeFS from "node:fs";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -878,5 +880,41 @@ describe("AcpSessionRuntime", () => {
       const exit = yield* Fiber.await(startup);
       expect(Exit.isFailure(exit)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  // agy stalled before answering initialize on 9 Dec and T3 kept none of its output.
+  it.effect("keeps the agent's stderr on the error when initialize times out", () =>
+    Effect.gen(function* () {
+      const stderrSeen = yield* Deferred.make<void>();
+      const initializeSent = yield* Deferred.make<void>();
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          command: "node",
+          args: [
+            "-e",
+            `process.stderr.write("loading language server\\nAuthorization: Bearer secret-token-value\\n"); process.stdin.resume()`,
+          ],
+        },
+        onStderr: (text) =>
+          text.includes("secret-token-value")
+            ? Deferred.succeed(stderrSeen, undefined)
+            : Effect.void,
+        requestLogger: (event) =>
+          event.method === "initialize" && event.status === "started"
+            ? Deferred.succeed(initializeSent, undefined)
+            : Effect.void,
+      });
+      const startup = yield* runtime.start().pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(stderrSeen);
+      yield* Deferred.await(initializeSent);
+      yield* TestClock.adjust("30 minutes");
+      const error = yield* Fiber.join(startup);
+      assert.instanceOf(error, EffectAcpErrors.AcpTransportError);
+      expect(error.stderr).toBe("loading language server\nAuthorization: Bearer [redacted]");
+      expect(error.message).toBe(
+        "ACP transport operation call-rpc failed for method initialize: initialize timed out waiting for RPC response.\nloading language server\nAuthorization: Bearer [redacted]",
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

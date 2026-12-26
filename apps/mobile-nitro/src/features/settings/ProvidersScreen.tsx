@@ -1,3 +1,4 @@
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CHATGPT_ACCOUNT_HINT,
@@ -362,29 +363,31 @@ export function ProviderAccount(props: {
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
   const status =
-    active || state?.phase === "cancelled"
+    active || state?.phase === "failed" || state?.phase === "cancelled"
       ? signInHint === null
         ? state.message
         : m(signInHint)
-      : !provider.enabled
-        ? m(msg("Turned off"))
-        : signedIn
-          ? m(msg("Signed in"))
-          : discovering
-            ? m(msg("Discovering sign-in methods…"))
-            : signedOutOfAgent
-              ? m(msg("Signed out"))
-              : needsExternalSetup
-                ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
-                : install !== null && install.kind !== "offer"
-                  ? install.status
-                  : isProviderCheckPending(provider)
-                    ? m(msg("Checking…"))
-                    : !provider.installed
-                      ? m(msg("Not installed"))
-                      : usesCredentials
-                        ? m(msg("Connect to load models"))
-                        : m(msg("Not signed in"));
+      : provider.unknownSince !== undefined
+        ? m(msg`Status unknown since ${{ time: formatMessageTimestamp(provider.unknownSince) }}`)
+        : !provider.enabled
+          ? m(msg("Turned off"))
+          : signedIn
+            ? m(msg("Signed in"))
+            : discovering
+              ? m(msg("Discovering sign-in methods…"))
+              : signedOutOfAgent
+                ? m(msg("Signed out"))
+                : needsExternalSetup
+                  ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
+                  : install !== null && install.kind !== "offer"
+                    ? install.status
+                    : isProviderCheckPending(provider)
+                      ? m(msg("Checking…"))
+                      : !provider.installed
+                        ? m(msg("Not installed"))
+                        : usesCredentials
+                          ? m(msg("Connect to load models"))
+                          : m(msg("Not signed in"));
   const methods = signInChoices(state?.methods ?? []);
   const footer =
     showCallback && !callbackIsCode

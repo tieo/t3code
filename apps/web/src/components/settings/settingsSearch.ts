@@ -18,6 +18,11 @@ import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+
+const PROVIDER_SEARCH_TERMS = Object.entries(PROVIDER_DISPLAY_NAMES)
+  .flatMap(([driver, label]) => [driver, label])
+  .join(" ");
 
 export type SettingsPath =
   | "/settings/projects"
@@ -340,11 +345,25 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("new thread project provider reasoning effort")],
   },
   {
-    id: "fallback-model",
-    title: msg("Fallback model"),
+    id: "model-chain",
+    title: msg("Models, in order"),
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: [msg("fallback agent provider out of usage new threads")],
+    searchTerms: [
+      msg(
+        "default fallback model agent new thread usage limit quota out of usage switch provider order",
+      ),
+    ],
+    environmentOnly: true,
+  },
+  {
+    id: "default-reasoning-level",
+    title: msg("Reasoning level"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("default new thread reasoning effort thinking low medium high extra high max ultra"),
+    ],
     environmentOnly: true,
   },
   {
@@ -528,6 +547,14 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "snooze-wake-on-request",
+    title: msg("Wake early for a question or approval"),
+    to: "/settings/threads",
+    searchTerms: [msg("snooze wake early question approval request zen")],
+    environmentOnly: true,
+    scope: "environment-defaults",
+  },
+  {
     id: "snooze-limited-threads",
     title: msg("Snooze until limits reset"),
     to: "/settings/threads",
@@ -538,6 +565,32 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Resume after usage limits"),
     to: "/settings/threads",
     searchTerms: [msg("usage quota rate limit reset recover continue")],
+  },
+  {
+    id: "move-limited-threads",
+    title: msg("Move to an account with room"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit move seat account switch continue")],
+  },
+  {
+    id: "continue-limited-threads-down-model-chain",
+    title: msg("Continue on a model of the list with room"),
+    to: "/settings/threads",
+    searchTerms: [
+      msg("usage quota rate limit fallback model order chain provider switch continue"),
+    ],
+  },
+  {
+    id: "agent-instruction-files",
+    title: msg("Instruction files"),
+    to: "/settings/threads",
+    searchTerms: [msg("agent rules AGENTS.md CLAUDE.md system prompt context file path")],
+  },
+  {
+    id: "limit-wait-for-reset",
+    title: msg("Wait for usage limit reset"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit reset wait minutes move seat account")],
   },
   {
     id: "working-shelf",
@@ -605,7 +658,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/chat",
     searchTerms: [
       msg(
-        "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
+        "hide tool calls commands edits searches work log activity quiet chat final answers only",
       ),
     ],
   },
@@ -792,6 +845,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "speech-host",
+    title: msg("Transcription host"),
+    to: "/settings/voice",
+    searchTerms: [msg("speech voice stt advanced runs on gpu linked environment remote host")],
+  },
+  {
     id: "speech-hardware",
     title: msg("Transcription hardware and model unloading"),
     to: "/settings/voice",
@@ -876,6 +935,12 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     desktopOnly: true,
     searchTerms: [msg("Notifications"), msg("Add machine")],
+  },
+  {
+    id: "push-notifications",
+    title: msg("Push to this device"),
+    to: "/settings/general",
+    searchTerms: [msg("notification push phone mobile web push background closed")],
   },
   {
     id: "in-app-notifications",
@@ -1013,6 +1078,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Provider update checks"),
     to: "/settings/maintenance",
     searchTerms: [
+      PROVIDER_SEARCH_TERMS,
       msg(
         "installed cli versions newer available codex claude cursor grok fx kiro opencode copilot",
       ),
@@ -1283,6 +1349,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Providers"),
     to: "/settings/providers",
     searchTerms: [
+      PROVIDER_SEARCH_TERMS,
       msg("ChatGPT account"),
       msg(
         "agents cli codex claude cursor grok fx kiro opencode github copilot antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",

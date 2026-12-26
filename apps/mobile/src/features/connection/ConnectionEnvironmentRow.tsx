@@ -8,7 +8,6 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
-import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -27,6 +26,7 @@ import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { environmentStatusText } from "./environmentStatusText";
 import type { MessageResolver } from "../../i18n/messages";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 function connectionStatusLabel(
   environment: ConnectedEnvironmentSummary,
@@ -103,11 +103,11 @@ export function ConnectionEnvironmentRow(props: {
       props.onToggle();
       return;
     }
-    const error = Cause.squash(result.cause);
+    const error = squashCause(result.cause);
     Dialog.alert(
       gt`Could not update environment`,
       error instanceof Error
-        ? (errorDisplayMessage(error, m) ?? error.message)
+        ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
         : gt`The environment could not be updated.`,
     );
   };

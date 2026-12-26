@@ -16,7 +16,7 @@ Dictation is the default. It still applies to other editors and models that don�
 
 These destinations apply to dictation. With **Raw audio**, the recording can upload to the thread’s environment as soon as it’s attached. The agent receives it when you send the message.
 
-- **Web and desktop**: When T3 Code runs on the computer you are using (the desktop app, or a browser on `localhost`), the first microphone press picks that computer, downloads its speech model once, and keeps your audio there. Anywhere else, dictation waits until you choose a destination in **Settings → Voice → Transcribe with**, which is also where you change it:
+- **Web and desktop**: On first use, the microphone uses the computer you are using when T3 Code runs there (the desktop app, or a browser on `localhost`), otherwise the thread's host if it can transcribe; your audio stays with that environment. To choose another destination, open **Settings → Voice → Transcribe with**. A muted microphone shows why recording is unavailable. When voice is off, selecting a destination enables it without starting a recording:
   - **On this Mac (Apple Speech)** (macOS 26+ desktop): Transcribes locally on your Mac (silence filtering and filler removal unavailable; dictionary applies only with cleanup enabled).
   - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
   - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
@@ -30,7 +30,9 @@ To hide the microphone and disable the shortcut, open **Settings → Voice**. On
 
 **Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, **Clean up transcripts**, and **Raw audio** (off by default). Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
 
-## Set up a local transcription model
+## Transcription models
+
+An environment that transcribes has no setup step. The first time you dictate and it has no model, it installs Parakeet Ultra (740 MB, English, German and 23 more languages, language detected automatically) by itself. You keep recording while it downloads, the status shows how far it is, and the text appears once the model is ready. The download is checked against a pinned checksum. If the environment has no room, it installs a smaller model instead; if the download fails, the message names why (offline, no disk space, failed checksum), and pressing the microphone again retries.
 
 The **Model** line downloads the selected model. To pick another, open **Advanced → Models**, filter by language, download a model, and select **Use model** (reuses matching files from Handy or the Hugging Face cache, or link an existing file via **Use existing**—Core ML/ONNX/MLX builds aren't supported).
 

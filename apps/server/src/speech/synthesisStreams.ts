@@ -28,6 +28,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
+import { endSpeechRequest, exitOutcome, startSpeechRequest } from "./speechRequestLog.ts";
 import {
   MP3_ENCODER_DELAY_SAMPLES,
   mp3Duration,
@@ -132,6 +133,12 @@ const make = Effect.gen(function* () {
       CloudSpeech.SpeechSynthesisPart,
       SpeechSynthesisError | ServerSettingsError
     > = provider === "local" ? local.stream(request) : cloud.stream(provider, request);
+    const logged = yield* startSpeechRequest(
+      "synthesize",
+      provider === "local" ? "local" : "cloud",
+      0,
+      provider === "local" ? yield* local.workerPid : undefined,
+    );
     const first = yield* Deferred.make<void, SpeechSynthesisError | ServerSettingsError>();
     const job: Job = {
       chunks: [],
@@ -297,12 +304,20 @@ const make = Effect.gen(function* () {
       Effect.onExit((exit) => {
         job.failed = Exit.isFailure(exit);
         Queue.endUnsafe(pcm);
+        logged.audioSeconds = job.duration.seconds;
+        const ended = (provider === "local" ? local.workerPid : Effect.undefined).pipe(
+          Effect.flatMap((pid) => {
+            logged.workerPid = pid ?? logged.workerPid;
+            return endSpeechRequest(logged, exitOutcome(exit));
+          }),
+        );
         const alignment = job.alignment;
         const failFirst = Exit.isFailure(exit)
           ? Deferred.failCause(first, exit.cause)
           : Effect.void;
         // Held audio is released by the alignment once it has timed the last of it.
-        return failFirst.pipe(
+        return ended.pipe(
+          Effect.andThen(failFirst),
           Effect.andThen(lead && alignment ? Fiber.await(alignment) : Effect.void),
           Effect.andThen(release(true)),
           Effect.andThen(

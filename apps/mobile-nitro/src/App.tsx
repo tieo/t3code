@@ -1,3 +1,4 @@
+import { installPersonalSettingsSync } from "./state/personalSettingsSync.ts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -58,12 +59,13 @@ import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
-import { installIdleThreadPages } from "./state/threads.ts";
+import { installComposerModelPickReconciliation, installIdleThreadPages } from "./state/threads.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
 import { onAppStateChange } from "./platform/deviceSignals.ts";
 import { flushComposerDrafts } from "./state/composerDrafts.ts";
+import { installErrorReporting } from "./state/errorReporting.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
@@ -165,6 +167,7 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
 export function App() {
   // Restore unsent threads once navigation mounts.
   useEffect(() => {
+    const stopSettingsSync = installPersonalSettingsSync();
     installAppLinks();
     void restoreUnsentNewChats();
     // iOS can suspend the app before a debounced draft save runs.
@@ -180,12 +183,17 @@ export function App() {
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
     const stopStoreUpdateChecks = installStoreUpdateChecks();
+    const stopModelPicks = installComposerModelPickReconciliation();
+    const stopErrorReporting = installErrorReporting();
     return () => {
       stopMovedThreadDrafts();
       stopIdleThreadPages();
       stopStoreUpdateChecks();
       stopDraftFlush();
       stopAgentRowLayout();
+      stopSettingsSync();
+      stopErrorReporting();
+      stopModelPicks();
       stopShortcuts();
       stopIntents();
       stopShares();

@@ -63,6 +63,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.start"),
+    fromQueue: Schema.optionalKey(Schema.Literal(true)),
     runId: RunId,
   }),
   Schema.Struct({
@@ -146,6 +147,15 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
+  Schema.Struct({
+    type: Schema.Literal("run.start-failure.report"),
+    runId: RunId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("queue.failure-retry"),
+    failedRunId: RunId,
+  }),
+  Schema.Struct({ type: Schema.Literal("queue.job-results-start") }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -161,6 +171,9 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-content.purge",
   "thread-title.generate",
   "delegated-tasks.stop",
+  "run.start-failure.report",
+  "queue.failure-retry",
+  "queue.job-results-start",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -184,12 +197,15 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-session.apply-model-selection": "control",
   "provider-session.apply-thread-title": "control",
   "delegated-tasks.stop": "control",
+  "queue.failure-retry": "control",
+  "queue.job-results-start": "control",
   "provider-turn.start": "turns",
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
   "checkpoint.capture": "housekeeping",
+  "run.start-failure.report": "housekeeping",
   "provider-thread.rollback": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",
   "terminal.cleanup": "housekeeping",
@@ -359,11 +375,41 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly error: string;
     readonly delayMs: number;
+    readonly preserveAttemptCount?: boolean;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly fail: (input: {
     readonly effectId: string;
     readonly workerId: string;
     readonly error: string;
+  }) => Effect.Effect<boolean, EffectOutboxError>;
+  /**
+   * Unsettled provider-turn starts created before `beforeIso`. Keyed on creation, not last
+   * retry: a start retrying on a delay (breaker refusals every minute) keeps bumping
+   * `updated_at` without ever reaching the provider, so only row age plus the attempt's own
+   * pending state (checked by the sweeper) separates a wedged start from a progressing one.
+   */
+  readonly listStaleStartEffects: (input: {
+    readonly beforeIso: string;
+    readonly limit?: number;
+  }) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
+  /**
+   * Fails a start row the sweeper has given up on, in any unsettled state. Callers settle the
+   * run first; a worker that completes its attempt afterwards loses settlement ownership here,
+   * which is safe because the run is already terminal.
+   */
+  readonly terminalizeStaleStartEffect: (input: {
+    readonly effectId: string;
+    readonly beforeIso: string;
+    readonly error: string;
+  }) => Effect.Effect<boolean, EffectOutboxError>;
+  /**
+   * Restarts a stale start row's age window in place (same row, same attempt count):
+   * the start is still cycling through deferral retries, so the sweeper requeues it
+   * instead of failing a run the host will admit as soon as load settles.
+   */
+  readonly refreshStaleStartEffect: (input: {
+    readonly effectId: string;
+    readonly beforeIso: string;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly pruneSettled: Effect.Effect<number, EffectOutboxError>;
 }
@@ -510,6 +556,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               OR (
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
+                -- A queue retry rechecks the hold when it runs, and a job results start
+                -- rechecks the queue. A pending timer must not delay a provider wake or an
+                -- explicit start that can supersede it.
+                AND active.effect_type NOT IN ('queue.failure-retry', 'queue.job-results-start')
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`
@@ -982,7 +1032,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       retry: Effect.fn("EffectOutbox.retry")(
-        function* ({ effectId, workerId, error, delayMs }) {
+        function* ({ effectId, workerId, error, delayMs, preserveAttemptCount }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const availableAt = DateTime.formatIso(
@@ -993,6 +1043,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             SET
               status = 'pending',
               available_at = ${availableAt},
+              attempt_count = ${preserveAttemptCount === true ? sql`MAX(0, attempt_count - 1)` : sql`attempt_count`},
               lease_owner = NULL,
               updated_at = ${nowIso},
               last_error = ${error}
@@ -1041,6 +1092,94 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           effect.pipe(
             Effect.mapError(
               (cause) => new EffectOutboxError({ operation: "fail", effectId, cause }),
+            ),
+          ),
+      ),
+      listStaleStartEffects: Effect.fn("EffectOutbox.listStaleStartEffects")(
+        function* ({ beforeIso, limit }) {
+          const rows = yield* sql<EffectRow>`
+            SELECT *
+            FROM orchestration_v2_effect_outbox
+            WHERE effect_type IN ('provider-turn.start', 'provider-turn.restart')
+              AND status IN ('pending', 'running')
+              AND created_at <= ${beforeIso}
+            ORDER BY created_at ASC, effect_id ASC
+            LIMIT ${limit ?? 50}
+          `.pipe(NodeSqliteClient.readOnly);
+          return yield* decodeRows("list-stale-starts", rows);
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "list-stale-starts", cause }),
+            ),
+          ),
+      ),
+      terminalizeStaleStartEffect: Effect.fn("EffectOutbox.terminalizeStaleStartEffect")(
+        function* ({ effectId, beforeIso, error }) {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET
+              status = 'failed',
+              lease_owner = NULL,
+              completed_at = ${now},
+              updated_at = ${now},
+              last_error = ${error}
+            WHERE effect_id = ${effectId}
+              AND effect_type IN ('provider-turn.start', 'provider-turn.restart')
+              AND status IN ('pending', 'running')
+              AND created_at <= ${beforeIso}
+            RETURNING effect_id
+          `;
+          if (rows.length === 1) {
+            cancellationSignals.delete(effectId);
+            yield* signalSettled([effectId]);
+            yield* notifyAvailable();
+          }
+          return rows.length === 1;
+        },
+        (effect, { effectId }) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "terminalize-stale-start", effectId, cause }),
+            ),
+          ),
+      ),
+      refreshStaleStartEffect: Effect.fn("EffectOutbox.refreshStaleStartEffect")(
+        function* ({
+          effectId,
+          beforeIso,
+        }: {
+          readonly effectId: string;
+          readonly beforeIso: string;
+        }) {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET
+              status = 'pending',
+              lease_owner = NULL,
+              available_at = ${now},
+              created_at = ${now},
+              updated_at = ${now}
+            WHERE effect_id = ${effectId}
+              AND effect_type IN ('provider-turn.start', 'provider-turn.restart')
+              AND status IN ('pending', 'running')
+              AND created_at <= ${beforeIso}
+            RETURNING effect_id
+          `;
+          if (rows.length === 1) {
+            yield* notifyAvailable();
+          }
+          return rows.length === 1;
+        },
+        (effect, { effectId }) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "refresh-stale-start", effectId, cause }),
             ),
           ),
       ),

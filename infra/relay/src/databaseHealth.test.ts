@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
 
-import { primaryPostgresCpu } from "./databaseHealth.ts";
+import { primaryPostgresCpu, sample } from "./databaseHealth.ts";
 
 const series = (container: string, role: string, value: number) =>
   `planetscale_pods_cpu_util_percentages{cluster="us-west-2",planetscale_container="${container}",planetscale_database_branch_id="b",planetscale_role="${role}"} ${value} 1796803080000`;
@@ -19,3 +21,12 @@ describe("primaryPostgresCpu", () => {
     expect(primaryPostgresCpu(series("postgres", "replica", 4.26))).toBeUndefined();
   });
 });
+
+it.effect("skips network requests when relay metrics are unconfigured", () =>
+  sample({ planetscale: undefined, hyperdrive: undefined }).pipe(
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("unexpected database metrics request")),
+    ),
+  ),
+);

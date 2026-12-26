@@ -33,7 +33,9 @@ function random(seed: number) {
 
 const THREAD_UPDATES: ReadonlyArray<readonly [string, object?]> = [
   ["message.updated"],
+  ["message.updated", { role: "assistant" }],
   ["node.updated"],
+  ["node.updated", { kind: "root_turn", runId: null }],
   ["provider-turn.updated"],
   ["turn-item.updated", { type: "command_execution" }],
   ["turn-item.updated", { type: "secret_request" }],

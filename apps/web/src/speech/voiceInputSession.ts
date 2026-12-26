@@ -3,6 +3,7 @@ import {
   VoiceInputController,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
+  type SpeechModelInstallProgress,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecordingHandler,
@@ -33,6 +34,13 @@ import {
   createBrowserVoiceInputPlatform,
 } from "./browserVoiceInput";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+import {
+  forgetRecording,
+  keepRecording,
+  keptRecordingScope,
+  releaseKeptRecording,
+  takeKeptRecordings,
+} from "./keptRecordings";
 import {
   bindAudioGrant,
   readCleanupGrant,
@@ -66,6 +74,7 @@ export type VoiceRecordingContext = {
 export type VoiceInputTarget = {
   readonly attachRecording?: VoiceRecordingHandler | null;
   readonly ownerKey: string;
+  readonly echoCancellation?: boolean | undefined;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
   /** A target that can outlive its editor (a thread draft) keeps recording when the owner changes. */
@@ -93,17 +102,36 @@ export type VoiceInputSessionActivity = {
   /** Counts levels received, so a meter redraws its scrolling history even when the level repeats. */
   readonly levels: number;
   readonly preview: SpeechStreamText | null;
+  /** The environment installing its transcription model for this recording, from its own status. */
+  readonly install: SpeechModelInstallProgress | null;
 };
 
 type SessionKey = {
   /** Apple Speech and attachment-only sessions don't need an environment. */
-  readonly prepared: PreparedConnection | null;
+  readonly environmentId: string | null;
   readonly grantId: string | null;
   readonly cloudProvider: CloudSpeechProvider | undefined;
   readonly cloudModel: CloudSpeechModelId | undefined;
 };
 
-const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, preview: null };
+const SILENT_ACTIVITY: VoiceInputSessionActivity = {
+  level: 0,
+  levels: 0,
+  preview: null,
+  install: null,
+};
+/** Waits between automatic transcription retries of a kept recording; the last one repeats. */
+const RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
+/** Failures a later attempt can get past (a lost connection, a restarting server). */
+function retriesByItself(state: VoiceInputState): boolean {
+  return (
+    state.errorCode === undefined ||
+    state.errorCode === "transcription-failed" ||
+    state.errorCode === "start-failed" ||
+    state.errorCode === "unavailable" ||
+    state.errorCode === "still-transcribing"
+  );
+}
 /** More levels than any meter draws at once, newest last. */
 const VOICE_LEVEL_HISTORY = 512;
 export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
@@ -147,11 +175,32 @@ export class VoiceInputSession {
   private readonly activityListeners = new Set<() => void>();
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
+  /** Kept recordings waiting for their draft's editor, oldest first. */
+  private parked: Array<{ readonly uri: string; readonly ownerKey: string }> = [];
+  /** The last editor seen for each draft, so a kept recording can land in it. */
+  private readonly offeredTargets = new Map<string, VoiceInputTarget>();
+  private retryTimer: number | null = null;
+  /** IndexedDB writes of finished recordings still in flight. */
+  private readonly keeping = new Set<Promise<void>>();
+  private onKeep: (() => void) | null = null;
+  /** The destination's connection; it is replaced on reconnect and null while offline. */
+  private prepared: PreparedConnection | null = null;
+  private readonly takeKept: () => void;
+  private retryAttempt = 0;
+  private readonly onOnline = () => this.retryNow();
+  readonly hasAudioConsent: () => boolean;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
   constructor(key: SessionKey) {
     this.key = key;
+    const scope = keptRecordingScope({
+      environmentId: key.environmentId,
+      grantId: key.grantId ?? "",
+      cloudProvider: key.cloudProvider,
+      cloudModel: key.cloudModel,
+    });
     const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
+    this.hasAudioConsent = hasAudioConsent;
     let recordingPreferences:
       | {
           readonly cleanup: SpeechPostProcessingOptions | null;
@@ -200,6 +249,7 @@ export class VoiceInputSession {
         };
       },
       getMicrophoneId: chooseRecordingMicrophone,
+      needsEchoCancellation: () => this.target?.echoCancellation === true,
       onLevel: (level: number) => {
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
@@ -210,14 +260,17 @@ export class VoiceInputSession {
         if (!this.disposed) void this.controller.interruptRecording(failure);
       },
     };
-    const platform = key.prepared
+    const platform = key.environmentId
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
-          prepared: key.prepared,
+          getPrepared: () => this.prepared,
           cloudProvider: key.cloudProvider,
           cloudModel: key.cloudModel,
           onText: (preview) => {
             if (!this.disposed) this.publishActivity({ ...this.activity, preview });
+          },
+          onInstallProgress: (install) => {
+            if (!this.disposed) this.publishActivity({ ...this.activity, install });
           },
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
@@ -270,7 +323,19 @@ export class VoiceInputSession {
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),
-      deleteRecording: platform.deleteRecording,
+      deleteRecording: (uri) => {
+        // A closing session keeps what it did not transcribe for the next one.
+        if (this.disposed) releaseKeptRecording(uri);
+        else forgetRecording(uri);
+        platform.deleteRecording(uri);
+      },
+      keepRecording: (uri, ownerKey) => {
+        const write = keepRecording(uri, ownerKey, scope);
+        this.keeping.add(write);
+        void write.finally(() => this.keeping.delete(write));
+        this.onKeep?.();
+      },
+      parkRecording: (uri, ownerKey) => this.parked.push({ uri, ownerKey }),
       postProcess,
       onPostProcessingError: async (error) => {
         const m = await getMessages();
@@ -319,7 +384,12 @@ export class VoiceInputSession {
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
           this.pendingSubmission = null;
+          if (this.controller.hasRetainedRecording && retriesByItself(state)) this.scheduleRetry();
           return;
+        }
+        if (state.phase === "idle") {
+          this.retryAttempt = 0;
+          queueMicrotask(() => this.resumeParked());
         }
         if (state.phase === "idle" && this.pendingSubmission !== null) {
           const pending = this.pendingSubmission;
@@ -328,6 +398,86 @@ export class VoiceInputSession {
         }
       },
     });
+    window.addEventListener("online", this.onOnline);
+    this.takeKept = () =>
+      void takeKeptRecordings(scope).then((kept) => {
+        if (this.disposed) {
+          for (const { uri } of kept) {
+            releaseKeptRecording(uri);
+            URL.revokeObjectURL(uri);
+          }
+          // Taken while closing (a remount replaced this session): the live ones take them now.
+          if (kept.length > 0) for (const take of keptElsewhere) take();
+          return;
+        }
+        this.parked.push(...kept);
+        this.resumeParked();
+      });
+    keptElsewhere.add(this.takeKept);
+    this.takeKept();
+  }
+
+  /**
+   * An editor showing `target`'s draft is mounted; a recording kept for that draft is
+   * transcribed into it now.
+   */
+  offerTarget(target: VoiceInputTarget): () => void {
+    if (this.disposed) return () => {};
+    this.offeredTargets.set(target.ownerKey, target);
+    const state = this.controller.currentState;
+    if (state.phase === "error" && this.controller.retainedOwnerKey === target.ownerKey) {
+      this.target = target;
+      this.publish({ ...this.snapshot, target });
+      if (!retriesByItself(state)) void this.controller.start();
+    } else {
+      this.resumeParked();
+    }
+    return () => {
+      if (this.offeredTargets.get(target.ownerKey) === target)
+        this.offeredTargets.delete(target.ownerKey);
+    };
+  }
+
+  private resumeParked(): void {
+    if (this.disposed) return;
+    const phase = this.controller.currentState.phase;
+    if ((phase !== "idle" && phase !== "error") || this.controller.hasRetainedRecording) return;
+    const index = this.parked.findIndex(({ ownerKey }) => this.offeredTargets.has(ownerKey));
+    if (index < 0) return;
+    const [next] = this.parked.splice(index, 1);
+    const target = this.offeredTargets.get(next!.ownerKey)!;
+    if (!this.controller.restoreRecording(next!.uri, next!.ownerKey)) {
+      this.parked.unshift(next!);
+      return;
+    }
+    this.target = target;
+    this.publish({ ...this.snapshot, target });
+    void this.controller.start();
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer !== null || this.disposed) return;
+    const delay = RETRY_DELAYS_MS[Math.min(this.retryAttempt, RETRY_DELAYS_MS.length - 1)]!;
+    this.retryAttempt += 1;
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      this.retryNow();
+    }, delay);
+  }
+
+  private retryNow(): void {
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (
+      this.disposed ||
+      this.controller.currentState.phase !== "error" ||
+      !this.controller.hasRetainedRecording ||
+      !this.target
+    )
+      return;
+    void this.controller.start();
   }
 
   get state(): VoiceInputState {
@@ -412,24 +562,79 @@ export class VoiceInputSession {
 
   cancel(): void {
     this.pendingSubmission = null;
+    this.clearRetry();
     this.controller.cancel();
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.retryAttempt = 0;
   }
 
   skipPostProcessing(): void {
     this.controller.skipPostProcessing();
   }
 
-  /** The editor for `ownerKey` now shows another draft; only a persistent target whose stored draft still exists keeps going. */
+  /**
+   * The editor for `ownerKey` went away or shows another draft. A persistent target whose stored
+   * draft still exists keeps going; any other recording ends and is transcribed, and words its
+   * editor cannot take are kept until that draft's editor is back.
+   */
   ownerChanged(ownerKey: string): void {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
     this.pendingSubmission = null;
-    this.controller.ownerChanged();
+    const phase = this.controller.currentState.phase;
+    if (phase === "recording") void this.controller.stop();
+    else if (phase !== "transcribing" && phase !== "post-processing")
+      this.controller.ownerChanged();
+  }
+
+  /**
+   * The editor stopped taking input (its environment went offline, a turn locked it). A running
+   * recording keeps going, since Stop stays usable; its words wait until the editor takes input.
+   */
+  editorDisabled(ownerKey: string): void {
+    if (this.target?.ownerKey !== ownerKey) return;
+    if (this.controller.currentState.phase === "preparing") this.cancel();
+  }
+
+  /** The destination reconnected or went offline; a recording waiting for it is retried now. */
+  setPrepared(prepared: PreparedConnection | null): void {
+    if (prepared === this.prepared) return;
+    this.prepared = prepared;
+    if (prepared && !this.disposed) {
+      this.retryAttempt = 0;
+      this.retryNow();
+    }
+  }
+
+  /**
+   * Ends a running recording and waits until its audio is stored, so a session that goes away
+   * mid recording (its destination went offline) leaves the words for the next session.
+   */
+  async drain(): Promise<void> {
+    if (this.controller.currentState.phase === "recording") {
+      const kept = new Promise<void>((resolve) => (this.onKeep = resolve));
+      await Promise.race([this.controller.stop(), kept]);
+      this.onKeep = null;
+    }
+    await Promise.all(this.keeping);
   }
 
   dispose(): void {
     this.disposed = true;
+    keptElsewhere.delete(this.takeKept);
     this.pendingSubmission = null;
+    this.clearRetry();
+    window.removeEventListener("online", this.onOnline);
+    // Kept recordings stay in IndexedDB for the next session of this destination.
+    for (const { uri } of this.parked) {
+      releaseKeptRecording(uri);
+      URL.revokeObjectURL(uri);
+    }
+    this.parked = [];
     this.controller.dispose();
     this.listeners.clear();
     this.activityListeners.clear();
@@ -444,7 +649,8 @@ export class VoiceInputSession {
     if (
       activity.level === this.activity.level &&
       activity.levels === this.activity.levels &&
-      activity.preview === this.activity.preview
+      activity.preview === this.activity.preview &&
+      activity.install === this.activity.install
     )
       return;
     this.activity = activity;
@@ -453,6 +659,8 @@ export class VoiceInputSession {
 }
 
 const sessions = new Map<VoiceInputSession, number>();
+/** Sessions taking kept recordings that a session going away stored after they started. */
+const keptElsewhere = new Set<() => void>();
 const registryListeners = new Set<() => void>();
 
 export function hasActiveVoiceInput(ownerKey: string): boolean {
@@ -477,7 +685,7 @@ export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boo
 
 function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
   return (
-    session.key.prepared === key.prepared &&
+    session.key.environmentId === key.environmentId &&
     session.key.grantId === key.grantId &&
     session.key.cloudProvider === key.cloudProvider &&
     session.key.cloudModel === key.cloudModel
@@ -491,6 +699,7 @@ function findSession(key: SessionKey): VoiceInputSession | null {
 
 /** Every holder of a destination shares one session; the last release disposes it. */
 function retainVoiceInputSession(key: SessionKey): () => void {
+  // The connection arrives through `setPrepared`, since a reconnect replaces it.
   const session = findSession(key) ?? new VoiceInputSession(key);
   sessions.set(session, (sessions.get(session) ?? 0) + 1);
   for (const listener of registryListeners) listener();
@@ -504,8 +713,19 @@ function retainVoiceInputSession(key: SessionKey): () => void {
       return;
     }
     sessions.delete(session);
-    session.dispose();
     for (const listener of registryListeners) listener();
+    // What the session leaves stored goes to the sessions alive now, such as its replacement
+    // after a reconnect, which started before this one let go of it.
+    const handOver = () => {
+      session.dispose();
+      for (const take of keptElsewhere) take();
+    };
+    // Audio is only ever sent while its grant allows it; a revoked one ends the recording.
+    if (!voiceInputBlocksSubmission(session.state) || !session.hasAudioConsent()) {
+      handOver();
+      return;
+    }
+    void session.drain().finally(handOver);
   };
 }
 
@@ -525,6 +745,8 @@ function activeRecording() {
 
 export function useRetainedVoiceInputSession(input: {
   readonly prepared: PreparedConnection | null;
+  /** The destination's environment, known while it is offline too. */
+  readonly environmentId?: string | null | undefined;
   readonly grantId: string | null;
   readonly onDevice?: boolean | undefined;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
@@ -536,16 +758,24 @@ export function useRetainedVoiceInputSession(input: {
   useEffect(() => (recording ? retainVoiceInputSession(recording.key) : undefined), [recording]);
   const { cloudProvider, cloudModel } = input;
   const prepared = input.onDevice ? null : input.prepared;
-  const grantId = input.onDevice || prepared ? input.grantId : null;
+  // Keyed by environment, not connection: a reconnect or an offline spell keeps the recording.
+  const environmentId = input.onDevice
+    ? null
+    : (prepared?.environmentId ?? input.environmentId ?? null);
+  const grantId = input.onDevice || environmentId !== null ? input.grantId : null;
   const ready = grantId !== null || rawAudio === true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || typeof navigator === "undefined") return;
-    return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+    return retainVoiceInputSession({ environmentId, grantId, cloudProvider, cloudModel });
+  }, [ready, environmentId, grantId, cloudProvider, cloudModel]);
   const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
-    ready ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    ready ? findSession({ environmentId, grantId, cloudProvider, cloudModel }) : null,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the session the destination's current connection, which a reconnect replaces
+  useEffect(() => {
+    destinationSession?.setPrepared(prepared);
+  }, [destinationSession, prepared]);
   return { session: recording ?? destinationSession, destinationSession };
 }
 

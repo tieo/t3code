@@ -1,3 +1,4 @@
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -52,7 +53,10 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+import {
+  useClientSettings,
+  usePersistEnvironmentProviderInstanceMutation,
+} from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -110,6 +114,7 @@ import {
   withProviderEnabled,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
+import { formatDayAwareTimestamp } from "../../timestampFormat";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
@@ -676,7 +681,9 @@ function AgentsSection({
         toastManager.add({
           type: "error",
           title: gt`Could not turn on ${{ agent: agentName(provider) }}`,
-          ...(cause instanceof Error ? { description: cause.message } : {}),
+          ...(cause instanceof Error && !isEffectInterruptError(cause)
+            ? { description: cause.message }
+            : {}),
         });
       }
       return false;
@@ -1426,6 +1433,9 @@ function AgentRow({
   readonly compact?: boolean;
 }) {
   const messages = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const formatTime = (iso: string) =>
+    formatDayAwareTimestamp(iso, timestampFormat, undefined, undefined, messages);
   const brokenMessage = isBrokenVersion(provider)
     ? (provider.compatibilityAdvisory?.message ?? null)
     : null;
@@ -1436,8 +1446,8 @@ function AgentRow({
         ? (provider.unavailableReason ??
           brokenMessage ??
           provider.message ??
-          getProviderSummary(provider, messages).headline)
-        : (brokenMessage ?? getProviderSummary(provider, messages).headline);
+          getProviderSummary(provider, messages, formatTime).headline)
+        : (brokenMessage ?? getProviderSummary(provider, messages, formatTime).headline);
   return (
     <AgentRowLayout
       provider={provider}

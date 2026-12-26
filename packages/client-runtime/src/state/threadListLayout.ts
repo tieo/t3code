@@ -142,6 +142,8 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
       : thread.settledOverride === "settled"
         ? "unsettleThread"
         : "settleThread",
+    // Settling a snoozed thread clears its snooze server-side, so it stays on the menu.
+    settle: snoozed ? ("settleThread" as const) : null,
     snooze: !snoozed && canSnooze(thread, { now }),
   } as const;
 }
@@ -207,10 +209,11 @@ export function resolveThreadListSwipeActions(input: {
   readonly snoozed?: boolean;
 }): {
   readonly primary: Exclude<ThreadListSwipeAction, "snooze">;
-  readonly secondary: "snooze" | null;
+  readonly secondary: "snooze" | "settle" | null;
 } {
   if (input.snoozed === true) {
-    return { primary: "unsnooze", secondary: null };
+    // Settle stays reachable from a snoozed row; the server clears the snooze with it.
+    return { primary: "unsnooze", secondary: input.settlementSupported ? "settle" : null };
   }
   const primary = input.settlementSupported
     ? input.variant === "slim"
@@ -1259,6 +1262,8 @@ export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId | null;
+  /** The hosts a host filter shows; null or empty shows every host. */
+  readonly environmentIds?: ReadonlyArray<EnvironmentId> | null;
   readonly projectRefs?: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -1310,6 +1315,7 @@ export function buildThreadListItems(input: {
     threads: input.threads,
     now,
     environmentId: input.environmentId,
+    environmentIds: input.environmentIds,
     scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
@@ -1326,7 +1332,7 @@ export function buildThreadListItems(input: {
     // the web sidebar use. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
     const { results, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      filterSearchableThreads(partition.searchableThreads, input.searchQuery),
       input.searchQuery,
       input.messageMatches,
       Date.parse(now),

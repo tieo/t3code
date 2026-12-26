@@ -16,8 +16,11 @@ import {
   vi,
 } from "vite-plus/test";
 
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real HTTP parser enforces the header limit.
+import * as NodeHttp from "node:http";
 import * as NodeVM from "node:vm";
 
+import { installPdfDocumentNavigation } from "./PdfDocumentNavigation.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
 
@@ -141,6 +144,50 @@ describe("server browser element refs", () => {
   });
   afterEach(async () => {
     await context.close();
+  });
+
+  it("opens a signed report and its styles without sending the browser profile's cookies", async () => {
+    await using server = NodeHttp.createServer({ maxHeaderSize: 8_192 }, (request, response) => {
+      if (request.url === "/api/assets/grant/report.css") {
+        response.setHeader("Content-Type", "text/css");
+        response.end("body { color: rgb(26, 42, 63); }");
+        return;
+      }
+      response.setHeader("Content-Type", "text/html");
+      response.end('<link rel="stylesheet" href="report.css"><h1>Quarterly report</h1>');
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("Missing test port");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const asset = `${origin}/api/assets/grant/report.html`;
+    const cookies = Array.from({ length: 3 }, (_, index) => ({
+      name: `profile${index}`,
+      value: "x".repeat(3_000),
+      url: origin,
+      httpOnly: true,
+    }));
+    await context.addCookies(cookies);
+
+    expect((await page.goto(asset))?.status()).toBe(431);
+
+    await installPdfDocumentNavigation(cdp, {
+      handleAuthRequests: true,
+      localAssetPrefix: `${origin}/api/assets/`,
+    });
+    expect((await page.goto(asset))?.status()).toBe(200);
+    expect(await page.locator("h1").textContent()).toBe("Quarterly report");
+    expect(await page.evaluate("getComputedStyle(document.body).color")).toBe("rgb(26, 42, 63)");
+    expect((await page.goto(`${origin}/regular`))?.status()).toBe(431);
+    expect((await context.cookies(origin)).map((cookie) => cookie.name).sort()).toEqual(
+      cookies.map((cookie) => cookie.name),
+    );
   });
 
   const takeSnapshot = () =>

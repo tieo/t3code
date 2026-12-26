@@ -171,6 +171,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
           Record.map(({ title }) => title),
         ),
     }),
+    launchThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:launch-thread",
+      tag: ORCHESTRATION_V2_WS_METHODS.launchThread,
+    }),
+    workspaceAssistant: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:workspace-assistant",
+      tag: ORCHESTRATION_V2_WS_METHODS.getWorkspaceAssistant,
+    }),
     threadLinkMetadata: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-link-metadata",
       staleTimeMs: 0,

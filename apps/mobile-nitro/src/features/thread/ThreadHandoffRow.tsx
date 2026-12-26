@@ -16,6 +16,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2FullPick,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
@@ -34,6 +35,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 type HandoffProvider = ServerProvider & {
   readonly driverKind: ServerProvider["driver"];
@@ -199,6 +201,37 @@ export function ThreadModelSwitchNote(props: {
 }
 
 const MODEL_SWITCH_NOTE_LAYOUT = { marginRight: 2 } as const;
+/**
+ * A turn that went to a model of the list with room because the picked one was out of usage, or
+ * an imported session's first turn that started on the list instead of its recorded model.
+ */
+export function ThreadFullPickDivider(props: {
+  readonly environmentId: EnvironmentId;
+  readonly fullPick: OrchestrationV2FullPick;
+}) {
+  const m = useMessages();
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const name = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return (
+      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
+      model?.name ??
+      selection.model
+    );
+  };
+  const picked = name(props.fullPick.from);
+  const ranOn = name(props.fullPick.to);
+  return (
+    <ThreadContextDivider
+      label={
+        props.fullPick.reason === "model_list"
+          ? m(msg`Started on ${{ ranOn }} from the model list · recorded on ${{ picked }}`)
+          : m(msg`${{ picked }} was out of usage · ran on ${{ ranOn }}`)
+      }
+    />
+  );
+}
 
 /** A context handoff row in the feed, showing the models handed off between. */
 export function ThreadHandoffRow(props: {
@@ -332,6 +365,7 @@ function HandoffEndpoint(props: {
           size={14}
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
+          badgeIcon={provider.badgeIcon}
           showBadge
         />
       ) : (

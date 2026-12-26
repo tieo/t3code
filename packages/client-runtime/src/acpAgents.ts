@@ -13,7 +13,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, type Msg } from "gt-i18n";
 
-import { errorDisplayMessage } from "./errors/translatable.ts";
+import { causeDisplayMessage } from "./errors/translatable.ts";
 import { providerClients } from "./providerClients.ts";
 import { readProviderConfigText } from "./providerInstanceSettings.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
@@ -157,7 +157,7 @@ export function acpAgentChoices(
         ? null
         : Cause.hasInterruptsOnly(failed.cause)
           ? resolve(msg("The connection dropped before this finished."))
-          : (errorDisplayMessage(Cause.squash(failed.cause), resolve) ??
+          : (causeDisplayMessage(failed.cause, resolve) ??
             resolve(msg("The environment request failed."))),
   };
 }

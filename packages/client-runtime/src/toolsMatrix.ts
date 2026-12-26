@@ -18,7 +18,7 @@ import type { McpGatewayServer, McpGatewayServers } from "@t3tools/contracts/pro
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import * as Cause from "effect/Cause";
+import { squashCause } from "./errors/interrupts.ts";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -97,7 +97,7 @@ function readOf<A>(result: AsyncResult.AsyncResult<A, unknown>): ToolsRead<A> {
   return {
     data,
     failure:
-      data === null && result._tag === "Failure" ? { error: Cause.squash(result.cause) } : null,
+      data === null && result._tag === "Failure" ? { error: squashCause(result.cause) } : null,
     pending: result.waiting,
   };
 }

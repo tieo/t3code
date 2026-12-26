@@ -1,3 +1,4 @@
+import { HTML_RENDER_FULLSCREEN_PARAM } from "@t3tools/shared/htmlRender";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -357,6 +358,7 @@ export function WorkspaceBrowserPreview(props: {
   readonly title: string;
   readonly workspaceMutationId: string | null;
   readonly refreshRevision?: number;
+  readonly onUnhandledEscape?: (() => void) | undefined;
 }) {
   const messages = useMessages();
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
@@ -415,10 +417,12 @@ export function WorkspaceBrowserPreview(props: {
   const revision = pdf ? latestRevision : (frame?.revision ?? latestRevision);
   const url =
     assetUrl._tag !== "Success" ? null : pdf ? assetUrl.url : (frame?.url ?? assetUrl.url);
-  const revisionSuffix =
-    revision === null
-      ? ""
-      : `${url?.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
+  const query = new URLSearchParams();
+  if (revision !== null) {
+    query.set(fileRevision !== undefined ? "file-revision" : "workspace-revision", revision);
+  }
+  if (!pdf && props.onUnhandledEscape) query.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+  const suffix = query.size === 0 ? "" : `${url?.includes("?") ? "&" : "?"}${query}`;
 
   if (assetUrl._tag === "Failure") {
     return (
@@ -441,7 +445,7 @@ export function WorkspaceBrowserPreview(props: {
   const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
   return (
     <BrowserDocumentFrame
-      src={`${url}${revisionSuffix}`}
+      src={`${url}${suffix}`}
       documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}:${frame?.reconnects}`}`}
       documentId={documentId}
       reconnects={reconnects}
@@ -449,6 +453,7 @@ export function WorkspaceBrowserPreview(props: {
       pdf={pdf}
       isLocalFile={isLocalFile}
       threadRef={props.threadRef}
+      onUnhandledEscape={props.onUnhandledEscape}
       pdfActions={
         <WorkspacePdfSaveAction
           environmentId={props.environmentId}
@@ -1803,7 +1808,7 @@ function FilePreviewPanelContent({
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: thrownErrorMessage(error, m) ?? error.message,
+        description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
       }),
   });
   const isCopied = hasCopied && copiedPath === previewPath;
@@ -2517,7 +2522,7 @@ function LargeFileActions(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: thrownErrorMessage(error, m) ?? error.message,
+        description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
       }),
   });
   const isCopied = hasCopied && copiedPath === props.absolutePath;

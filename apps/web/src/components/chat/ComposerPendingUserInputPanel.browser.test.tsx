@@ -5,7 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -28,6 +28,67 @@ const prompt: PendingUserInput = {
     },
   ],
 };
+
+it("keeps a decision draft answerable while its visual is unavailable", async () => {
+  const request: PendingUserInput = {
+    ...prompt,
+    responseCapability: "message",
+    responseMode: "message",
+    dismissible: true,
+    questions: [
+      {
+        ...prompt.questions[0]!,
+        multiSelect: false,
+        options: [
+          ...prompt.questions[0]!.options,
+          { label: "All at once", description: "One release" },
+        ],
+        decision: {
+          context: "The phone and web client share a release.",
+          htmlRender: { title: "Rollout preview", attachmentId: "thread-a-html", height: 120 },
+          recommendation: { choice: 1, confidence: 85, reason: "One module can be rolled back." },
+        },
+      },
+    ],
+  };
+  const toggle = vi.fn(() => true);
+  const advance = vi.fn();
+  const view = (selected: boolean) => (
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[request]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      questionIndex={0}
+      answers={
+        selected
+          ? { question: { customAnswer: "Only on staging", selectedOptionValues: ["Incremental"] } }
+          : {}
+      }
+      onToggleOption={toggle}
+      onAdvance={advance}
+      onDismiss={vi.fn()}
+    />
+  );
+  await using screen = await render(view(false));
+  await expect.element(screen.getByText("The phone and web client share a release.")).toBeVisible();
+  await expect.element(screen.getByText(/Recommended 85/)).toBeVisible();
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  const option = screen.getByRole("button", { name: /Incremental/ });
+  using _timers = fakeTimers();
+  await option.click();
+  expect(toggle).toHaveBeenCalledWith("question", "Incremental");
+  await act(() => vi.advanceTimersByTime(200));
+  await screen.rerender(view(true));
+  await expect.element(option).toHaveAttribute("aria-pressed", "true");
+  expect(advance).not.toHaveBeenCalled();
+  await screen.rerender(<div />);
+  await screen.rerender(view(true));
+  await expect
+    .element(screen.getByRole("button", { name: /Incremental/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByText(/Recommended 85/)).toBeVisible();
+});
 
 function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
   return (
@@ -205,6 +266,7 @@ it("shows the next question from the top after the previous one was scrolled", a
     id: `tall-${index}`,
     header: `Topic ${index + 1}`,
     question: `Question ${index + 1} text`,
+    decision: { context: "Compare all twelve options." },
     options: Array.from({ length: 12 }, (_, option) => ({
       label: `Option ${index + 1}.${option + 1}`,
       description: "A description long enough to make the card taller than its scroll area.",
@@ -233,10 +295,14 @@ it("shows the next question from the top after the previous one was scrolled", a
   expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
   viewport.scrollTop = viewport.scrollHeight;
   expect(viewport.scrollTop).toBeGreaterThan(0);
+  const last = screen.getByRole("button", { name: /Option 1\.12/ });
+  await expect.element(last.getByText(/^12$/)).toBeVisible();
 
   await screen.rerender(tallPanel(1));
   await expect.element(screen.getByText("Question 2 text")).toBeInTheDocument();
 
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
+  const first = screen.getByRole("button", { name: /Option 2\.1 / });
+  await expect.element(first.getByText(/^1$/)).toBeVisible();
 });

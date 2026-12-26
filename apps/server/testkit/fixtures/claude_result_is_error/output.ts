@@ -51,7 +51,7 @@ export function assertClaudeResultIsErrorOutput(
   if (errorItem?.type !== "error") throw new Error("expected error item");
   assert.equal(errorItem.failure.message, AUTH_FAILURE_TEXT);
   assert.equal(errorItem.failure.code, "api_error_401");
-  assert.equal(errorItem.failure.class, "provider_error");
+  assert.equal(errorItem.failure.class, "seat_unavailable");
 
   assert.deepEqual(runTexts(projection, failedRun?.id), [AUTH_ERROR_TEXT]);
 

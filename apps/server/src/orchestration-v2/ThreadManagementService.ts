@@ -43,6 +43,9 @@ import {
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
 } from "@t3tools/contracts/orchestrationV2";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import { threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type {
@@ -70,6 +73,8 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import { importedSessionStartSelection, limitedSendSelection } from "@t3tools/shared/usageLimits";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -79,7 +84,9 @@ import * as Stream from "effect/Stream";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -96,9 +103,14 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as SeatUsageReadings from "./SeatUsageReadings.ts";
+import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import * as GitManager from "../git/GitManager.ts";
+import { evaluateSettlementEvidence, settlementRefusalReason } from "./settlementEvidence.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -207,6 +219,10 @@ export interface ThreadManagementSendResult {
   readonly delivery: "started" | "queued" | "steered" | "restarted";
   /** With `steered`: whether the provider has read the message yet. */
   readonly read?: boolean;
+  /** 1 = next to run in the thread's queue; null when the message is not waiting in it. */
+  readonly queuePosition: number | null;
+  /** Messages waiting in the thread's queue after this send. */
+  readonly queueLength: number;
 }
 
 export interface ThreadManagementWaitInput {
@@ -293,6 +309,19 @@ export class ThreadManagementRunNotFoundError extends Schema.TaggedError<ThreadM
 ) {
   override get message(): string {
     return `Run ${this.runId} does not belong to thread ${this.threadId}.`;
+  }
+}
+
+export class ThreadManagementSettlementRefusedError extends Schema.TaggedError<ThreadManagementSettlementRefusedError>()(
+  "ThreadManagementSettlementRefusedError",
+  {
+    threadId: ThreadId,
+    /** Why the evidence gate refused: the latest message does not show the work shipped. */
+    reason: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Settlement refused for thread ${this.threadId}: ${this.reason}`;
   }
 }
 
@@ -451,6 +480,7 @@ export const ThreadManagementError = Schema.Union([
   ThreadManagementDurableRunProjectionError,
   ThreadManagementProviderInstanceDisabledError,
   ThreadManagementWorktreeRestoreError,
+  ThreadManagementSettlementRefusedError,
 ]);
 export type ThreadManagementError = typeof ThreadManagementError.Type;
 
@@ -539,6 +569,7 @@ export interface ThreadManagementServiceShape {
   readonly listAppOwnedChildThreadIds: Orchestrator.OrchestratorV2["Service"]["listAppOwnedChildThreadIds"];
   readonly findAppOwnedTaskThreadId: Orchestrator.OrchestratorV2["Service"]["findAppOwnedTaskThreadId"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
+  readonly getWorkspaceAssistant: Orchestrator.OrchestratorV2["Service"]["getWorkspaceAssistant"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
   /** Omit `projectId` to list every project's threads. Side chats and workflow steps are never listed. */
   readonly listProjectThreads: (input: {
@@ -600,11 +631,15 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly byOwnAgent: boolean;
+    /** Names who owns the remaining ship/deploy step; waives partial/branch-only refusals. */
+    readonly escalationRef?: string;
   }) => Effect.Effect<
     | { readonly sequence: number }
     | { readonly settlesWhenTurnEnds: true }
     | { readonly archivesWhenTurnEnds: true },
-    Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+    | Orchestrator.OrchestratorV2Error
+    | ThreadManagementProviderInstanceDisabledError
+    | ThreadManagementSettlementRefusedError
   >;
   readonly interruptThread: (
     input: ThreadManagementInterruptInput,
@@ -641,9 +676,17 @@ export interface ThreadManagementServiceShape {
   >;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
+  readonly retryFailureHold: Orchestrator.OrchestratorV2["Service"]["retryFailureHold"];
+  /** Turns off the automatic retry of a queue a provider failure held; the queue stays held. */
+  readonly stopQueueRetry: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+  }) => ReturnType<ThreadManagementServiceShape["dispatch"]>;
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
   readonly recoveredQuestionPending: Orchestrator.OrchestratorV2["Service"]["recoveredQuestionPending"];
+  readonly getThreadJobHolds: Orchestrator.OrchestratorV2["Service"]["getThreadJobHolds"];
+  readonly startQueuedRuns: Orchestrator.OrchestratorV2["Service"]["startQueuedRuns"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
@@ -733,6 +776,11 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const hubPools = yield* HubPoolReadings;
+  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const gitManager = yield* Effect.serviceOption(GitManager.GitManager);
+  const seatUsage = yield* SeatUsageReadings.SeatUsageReadings;
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -898,7 +946,9 @@ const make = Effect.gen(function* () {
                 assertProviderInstanceEnabled({
                   projectId: projection.thread.projectId,
                   commandId: command.commandId,
-                  instanceId: projection.thread.modelSelection.instanceId,
+                  instanceId: (
+                    projection.thread.pendingModelSelection ?? projection.thread.modelSelection
+                  ).instanceId,
                 }),
               ),
             );
@@ -908,7 +958,11 @@ const make = Effect.gen(function* () {
             assertProviderInstanceEnabled({
               projectId: projection.thread.projectId,
               commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+              instanceId: (
+                command.modelSelection ??
+                projection.thread.pendingModelSelection ??
+                projection.thread.modelSelection
+              ).instanceId,
             }),
           ),
         );
@@ -943,10 +997,182 @@ const make = Effect.gen(function* () {
     }
   };
 
+  /**
+   * An imported session's first message starts on the model list's first entry with room, or on
+   * the seat that recorded it, until a pick replaces the recorded model; a message to a thread
+   * whose model reads full, by its seat's readings or the thread's own limits, goes where the
+   * usage-limit move would take it.
+   */
+  const routeSend = (command: OrchestrationV2ServerCommand) =>
+    command.type !== "message.dispatch" || Option.isNone(providerRegistry)
+      ? Effect.succeed(command)
+      : Effect.gen(function* () {
+          const settings = yield* serverSettings.getSettings;
+          const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+          const current = thread.pendingModelSelection ?? thread.modelSelection;
+          const now = yield* DateTime.now;
+          const nowMs = DateTime.toEpochMillis(now);
+          const sent = yield* withoutEchoOfMovedPick(command, current);
+          const picksOther =
+            sent.modelSelection !== undefined &&
+            !modelSelectionsEqual(sent.modelSelection, current);
+          const disabledMove =
+            sent.linkedSender !== undefined &&
+            sent.messageId === threadMoveMessageId(thread.id) &&
+            !resolveProjectProviderInstanceEnabled(settings, thread.projectId, current.instanceId);
+          if (
+            (thread.importedModelSelection === true || disabledMove) &&
+            !picksOther &&
+            command.manualContinuationOfRunId === undefined
+          ) {
+            const { providerThreads } = yield* orchestrator.getThreadRecords(command.threadId, [
+              "providerThreads",
+            ]);
+            if (providerThreads.every((providerThread) => providerThread.lastRunOrdinal === null)) {
+              const recorded = providerThreads.find(
+                (providerThread) => providerThread.nativeThreadRef !== null,
+              );
+              const own =
+                recorded === undefined || recorded.providerInstanceId === current.instanceId
+                  ? current
+                  : {
+                      instanceId: recorded.providerInstanceId,
+                      model: DEFAULT_MODEL_BY_PROVIDER[recorded.driver] ?? current.model,
+                    };
+              // A source-only account has no seat group here. Use the destination project's default group.
+              const defaults = disabledMove
+                ? resolveProjectSettings(settings, thread.projectId).settings
+                : settings;
+              const basis =
+                disabledMove && !Object.hasOwn(settings.providerInstances, current.instanceId)
+                  ? (defaults.defaultModelSelection ?? current)
+                  : own;
+              const target = importedSessionStartSelection({
+                own,
+                groupSource: basis.instanceId,
+                modelChain: defaults.modelChain,
+                providers: yield* providerRegistry.value.getProviders,
+                runtimeMode: thread.runtimeMode,
+                now: nowMs,
+                settings,
+                projectId: thread.projectId,
+              });
+              return modelSelectionsEqual(target, current)
+                ? sent
+                : {
+                    ...sent,
+                    modelSelection: target,
+                    fullModelPick: current,
+                    fullModelPickReason: "model_list" as const,
+                  };
+            }
+          }
+          if (
+            settings.providerRecoveryOwner === "external" ||
+            !settings.continueLimitedThreadsDownModelChain
+          )
+            return sent;
+          // A send that queues behind a run starts on the thread's pick of that moment, which the
+          // limit recovery moves as the run ahead fails. A pin from readings taken now would undo a
+          // configure made before it starts.
+          const { runs: unfinished } = yield* orchestrator.getThreadRecords(
+            command.threadId,
+            ["runs"],
+            { runStatuses: ["queued", "preparing", "starting", "running", "waiting"] },
+          );
+          if (unfinished.length > 0) return sent;
+          const threadLimited = Option.isNone(projections)
+            ? []
+            : yield* projections.value.getThreadUsageLimits({ threadId: command.threadId, now });
+          // Snapshot readings go stale between probes; a fresh read of the seat this send
+          // would run on proves it spent when the snapshot cannot, so the send moves
+          // instead of failing on that seat first.
+          const sendSelection = sent.modelSelection ?? current;
+          const seatSpent = yield* seatUsage.spentUntil(
+            sendSelection.instanceId,
+            sendSelection.model,
+          );
+          const limited =
+            seatSpent === undefined
+              ? threadLimited
+              : [
+                  ...threadLimited,
+                  {
+                    instanceId: sendSelection.instanceId,
+                    model: sendSelection.model,
+                    resetAt: seatSpent.resetAt,
+                  },
+                ];
+          const target = limitedSendSelection({
+            current,
+            requested: sent.modelSelection,
+            modelChain: settings.modelChain,
+            providers: yield* Effect.flatMap(providerRegistry.value.getProviders, (read) =>
+              hubPools.apply(read, nowMs),
+            ),
+            now: nowMs,
+            settings,
+            projectId: thread.projectId,
+            limited,
+            runtimeMode: thread.runtimeMode,
+          });
+          return target === null
+            ? sent
+            : {
+                ...sent,
+                modelSelection: target,
+                modelPickBasis: current,
+                fullModelPick: sent.modelSelection ?? current,
+              };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limited-send.route-failed", {
+              threadId: command.threadId,
+              cause,
+            }).pipe(Effect.as(command)),
+          ),
+        );
+
+  /**
+   * A send that names the model the server just moved the thread off, from a sender that saw the
+   * thread there (no basis, or the basis is that model), is a composer that has not caught up with
+   * the move, not a pick: it runs on the thread's model.
+   */
+  const withoutEchoOfMovedPick = Effect.fn("ThreadManagementService.withoutEchoOfMovedPick")(
+    function* (
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
+      current: ModelSelection,
+    ) {
+      const pick = command.modelSelection;
+      if (
+        pick === undefined ||
+        modelSelectionsEqual(pick, current) ||
+        (command.modelPickBasis !== undefined &&
+          !modelSelectionsEqual(command.modelPickBasis, pick))
+      )
+        return command;
+      const { runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+        latestRunLimit: 1,
+      });
+      const latest = runs.at(-1);
+      if (
+        latest?.fullModelPick === undefined ||
+        !modelSelectionsEqual(latest.fullModelPick, pick) ||
+        !modelSelectionsEqual(latest.modelSelection, current)
+      )
+        return command;
+      return { ...command, modelSelection: current };
+    },
+  );
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
-    const result = ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+    const result = routeSend(command).pipe(
+      Effect.flatMap((routed) =>
+        ensureCommandTranscripts(routed).pipe(
+          Effect.andThen(assertDispatchTargetEnabled(routed)),
+          Effect.andThen(orchestrator.dispatch(routed)),
+        ),
+      ),
     );
     if (!observe || command.type !== "thread.visit" || !command.opened) return result;
     return result.pipe(
@@ -1167,6 +1393,30 @@ const make = Effect.gen(function* () {
           turnItem.startedAt !== null &&
           turnItem.completedAt !== null &&
           DateTime.toEpochMillis(turnItem.completedAt) > DateTime.toEpochMillis(turnItem.startedAt);
+    const queuedNow = yield* getProjectThreadRecords(input, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const queuedMessages = yield* orchestrator
+      .getMessagesById(
+        input.threadId,
+        queuedNow.runs.map((queued) => queued.userMessageId),
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadManagementProjectionLoadError({
+              projectId: input.projectId,
+              threadId: input.threadId,
+              cause,
+            }),
+        ),
+      );
+    // The queue's delivery order, not the stored sort key, says who runs next.
+    const waiting = queuedRunsInDeliveryOrder({
+      runs: queuedNow.runs,
+      messages: [...queuedMessages.values()],
+    });
+    const waitingIndex = waiting.findIndex((queued) => queued.id === run.id);
     return {
       dispatch: dispatched,
       message,
@@ -1174,6 +1424,8 @@ const make = Effect.gen(function* () {
       turnItem,
       delivery,
       ...(read === undefined ? {} : { read }),
+      queuePosition: waitingIndex === -1 ? null : waitingIndex + 1,
+      queueLength: waiting.length,
     };
   });
 
@@ -1863,6 +2115,20 @@ const make = Effect.gen(function* () {
       }
       const latest = latestRun(records);
       if (latest === undefined) return true;
+      // The agent asked to settle at turn end; settle only when its last word
+      // shows the work shipped, not when it says the work stayed open.
+      if (input.action === "settle") {
+        const refusal = yield* settlementRefusal({
+          threadId: input.threadId,
+          branch: records.thread.branch,
+          worktreePath: records.thread.worktreePath,
+          mergedPullRequest: (records.thread.pullRequests ?? []).some(
+            (link) => link.snapshot?.state === "merged",
+          ),
+          delegated: isDelegatedAppThread(records.thread),
+        });
+        if (refusal !== null) return true;
+      }
       return yield* orchestrator
         .closeThreadIfUnchanged({
           action: input.action,
@@ -1904,11 +2170,51 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Agent-requested settlement must show the work shipped (see settlementEvidence).
+  // Delegated threads are exempt: their parent owns completion on receipt.
+  const settlementRefusal = Effect.fnUntraced(function* (input: {
+    readonly threadId: ThreadId;
+    readonly branch: string | null;
+    readonly worktreePath: string | null;
+    readonly mergedPullRequest: boolean;
+    readonly delegated: boolean;
+    readonly escalationRef?: string;
+  }) {
+    if (input.delegated) return null;
+    const records = yield* orchestrator
+      .getThreadRecords(input.threadId, ["messages"])
+      .pipe(Effect.orElseSucceed(() => null));
+    const latestAssistant = (records?.messages ?? [])
+      .filter(
+        (message) =>
+          message.role === "assistant" && message.createdBy === "agent" && !message.streaming,
+      )
+      .sort((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt))[0];
+    let branchAheadOfDefault: number | null = null;
+    if (Option.isSome(gitManager) && input.worktreePath !== null) {
+      branchAheadOfDefault = yield* gitManager.value.status({ cwd: input.worktreePath }).pipe(
+        Effect.map((status) => status.aheadOfDefaultCount ?? null),
+        Effect.orElseSucceed(() => null),
+      );
+    }
+    const result = evaluateSettlementEvidence({
+      latestAssistantText: latestAssistant?.text ?? null,
+      branchAheadOfDefault,
+      evidence: {
+        mergedPullRequest: input.mergedPullRequest,
+        ...(input.escalationRef === undefined ? {} : { escalationRef: input.escalationRef }),
+      },
+    });
+    return result.allowed ? null : settlementRefusalReason(result);
+  });
+
   const closeThread: ThreadManagementServiceShape["closeThread"] = Effect.fn(
     "orchestrationV2.threadManagement.closeThread",
   )(function* (input) {
-    const shell = input.byOwnAgent ? yield* orchestrator.getThreadShell(input.threadId) : null;
-    if (shell != null && shell.activeRunId !== null) {
+    const shell = yield* orchestrator
+      .getThreadShell(input.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (input.byOwnAgent && shell != null && shell.activeRunId !== null) {
       // Whatever cancels this request also cancels an older one, so only the newest waits.
       yield* closeAfterRun({
         action: input.action,
@@ -1922,6 +2228,24 @@ const make = Effect.gen(function* () {
       return input.action === "archive"
         ? ({ archivesWhenTurnEnds: true } as const)
         : ({ settlesWhenTurnEnds: true } as const);
+    }
+    if (input.action === "settle" && shell != null) {
+      const refusal = yield* settlementRefusal({
+        threadId: shell.id,
+        branch: shell.branch,
+        worktreePath: shell.worktreePath,
+        mergedPullRequest: (shell.pullRequests ?? []).some(
+          (link) => link.snapshot?.state === "merged",
+        ),
+        delegated: isDelegatedAppThread(shell),
+        ...(input.escalationRef === undefined ? {} : { escalationRef: input.escalationRef }),
+      });
+      if (refusal !== null) {
+        return yield* new ThreadManagementSettlementRefusedError({
+          threadId: shell.id,
+          reason: refusal,
+        });
+      }
     }
     const result = yield* dispatch({
       type: `thread.${input.action}`,
@@ -2651,6 +2975,7 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+    getWorkspaceAssistant: orchestrator.getWorkspaceAssistant,
     getThreadTitles: orchestrator.getThreadTitles,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
@@ -2671,9 +2996,18 @@ const make = Effect.gen(function* () {
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
+    retryFailureHold: orchestrator.retryFailureHold,
+    stopQueueRetry: Effect.fn("ThreadManagementService.stopQueueRetry")(function ({
+      threadId,
+      commandId,
+    }) {
+      return dispatch({ type: "queue.retry.cancel", threadId, commandId });
+    }),
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
     recoveredQuestionPending: orchestrator.recoveredQuestionPending,
+    getThreadJobHolds: orchestrator.getThreadJobHolds,
+    startQueuedRuns: orchestrator.startQueuedRuns,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,

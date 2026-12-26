@@ -9,6 +9,8 @@ import type { M } from "gt-i18n";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 export interface QueuedRunStatus {
   readonly id: RunId;
@@ -228,4 +230,21 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       };
     },
   };
+}
+
+/**
+ * The model a queued-message edit sends. A model the edit kept stays off the wire, so a text-only
+ * edit never pins a run back on a model the server moved it off; a changed one goes with the
+ * thread model shown when the edit opened, which the server checks it against.
+ */
+export function queuedRunEditModelPick(input: {
+  readonly edited: ModelSelection | undefined;
+  readonly original: ModelSelection | undefined;
+  readonly basis: ModelSelection | undefined;
+}): { readonly modelSelection?: ModelSelection; readonly modelPickBasis?: ModelSelection } {
+  const { edited, original, basis } = input;
+  if (edited === undefined || (original && draftModelPickMatchesThread(edited, original))) {
+    return {};
+  }
+  return { modelSelection: edited, ...(basis ? { modelPickBasis: basis } : {}) };
 }

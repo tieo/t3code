@@ -21,6 +21,7 @@ import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/Cod
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { make, ownedAgentSlice } from "./agentScope.ts";
+import { HANDOVER_FILE, parseProcStat, planHandover } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 
@@ -51,12 +52,20 @@ const withFakeSystemd = <A, E>(
     leftovers = false,
     liveOwner = false,
     slow = false,
+    onCall,
+    prepare,
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
     readonly slow?: boolean;
+    readonly onCall?: (args: ReadonlyArray<string>) => void;
+    readonly prepare?: (input: {
+      readonly units: Map<string, FakeUnit>;
+      readonly cgroupRoot: string;
+      readonly stateDir: string;
+    }) => void;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -86,6 +95,7 @@ const withFakeSystemd = <A, E>(
       run: ({ args }) =>
         Effect.sync(() => {
           calls.push(args);
+          onCall?.(args);
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
           }
@@ -114,6 +124,7 @@ const withFakeSystemd = <A, E>(
     if (leftovers) {
       units.set(ownedAgentSlice(stateDir), { activeState: "active", result: "success" });
     }
+    prepare?.({ units, cgroupRoot, stateDir });
     const acquire = make.pipe(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -270,6 +281,8 @@ describe("AgentScope service", () => {
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
           expect(agent.args).toContain("--property=OOMPolicy=continue");
+          const processScore = expect.stringMatching(/^--property=OOMScoreAdjust=/);
+          expect(agent.args).not.toContainEqual(processScore);
           units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
@@ -282,6 +295,7 @@ describe("AgentScope service", () => {
           expect(NodePath.isAbsolute(anchored)).toBe(true);
           expect(NodePath.resolve(anchored)).toBe(executable);
           expect(codex.args).toContain("--property=OOMPolicy=continue");
+          expect(codex.args).not.toContainEqual(processScore);
           expect(codex.args).not.toContain("--property=OOMPolicy=stop");
           expect(codex.args).toContain("--property=TimeoutStopSec=10s");
           expect(codex.args).toContain("--collect");
@@ -498,6 +512,50 @@ describe("AgentScope service", () => {
     ),
   );
 
+  it.effect("waits out a user manager re-executing before it launches an agent", () => {
+    // A launch does real file IO before its first probe, so the test clock only
+    // moves once that probe has happened.
+    let probed = Deferred.makeUnsafe<void>();
+    return withFakeSystemd(
+      ({ scope, calls, failingVerbs }) =>
+        Effect.gen(function* () {
+          const probes = () =>
+            calls.filter(
+              ([, verb, property]) => verb === "show" && property === "--property=Version",
+            ).length;
+          failingVerbs.add("show");
+          const launch = yield* scope
+            .wrap({ command: "agent", args: [], name: "t", threadId: "a" })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(probed);
+          yield* TestClock.adjust("1 second");
+          expect(launch.pollUnsafe()).toBeUndefined();
+          failingVerbs.delete("show");
+          yield* TestClock.adjust("250 millis");
+          const launched = yield* Fiber.join(launch);
+          expect(unitOf({ args: launched.args })).toMatch(/^t3code-t-[0-9a-f]{8}\.scope$/);
+          expect(probes()).toBe(6);
+
+          // A manager that never comes back still gets the launch, whose error the turn reports.
+          failingVerbs.add("show");
+          probed = Deferred.makeUnsafe<void>();
+          const stuck = yield* scope
+            .wrap({ command: "agent", args: [], name: "t", threadId: "b" })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(probed);
+          yield* TestClock.adjust("10 seconds");
+          expect(unitOf({ args: (yield* Fiber.join(stuck)).args })).not.toBe("");
+        }),
+      {
+        onCall: ([, verb, property]) => {
+          if (verb === "show" && property === "--property=Version") {
+            Deferred.doneUnsafe(probed, Effect.void);
+          }
+        },
+      },
+    );
+  });
+
   it.effect("stops agents a killed server left before startup completes", () =>
     withFakeSystemd(
       ({ scope, calls, stateDir }) =>
@@ -558,6 +616,93 @@ describe("AgentScope service", () => {
       { slow: true },
     ),
   );
+
+  it.effect("keeps background work a stopping server handed over, and stops the rest", () => {
+    const kept = "t3code-claude-aaaaaaaa.scope";
+    const empty = "t3code-claude-cccccccc.scope";
+    const other = "t3code-codex-bbbbbbbb.scope";
+    const populate = (cgroupRoot: string, group: string, populated: boolean) => {
+      NodeFS.mkdirSync(NodePath.join(cgroupRoot, group), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(cgroupRoot, group, "cgroup.events"),
+        `populated ${populated ? 1 : 0}\nfrozen 0\n`,
+      );
+    };
+    return withFakeSystemd(
+      ({ scope, units, calls, stateDir, failingVerbs }) =>
+        Effect.gen(function* () {
+          expect(stopsOf(calls)).toEqual([["--user", "stop", empty, other]]);
+          units.set(kept, {
+            activeState: "active",
+            result: "success",
+            controlGroup: `/slice/${kept}`,
+          });
+          const handedOver = yield* scope.handedOver;
+          expect(handedOver).toEqual([
+            {
+              unit: kept,
+              threadId: "thread-a",
+              ended: false,
+              processes: [{ command: "sleep 600", outputPath: "/tmp/out" }],
+            },
+          ]);
+          // A show that fails, as when a loaded host times systemctl out, is no proof it ended.
+          failingVerbs.add("show");
+          expect((yield* scope.handedOver).map((entry) => entry.ended)).toEqual([false]);
+          failingVerbs.delete("show");
+          units.delete(kept);
+          expect((yield* scope.handedOver).map((entry) => entry.ended)).toEqual([true]);
+          // A handed-over scope is not stopped when its next owner closes.
+          yield* scope.stop(kept);
+          expect(stopsOf(calls)).toHaveLength(1);
+          yield* scope.settleHandedOver(kept, false);
+          expect(yield* scope.handedOver).toEqual([]);
+          expect(NodeFS.existsSync(NodePath.join(stateDir, HANDOVER_FILE))).toBe(false);
+        }),
+      {
+        prepare: ({ units, cgroupRoot, stateDir }) => {
+          units.set(ownedAgentSlice(stateDir), {
+            activeState: "active",
+            result: "success",
+            controlGroup: "/slice",
+          });
+          populate(cgroupRoot, "/slice", true);
+          populate(cgroupRoot, `/slice/${kept}`, true);
+          populate(cgroupRoot, `/slice/${empty}`, false);
+          populate(cgroupRoot, `/slice/${other}`, true);
+          NodeFS.writeFileSync(
+            NodePath.join(stateDir, HANDOVER_FILE),
+            JSON.stringify(
+              [kept, empty].map((unit) => ({
+                unit,
+                threadId: "thread-a",
+                processes: [{ command: "sleep 600", outputPath: "/tmp/out" }],
+              })),
+            ),
+          );
+        },
+      },
+    );
+  });
+
+  it("hands over only processes that left the agent CLI's session", () => {
+    // The CLI (10) and its MCP server (11) share a session; 20 and its child 21 are a background shell.
+    expect(
+      planHandover([
+        { pid: 10, ppid: 1, sid: 10 },
+        { pid: 11, ppid: 10, sid: 10 },
+        { pid: 20, ppid: 10, sid: 20 },
+        { pid: 21, ppid: 20, sid: 20 },
+      ]),
+    ).toEqual({ kill: [10, 11], keep: [20, 21] });
+    expect(
+      planHandover([
+        { pid: 10, ppid: 1, sid: 10 },
+        { pid: 11, ppid: 10, sid: 10 },
+      ]),
+    ).toBeUndefined();
+    expect(parseProcStat(42, "42 (a) b) c) S 7 42 9 0 -1")).toEqual({ pid: 42, ppid: 7, sid: 9 });
+  });
 
   it.effect("leaves the slice to another live server sharing this home", () =>
     withFakeSystemd(({ calls }) => Effect.sync(() => expect(stopsOf(calls)).toEqual([])), {

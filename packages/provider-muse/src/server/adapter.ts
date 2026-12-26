@@ -25,6 +25,7 @@ import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shar
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -75,7 +76,6 @@ import {
   type createMuseSdkHost,
   type MuseSdkHost,
 } from "./sdk.ts";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
   providerMessageTextWithAttachmentPaths,
@@ -99,12 +99,36 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { isMuseCommand, museItemStatus, museToolPresentation } from "./itemPresentation.ts";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import {
+  MUSE_INSTRUCTION_SOURCES,
+  formatUserInstructions,
+} from "@t3tools/provider-core/server/userInstructions";
+import {
+  isFreshContextPrefixTurn,
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
+import * as Option from "effect/Option";
 
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 import { MuseProviderCapabilities } from "./capabilities.ts";
 
+// session/start and session/resume spawn every configured MCP server before
+// replying, and the turn/start right behind them queues behind the same cold
+// start, so all three legitimately outlive ordinary requests on a loaded host.
+const SESSION_START_TIMEOUT_MS = 120_000;
+const COLD_START_METHODS = new Set(["session/start", "session/resume", "turn/start"]);
+
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
+
+/** The SDK throws this once the spawned host process is gone, so no write can land. */
+const isMuseHostStdinClosed = (cause: unknown): boolean =>
+  isProtocolError(cause) &&
+  cause.payload instanceof Error &&
+  cause.payload.message === "spawned MSP host stdin is closed";
 
 export interface MuseAdapterOptions {
   readonly instanceId: ProviderInstanceId;
@@ -203,6 +227,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const agentScope = yield* AgentScope;
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -226,6 +253,13 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       if (input.runtimePolicy.interactionMode === "plan")
         return yield* protocolError("Muse Code does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
+      const reportContextPrefix = prefixLogger
+        ? makeContextPrefixReporter(prefixLogger, {
+            driver: MUSE_PROVIDER,
+            instanceId: options.instanceId,
+            providerSessionId: input.providerSessionId,
+          })
+        : undefined;
       // Native realpath also corrects filesystem case, which Muse validates.
       const requestedCwd = input.runtimePolicy.cwd ?? providerHost.paths.cwd;
       const cwd = yield* museCanonicalPath(requestedCwd);
@@ -264,6 +298,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasT3Mcp = false;
       let hasBrowserTools = false;
+      let userInstructions = "";
+      let userInstructionsDelivered = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -317,7 +353,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               cause,
             ),
         }).pipe(
-          Effect.timeout(options.requestTimeoutMs ?? 30_000),
+          Effect.timeout(
+            COLD_START_METHODS.has(method)
+              ? Math.max(options.requestTimeoutMs ?? 30_000, SESSION_START_TIMEOUT_MS)
+              : (options.requestTimeoutMs ?? 30_000),
+          ),
           Effect.catchTags({
             // The enclosing operation owns the span for this inline handler.
             TimeoutError: Effect.fnUntraced(function* (cause) {
@@ -675,21 +715,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           }
         }
       });
-      const syncBackground = Effect.fnUntraced(function* () {
-        yield* updateThread({
-          pendingBackgroundTasks: [...observedChildren].flatMap(([itemId, owner]) => {
-            const item = owner.items.get(itemId);
-            const description = item?.objective ?? item?.entryId ?? item?.fallbackText;
-            return [
-              {
-                taskId: item ? backgroundTaskId(item) : itemId,
-                kind:
-                  item?.kind === "subagent" ? ("subagent" as const) : ("background_task" as const),
-                ...(description ? { description } : {}),
-              },
-            ];
-          }),
+      const backgroundTasks = () =>
+        [...observedChildren].map(([itemId, owner]) => {
+          const item = owner.items.get(itemId);
+          const description = item?.objective ?? item?.entryId ?? item?.fallbackText;
+          return {
+            taskId: item ? backgroundTaskId(item) : itemId,
+            kind: item?.kind === "subagent" ? ("subagent" as const) : ("background_task" as const),
+            ...(description ? { description } : {}),
+          };
         });
+      const syncBackground = Effect.fnUntraced(function* () {
+        yield* updateThread({ pendingBackgroundTasks: backgroundTasks() });
       });
       const publishItem = Effect.fnUntraced(function* (
         turn: ActiveTurn,
@@ -1318,7 +1355,24 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         if (method === "usage/changed") {
           latestSubscriptionUsage = yield* decode(MuseSubscriptionUsage, params);
           if (options.onUsageLimits) {
-            yield* options.onUsageLimits(museUsageToLimits(latestSubscriptionUsage));
+            // Instances sharing a Muse home share its login, so they must report one account.
+            const museHome = host.initializeResult.museHome;
+            const credentialFingerprint = museHome
+              ? yield* Effect.service(Digest.Digest).pipe(
+                  Effect.provide(Digest.layerWebCrypto),
+                  Effect.flatMap((digest) =>
+                    digest.digestHex(
+                      Digest.sha256,
+                      new TextEncoder().encode(`muse-home\0${museHome}`),
+                    ),
+                  ),
+                  Effect.map((hex) => `muse-home:${hex}`),
+                  Effect.orElseSucceed(() => undefined),
+                )
+              : undefined;
+            yield* options.onUsageLimits(
+              museUsageToLimits(latestSubscriptionUsage, credentialFingerprint),
+            );
           }
           return;
         }
@@ -1753,6 +1807,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               launchArgs: launch.args,
               cwd,
               environment,
+              startupTimeoutMs: SESSION_START_TIMEOUT_MS,
               runtimeMode: input.runtimePolicy.runtimeMode,
               onProcessExit: (exit) => {
                 stopAfterExit = stopper.stop(exit.signal === "SIGKILL");
@@ -1867,10 +1922,28 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           relaunchable = false;
           thread = undefined;
           nativeSessionId = undefined;
+          seenTerminals.clear();
           yield* updateSession("ready", null);
         }
         if (active)
           return yield* protocolError("Cannot change Muse sessions during an active turn");
+        if (args.forceNewNativeThread && thread) {
+          if (observedChildren.size > 0 || wake !== undefined)
+            return yield* protocolError(
+              "Cannot replace Muse session while background work is active",
+            );
+          hostEpoch++;
+          const previous = host;
+          yield* Effect.tryPromise({
+            try: () => previous.close(),
+            catch: (cause) => new MuseSdkError({ operation: "close", cause }),
+          }).pipe(Effect.timeoutOption("13 seconds"), Effect.ignore);
+          yield* launchHost();
+          thread = undefined;
+          nativeSessionId = undefined;
+          seenTerminals.clear();
+          yield* updateSession("ready", null);
+        }
         const existing = args.existingProviderThread;
         if (
           existing &&
@@ -1890,14 +1963,50 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         let missingNativeSession = false;
         return yield* Effect.gen(function* () {
           nativeSessionId = requestedId ?? host.connection.mintCommandId();
+          // A resumed native session keeps its context, including any earlier delivery.
+          if (requestedId) userInstructionsDelivered = true;
+          else userInstructionsDelivered = false;
+          if (!requestedId && input.userInstructions !== undefined)
+            userInstructions = formatUserInstructions(
+              yield* input.userInstructions({ cwd, ...MUSE_INSTRUCTION_SOURCES }),
+            );
           const mcpSession = yield* mcpSessions.read(args.threadId);
           if (mcpSession && !host.initializeResult.grantedCapabilities.includes("sessionMcp"))
             return yield* protocolError(
               "Update Muse Code to a version that supports session MCP servers",
             );
+          // Resolved external servers ride next to the bridge: serve mode reads
+          // none of Muse's own files. Optional like the bridge, so one dead
+          // server cannot fail the run.
+          const externalMcpServers = Object.fromEntries(
+            (mcpSession?.tools?.servers ?? []).flatMap((server) => {
+              if (server.name === "t3-code") return [];
+              const { transport } = server;
+              return [
+                [
+                  server.name,
+                  transport.type === "http"
+                    ? {
+                        transport: "streamableHttp",
+                        mode: "optional",
+                        url: transport.url,
+                        headers: mcpServerVariableRecord(transport.headers),
+                      }
+                    : {
+                        transport: "stdio",
+                        mode: "optional",
+                        command: transport.command,
+                        args: [...transport.args],
+                        env: mcpServerVariableRecord(transport.env),
+                      },
+                ],
+              ];
+            }),
+          );
           const config = mcpSession
             ? {
                 mcpServers: {
+                  ...externalMcpServers,
                   // Muse's required default fails runs if T3 tools are unreachable; make them optional.
                   "t3-code": {
                     transport: "streamableHttp",
@@ -2114,10 +2223,13 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             threadId: turnInput.threadId,
             providerTurn,
           });
+          // The stored roster can predate a child's end: the ended run lost the write once this
+          // turn took the provider thread, so the observed children replace it.
           yield* updateThread({
             status: "active",
             firstRunOrdinal: thread.firstRunOrdinal ?? turnInput.runOrdinal,
             lastRunOrdinal: turnInput.runOrdinal,
+            pendingBackgroundTasks: backgroundTasks(),
           });
           yield* updateSession("running");
           // Compaction cannot join a running wake, so the wake stays held for its continuation.
@@ -2145,11 +2257,25 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             );
             if (declined !== undefined)
               yield* eventPermit.withPermits(1)(finish(turn, "failed", declined));
+            else userInstructionsDelivered = false;
           } else {
             const extraWorkspaceRoots = yield* Effect.forEach(
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
+            const runtimeInstructions =
+              buildRuntimeInstructions({
+                agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+                harness: "Muse Code",
+                model: session.model ?? undefined,
+                reasoningEffort: effort,
+                runtimePolicy: turnInput.runtimePolicy,
+              }) + (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "");
+            const deliverUserInstructions =
+              !userInstructionsDelivered && userInstructions !== "" ? userInstructions : "";
+            const turnRuntimeInstructions = deliverUserInstructions
+              ? `${runtimeInstructions}\n${deliverUserInstructions}\n`
+              : runtimeInstructions;
             yield* turnInput.onPromptOffer ?? Effect.void;
             const result = yield* request(
               "turn/start",
@@ -2157,15 +2283,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 input: [
                   {
                     type: "text",
-                    text:
-                      buildRuntimeInstructions({
-                        agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-                        harness: "Muse Code",
-                        model: session.model ?? undefined,
-                        reasoningEffort: effort,
-                        runtimePolicy: turnInput.runtimePolicy,
-                      }) +
-                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
+                    text: turnRuntimeInstructions,
                   },
                   ...parts,
                 ],
@@ -2179,11 +2297,20 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               true,
               nativeId,
             ).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
+            if (deliverUserInstructions) userInstructionsDelivered = true;
             if (result.turnId !== nativeId) {
               yield* eventPermit.withPermits(1)(
                 failHost(new Error("Muse admitted an unowned turn")),
               );
               return yield* protocolError("Muse admitted the turn under an unexpected identity");
+            }
+            if (turnInput.reportReasoningDispatch !== undefined) {
+              yield* turnInput.reportReasoningDispatch({ resolved: effort });
+            }
+            if (reportContextPrefix !== undefined && isFreshContextPrefixTurn(turnInput)) {
+              yield* reportContextPrefix(turnInput, "fresh-session", {
+                runtimeInstructions: observeContextPrefixComponent([turnRuntimeInstructions]),
+              });
             }
           }
         }).pipe(
@@ -2246,6 +2373,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         instanceId: options.instanceId,
         driver: MUSE_PROVIDER,
         providerSessionId: input.providerSessionId,
+        ...(reportContextPrefix === undefined ? {} : { recordsContextPrefix: "fresh" as const }),
         providerSession: session,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
@@ -2341,6 +2469,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               wake === undefined
             )
               return;
+            // A host T3 already tore down (closed) or lost (broken) ended this turn with
+            // its runtime; failHost or the scope finalizer owns the terminal.
+            if ((closed || broken) && (!turn || turn.providerTurn.id === args.providerTurnId))
+              return;
             if (
               !turn ||
               turn.providerTurn.id !== args.providerTurnId ||
@@ -2370,7 +2502,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             // Muse runs a joined turn first, so Stop must end it too.
             for (const joined of turn.joined)
               yield* request("turn/interrupt", { turnId: joined }).pipe(Effect.ignore);
-            yield* request("turn/interrupt", { turnId: turn.nativeId });
+            yield* request("turn/interrupt", { turnId: turn.nativeId }).pipe(
+              Effect.catch((cause) =>
+                Effect.gen(function* () {
+                  if (isMuseHostStdinClosed(cause)) {
+                    // The host is gone, so its failure path owns the terminal; a closed
+                    // stdin can also mean T3 is closing this session right now.
+                    yield* eventPermit.withPermits(1)(failHost(cause));
+                    return;
+                  }
+                  // The host fell away while the write was in flight; teardown owns it.
+                  if (closed || broken || active !== turn) return;
+                  return yield* cause;
+                }),
+              ),
+            );
             yield* Deferred.await(turn.done).pipe(
               Effect.timeout(options.requestTimeoutMs ?? 30_000),
               Effect.mapError((cause) => protocolError("Muse did not confirm interruption", cause)),

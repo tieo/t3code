@@ -114,6 +114,9 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { CardAnswerQuote } from "./CardAnswerQuote";
+import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
+import { FullPickRow } from "./V2LifecycleRow";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -389,7 +392,12 @@ function UserVideoAttachment({
 export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
-  const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
+  const fullPick = item?.type === "user_message" ? item.fullPick : undefined;
+  // The full-pick row names both models when the switch is the one it explains.
+  const modelSwitch =
+    item?.type === "user_message" && !sameModelSwitch(item.modelSwitch, fullPick)
+      ? item.modelSwitch
+      : undefined;
   const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
   const specialRow =
     ctx.workflowOpening?.messageId === row.message.id ? (
@@ -410,6 +418,9 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
+      {fullPick ? (
+        <FullPickRow environmentId={ctx.activeThreadEnvironmentId} fullPick={fullPick} />
+      ) : null}
       {specialRow ? (
         <>
           {specialRow}
@@ -1235,6 +1246,7 @@ function UserTimelineRow({
                 folded && !ctx.findActive && "max-h-96 overflow-auto",
               )}
             >
+              {userMessage.cardAnswer ? <CardAnswerQuote context={userMessage.cardAnswer} /> : null}
               {!mediaAboveText && mediaBlock}
               {userAudio.length > 0 ? (
                 <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>

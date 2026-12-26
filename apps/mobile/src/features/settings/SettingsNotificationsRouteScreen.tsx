@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashCause, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -59,6 +59,7 @@ import { runtime } from "../../lib/runtime";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { ServerPushSection } from "./ServerPushSection";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -95,7 +96,7 @@ const updateEnvironmentPreference = Effect.fn("updateEnvironmentPreference")(fun
   );
   if (Exit.isSuccess(exit)) return exit.value;
   return yield* toCloudEnvironmentLinkError(
-    Cause.squash(exit.cause),
+    squashCause(exit.cause),
     resolveMessage(msg("Could not update the environment's Live Activity preference.")),
   );
 });
@@ -113,7 +114,7 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
   );
   if (Exit.isSuccess(exit)) return;
   return yield* toCloudEnvironmentLinkError(
-    Cause.squash(exit.cause),
+    squashCause(exit.cause),
     resolveMessage(msg("Could not configure environment relay access.")),
   );
 });
@@ -194,11 +195,14 @@ export function SettingsNotificationsRouteScreen() {
       <SettingsScreen title={gt`Notifications`}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerClassName="px-5 pt-4"
+          contentContainerClassName="gap-6 px-5 pt-4"
         >
-          <Text className="text-base text-foreground-muted">
-            {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
-          </Text>
+          <ServerPushSection />
+          {Platform.OS === "android" ? null : (
+            <Text className="text-base text-foreground-muted">
+              {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
+            </Text>
+          )}
         </ScrollView>
       </SettingsScreen>
     );
@@ -273,7 +277,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         Dialog.alert(
           gt`Notifications unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : gt`Could not request notification permission.`,
         );
       }
@@ -360,7 +364,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         Dialog.alert(
           gt`Ongoing activity unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : gt`Could not enable agent notifications.`,
         );
         return;
@@ -388,7 +392,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           ? gt`Ongoing activity unavailable`
           : gt`Live Activities unavailable`,
         error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : gt`Could not enable agent activity updates.`,
       );
       return;
@@ -426,7 +430,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             ? gt`Ongoing activity unavailable`
             : gt`Live Activities unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : gt`Could not enable agent activity updates.`,
         );
       }
@@ -442,7 +446,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         gt`The device preference was saved. Update older environment servers to apply the setting there.`,
       );
     } else if (getAgentAwarenessRegistrationStatus() === "registered") {
-      Dialog.alert(
+      Dialog.notice(
         Platform.OS === "android" ? gt`Ongoing activity enabled` : gt`Live Activities enabled`,
         environmentCount > 0
           ? gt`Agent activity updates are enabled for eligible environments.`
@@ -518,7 +522,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           ? gt`Ongoing activity unavailable`
           : gt`Live Activities unavailable`,
         error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : gt`Could not turn off agent activity updates.`,
       );
       return;
@@ -653,6 +657,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             />
           ) : null}
         </SettingsSection>
+        <ServerPushSection />
       </ScrollView>
     </SettingsScreen>
   );

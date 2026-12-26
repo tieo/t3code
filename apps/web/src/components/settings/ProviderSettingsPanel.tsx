@@ -613,7 +613,7 @@ export function EnvironmentProviderSettings({
             title: gt`Could not continue authentication`,
             description:
               error instanceof Error
-                ? (thrownErrorMessage(error, resolveNow) ?? error.message)
+                ? (thrownErrorMessage(error, resolveNow) ?? resolveNow(msg("Try again.")))
                 : gt`The authentication request expired.`,
           });
         }
@@ -688,7 +688,7 @@ export function EnvironmentProviderSettings({
             title: gt`Could not update ${{ provider: PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver }}`,
             description:
               error instanceof Error
-                ? (errorDisplayMessage(error, resolveNow) ?? error.message)
+                ? (errorDisplayMessage(error, resolveNow) ?? resolveNow(msg("Try again.")))
                 : gt`The provider update command could not be started.`,
           }),
         );
@@ -780,7 +780,7 @@ export function EnvironmentProviderSettings({
         title: gt`Provider deleted, but managed files remain`,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, resolveNow) ?? error.message)
+            ? (thrownErrorMessage(error, resolveNow) ?? resolveNow(msg("Try again.")))
             : gt`Managed binary cleanup failed.`,
       });
     }

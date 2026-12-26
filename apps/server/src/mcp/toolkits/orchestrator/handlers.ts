@@ -13,6 +13,13 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import {
+  agendaConversationAnswer,
+  agendaConversationFocus,
+  agendaConversationRead,
+} from "./agendaConversationCalls.ts";
+import * as Jobs from "../../../jobs/Jobs.ts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const groupsHidden = Effect.map(
@@ -25,6 +32,34 @@ const UNMATCHED_WAIT_CODES = {
   finished: "task_not_found_finished",
   never_listed: "task_not_found_never_listed",
 } as const;
+
+const jobFailure = (error: Jobs.JobsError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "not_found"
+        ? "task_not_found"
+        : error.reason === "invalid"
+          ? "invalid_request"
+          : "orchestration_error",
+    message: error.message,
+  });
+
+/** A thread runs jobs for itself; a client outside a thread, such as the CLI, names the thread. */
+const jobThread = Effect.fn("jobThread")(function* (threadId: ThreadId | undefined) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.thread !== undefined) {
+    if (threadId === undefined || threadId === scope.thread.threadId) return scope.thread.threadId;
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "A thread starts T3 jobs only for itself; leave threadId out.",
+    });
+  }
+  if (threadId !== undefined) return threadId;
+  return yield* new OrchestratorMcpFailure({
+    code: "target_required",
+    message: "Pass the thread to wake: threadId, or T3CODE_THREAD_ID for `t3 job run`.",
+  });
+});
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
@@ -108,6 +143,35 @@ const handlers = {
         );
     }),
   ),
+  t3_job_start: McpToolAccess.writesOwnerWork("run durable jobs", (input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const threadId = yield* jobThread(input.threadId);
+      return yield* (yield* Jobs.Jobs)
+        .start({
+          threadId,
+          command: input.command,
+          cwd: input.cwd,
+          receiptOnlyOnSuccess: input.receiptOnlyOnSuccess,
+          placement: input.placement,
+          memoryGiB: input.memoryGiB,
+          label: input.label,
+          maxRunMinutes: input.maxRunMinutes,
+          executionMinutes: input.executionMinutes,
+          scope,
+          allowRemoteCaller: scope.client?.linked === true,
+        })
+        .pipe(Effect.mapError(jobFailure));
+    }),
+  ),
+  t3_job_stop: McpToolAccess.writesOwnerWork("stop commands on this machine", (input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      return yield* (yield* Jobs.Jobs)
+        .stop({ threadId: scope.thread?.threadId, jobId: input.jobId })
+        .pipe(Effect.mapError(jobFailure));
+    }),
+  ),
   schedule_task: McpToolAccess.either(
     (input) => input.scheduledTaskId === undefined,
     McpToolAccess.startsThreads(
@@ -169,6 +233,9 @@ const handlers = {
       return yield* service.deleteScheduledTask(scope, input);
     }),
   ),
+  agenda_read: McpToolAccess.reads(agendaConversationRead),
+  agenda_answer: McpToolAccess.actsAsCaller(agendaConversationAnswer),
+  agenda_focus: McpToolAccess.reads(agendaConversationFocus),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -199,6 +266,13 @@ const handlers = {
           return scope.threadGroups === true ? row : withoutGroup(row);
         }),
       })),
+  ),
+  t3_thread_activity: McpToolAccess.readsHistory((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.listThreadActivity(scope, input);
+    }),
   ),
   t3_thread_read: McpToolAccess.afterForwarding(
     McpToolAccess.readsHistory((input) =>
@@ -237,6 +311,8 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const remote = yield* RemoteDelegation.RemoteDelegation;
+        // Queued for the environment that linked this one: nothing reached a thread to follow up.
+        if ("state" in sent) return sent;
         return yield* remote.followUp(scope, environmentId, input, sent);
       }),
   ),
@@ -253,7 +329,8 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const handoff = yield* ThreadHandoff.ThreadHandoff;
-        // An agent only asks: the user confirms in the thread and picks the machine.
+        // An agent only asks: the user confirms in the thread and picks the machine,
+        // unless this machine's handoffAutoAccept setting already accepted the move.
         const proposed = yield* handoff
           .propose(scope, {
             environmentId: input.environmentId,
@@ -275,12 +352,18 @@ const handlers = {
             ),
           );
         return {
-          state: "proposed" as const,
+          state: proposed.autoAccepted === true ? ("moving" as const) : ("proposed" as const),
+          ...(proposed.autoAccepted === true ? { autoAccepted: true as const } : {}),
           environmentId: proposed.environmentId ?? null,
           label: proposed.label ?? null,
-          message: `The user was asked to confirm the move${
-            proposed.label === undefined ? "" : ` to ${proposed.label}`
-          } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
+          message:
+            proposed.autoAccepted === true
+              ? `This machine's handoffAutoAccept setting accepted the move${
+                  proposed.label === undefined ? "" : ` to ${proposed.label}`
+                } server-side: the thread moves when this turn ends, with its conversation and code. End your turn. Do not ask again.`
+              : `The user was asked to confirm the move${
+                  proposed.label === undefined ? "" : ` to ${proposed.label}`
+                } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
         };
       }),
   ),

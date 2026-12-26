@@ -28,6 +28,7 @@ import {
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
@@ -92,6 +93,7 @@ export interface ContextHandoffServiceV2Shape {
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
+    readonly requiredEditIds?: ReadonlySet<string>;
     readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
@@ -664,6 +666,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
+      readonly requiredEditIds?: ReadonlySet<string>;
       readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
       readonly createdAt: DateTime.Utc;
     }) {
@@ -700,7 +703,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           );
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
-          if (!run) return [message];
+          const editFlag = input.requiredEditIds?.has(item.id)
+            ? { requiredForEdit: true as const }
+            : {};
+          if (!run) return [{ ...message, ...editFlag }];
           const usageLimitResume =
             run.usageLimitContinuationOfRunId !== undefined &&
             item.type === "user_message" &&
@@ -708,6 +714,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           return [
             {
               ...message,
+              ...editFlag,
               runStatus: run.status,
               ...(usageLimitResume ? { usageLimitResume: true } : {}),
             },
@@ -718,6 +725,14 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         budget: historyBudget,
       });
       observe?.("handoff", input.items, selected.messages);
+      if (selected.missingEdit)
+        return yield* new ContextHandoffPrepareError({
+          threadId: input.threadId,
+          targetRunId: input.targetRunId,
+          fromProviderThreadIds: Array.from(input.fromProviderThreadIds),
+          toProviderThreadId: input.toProviderThreadId,
+          cause: new ContextHandoffBudgetError(),
+        });
       return {
         id: handoffId,
         transferId: input.transferId,

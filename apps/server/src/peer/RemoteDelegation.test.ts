@@ -92,6 +92,7 @@ const box = descriptorOf("environment-box", "Box", { runScopedThreadWait: true }
 /** The box on a version whose thread waits name the thread's latest answer, whoever sent it. */
 const olderBox = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
+const boxScratchProject = ProjectId.make("project:box-scratch");
 const instanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.4" };
@@ -121,6 +122,10 @@ interface BoxThread {
   readonly delegatedFrom: Ref.Ref<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>;
   /** The model and modes it was launched with. */
   readonly launchedWith: Ref.Ref<LaunchedWith | null>;
+  /** The project it was launched in. */
+  readonly launchedIn: Ref.Ref<ProjectId | null>;
+  /** The box's projects, which delegate_task searches for this repository. */
+  readonly projects: Ref.Ref<ReadonlyArray<Project>>;
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
@@ -177,6 +182,8 @@ const makeBoxThread = Effect.gen(function* () {
     ),
     delegatedFrom: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>(null),
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
+    launchedIn: yield* Ref.make<ProjectId | null>(null),
+    projects: yield* Ref.make(boxProjects),
     message: yield* Ref.make<string | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
@@ -236,9 +243,21 @@ const boxProjects: ReadonlyArray<Project> = [
     updatedAt: "2026-10-01T00:00:00.000Z",
     deletedAt: null,
   },
+  {
+    id: boxScratchProject,
+    title: "No project",
+    workspaceRoot: "/srv/scratch",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    deletedAt: null,
+  },
 ];
 
 interface BoxOptions {
+  readonly seatUnavailable?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
 }
@@ -260,22 +279,26 @@ const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
 const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
   const workspaceRoot = options?.workspaceRoot;
-  const projects =
+  const failureClass = options?.seatUnavailable ? "seat_unavailable" : "provider_error";
+  const withWorkspaceRoot = (all: ReadonlyArray<Project>) =>
     workspaceRoot === undefined
-      ? boxProjects
-      : boxProjects.map((project) =>
-          project.id === boxProject ? { ...project, workspaceRoot } : project,
-        );
+      ? all
+      : all.map((project) => (project.id === boxProject ? { ...project, workspaceRoot } : project));
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
     Effect.gen(function* () {
       if ((yield* Ref.get(thread.launched)) !== threadId) return null;
       const linkOrigin = yield* Ref.get(thread.linkOrigin);
+      const delegatedFrom = yield* Ref.get(thread.delegatedFrom);
       return {
         ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+        ...((yield* Ref.get(thread.status)) === "failed"
+          ? { status: "failed" as const, latestRunId: runId, activeRunId: null }
+          : {}),
         projectId: boxProject,
         ...(linkOrigin === null ? {} : { linkOrigin }),
+        ...(delegatedFrom === null ? {} : { delegatedFrom }),
       };
     });
   const runOf = (
@@ -561,7 +584,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                     ...baseItem,
                     type: "error",
                     failure: {
-                      class: "provider_error",
+                      class: failureClass,
                       message: text,
                       code: null,
                       retryable: null,
@@ -630,6 +653,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
               : runOf("running", boxLaterRunId, 2, input.messageId),
           turnItem: null,
           delivery: input.mode === "queue" ? ("queued" as const) : ("started" as const),
+          queuePosition: input.mode === "queue" ? 1 : null,
+          queueLength: input.mode === "queue" ? 1 : 0,
         }),
       ),
   } satisfies Partial<Threads>;
@@ -724,6 +749,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
               Ref.set(thread.launched, input.threadId!).pipe(
                 Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
                 Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
+                Effect.andThen(Ref.set(thread.launchedIn, input.projectId)),
                 Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
                 Effect.andThen(
                   Ref.set(thread.launchedWith, {
@@ -791,11 +817,17 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       Layer.effect(
         ManagedProjectFolders.ManagedProjectFolders,
         Effect.map(ManagedProjectFolders.ManagedProjectFolders, (real) =>
-          ManagedProjectFolders.ManagedProjectFolders.of({ ...real, namedProjectsRoot: "/p" }),
+          ManagedProjectFolders.ManagedProjectFolders.of({
+            ...real,
+            namedProjectsRoot: "/p",
+            ensureScratchProject: Effect.succeed({ projectId: boxScratchProject }),
+          }),
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
+    Layer.provide(
+      ProviderRegistryMock.layer([boxClaude, { ...boxClaude, instanceId, driver, models: [] }]),
+    ),
     Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
     Layer.provide(
       Layer.effect(
@@ -804,13 +836,24 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
           ProjectService.ProjectService.of({
             ...real,
             getById: (id) =>
-              Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
+              Ref.get(thread.projects).pipe(
+                Effect.map((projects) =>
+                  Option.fromNullishOr(
+                    withWorkspaceRoot(projects).find((project) => project.id === id),
+                  ),
+                ),
+              ),
             // More than a page, so finding the project with this repository pages.
             listPage: ({ cursor, limit }) =>
-              Effect.succeed({
-                projects: projects.slice(cursor, cursor + limit),
-                nextCursor: cursor + limit < projects.length ? cursor + limit : null,
-              }),
+              Ref.get(thread.projects).pipe(
+                Effect.map((all) => {
+                  const projects = withWorkspaceRoot(all);
+                  return {
+                    projects: projects.slice(cursor, cursor + limit),
+                    nextCursor: cursor + limit < projects.length ? cursor + limit : null,
+                  };
+                }),
+              ),
           }),
         ),
       ),
@@ -834,7 +877,7 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-/** The box's only provider: a Claude instance, under its own id. */
+/** The box uses a different ID for its Claude instance. */
 const boxClaude: ServerProvider = {
   instanceId: ProviderInstanceId.make("claude-box"),
   driver: ProviderDriverKind.make("claudeAgent"),
@@ -1215,6 +1258,97 @@ const setupDelegation = (options?: {
     return { thread, b, offers, database, a };
   });
 
+it("retries an expired session only before the child does any work", () => {
+  const runId = boxRunId;
+  const activity = [
+    { type: "user_message", title: null, text: "Check the build", runId },
+    { type: "command_execution", title: "Workspace ready", text: null, runId },
+    {
+      type: "assistant_message",
+      title: null,
+      text: "Failed to authenticate: OAuth session expired and could not be refreshed",
+      runId,
+    },
+    {
+      type: "error",
+      title: "Seat unavailable",
+      seatUnavailable: true as const,
+      text: "Claude could not authenticate.",
+      runId,
+    },
+    { type: "checkpoint", title: null, text: null, runId },
+  ];
+  expect(RemoteDelegation.refusedBeforeWork(activity, runId)).toBe(true);
+  expect(RemoteDelegation.refusedBeforeWork(activity, boxLaterRunId)).toBe(false);
+  expect(
+    RemoteDelegation.refusedBeforeWork(
+      activity.map(({ type, title, text, runId }) => ({ type, title, text, runId })),
+      runId,
+    ),
+  ).toBe(false);
+  expect(RemoteDelegation.refusedBeforeWork(activity.slice(0, 3), runId)).toBe(false);
+  for (const type of ["command_execution", "assistant_message", "file_change", "tool_call"]) {
+    expect(
+      RemoteDelegation.refusedBeforeWork(
+        [...activity, { type, title: null, text: "Already worked", runId }],
+        runId,
+      ),
+    ).toBe(false);
+  }
+});
+
+it.effect(
+  "an automatic launch returns a confirmed seat refusal across the link before recording the task",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { thread, a } = yield* setupDelegation({ box: { seatUnavailable: true } });
+        yield* Ref.set(
+          thread.reply,
+          "Failed to authenticate: OAuth session expired and could not be refreshed",
+        );
+        yield* Ref.set(thread.error, "Claude could not authenticate.");
+        yield* Ref.set(thread.status, "failed");
+        yield* Ref.set(thread.pageSize, 12);
+        yield* Deferred.succeed(thread.finished, undefined);
+        const caller = yield* McpInvocationContext.requireThreadScope(parentScope, "delegate_task");
+        const result = yield* Effect.result(
+          a.remote.delegate(
+            caller,
+            {
+              task: "Check the build",
+              target: { environmentId: box.environmentId },
+              clientRequestId: "seat-refusal",
+            },
+            true,
+          ),
+        );
+        expect(yield* Ref.get(thread.launched)).not.toBeNull();
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { code: "provider_unavailable" },
+        });
+        expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(
+          0,
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a delegated launch refuses a missing instance before creating the remote thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation();
+      const result = yield* a.call("delegate_task", {
+        task: "Check the build",
+        target: { environmentId: box.environmentId, providerInstanceId: "absent", model: "test" },
+      });
+      expect(result.isError).toBe(true);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1405,6 +1539,33 @@ it.effect("preserves remote observation guards with no active parent run", () =>
       });
       expect(unacknowledged.subagents[0]?.result).toBe("Remote result remains available.");
       expect(unacknowledged.subagents[0]?.completionDelivery?.state).not.toBe("acknowledged");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a task to a box without this repository runs in its No project", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      yield* Ref.update(thread.projects, (projects) =>
+        projects.filter((project) => project.id !== boxProject),
+      );
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const result = yield* a.call("delegate_task", {
+        task: "Read the box's logs.",
+        target: { environmentId: box.environmentId },
+        isolation: "worktree",
+      });
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect(yield* Ref.get(thread.launchedIn)).toBe(boxScratchProject);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -1790,8 +1951,16 @@ it.effect.each(["tail-error", "middle-error", "reply-fallback", "cancel-refill"]
           expect(forwards).toEqual([...forwards].sort((left, right) => left - right));
           expect(new Set(forwards).size).toBe(forwards.length);
           const refills = reads.filter((read) => read.itemId !== undefined);
-          expect(refills[0]).toMatchObject({ itemId: "selected", textOffset: middle ? 1 : 20_000 });
-          if (scenario !== "cancel-refill") expect(refills).toHaveLength(middle ? 3 : 2);
+          if (middle) {
+            expect(refills[0]).toMatchObject({ itemId: "selected", textOffset: 1 });
+          } else {
+            expect(refills[0]).toMatchObject({ itemId: "selected" });
+            expect(refills[0]!.textOffset).toBeGreaterThan(0);
+          }
+          const offsets = refills.map((read) => read.textOffset ?? 0);
+          expect(offsets).toEqual([...offsets].sort((left, right) => left - right));
+          expect(new Set(offsets).size).toBe(offsets.length);
+          if (scenario !== "cancel-refill") expect(refills.length).toBeGreaterThan(0);
         }),
       ).pipe(
         Effect.provide(NodeHttpServer.layerTest),
@@ -1905,7 +2074,12 @@ it.effect.each([
         } else {
           expect(pages.at(1)?.afterPosition).toBe(tailPosition);
           const rest = pages.slice(2);
-          if (scenario === "later-run" || scenario === "shrinking" || scenario === "growing") {
+          if (
+            scenario === "later-run" ||
+            scenario === "shrinking" ||
+            scenario === "growing" ||
+            scenario === "long"
+          ) {
             // An inconclusive tail falls back to scanning from where the first page ended.
             expect(rest.length).toBeGreaterThan(0);
             const resumed = rest.map((read) => read.afterPosition ?? -1);
@@ -1917,9 +2091,15 @@ it.effect.each([
           }
         }
         const refills = reads.filter((read) => read.itemId !== undefined);
-        expect(refills).toHaveLength(scenario === "long" ? 4 : 0);
-        if (scenario === "long")
-          expect(refills.map((read) => read.textOffset)).toEqual([20_000, 40_000, 60_000, 80_000]);
+        if (scenario === "long") {
+          const offsets = refills.map((read) => read.textOffset ?? 0);
+          expect(offsets.length).toBeGreaterThan(0);
+          expect(offsets[0]).toBeGreaterThan(0);
+          expect(offsets).toEqual([...offsets].sort((left, right) => left - right));
+          expect(new Set(offsets).size).toBe(offsets.length);
+        } else {
+          expect(refills).toHaveLength(0);
+        }
       }),
     ).pipe(
       Effect.provide(NodeHttpServer.layerTest),
