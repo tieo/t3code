@@ -387,7 +387,7 @@ const wrapBoxProjects = (seen: Ref.Ref<Seen>) =>
     ),
   );
 
-const seedBoxState = Layer.effectDiscard(
+const seedBoxState = (runStatus: OrchestrationV2Run["status"] = "running") =>
   Effect.gen(function* () {
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     yield* projectStore.apply({
@@ -430,12 +430,11 @@ const seedBoxState = Layer.effectDiscard(
         threadId: boxThread,
         runId: boxRun,
         occurredAt: DateTime.makeUnsafe(0),
-        payload: makeRun(boxThread, "running"),
+        payload: makeRun(boxThread, runStatus),
       },
     ];
     yield* eventSink.write({ events });
-  }),
-).pipe(Layer.provide(ProjectStore.layer));
+  }).pipe(Layer.effectDiscard, Layer.provide(ProjectStore.layer));
 
 const layerNamedProjectsRoot = Layer.effect(
   ManagedProjectFolders.ManagedProjectFolders,
@@ -452,7 +451,11 @@ const layerNamedProjectsRoot = Layer.effect(
  * OAuth. `linkSession` is filled in once A links, so B's fixture thread reads
  * as one that link started.
  */
-const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
+const serveBox = (
+  seen: Ref.Ref<Seen>,
+  linkSession: Ref.Ref<string>,
+  runStatus?: OrchestrationV2Run["status"],
+) =>
   Effect.gen(function* () {
     // One config and one signer for the tool that signs an upload URL and the route that checks it.
     const config = yield* tempConfig("t3-peer-forwarding-box-");
@@ -481,7 +484,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(FetchHttpClient.layer),
     );
     const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-      Layer.provideMerge(seedBoxState),
+      Layer.provideMerge(seedBoxState(runStatus)),
       Layer.provide(layerBoxPeerLinks),
       Layer.provide(layerBoxEnv),
       Layer.provide(FetchHttpClient.layer),
@@ -655,11 +658,14 @@ const makeLaptop = Effect.gen(function* () {
   };
 });
 
-const setupLinked = (access: AuthMcpClientAccess = "auto") =>
+const setupLinked = (
+  access: AuthMcpClientAccess = "auto",
+  runStatus?: OrchestrationV2Run["status"],
+) =>
   Effect.gen(function* () {
     const seen = yield* Ref.make<Seen>(nothingSeen);
     const linkSession = yield* Ref.make("");
-    const b = yield* serveBox(seen, linkSession);
+    const b = yield* serveBox(seen, linkSession, runStatus);
     const a = yield* makeLaptop;
     yield* linkTo(a.links, b, access);
     yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
@@ -875,6 +881,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
         a.call(caller, "t3_thread_launch", {
           environmentId: box.environmentId,
           projectId: boxProject,
+          workspaceStrategy: { type: "root" },
           title: "Run the suite there",
           modelSelection: codex,
           message: "Run the suite.",
@@ -883,7 +890,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
         });
 
       const first = yield* launch("thread:laptop-plan");
-      expect(first.isError).toBe(false);
+      expect(first.isError, failureOf(first)?.message).toBe(false);
       expect(first.structuredContent).toMatchObject({
         projectId: boxProject,
         modelSelection: codex,
@@ -936,6 +943,7 @@ it.effect("carries a pending upload to a linked environment before launching the
         a.call("thread:laptop-full", "t3_thread_launch", {
           environmentId: box.environmentId,
           projectId: boxProject,
+          workspaceStrategy: { type: "root" },
           title: "Look at this",
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
           message: "See the image.",
@@ -978,6 +986,7 @@ it.effect("sends nothing and leaves no upload there when one file cannot be carr
         a.call("thread:laptop-full", "t3_thread_launch", {
           environmentId: box.environmentId,
           projectId: boxProject,
+          workspaceStrategy: { type: "root" },
           title: "Look at this",
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
           message: "See the images.",
@@ -1137,7 +1146,7 @@ it.effect("runs any tool that takes a linked environment there", () =>
 it.effect("forwards fields this build does not know to a linked environment untouched", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { a, seen } = yield* setupLinked("auto");
+      const { a, seen } = yield* setupLinked("auto", "completed");
 
       // Neither field is in every build's t3_thread_organize schema: older
       // builds expose only snoozedUntil, newer ones require snoozeReason.
@@ -1147,10 +1156,10 @@ it.effect("forwards fields this build does not know to a linked environment unto
         environmentId: box.environmentId,
         threadId: boxThread,
         action: "snooze",
-        snoozeReason: "waiting on the review",
+        snoozeReason: "signal:review-complete",
         futureFieldForParityTest: "pass me through",
       });
-      expect(snoozed.isError).toBe(false);
+      expect(snoozed.isError, failureOf(snoozed)?.message).toBe(false);
       expect((yield* Ref.get(seen)).stops).toEqual([`thread.snooze ${boxThread}`]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
