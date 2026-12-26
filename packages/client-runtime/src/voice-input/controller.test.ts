@@ -694,7 +694,7 @@ describe("VoiceInputController", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
   });
 
-  it("reports a recorder stop failure instead of only showing it", async () => {
+  it("reports a recorder stop failure and still transcribes the recording", async () => {
     const reports: Array<ErrorReport> = [];
     installClientErrorReporting({
       enabled: () => true,
@@ -710,12 +710,10 @@ describe("VoiceInputController", () => {
     await harness.controller.start();
     await harness.controller.stop();
 
-    expect(harness.controller.currentState).toMatchObject({
-      phase: "error",
-      errorCode: "finish-failed",
-    });
+    expect(harness.controller.currentState.phase).toBe("idle");
+    expect(harness.commits.at(-1)?.text).toBe("hello new text");
     expect(reports).toEqual([
-      expect.objectContaining({ kind: "voice-finish-failed", error: failure }),
+      expect.objectContaining({ kind: "voice-stop-failed", error: failure }),
     ]);
   });
 });
@@ -773,5 +771,39 @@ describe("a recording is never lost to a dropped connection", () => {
     expect(harness.controller.currentState.phase).toBe("error");
     expect(harness.controller.currentState.errorAction).toBe("retry");
     expect(harness.deleted).toEqual([]);
+  });
+
+  it("still transcribes when stopping the recorder fails", async () => {
+    const harness = createHarness();
+    harness.recorder.stop.mockRejectedValueOnce(new Error("native stop failed"));
+    await harness.controller.start();
+    await harness.controller.stop();
+
+    expect(harness.commits.at(-1)?.text).toBe("hello new text");
+    expect(harness.controller.currentState.phase).toBe("idle");
+  });
+
+  it("retries a stale transcriber preparation that fails on the choice check", async () => {
+    let prepares = 0;
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () => {
+          prepares += 1;
+          if (prepares === 2) {
+            throw new VoiceTranscriptionError({
+              code: "cancelled",
+              message: "Your transcription choice changed.",
+            });
+          }
+          return preparedTranscription(async () => "fresh words");
+        },
+      }),
+    });
+    await harness.controller.start();
+    harness.controller.transcriberChanged();
+    await harness.controller.stop();
+
+    expect(harness.commits.at(-1)?.text).toBe("hello fresh words");
+    expect(harness.controller.currentState.phase).toBe("idle");
   });
 });

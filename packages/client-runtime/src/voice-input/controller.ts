@@ -781,9 +781,19 @@ export class VoiceInputController {
           durationMillis = this.dependencies.recordingDurationMillis?.();
         } catch {}
       }
-      if (!alreadyStopped) await this.dependencies.recorder.stop();
-      if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
-      else await this.releaseAudioSession();
+      try {
+        if (!alreadyStopped) await this.dependencies.recorder.stop();
+        if (this.recordingHandler) {
+          pendingRelease = this.releaseAudioSession().catch((error: unknown) => {
+            reportClientError({ kind: "voice-stop-failed", level: "warning", error });
+          });
+        } else await this.releaseAudioSession();
+      } catch (error) {
+        // A stop or session release that fails must not discard a recording
+        // that is already on disk (or still streaming): fall through with
+        // whatever uri the recorder reports and transcribe that instead.
+        reportClientError({ kind: "voice-stop-failed", level: "warning", error });
+      }
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       const owner = this.capturedDraft?.ownerKey;
@@ -805,21 +815,29 @@ export class VoiceInputController {
         return;
       }
       if (this.transcriptionStale && recordingUri && this.transcriptionAbortController) {
-        const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
         const signal = this.transcriptionAbortController.signal;
         this.liveTranscription = null;
-        this.transcription = transcriber
-          ? await runTranscriptionOperation(() => transcriber.prepare({ signal })).catch(
-              (error: unknown) => {
-                reportClientError({
-                  kind: "voice-preparation-failed",
-                  error,
-                  tags: { kept: "true" },
-                });
-                return null;
-              },
-            )
-          : null;
+        // A reconnect mid-recording swaps the connection under the route;
+        // the first fresh preparation can fail its choice check against
+        // that settling connection. Prepare once more from the route as
+        // it now stands before giving up on the recording.
+        let prepared: PreparedVoiceTranscription | null = null;
+        for (let attempt = 0; attempt < 2 && !prepared; attempt += 1) {
+          const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
+          if (!transcriber) break;
+          prepared = await runTranscriptionOperation(() => transcriber.prepare({ signal })).catch(
+            (error: unknown) => {
+              reportClientError({
+                kind: "voice-preparation-failed",
+                error,
+                tags: { kept: "true" },
+              });
+              return null;
+            },
+          );
+          if (!this.isCurrent(operationToken)) return;
+        }
+        this.transcription = prepared;
         if (!this.isCurrent(operationToken)) return;
         if (this.transcription) this.transcriptionStale = false;
       }
