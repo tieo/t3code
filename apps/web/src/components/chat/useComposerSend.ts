@@ -663,48 +663,46 @@ export function useComposerSend(input: ComposerSendInput) {
       if (backup) {
         sendInFlightRef.current = true;
         cancelOfflineComposerSend(composerTargetKey(composerDraftTarget));
-        try {
-          const result = await startThreadTurn({
-            environmentId: backup.ref.environmentId,
-            input: {
-              threadId: backup.ref.threadId,
-              message: {
-                messageId: newMessageId(),
-                role: "user",
-                text: backup.text,
-                attachments: [],
-              },
-              runtimeMode: backup.shell.runtimeMode,
-              interactionMode: backup.shell.interactionMode,
-              dispatchMode: "steer",
+        const result = await startThreadTurn({
+          environmentId: backup.ref.environmentId,
+          input: {
+            threadId: backup.ref.threadId,
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: backup.text,
+              attachments: [],
             },
-          });
-          if (result._tag === "Failure") {
-            setThreadError(
-              activeThread.id,
-              thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-                m(msg("Failed to send message.")),
-            );
-            return;
-          }
-          if (
-            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ===
-            promptAtSend
-          ) {
-            setComposerDraftPrompt(composerDraftTarget, "");
-            if (isCurrentRouteThread()) {
-              promptRef.current = "";
-              composerRef.current?.resetCursorState();
-            }
-          }
-          toastManager.add({
-            type: "success",
-            title: backup.destination,
-            description: promptAtSend.slice(0, 100),
-          });
-        } finally {
+            runtimeMode: backup.shell.runtimeMode,
+            interactionMode: backup.shell.interactionMode,
+            dispatchMode: "steer",
+          },
+        }).finally(() => {
           sendInFlightRef.current = false;
+        });
+        if (result._tag === "Failure") {
+          setThreadError(
+            activeThread.id,
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+              m(msg("Failed to send message.")),
+          );
+          return;
         }
+        if (
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ===
+          promptAtSend
+        ) {
+          setComposerDraftPrompt(composerDraftTarget, "");
+          if (isCurrentRouteThread()) {
+            promptRef.current = "";
+            composerRef.current?.resetCursorState();
+          }
+        }
+        toastManager.add({
+          type: "success",
+          title: backup.destination,
+          description: promptAtSend.slice(0, 100),
+        });
         return;
       }
     }
