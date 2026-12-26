@@ -655,6 +655,74 @@ it.effect(
     ),
 );
 
+it.effect("start notes on stderr when placement put the thread on another environment", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs
+      .makeTempDirectoryScoped({ prefix: "t3-thread-start-remote-" })
+      .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+    const cwd = path.join(root, "current");
+    const baseDir = path.join(root, "state");
+    yield* fs.makeDirectory(cwd, { recursive: true });
+    const projects = [
+      { id: ProjectId.make("current-project"), title: "Current", workspaceRoot: cwd },
+    ];
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const withSession = provideToolSession((tool, args) => {
+      switch (tool) {
+        case "t3_project_list":
+          return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
+        case "t3_thread_launch":
+          return Effect.succeed({
+            structuredContent: {
+              threadId,
+              projectId: args.projectId,
+              runId: null,
+              environmentId: "env-remote-1",
+            },
+          });
+        default:
+          return Effect.die(`unexpected ${tool} call`);
+      }
+    });
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "start",
+      ".",
+      "Placed elsewhere",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      withSession,
+      Effect.provideService(HostProcess.HomeDirectory, root),
+      Effect.provideService(HostProcess.WorkingDirectory, cwd),
+    );
+    assert.strictEqual((yield* TestConsole.logLines).at(-1), threadId);
+    assert.isTrue(
+      (yield* TestConsole.errorLines).some((line) =>
+        String(line).includes("is on environment env-remote-1"),
+      ),
+      "stderr names the environment the thread landed on",
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 /** Answers each tool call with the next scripted response for that tool. */
 const scriptedTools = (script: Record<string, Array<unknown>>) => {
   const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];

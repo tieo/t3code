@@ -853,6 +853,9 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(input.environmentId === undefined || input.environmentId === scope.environmentId
+          ? {}
+          : { environmentId: scope.environmentId }),
       };
     }),
   // The launched thread carries the caller's link, if it has one.
