@@ -3,12 +3,15 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { expect, it } from "vite-plus/test";
 
-import { ancestorCgroupRoom } from "./lib/memory-gate.ts";
+import { ancestorCgroupRoom, memoryGate } from "./lib/memory-gate.ts";
 
 const check = (args: ReadonlyArray<string>, availableGiB: string) =>
   NodeChildProcess.spawnSync(
@@ -35,6 +38,13 @@ it("refuses to start where the host has less memory than the check needs", () =>
     /vp run check: this run needs about \d+ GiB and this host has 0\.5 GiB available/,
   );
   // Nothing ran: the Astro check would print its own header first.
+  expect(result.stdout).toBe("");
+});
+
+it("refuses --ignore-memory from a non-interactive run", () => {
+  const result = check(["--ignore-memory", "the incident demands it"], "0.2");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toMatch(/only from an interactive terminal/);
   expect(result.stdout).toBe("");
 });
 
@@ -65,4 +75,64 @@ effectIt.effect("counts the room left in a shared parent slice, not only the job
     yield* fs.writeFileString(procCgroup, "0::/batch.slice/job.scope\n");
     expect(yield* ancestorCgroupRoom(procCgroup, root)).toBe(3 * GiB);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const gateRun = (input: {
+  readonly availableGiB: string;
+  readonly ci: string;
+  readonly interactive?: boolean;
+  readonly ignoreReason?: string;
+}) =>
+  memoryGate({
+    command: "vp run check",
+    needBytes: 12 * 1024 ** 3,
+    platform: "linux",
+    ignoreReason:
+      input.ignoreReason === undefined ? Option.none() : Option.some(input.ignoreReason),
+    ...(input.interactive === undefined ? {} : { interactive: input.interactive }),
+  }).pipe(
+    Effect.result,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              CI: input.ci,
+              PATH: process.env.PATH ?? "",
+              T3_CHECK_AVAILABLE_MEMORY_GIB: input.availableGiB,
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+
+effectIt.effect("honors --ignore-memory only interactively, in CI, or with room", () =>
+  Effect.gen(function* () {
+    const unattended = yield* gateRun({
+      availableGiB: "0.2",
+      ci: "",
+      interactive: false,
+      ignoreReason: "measured the peaks myself",
+    });
+    expect(unattended._tag).toBe("Failure");
+    if (unattended._tag === "Failure") {
+      expect(String(unattended.failure)).toContain("only from an interactive terminal");
+    }
+
+    const interactive = yield* gateRun({
+      availableGiB: "0.2",
+      ci: "",
+      interactive: true,
+      ignoreReason: "measured the peaks myself",
+    });
+    expect(interactive._tag).toBe("Success");
+
+    const ci = yield* gateRun({ availableGiB: "0.2", ci: "true", interactive: false });
+    expect(ci._tag).toBe("Success");
+
+    const enough = yield* gateRun({ availableGiB: "64", ci: "", interactive: false });
+    expect(enough._tag).toBe("Success");
+  }),
 );

@@ -558,9 +558,11 @@ it("refuses to start where the host has less memory than the run needs", () => {
   );
   expect(project.calls()).toEqual([]);
 
+  // The override needs a person at a terminal; an unattended run must not wave itself through.
   const forced = project.run("", ["--ignore-memory", "measuring the gate"], low);
-  expect(forced.status, forced.stdout + forced.stderr).toBe(0);
-  expect(forced.stdout).toContain("running anyway: measuring the gate");
+  expect(forced.status).toBe(1);
+  expect(forced.stderr).toMatch(/only from an interactive terminal/);
+  expect(project.calls()).toEqual([]);
 });
 
 it("sizes a run by its heaviest lone step or its largest side by side steps", () => {

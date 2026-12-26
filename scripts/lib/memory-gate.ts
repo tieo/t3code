@@ -72,6 +72,10 @@ export const memoryGate = Effect.fn("memoryGate")(function* (input: {
   readonly needBytes: number;
   readonly platform: NodeJS.Platform;
   readonly ignoreReason: Option.Option<string>;
+  // An interactive terminal means a person is present to own the override. Agent and
+  // CI-less unattended runs have no TTY on stdin and must not wave themselves through;
+  // admitted heavy-queue runs pass on their memory figure instead.
+  readonly interactive?: boolean;
 }) {
   const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
   if (ci !== "" && ci !== "false") return;
@@ -79,17 +83,25 @@ export const memoryGate = Effect.fn("memoryGate")(function* (input: {
   if (available === undefined || available >= input.needBytes) return;
   const need = Math.ceil(input.needBytes / GiB);
   const has = `${(available / GiB).toFixed(1)} GiB`;
-  if (Option.isSome(input.ignoreReason)) {
-    yield* Console.log(
-      `${input.command}: needs about ${need} GiB, ${has} available; running anyway: ${input.ignoreReason.value}`,
-    );
-    return;
-  }
   const elsewhere = (yield* onPath("heavy-queue"))
     ? ` (heavy-queue run --mem ${need} -- ${input.command})`
     : "";
+  if (Option.isSome(input.ignoreReason)) {
+    const interactive = input.interactive ?? process.stdin.isTTY === true;
+    if (interactive) {
+      yield* Console.log(
+        `${input.command}: needs about ${need} GiB, ${has} available; running anyway: ${input.ignoreReason.value}`,
+      );
+      return;
+    }
+    return yield* Effect.fail(
+      `${input.command}: this run needs about ${need} GiB and this host has ${has} available. ` +
+        `--ignore-memory is honored only from an interactive terminal; ` +
+        `run it on a host with room${elsewhere}, or through an admitted heavy-queue run.`,
+    );
+  }
   return yield* Effect.fail(
     `${input.command}: this run needs about ${need} GiB and this host has ${has} available. ` +
-      `Run it on a host with room${elsewhere}, or pass --ignore-memory <reason>.`,
+      `Run it on a host with room${elsewhere}, or pass --ignore-memory <reason> from an interactive terminal.`,
   );
 });

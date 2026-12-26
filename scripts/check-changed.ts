@@ -1650,7 +1650,7 @@ export const checkChangedCommand = Command.make(
     ),
     ignoreMemory: Flag.String("ignore-memory").pipe(
       Flag.withDescription(
-        "Run even where less memory is available than the run needs; give the reason.",
+        "Run even where less memory is available than the run needs; give the reason. Honored only from an interactive terminal.",
       ),
       Flag.optional,
     ),

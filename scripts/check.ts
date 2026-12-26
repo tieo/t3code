@@ -89,7 +89,7 @@ export const checkCommand = Command.make(
     ),
     ignoreMemory: Flag.String("ignore-memory").pipe(
       Flag.withDescription(
-        "Run even where less memory is available than the check needs; give the reason.",
+        "Run even where less memory is available than the check needs; give the reason. Honored only from an interactive terminal.",
       ),
       Flag.optional,
     ),
