@@ -9,6 +9,21 @@ import { describe, expect, it } from "@effect/vitest";
 import { AGENT_OOM_SCORE_ADJ, agentScopeCommand, agentScopeLauncherScript } from "./AgentScope.ts";
 import * as HostProcess from "./HostProcess.ts";
 
+function expectAgentOomScore(score: number) {
+  if (score === AGENT_OOM_SCORE_ADJ) return;
+
+  // A privileged supervisor can impose a higher minimum. Check it in a sibling
+  // process so a writable inherited score still has to reach the exact target.
+  const inherited = Number(NodeFS.readFileSync("/proc/self/oom_score_adj", "utf8"));
+  expect(inherited).toBeGreaterThan(AGENT_OOM_SCORE_ADJ);
+  expect(score).toBe(inherited);
+  const probe = NodeChildProcess.spawnSync("/bin/sh", [
+    "-c",
+    `echo ${AGENT_OOM_SCORE_ADJ} > /proc/self/oom_score_adj`,
+  ]);
+  expect(probe.status).toBeGreaterThan(0);
+}
+
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeCommand", () => {
   it("raises the OOM score and execs the command with its arguments in the same process", () => {
     const launch = agentScopeCommand({
@@ -26,8 +41,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
     });
     const [pid, score, ...args] = child.stdout.trimEnd().split("\n");
     expect(Number(pid)).toBe(child.pid);
-    expect(Number(score)).toBe(800);
     expect(AGENT_OOM_SCORE_ADJ).toBe(800);
+    expectAgentOomScore(Number(score));
     expect(args).toEqual(["a b", "$HOME"]);
 
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-launcher-"));
@@ -39,7 +54,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
       });
       const [launchedPid, launchedScore, ...launchedArgs] = launched.stdout.trimEnd().split("\n");
       expect(Number(launchedPid)).toBe(launched.pid);
-      expect(Number(launchedScore)).toBe(AGENT_OOM_SCORE_ADJ);
+      expectAgentOomScore(Number(launchedScore));
       expect(launchedArgs).toEqual(["a b", "$HOME", "--flag", "it's"]);
     } finally {
       NodeFS.rmSync(directory, { recursive: true, force: true });
@@ -73,7 +88,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
         encoding: "utf8",
       });
       expect(child.status).toBe(0);
-      expect(Number(child.stdout.trim())).toBe(800);
+      expectAgentOomScore(Number(child.stdout.trim()));
     } finally {
       NodeFS.rmSync(fakeRun, { recursive: true, force: true });
     }
