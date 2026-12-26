@@ -577,7 +577,7 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
 const staleAttemptId = RunAttemptId.make("run-attempt:stale-start");
 const staleRootNodeId = NodeId.make("node:stale-start");
 
-function staleStartEffect() {
+function staleStartEffect(updatedAt?: string) {
   const timestamp = DateTime.formatIso(DateTime.makeUnsafe(0));
   return {
     id: "effect:stale-start",
@@ -589,7 +589,7 @@ function staleStartEffect() {
     availableAt: timestamp,
     leaseOwner: "wedged-worker",
     createdAt: timestamp,
-    updatedAt: timestamp,
+    updatedAt: updatedAt ?? timestamp,
     completedAt: null,
     lastError: null,
   } satisfies EffectOutbox.OrchestrationEffectV2;
@@ -608,12 +608,20 @@ function sweepLayer(input: {
     ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
   >;
   readonly terminalized: Ref.Ref<ReadonlyArray<string>>;
+  readonly refreshed?: Ref.Ref<ReadonlyArray<string>>;
+  readonly updatedAt?: string;
 }) {
   return Layer.mergeAll(
     Layer.succeed(EffectOutbox.EffectOutboxV2, {
-      listStaleStartEffects: () => Effect.succeed([staleStartEffect()]),
+      listStaleStartEffects: () => Effect.succeed([staleStartEffect(input.updatedAt)]),
       terminalizeStaleStartEffect: ({ effectId }: { readonly effectId: string }) =>
         Ref.update(input.terminalized, (existing) => [...existing, effectId]).pipe(Effect.as(true)),
+      refreshStaleStartEffect: ({ effectId }: { readonly effectId: string }) =>
+        input.refreshed === undefined
+          ? Effect.succeed(false)
+          : Ref.update(input.refreshed, (existing) => [...existing, effectId]).pipe(
+              Effect.as(true),
+            ),
     } as never),
     Layer.succeed(ProjectionStore.ProjectionStoreV2, {
       getTurnStartContext: () =>
@@ -674,6 +682,36 @@ it.effect(
       ]);
       assert.deepEqual(yield* Ref.get(terminalized), ["effect:stale-start"]);
     }),
+);
+
+it.effect("sweeping requeues a stale start that is still cycling through deferral retries", () =>
+  Effect.gen(function* () {
+    const failed = yield* Ref.make<
+      ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
+    >([]);
+    const terminalized = yield* Ref.make<ReadonlyArray<string>>([]);
+    const refreshed = yield* Ref.make<ReadonlyArray<string>>([]);
+    const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* EffectWorker.sweepStaleStarts.pipe(
+      Effect.provide(
+        sweepLayer({
+          run: {
+            status: "starting",
+            activeAttemptId: staleAttemptId,
+            rootNodeId: staleRootNodeId,
+          },
+          attempt: { id: staleAttemptId, status: "pending", providerTurnId: null },
+          failed,
+          terminalized,
+          refreshed,
+          updatedAt,
+        }),
+      ),
+    );
+    assert.deepEqual(yield* Ref.get(failed), []);
+    assert.deepEqual(yield* Ref.get(terminalized), []);
+    assert.deepEqual(yield* Ref.get(refreshed), ["effect:stale-start"]);
+  }),
 );
 
 it.effect("sweeping leaves a run that already started alone", () =>

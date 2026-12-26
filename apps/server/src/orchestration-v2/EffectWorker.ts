@@ -1772,11 +1772,18 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
 export const runDaemon = runDaemonWithOptions();
 
 /**
- * A start whose row is older than this and whose attempt still has no provider turn has stopped
- * making progress, however often it retried in between. Twenty minutes is far past the 120 s
- * start timeout and the bounded start-retry delays, so a live start never reaches it.
+ * A start whose row is older than this, whose attempt still has no provider turn, and whose
+ * row has stopped being updated has stopped making progress. Twenty minutes is far past the
+ * 120 s start timeout and the bounded start-retry delays, so a live start never reaches it.
+ * A start still cycling through those retries is requeued instead (see the active window).
  */
 const STALE_START_AFTER = Duration.minutes(20);
+/**
+ * A stale start whose row was still updated within this window is cycling through deferral
+ * retries (pressure retries at most 4 minutes out, breaker refusals every minute), not
+ * wedged: the sweeper restarts its age window instead of failing the run.
+ */
+const STALE_START_ACTIVE_WINDOW_MS = 10 * 60_000;
 const STALE_START_SWEEP_INTERVAL = Duration.minutes(1);
 const STALE_START_MESSAGE =
   "T3 Code gave up starting this turn after it stopped making progress. Send the message again; if it keeps failing, check the server logs.";
@@ -1818,6 +1825,30 @@ export const sweepStaleStarts = Effect.gen(function* () {
         (attempt.status !== "pending" || attempt.providerTurnId !== null)
       ) {
         return;
+      }
+      // Still cycling through deferral retries (the row's own retry scheduling keeps
+      // updating it): restart the age window so the turn starts by itself when load
+      // settles, instead of failing a message the person would have to resend.
+      const updatedMs = Date.parse(effect.updatedAt);
+      if (
+        run !== undefined &&
+        Number.isFinite(updatedMs) &&
+        (yield* DateTime.now).pipe(DateTime.toEpochMillis) - updatedMs <
+          STALE_START_ACTIVE_WINDOW_MS
+      ) {
+        const refreshed = yield* outbox.refreshStaleStartEffect({
+          effectId: effect.id,
+          beforeIso,
+        });
+        if (refreshed) {
+          yield* Effect.logWarning("Requeued actively retrying stale start", {
+            effectId: effect.id,
+            threadId: effect.threadId,
+            runId,
+            attemptCount: effect.attemptCount,
+          });
+          return;
+        }
       }
       if (run !== undefined && run.activeAttemptId !== null && run.rootNodeId !== null) {
         yield* providerTurnStart.failStartingRun({
