@@ -101,6 +101,31 @@ function makeClusterNodes(desktopUiActive: boolean): Array<HostNodeSnapshot> {
 }
 
 describe("ClusterScheduler Stage 3 integration", () => {
+  it("spills a resumed turn at the loaded host limit before applying warm locality", () => {
+    const nodes = makeClusterNodes(true);
+    const full = { ...nodes[0]!, activeRuns: 6, loadAverage: 12.9 };
+    const spare = nodes[2]!;
+    const workload = {
+      kind: "resumed_thread",
+      weight: "light",
+      minMemGiB: 1.5,
+      seatGroup: "personal",
+      currentHostId: ENV_HUB,
+    } as const;
+    const reasons: string[] = [];
+    expect(
+      chooseHost(workload, [full, spare], NOW_MS, (_, reason) => reasons.push(reason)),
+    ).toMatchObject({ kind: "place", environmentId: ENV_OVERFLOW });
+    expect(reasons).toEqual(["local_turn_limit"]);
+    for (const local of [{ ...full, activeRuns: 5 }, { ...full, loadAverage: 12 }]) {
+      expect(chooseHost(workload, [local, spare], NOW_MS)).toMatchObject({
+        kind: "place",
+        environmentId: ENV_HUB,
+      });
+    }
+    expect(chooseHost(workload, [full, nodes[3]!], NOW_MS).kind).toBe("queue");
+  });
+
   it("spills 12 turns + 4 heavy jobs across worker and overflow with zero desktop hits while uiActive and zero stalled static reservations", () => {
     const nodes = makeClusterNodes(true);
     const placements: Array<{

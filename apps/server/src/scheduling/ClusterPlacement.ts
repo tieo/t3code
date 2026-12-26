@@ -187,6 +187,7 @@ type StaticRejection =
 
 type TransientRejection =
   | "draining"
+  | "local_turn_limit"
   | "stale_snapshot"
   | "memory_psi_pressure"
   | "insufficient_available_memory"
@@ -235,6 +236,16 @@ function checkTransientEligibility(
   }
   if (node.memAvailableGiB < requiredMemGiB) {
     return "insufficient_available_memory";
+  }
+  // The worker defers automatic starts at this load. Warm locality must not
+  // prefer a deferred turn to an eligible peer that can start it now.
+  if (
+    workload.kind !== "user_local_interactive" &&
+    workload.kind !== "job" &&
+    (node.loadAverage ?? 0) > node.cores &&
+    node.activeRuns >= node.maxConcurrentRuns
+  ) {
+    return "local_turn_limit";
   }
   if (
     node.roles.includes("desktop") &&
