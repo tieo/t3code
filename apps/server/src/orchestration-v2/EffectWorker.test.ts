@@ -925,6 +925,12 @@ it.effect(
       const humanThreadId = ThreadId.make("thread:human-direct");
       const humanRunId = RunId.make("run:human-direct");
       messagesByRun.set(humanRunId, { createdBy: "user" });
+      const pinnedThreadId = ThreadId.make("thread:pinned-coordinator");
+      const pinnedRunId = RunId.make("run:pinned-coordinator");
+      messagesByRun.set(pinnedRunId, {
+        createdBy: "agent",
+        senderThreadId: orchestratorThreadId,
+      });
 
       const layerDatabase = SqlitePersistence.layerMemory;
       const baseRuntime = ProviderReplayHarness.layerWithRegistry(
@@ -941,6 +947,12 @@ it.effect(
             getRunningRunIds: () => Effect.sync(() => [...running]),
             getRunMessage: (_threadId, targetRunId) =>
               Effect.succeed(messagesByRun.get(targetRunId) as never),
+            getThreadShell: (targetThreadId) =>
+              Effect.succeed(
+                targetThreadId === pinnedThreadId
+                  ? ({ pinnedAt: {}, latestUserAuthoredMessageAt: null } as never)
+                  : (null as never),
+              ),
           });
         }),
       ).pipe(Layer.provide(baseRuntime));
@@ -1084,6 +1096,18 @@ it.effect(
           assert.equal(pending.status, "pending");
           assert.equal(pending.attemptCount, 0);
         }
+        // A pinned coordinator thread starts past the local turn limit on the loaded host.
+        yield* outbox.enqueue([
+          {
+            id: "effect:pinned",
+            threadId: pinnedThreadId,
+            commandId: CommandId.make("command:pinned"),
+            request: { type: "provider-turn.start", runId: pinnedRunId },
+          },
+        ]);
+        yield* worker.drain(5);
+        assert.equal(running.size, 11);
+        running.delete(pinnedRunId);
         // Five remaining turns leave one slot. Racing workers must agree who owns it.
         for (const id of [...running].slice(5)) running.delete(id);
         yield* TestClock.adjust(Duration.seconds(3));

@@ -214,11 +214,14 @@ export const layerExecutorWithOptions = (
     // Reserve only admitted starts, until the durable running write takes over.
     const admitting = yield* Semaphore.make(1);
     const connecting = new Set<RunId>();
-    const reserveLocal = (runId: RunId) =>
+    const reserveLocal = (runId: RunId, priorityExempt: boolean) =>
       admitting.withPermits(1)(
         Effect.gen(function* () {
           const health = readHealth();
-          if (health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu) {
+          if (
+            !priorityExempt &&
+            (health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu)
+          ) {
             const limit =
               (yield* settings.getSettings).hostMaxConcurrentRuns ??
               defaultMaxConcurrentRuns(health.cpus);
@@ -281,30 +284,27 @@ export const layerExecutorWithOptions = (
         )
           return;
       }
-      // A pinned or recently human-driven thread's start is never paced, by burst caps
-      // or by host pressure: the person driving it must not wait behind either gate.
-      // The local capacity reservation below still bounds simultaneous starts for all.
-      let wakePriority = false;
-      if (runMessage !== undefined) {
-        const shell = yield* projectionStore
-          .getThreadShell(effect.threadId)
-          .pipe(Effect.orElseSucceed(() => null));
-        wakePriority = isPriorityWakeTarget({
-          pinned: shell?.pinnedAt != null,
-          latestUserAuthoredAtMs:
-            shell?.latestUserAuthoredMessageAt == null
-              ? null
-              : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
-          nowMs: yield* Clock.currentTimeMillis,
-        });
-      }
+      // A pinned or recently human-driven thread's start is never paced: burst caps,
+      // host pressure, and the local turn limit all yield to it, because the person
+      // driving that thread must not wait behind discretionary load.
+      const shell = yield* projectionStore
+        .getThreadShell(effect.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      const wakePriority = isPriorityWakeTarget({
+        pinned: shell?.pinnedAt != null,
+        latestUserAuthoredAtMs:
+          shell?.latestUserAuthoredMessageAt == null
+            ? null
+            : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
+        nowMs: yield* Clock.currentTimeMillis,
+      });
       const hold =
         effect.request.type !== "provider-turn.start"
           ? undefined
           : !wakeBurstPressureExempt({ message: runMessage, priority: wakePriority }) &&
               (yield* RunPlacement.underPressure(holdTime))
             ? { reason: "pressure_hold" }
-            : yield* reserveLocal(runId).pipe(
+            : yield* reserveLocal(runId, wakePriority).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("Unable to check local turn capacity", { cause }).pipe(
                     Effect.as({ reason: "capacity_unavailable" }),
