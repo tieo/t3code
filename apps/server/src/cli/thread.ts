@@ -232,6 +232,7 @@ const ThreadLaunchResult = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
   runId: Schema.NullOr(RunId),
+  environmentId: Schema.optional(Schema.String),
 });
 
 const toolFailureDetail = (result: typeof ToolResult.Type) => {
@@ -1448,6 +1449,11 @@ const threadStartCommand = Command.make("start", {
             },
             ThreadLaunchResult,
           );
+          if (launched.environmentId !== undefined && !flags.json) {
+            yield* Console.error(
+              `Thread ${launched.threadId} is on environment ${launched.environmentId}; reach it with --environment ${launched.environmentId} or --federated.`,
+            );
+          }
           if (flags.wait && launched.runId !== null) {
             if (!flags.json) yield* Console.error(`Thread ${launched.threadId}`);
             return yield* finishRun(tools, {
