@@ -710,7 +710,41 @@ function pairIpv6FailureIndexes(failedTests) {
   return indexes;
 }
 
+/**
+ * [id, name] pairs from a Migrations.ts source. Entries span one or three
+ * lines; the name is picked up from the import path's trailing segment.
+ */
+function parseMigrationEntries(source) {
+  const entries = [];
+  const pattern =
+    /\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*\(\)\s*=>\s*import\("\.\/Migrations\/\d+_([^"]+)\.ts"\)/g;
+  for (const match of source.matchAll(pattern)) {
+    entries.push([Number(match[1]), match[2]]);
+  }
+  return entries;
+}
+
+/**
+ * Migration history violations of a candidate against the previous pinned
+ * release: every recorded id+name of the previous release must survive at
+ * the same id in the candidate. A renumber (184_ModelRequests moving to
+ * 192) fails here before the release can take a live database down.
+ */
+function migrationHistoryViolations(previousEntries, candidateEntries) {
+  const candidate = new Map(candidateEntries);
+  const violations = [];
+  for (const [id, name] of previousEntries) {
+    const actual = candidate.get(id);
+    if (actual !== name) {
+      violations.push(`${id}_${name} (candidate: ${actual ?? "missing"})`);
+    }
+  }
+  return violations;
+}
+
 module.exports = {
+  parseMigrationEntries,
+  migrationHistoryViolations,
   pairIpv6FailureIndexes,
   REQUIRED_RELEASER_REV,
   staleCheckoutReason,

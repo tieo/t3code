@@ -92,6 +92,8 @@ const {
   systemdUnitFromCgroup,
   validationKeyMem,
   pairIpv6FailureIndexes,
+  parseMigrationEntries,
+  migrationHistoryViolations,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
 interface BuildResult {
@@ -461,19 +463,11 @@ async function runSuites(
           .map((line) => line.trim().replace(/^FAIL\s+/, "")),
       ),
     ];
-    // Workers without IPv6 make pair.test.ts's IPv6-only case time out on
-    // EADDRNOTAVAIL for ::1. That case passes in a loopback-only network
-    // namespace, so a suite failure carrying exactly that signature gets one
-    // isolated rerun of the single case first; only this suite's exact-case
-    // entries are filtered, and only when the rerun passes. Every other
-    // failure, in this suite or earlier ones, stays.
+    // No-IPv6 workers time out pair.test.ts's IPv6-only case on EADDRNOTAVAIL ::1;
+    // rerun that exact case isolated, and clear only its entries, only on a pass.
     const pairIndexes = pairIpv6FailureIndexes(failed);
     let cleared = new Set<number>();
-    if (
-      pairIndexes.length > 0 &&
-      logText.includes("EADDRNOTAVAIL") &&
-      logText.includes("::1")
-    ) {
+    if (pairIndexes.length > 0 && logText.includes("EADDRNOTAVAIL") && logText.includes("::1")) {
       const rerunLog = NodePath.join(logDir, `${name.replace(/[@/]/g, "_")}-pair-ipv6-rerun.log`);
       log(`  ${name}: pair IPv6 case failed on EADDRNOTAVAIL; rerunning it in a network namespace`);
       let rerunCode = 1;
@@ -1888,6 +1882,26 @@ function assertReleaserCurrent(): void {
   }
 }
 
+// The last release pinned in dotfiles before the 2026-12-26 migration-184 outage
+// (184_ModelRequests renumbered to 192 by the upstream rebase; live databases failed
+// to boot). Every release must preserve its recorded id+name history; bump this
+// constant when a newer release is pinned.
+const PREVIOUS_PINNED_REV = "ffebd3dab3b4c2dab6f00878247c8e726d501d14";
+
+function assertMigrationHistoryPreserved(sha: string): void {
+  const file = "apps/server/src/persistence/Migrations.ts";
+  const previous = parseMigrationEntries(
+    read("git", ["show", `${PREVIOUS_PINNED_REV}:${file}`], HERE),
+  );
+  const candidate = parseMigrationEntries(read("git", ["show", `${sha}:${file}`], HERE));
+  const violations = migrationHistoryViolations(previous, candidate);
+  if (violations.length > 0) {
+    throw new Error(
+      `Refusing to release ${sha.slice(0, 7)}: migration history of pinned ${PREVIOUS_PINNED_REV.slice(0, 7)} is moved, renamed or dropped (${violations.join(", ")}). Live databases record these id+name pairs and fail to boot on a mismatch; renumber new migrations above the recorded head instead.`,
+    );
+  }
+}
+
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
   assertReleaserCurrent();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
@@ -2120,6 +2134,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const start = Date.now();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
+  assertMigrationHistoryPreserved(sha);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
   const checkBase = values.has("validate-only")
     ? undefined
