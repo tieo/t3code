@@ -19,6 +19,7 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
@@ -198,6 +199,27 @@ export function HtmlRenderWebView(props: {
           <AppActivityIndicator />
         </View>
       )}
+    </View>
+  );
+}
+
+export function QuestionVisual(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly render: HtmlRenderReference;
+}) {
+  const iconColor = useUniwindTheme()["--color-icon-subtle"];
+  const [width, setWidth] = useState(0);
+  return (
+    <View onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}>
+      {width > 0 ? (
+        <ThreadHtmlRender
+          key={props.render.attachmentId}
+          {...props}
+          frameWidth={width}
+          iconColor={iconColor}
+        />
+      ) : null}
     </View>
   );
 }

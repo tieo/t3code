@@ -155,6 +155,10 @@ vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
+vi.mock("./presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentPresentations: { presentationAtom: () => Atom.make(null) } };
+});
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
@@ -628,6 +632,52 @@ describe("mobile task permissions", () => {
     expect(state.approve).toHaveBeenCalledWith({
       environmentId: "secondary",
       input: { threadId: "thread", requestId: "approval", decision: "accept" },
+    });
+  });
+
+  it("keeps a decision note with the chosen option across closing and reopening a thread", async () => {
+    state.grantedEnvironments.add("secondary");
+    const requestId = RuntimeRequestId.make("decision");
+    const question = {
+      ...state.question,
+      options: [
+        ...state.question.options,
+        { label: "Go", description: "Start a separate service" },
+      ],
+      decision: { context: "Choose the service language." },
+    };
+    const pending: PendingThreadRequests = {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-09-05T00:00:00.000Z",
+          responseCapability: "message",
+          responseMode: "message",
+          dismissible: true,
+          questions: [question],
+        },
+      ],
+    };
+    state.pendingRequests = pending;
+    useSelectedThreadRequests().onChangeUserInputCustomAnswer(
+      requestId,
+      question.id,
+      "Keep the CLI",
+    );
+    useSelectedThreadRequests().onSelectUserInputOption(requestId, question, "TypeScript");
+    state.pendingRequests = { approvals: [], userInputs: [] };
+    useSelectedThreadRequests();
+    state.pendingRequests = pending;
+    expect(state.answer).not.toHaveBeenCalled();
+    await useSelectedThreadRequests().onSubmitUserInput();
+    expect(state.answer).toHaveBeenCalledWith({
+      environmentId: "secondary",
+      input: expect.objectContaining({
+        threadId: "thread",
+        requestId,
+        answers: { language: "TypeScript\nKeep the CLI" },
+      }),
     });
   });
 

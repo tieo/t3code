@@ -35,6 +35,26 @@ describe("answers to questions whose option values differ from their labels", ()
   });
 });
 
+it("keeps a comparison on its own question when the answer keys arrive in reverse order", () => {
+  const decision = {
+    context: "The inbox must fit on a phone.",
+    htmlRender: { attachmentId: "question-html", title: "Phone layouts", height: 240 },
+  };
+  const { entries } = getQuestionAnswerHistory(
+    {
+      requestId: "decision",
+      answers: { q2: "Eight", q1: "List" },
+      attachmentsByQuestionId: {},
+    },
+    [
+      { ...numberedQuestion, question: "Which layout?", decision, options: [] },
+      { ...numberedQuestion, question: "How many names?", id: "q2", options: [] },
+    ],
+  );
+  expect(entries.find((entry) => entry.id === "q1")?.decision).toEqual(decision);
+  expect(entries.find((entry) => entry.id === "q2")?.decision).toBeUndefined();
+});
+
 describe("answers with attached files", () => {
   const img = {
     type: "image" as const,

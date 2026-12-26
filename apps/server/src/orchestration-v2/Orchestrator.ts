@@ -39,7 +39,7 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
-  type NodeId,
+  NodeId,
   type ModelSelection,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
@@ -913,6 +913,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.completion-delivery.dispose":
     case "thread.created.record":
       return command.parentThreadId;
+    case "decision.request":
     case "secret_request.record":
     case "link_request.record":
     case "feedback_request.record":
@@ -14220,6 +14221,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
+      if (next === "pending" || next === "departing") {
+        // A move imports messages only. The source becomes read-only at departure.
+        const { runtimeRequests } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runtimeRequests"], {
+            runtimeRequestStatuses: ["pending"],
+          })
+          .pipe(mapDispatchError(command));
+        for (const request of runtimeRequests) {
+          if (request.kind !== "user_input" || request.responseCapability.type !== "message")
+            continue;
+          const { item } = yield* projectionStore
+            .getRuntimeResponseContext(command.threadId, request.id)
+            .pipe(mapDispatchError(command));
+          if (
+            item?.type === "user_input_request" &&
+            item.questions.some((question) => question.decision)
+          )
+            return yield* reject("Answer or dismiss the decision before moving this thread.");
+        }
+      }
       const reserved =
         thread.handoff?.state === "departing" ? thread.handoff.placementRunId : undefined;
       const placing =
@@ -15127,6 +15148,111 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchDecisionRequest = Effect.fn("Orchestrator.dispatchDecisionRequest")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "decision.request" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { threadId, runId, requestId } = command;
+    const thread = yield* projectionStore.getThread(threadId).pipe(mapDispatchError(command));
+    if (thread.handoff && thread.handoff.state !== "failed") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Ask the decision after the thread finishes moving.",
+      });
+    }
+    const { run, providerThread, providerTurn } = yield* projectionStore
+      .getRunningTurnContext(threadId)
+      .pipe(mapDispatchError(command));
+    if (
+      run?.id !== runId ||
+      !run.rootNodeId ||
+      run.providerInstanceId !== command.providerInstanceId ||
+      providerThread?.providerInstanceId !== command.providerInstanceId
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Only the running session can ask a decision in this thread.",
+      });
+    }
+    const nodeId = NodeId.make(`node:${requestId}`);
+    const now = yield* DateTime.now;
+    const common = {
+      threadId,
+      runId,
+      nodeId,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+    };
+    const item = {
+      threadId,
+      runId,
+      providerThreadId: providerThread.id,
+      providerTurnId: providerTurn?.id ?? null,
+      nativeItemRef: null,
+      status: "waiting" as const,
+      startedAt: now,
+      completedAt: null,
+      kind: "user_input_request" as const,
+    };
+    const write = emit(events, command);
+    yield* write({
+      ...common,
+      type: "node.updated",
+      payload: {
+        ...item,
+        id: nodeId,
+        rootNodeId: run.rootNodeId,
+        parentNodeId: run.rootNodeId,
+        countsForRun: false,
+        runtimeRequestId: requestId,
+        checkpointScopeId: null,
+      },
+    });
+    yield* write({
+      ...common,
+      type: "runtime-request.updated",
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId: item.providerTurnId,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: now,
+        resolvedAt: null,
+      },
+    });
+    yield* write({
+      ...common,
+      type: "turn-item.updated",
+      payload: {
+        id: TurnItemId.make(`turn-item:${requestId}`),
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId: providerThread.id,
+        providerTurnId: item.providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: yield* projectionStore
+          .getNextTurnItemOrdinal(threadId)
+          .pipe(mapDispatchError(command)),
+        type: "user_input_request",
+        status: "waiting",
+        title: null,
+        startedAt: now,
+        updatedAt: now,
+        completedAt: null,
+        requestId,
+        responseMode: "message",
+        questions: command.questions,
+      },
+    });
+  });
+
   const dispatchSecretRequestRecord = Effect.fn("orchestrationV2.dispatch.secretRequestRecord")(
     function* (
       command: Extract<OrchestrationV2InternalCommand, { readonly type: "secret_request.record" }>,
@@ -15782,6 +15908,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      // Dismiss and settle resolve message requests internally without a responder.
+      const cancelledWithoutAnswer =
+        command.decision === "cancel" &&
+        command.createdBy === undefined &&
+        command.answers === undefined &&
+        command.attachmentsByQuestionId === undefined &&
+        command.feedback === undefined;
+      if (
+        approvalTurnItem?.type === "user_input_request" &&
+        approvalTurnItem.questions.some((question) => question.decision) &&
+        command.createdBy !== "user" &&
+        !cancelledWithoutAnswer
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Only the user can answer this decision.",
+        });
+      }
       if (
         command.decision === "acceptAlways" &&
         approvalTurnItem?.type === "approval_request" &&
@@ -21613,6 +21758,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.created.record":
         yield* dispatchCreatedThreadRecord(command, events);
+        break;
+      case "decision.request":
+        yield* dispatchDecisionRequest(command, events);
         break;
       case "secret_request.record":
         yield* dispatchSecretRequestRecord(command, events);

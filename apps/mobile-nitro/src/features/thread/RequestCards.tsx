@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  buildPendingUserInputAnswers,
+  decisionRecommendation,
+  pendingQuestionPage,
+  isPendingUserInputOptionSelected,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -10,7 +15,6 @@ import {
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   AuthSettingsWriteScope,
   type ProviderApprovalOption,
@@ -43,6 +47,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useScreenSize } from "./embedWidth.ts";
+import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
 const NOOP_SELECT = () => {};
@@ -337,6 +342,8 @@ export function PendingUserInputCard(props: {
   const m = useMessages();
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
+  const [index, setIndex] = useState(0);
+  const { visible, page } = pendingQuestionPage(request.questions, index);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
@@ -409,14 +416,41 @@ export function PendingUserInputCard(props: {
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
+      {page ? (
+        <View
+          layout={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+        >
+          <Button
+            compact
+            tone="text"
+            label={m(msg("Previous"))}
+            disabled={page.index === 0}
+            onPress={() => setIndex(page.index - 1)}
+          />
+          <Text
+            fontSize={15}
+            fontWeight="medium"
+            color={theme.foreground}
+          >{`${page.index + 1} / ${page.count}`}</Text>
+          <Button
+            compact
+            tone="text"
+            label={m(msg("Next"))}
+            disabled={page.index + 1 === page.count}
+            onPress={() => setIndex(page.index + 1)}
+          />
+        </View>
+      ) : null}
       <ScrollView
+        key={page?.index}
         contentInsetAdjustmentBehavior="never"
         isNestedScrollingEnabled
         layout={{ flex: undefined, flexShrink: 1 }}
       >
         <ScrollViewContent layout={{ gap: 10 }}>
-          {request.questions.map((question) => {
+          {visible.map((question) => {
             const draft = drafts[question.id];
+            const recommendation = decisionRecommendation(question);
             const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
             return (
               <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
@@ -426,13 +460,39 @@ export function PendingUserInputCard(props: {
                     {question.header}
                   </Text>
                 ) : null}
+                {question.decision ? (
+                  <MessageMarkdown threadRef={props.threadRef} text={question.decision.context} />
+                ) : null}
+                {question.decision?.htmlRender ? (
+                  <TimelineHtmlRender
+                    key={question.decision.htmlRender.attachmentId}
+                    environmentId={props.threadRef.environmentId}
+                    threadId={props.threadRef.threadId}
+                    render={question.decision.htmlRender}
+                  />
+                ) : null}
+                {recommendation ? (
+                  <View layout={{ gap: 3 }}>
+                    <Text
+                      fontSize={15}
+                      fontWeight="medium"
+                      color={theme.foreground}
+                      numberOfLines={0}
+                    >
+                      {`${recommendation.label}  ${m(msg`Recommended ${{ percent: recommendation.confidence }} %`)}`}
+                    </Text>
+                    <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={0}>
+                      {recommendation.reason}
+                    </Text>
+                  </View>
+                ) : null}
                 {hint ? (
                   <Text fontSize={14} color={theme.secondary}>
                     {hint}
                   </Text>
                 ) : null}
                 <GroupedSection>
-                  {question.options.map((option) => {
+                  {question.options.map((option, index) => {
                     const value = option.value ?? option.label.trim();
                     const selected = isPendingUserInputOptionSelected(question, draft, value);
                     const description =
@@ -458,7 +518,7 @@ export function PendingUserInputCard(props: {
                         >
                           <View layout={{ flex: 1, gap: 2 }}>
                             <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
-                              {option.label}
+                              {question.decision ? `${index + 1}. ${option.label}` : option.label}
                             </Text>
                             {description ? (
                               <Text

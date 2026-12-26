@@ -1356,12 +1356,21 @@ function WorkRowDetail(props: {
     const { entries } = getQuestionAnswerHistory(answer, questions, m);
     return (
       <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
-        {entries.map(({ id, question, text, attachments }) => (
+        {entries.map(({ id, question, text, attachments, decision }) => (
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
               <Text fontSize={14} color={theme.muted}>
                 {question}
               </Text>
+            ) : null}
+            {decision ? <MessageMarkdown threadRef={threadRef} text={decision.context} /> : null}
+            {decision?.htmlRender ? (
+              <TimelineHtmlRender
+                key={decision.htmlRender.attachmentId}
+                environmentId={threadRef.environmentId}
+                threadId={threadRef.threadId}
+                render={decision.htmlRender}
+              />
             ) : null}
             {text ? (
               <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>

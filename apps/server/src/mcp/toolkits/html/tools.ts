@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { DecisionRecommendation, OrchestratorMcpFailure } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_LAYOUT_GUIDE,
@@ -9,6 +9,8 @@ import {
   HTML_RENDER_THEME_GUIDE,
   HTML_RENDER_TOOL_NAME,
 } from "@t3tools/shared/htmlRender";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -111,8 +113,55 @@ const HtmlRenderTool = Tool.make(HTML_RENDER_TOOL_NAME, {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const DecisionText = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(8192));
+const DecisionOption = Schema.Struct({ label: DecisionText, description: DecisionText });
+const DecisionQuestion = Schema.Struct({
+  question: DecisionText,
+  context: DecisionText,
+  options: Schema.optional(
+    Schema.Array(DecisionOption).check(Schema.isMinLength(2), Schema.isMaxLength(12)),
+  ),
+  recommendation: Schema.optional(DecisionRecommendation),
+  visual: Schema.optional(
+    Schema.Struct({
+      html: Schema.optional(Html),
+      path: Schema.optional(HtmlPath),
+      title: Schema.optional(Schema.String.check(Schema.isMaxLength(HTML_RENDER_MAX_TITLE_LENGTH))),
+      height: Schema.optional(Schema.Int),
+    }),
+  ),
+});
+
+const AskDecisionTool = Tool.make("ask_decision", {
+  description:
+    "Ask for a decision in this thread. Give a standalone subject and context explaining what matters now. Describe what each option changes and recommend one by number (1 first), with confidence 0 to 100 and a reason. For a missing fact omit options and recommendation. Attach a free-form visual when helpful: use html_preview first, then pass html or an absolute path and its height here. Returns immediately. The answer arrives as a user message.",
+  parameters: Schema.Struct({
+    clientRequestId: Schema.optional(
+      Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(128)),
+    ),
+    subject: DecisionText,
+    questions: Schema.Array(DecisionQuestion).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+  }),
+  success: Schema.Struct({ requestId: Schema.String, message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    HtmlRender.HtmlRender,
+    McpProviderSessions.McpProviderSessions,
+    SecureRandom.SecureRandom,
+  ],
+})
+  .annotate(Tool.Title, "Ask for a decision")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const HtmlPreviewToolkit = Toolkit.make(HtmlPreviewTool);
 
-export const HtmlRenderToolkit = Toolkit.make(HtmlRenderTool);
+export const HtmlRenderToolkit = Toolkit.make(HtmlRenderTool, AskDecisionTool);
 
-export const HtmlToolkit = Toolkit.make(HtmlPreviewTool, HtmlRenderTool);
+export const HtmlToolkit = Toolkit.make(HtmlPreviewTool, HtmlRenderTool, AskDecisionTool);

@@ -1,6 +1,9 @@
+import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts";
+
 /** The question fields answer handling reads. Web and mobile question types both fit it. */
 export interface PendingUserInputQuestion {
   readonly id: string;
+  readonly decision?: OrchestrationV2UserInputQuestion["decision"];
   readonly question?: string | undefined;
   readonly options: ReadonlyArray<{ readonly label: string; readonly value?: string | undefined }>;
   readonly multiSelect?: boolean | undefined;
@@ -8,6 +11,26 @@ export interface PendingUserInputQuestion {
   readonly allowCustomAnswer?: boolean | undefined;
   readonly initialAnswer?: string | undefined;
   readonly required?: boolean | undefined;
+}
+
+export function pendingQuestionPage<Q extends PendingUserInputQuestion>(
+  questions: readonly Q[],
+  index: number,
+) {
+  const count = questions.length;
+  const question = questions[index] ?? questions[0];
+  if (count < 2 || !question?.decision) return { visible: questions, page: null };
+  return {
+    visible: [question],
+    page: { index: questions[index] ? index : 0, count },
+  };
+}
+
+export function decisionRecommendation(question: PendingUserInputQuestion | null) {
+  const advice = question?.decision?.recommendation;
+  if (!advice) return undefined;
+  const option = question?.options[advice.choice - 1];
+  return option ? { ...advice, label: option.label } : undefined;
 }
 
 export interface PendingUserInputDraftAnswer {
@@ -81,6 +104,10 @@ export function resolvePendingUserInputAnswer(
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
   if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
+    if (question.decision) {
+      const [choice] = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+      if (choice) return `${choice}\n${customAnswer}`;
+    }
     return customAnswer;
   }
   if (question.required === false && question.options.length === 0) {
@@ -127,7 +154,7 @@ export function setPendingUserInputCustomAnswer(
   }
 
   const selectedOptionValues =
-    question.initialAnswer !== undefined || customAnswer.trim().length > 0
+    question.initialAnswer !== undefined || (!question.decision && customAnswer.trim().length > 0)
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   const questionText = question.question ?? draft?.questionText;
@@ -143,7 +170,11 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (
+    !question.decision &&
+    question.allowCustomAnswer !== false &&
+    normalizeDraftAnswer(draft?.customAnswer)
+  ) {
     return false;
   }
 
@@ -167,6 +198,10 @@ export function togglePendingUserInputOptionSelection(
     return draft ?? {};
   }
 
+  if (question.decision) {
+    const selected = isPendingUserInputOptionSelected(question, draft, resolvedOptionValue);
+    return { ...draft, selectedOptionValues: selected ? [] : [resolvedOptionValue] };
+  }
   if (question.multiSelect) {
     const selectedOptionValues = normalizeSelectedOptionValues(
       question,

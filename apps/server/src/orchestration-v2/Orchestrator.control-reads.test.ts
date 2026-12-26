@@ -1539,7 +1539,46 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
     const approval = requestEvent("event:approval", "request:approval", "message", "command");
     const eventSink = yield* EventSink.EventSinkV2;
     yield* eventSink.write({
-      events: [question, asyncQuestion, answered, approval],
+      events: [
+        question,
+        asyncQuestion,
+        answered,
+        approval,
+        {
+          id: EventId.make("event:decision-card"),
+          type: "turn-item.updated",
+          threadId: task.childThreadId!,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:decision-card"),
+            threadId: task.childThreadId!,
+            runId: childRun.id,
+            nodeId: asyncQuestion.payload.nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "waiting",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "user_input_request",
+            requestId: asyncQuestion.payload.id,
+            responseMode: "message",
+            questions: [
+              {
+                id: "1",
+                header: "Sample",
+                question: "How many names?",
+                options: [],
+                decision: { context: "The chart needs a sample size." },
+              },
+            ],
+          },
+        },
+      ],
     });
 
     yield* reactor.handle(question);
@@ -1573,6 +1612,8 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       (message) => message.notification !== undefined,
     );
     assert.include(wakes[0]?.text, "asked a question and is still working");
+    assert.include(wakes[0]?.text, "Only the user can answer");
+    assert.notInclude(wakes[0]?.text, "action respond");
     assert.deepEqual(
       wakes.map((message) => message.notification),
       [

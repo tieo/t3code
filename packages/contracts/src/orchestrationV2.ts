@@ -1901,7 +1901,28 @@ export const OrchestrationV2PlanStep = Schema.Struct({
 });
 export type OrchestrationV2PlanStep = typeof OrchestrationV2PlanStep.Type;
 
+export const DecisionRecommendation = Schema.Struct({
+  /** One-based, in the same order as the visible choices. */
+  choice: PositiveInt,
+  confidence: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  reason: TrimmedNonEmptyString,
+});
+
+const DecisionVisual = Schema.Struct({
+  attachmentId: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  height: PositiveInt,
+  heights: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int]))),
+});
+
 export const OrchestrationV2UserInputQuestion = Schema.Struct({
+  decision: Schema.optional(
+    Schema.Struct({
+      context: TrimmedNonEmptyString,
+      recommendation: Schema.optional(DecisionRecommendation),
+      htmlRender: Schema.optional(DecisionVisual),
+    }),
+  ),
   id: TrimmedNonEmptyString,
   header: TrimmedNonEmptyString,
   question: TrimmedNonEmptyString,
@@ -4646,6 +4667,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     requestId: CommandId,
     message: TrimmedNonEmptyString,
+  }),
+  /** A thread-scoped MCP caller can only attach visuals it has published in this thread. */
+  Schema.Struct({
+    type: Schema.Literal("decision.request"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    providerInstanceId: ProviderInstanceId,
+    requestId: RuntimeRequestId,
+    questions: Schema.Array(OrchestrationV2UserInputQuestion),
   }),
   /** Delivering the answer to request `requestId` failed on its last attempt. */
   Schema.Struct({

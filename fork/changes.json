@@ -1,6 +1,21 @@
 {
   "changes": [
     {
+      "id": "linked-thread-decisions",
+      "summary": "Keep a session's free-form HTML, context and recommendation with an asynchronous thread question",
+      "terms": [
+        "ask_decision",
+        "decision visual",
+        "question HTML attachment",
+        "user input preview"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/34784",
+        "https://github.com/pingdotgg/t3code/pull/27113",
+        "https://github.com/pingdotgg/t3code/discussions/27633"
+      ]
+    },
+    {
       "id": "cluster-turn-placement",
       "summary": "Place ready turns on linked hosts before provider start using live load and authenticated seats",
       "terms": [

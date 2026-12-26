@@ -10,6 +10,12 @@ Ask an agent for a visual (e.g. "show this as a chart" or "make a collage of the
 - **Preview browser**: Before publishing, agents verify their visual with T3 Code's bundled headless Chromium (~120 MB one-time download, shared with [remote browser tabs](./remote-access.md#browser-host-setup)).
 - **Network restrictions**: Previews can load public CDN assets but block private/local-network IPs. If Clash/Mihomo fake-IP DNS causes CDN loads to fail, inline the resource, add the host to `fake-ip-filter`, or switch proxy DNS to `redir-host`.
 
+## Questions with visuals
+
+An agent can attach an interactive page to a question. Open the question to see the context, explore the page, and compare the choices. Each recommendation includes the agent's confidence and its reason. The thread keeps a copy of the page, so it still opens if the source file moves.
+
+Choose an option, add a note, or write your own answer. Select the same option again to clear it. Switching threads keeps your draft in the running app. Submit to send your answer back to the asking thread. You can still answer if the page fails to load.
+
 ## MCP apps
 
 MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) standard render interactive UIs directly below their tool calls (supported on Codex and Claude Code 2.1.301+ on up-to-date T3 servers).

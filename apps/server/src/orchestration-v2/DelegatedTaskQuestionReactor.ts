@@ -35,6 +35,7 @@ const make = Effect.gen(function* () {
   const wakeParent = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
     request: OrchestrationV2RuntimeRequest,
+    userDecision = false,
   ) {
     if (task.childThreadId === null) return;
     const key = `${task.threadId}:${request.id}`;
@@ -43,12 +44,15 @@ const make = Effect.gen(function* () {
       request.responseCapability.type === "message"
         ? `Delegated task ${task.id} asked a question and is still working.`
         : `Delegated task ${task.id} is blocked on a question and cannot continue until it is answered.`;
+    const next = userDecision
+      ? `Only the user can answer this decision. Use t3_thread_read for threadId ${task.childThreadId} and give the user its link to answer there.`
+      : "Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it.";
     yield* engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:delegated-task-question:${key}`),
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-question:${key}`),
-      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
+      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. ${next} If it is no longer pending, it was answered or dismissed.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
         outcome: "updated",
@@ -184,7 +188,10 @@ const make = Effect.gen(function* () {
       const child = yield* projections.getThread(event.threadId);
       const parentThreadId = child.lineage.parentThreadId;
       if (parentThreadId === null) return;
-      const request = yield* projections.getRuntimeRequest(event.threadId, event.payload.id);
+      const { request, item } = yield* projections.getRuntimeResponseContext(
+        event.threadId,
+        event.payload.id,
+      );
       if (event.payload.status !== "pending" || request?.status !== "pending") {
         yield* cancelQueuedWakes(parentThreadId, [event.payload.id]);
         return;
@@ -219,7 +226,11 @@ const make = Effect.gen(function* () {
       ) {
         return;
       }
-      yield* wakeParent(task, request);
+      yield* wakeParent(
+        task,
+        request,
+        item?.type === "user_input_request" && item.questions.some((q) => q.decision),
+      );
     },
     (effect, event) =>
       effect.pipe(

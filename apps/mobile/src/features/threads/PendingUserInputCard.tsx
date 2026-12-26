@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { QuestionVisual } from "./HtmlRenderWebView";
 import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -39,6 +40,8 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
+  decisionRecommendation,
+  pendingQuestionPage,
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
@@ -135,6 +138,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
   const count = props.pendingUserInput.questions.length;
+  const [index, setIndex] = useState(0);
+  const { visible, page } = pendingQuestionPage(props.pendingUserInput.questions, index);
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
@@ -237,7 +242,28 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
       style={cardAnimatedStyle}
     >
+      {page ? (
+        <View className="flex-row items-center justify-between">
+          <ControlPill
+            accessibilityLabel={gt`Previous`}
+            icon="chevron.left"
+            disabled={page.index === 0}
+            onPress={() => setIndex(page.index - 1)}
+          />
+          <Text
+            textRole="body"
+            className="font-t3-medium"
+          >{`${page.index + 1} / ${page.count}`}</Text>
+          <ControlPill
+            accessibilityLabel={gt`Next`}
+            icon="chevron.right"
+            disabled={page.index + 1 === page.count}
+            onPress={() => setIndex(page.index + 1)}
+          />
+        </View>
+      ) : null}
       <ScrollView
+        key={page?.index}
         bounces={false}
         className="min-h-0"
         contentContainerClassName="gap-2.5 pb-1"
@@ -254,8 +280,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             </T>
           </Text>
         ) : null}
-        {props.pendingUserInput.questions.map((question) => {
+        {visible.map((question) => {
           const draft = props.drafts[question.id];
+          const recommendation = decisionRecommendation(question);
           return (
             <View key={question.id} className="gap-2 pt-1">
               <QuestionText
@@ -274,6 +301,37 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                 >
                   {question.header}
                 </Text>
+              ) : null}
+              {question.decision ? (
+                <QuestionText
+                  markdown={question.decision.context}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  workspaceRoot={props.workspaceRoot}
+                  setDirection={setDirection}
+                  preserveSoftBreaks
+                />
+              ) : null}
+              {question.decision?.htmlRender ? (
+                <QuestionVisual
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  render={question.decision.htmlRender}
+                />
+              ) : null}
+              {recommendation ? (
+                <View className="gap-0.5 ps-3 border-s-2 border-border">
+                  <Text textRole="body" className="font-t3-medium">
+                    {recommendation.label}{" "}
+                    <Text
+                      textRole="footnote"
+                      className="text-foreground-secondary"
+                    >{gt`Recommended ${{ percent: recommendation.confidence }} %`}</Text>
+                  </Text>
+                  <Text textRole="footnote" className="text-foreground-secondary">
+                    {recommendation.reason}
+                  </Text>
+                </View>
               ) : null}
               {question.multiSelect ? (
                 <Text textRole="footnote" className="text-foreground-secondary">
@@ -312,6 +370,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                             textRole="body"
                             style={proseDirectionStyle(option.label, setDirection)}
                           >
+                            {question.decision ? `${index + 1}. ` : ""}
                             {option.label}
                           </Text>
                           {description ? (

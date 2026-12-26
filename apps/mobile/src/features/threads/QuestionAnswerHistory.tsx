@@ -1,4 +1,5 @@
-import type { EnvironmentId, UserInputAttachments } from "@t3tools/contracts";
+import { QuestionVisual } from "./HtmlRenderWebView";
+import type { EnvironmentId, ThreadId, UserInputAttachments } from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -38,13 +39,24 @@ function AnswerFile(props: {
 
 export function QuestionAnswerHistory(props: {
   environmentId: EnvironmentId;
+  threadId: ThreadId;
   entries: ReturnType<typeof getQuestionAnswerHistory>["entries"];
 }) {
   return (
     <View className="ms-8 gap-2 pt-1.5">
-      {props.entries.map(({ id, question, text, attachments }) => (
+      {props.entries.map(({ id, question, text, attachments, decision }) => (
         <View key={id} className="gap-1">
           {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
+          {decision ? (
+            <Text className="text-sm text-foreground-muted">{decision.context}</Text>
+          ) : null}
+          {decision?.htmlRender ? (
+            <QuestionVisual
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              render={decision.htmlRender}
+            />
+          ) : null}
           {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
           {attachments.map((attachment) => (
             <AnswerFile

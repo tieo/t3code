@@ -15,7 +15,10 @@ import { flushSync } from "react-dom";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  decisionRecommendation,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { CheckboxMark } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -24,6 +27,7 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
+import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { ComposerBanner } from "./ComposerBanner";
 import ChatMarkdown from "../ChatMarkdown";
 
@@ -113,7 +117,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   // Keep question identity stable for its shortcut listener.
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
   const activeQuestion = progress.activeQuestion;
-  const customAnswerActive = progress.customAnswer.trim().length > 0;
+  const decision = activeQuestion?.decision;
+  const recommendation = decisionRecommendation(activeQuestion);
+  const customAnswerActive = !decision && progress.customAnswer.trim().length > 0;
   // Read before later hooks to preserve the question's compiler cache.
   const draftSelectedOptions = activeQuestion?.options.map(
     (option) =>
@@ -149,7 +155,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
-    if (activeQuestion?.multiSelect) {
+    if (activeQuestion?.multiSelect || activeQuestion?.decision) {
       onToggleOption(questionId, optionValue);
       return;
     }
@@ -311,7 +317,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </CollapsibleTrigger>
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
-        <ComposerBanner.Scroll key={activeQuestion.id}>
+        <ComposerBanner.Scroll
+          key={activeQuestion.id}
+          className={decision ? "max-h-[min(42rem,60dvh)]" : undefined}
+        >
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
             <div id={questionTextId}>
               <ChatMarkdown
@@ -319,9 +328,41 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 cwd={cwd}
                 threadRef={threadRef}
                 lineBreaks
-                className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
+                className={cn(
+                  "pt-0.5",
+                  decision ? "text-base font-semibold text-foreground" : "text-foreground/85",
+                  questionTextAlign,
+                )}
               />
             </div>
+            {decision ? (
+              <div className="mt-1 grid min-w-0 gap-3">
+                <ChatMarkdown
+                  text={decision.context}
+                  cwd={cwd}
+                  threadRef={threadRef}
+                  lineBreaks
+                  className={cn("text-secondary-label", questionTextAlign)}
+                />
+                {decision.htmlRender ? (
+                  <HtmlRenderFrame
+                    key={decision.htmlRender.attachmentId}
+                    environmentId={threadRef.environmentId}
+                    threadRef={threadRef}
+                    htmlRender={decision.htmlRender}
+                  />
+                ) : null}
+                {recommendation ? (
+                  <div className="space-y-0.5 border-s-2 border-primary/60 ps-3 text-sm">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="font-medium text-foreground">{recommendation.label}</span>
+                      <span className="text-xs font-medium text-primary">{gt`Recommended ${{ percent: recommendation.confidence }} %`}</span>
+                    </div>
+                    <p className="text-secondary-label">{recommendation.reason}</p>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
             <div
               ref={optionsRef}

@@ -1,10 +1,16 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type OrchestrationV2UserInputQuestion,
+  RuntimeRequestId,
+} from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { loadCaller } from "../../threadAccess.ts";
+import { stableCommandId } from "../../OrchestratorMcpService.ts";
+import { dispatchFailure, loadCaller, newCommandId } from "../../threadAccess.ts";
 import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
 
 const INVALID_PAGE_ERRORS = new Set([
@@ -55,7 +61,109 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   return { path: input.path, localImages };
 });
 
+const invalidDecision = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
 const handlers = {
+  ask_decision: McpToolAccess.actsAsCaller((input) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scope, threads, caller } = yield* loadCaller();
+        const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "ask_decision");
+        const commandId = input.clientRequestId
+          ? stableCommandId({ scope, operation: "ask_decision", requestKey: input.clientRequestId })
+          : yield* newCommandId();
+        const requestId = RuntimeRequestId.make(`runtime-request:${commandId}`);
+        const result = {
+          requestId,
+          message:
+            "Question saved. The answer will arrive in this thread. Continue independent work.",
+        };
+        if (input.clientRequestId && (yield* threads.hasAcceptedReceipt(commandId))) return result;
+        if (!caller?.activeRunId) return yield* invalidDecision("Ask from a running thread.");
+        for (const q of input.questions) {
+          if (q.context.trim() === q.question.trim())
+            return yield* invalidDecision("Explain why the decision matters in context.");
+          const labels = q.options?.map((o) => o.label.trim().toLowerCase()) ?? [];
+          if (
+            new Set(labels).size !== labels.length ||
+            q.options?.some((o) => o.description.trim() === o.label.trim())
+          ) {
+            return yield* invalidDecision("Give distinct choices and describe what each changes.");
+          }
+          if (q.recommendation ? q.recommendation.choice > labels.length : labels.length > 0) {
+            return yield* invalidDecision(
+              "Recommend one of the options by number, starting at 1. Omit the recommendation for a missing fact.",
+            );
+          }
+        }
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const assetScope = yield* Effect.scope;
+        let committed = false;
+        const questions: OrchestrationV2UserInputQuestion[] = [];
+        for (const q of input.questions) {
+          const visual = q.visual;
+          const reference = visual
+            ? yield* htmlRender
+                .publish({
+                  ...(yield* pageSource(visual)),
+                  threadId: thread.threadId,
+                  title: visual.title ?? input.subject,
+                  height: visual.height ?? 320,
+                  decision: { scope: assetScope, committed: () => committed },
+                })
+                .pipe(Effect.mapError(toFailure))
+            : undefined;
+          questions.push({
+            id: String(questions.length + 1),
+            header: input.subject.trim(),
+            question: q.question.trim(),
+            options:
+              q.options?.map((o) => ({
+                label: o.label.trim(),
+                description: o.description.trim(),
+              })) ?? [],
+            allowCustomAnswer: true,
+            required: true,
+            decision: {
+              context: q.context.trim(),
+              ...(q.recommendation ? { recommendation: q.recommendation } : {}),
+              ...(reference ? { htmlRender: reference } : {}),
+            },
+          });
+        }
+        // The MCP credential is per thread. The provider runtime has its own session id.
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const binding = yield* sessions.read(thread.threadId);
+        if (
+          binding?.providerSessionId !== thread.providerSessionId ||
+          binding.providerInstanceId !== thread.providerInstanceId
+        ) {
+          return yield* invalidDecision("The asking session is no longer active.");
+        }
+        yield* threads
+          .dispatch({
+            type: "decision.request",
+            commandId,
+            requestId,
+            threadId: thread.threadId,
+            runId: caller.activeRunId,
+            providerInstanceId: thread.providerInstanceId,
+            questions,
+          })
+          .pipe(
+            Effect.tap((receipt) =>
+              Effect.sync(() => {
+                committed = !receipt.replayed;
+              }),
+            ),
+            Effect.uninterruptible,
+            Effect.mapError(dispatchFailure),
+          );
+        return result;
+      }),
+    ),
+  ),
   // Local-file access limits this host browser to T3-launched agents.
   html_preview: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
@@ -105,4 +213,5 @@ export const layerPreview = McpToolAccess.toLayer(HtmlPreviewToolkit, {
 
 export const layerRender = McpToolAccess.toLayer(HtmlRenderToolkit, {
   html_render: handlers.html_render,
+  ask_decision: handlers.ask_decision,
 });

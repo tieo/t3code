@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/themePalettes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -221,6 +222,15 @@ export interface HtmlPreview {
   readonly missingImages?: ReadonlyArray<string>;
 }
 
+type PublishInput = HtmlRenderSource & {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly height: number;
+  readonly localImages: boolean;
+  /** A question owns its assets only after dispatch commits the request. */
+  readonly decision?: { readonly scope: Scope.Scope; readonly committed: () => boolean };
+};
+
 export class HtmlRender extends Context.Service<
   HtmlRender,
   {
@@ -230,12 +240,7 @@ export class HtmlRender extends Context.Service<
       localImages: boolean,
     ) => Effect.Effect<string, HtmlRenderPrepareError>;
     readonly publish: (
-      input: HtmlRenderSource & {
-        readonly threadId: ThreadId;
-        readonly title: string;
-        readonly height: number;
-        readonly localImages: boolean;
-      },
+      input: PublishInput,
     ) => Effect.Effect<
       HtmlRenderReference,
       | HtmlRenderFileError
@@ -715,14 +720,7 @@ const make = Effect.gen(function* () {
   const prepare = (html: string, localImages: boolean) =>
     preparePage(html, localImages).pipe(Effect.provideContext(services));
 
-  const publish = Effect.fn("HtmlRender.publish")(function* (
-    input: HtmlRenderSource & {
-      readonly threadId: ThreadId;
-      readonly title: string;
-      readonly height: number;
-      readonly localImages: boolean;
-    },
-  ) {
+  const publish = Effect.fn("HtmlRender.publish")(function* (input: PublishInput) {
     const source = yield* readSource(input);
     const html = yield* prepare(source, input.localImages);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
@@ -751,6 +749,23 @@ const make = Effect.gen(function* () {
           ...baseReference,
           ...(heights === undefined ? {} : { heights }),
         };
+        const decision = input.decision;
+        if (decision) {
+          return Scope.addFinalizer(
+            decision.scope,
+            Effect.suspend(() =>
+              decision.committed()
+                ? Effect.void
+                : fileSystem
+                    .remove(filePath, { force: true })
+                    .pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("Could not remove unpublished decision visual", cause),
+                      ),
+                    ),
+            ),
+          ).pipe(Effect.as(reference));
+        }
         return mcpSessions
           .recordHtmlRender(
             input.threadId,
@@ -769,7 +784,11 @@ const make = Effect.gen(function* () {
         Effect.all(
           [
             fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
-            mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
+            input.decision
+              ? Effect.void
+              : mcpSessions
+                  .takeHtmlRender(input.threadId, input, baseReference)
+                  .pipe(Effect.ignore),
           ],
           { discard: true },
         ),

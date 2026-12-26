@@ -321,6 +321,270 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
   });
 });
 
+it.effect("links each ask_decision visual to a durable question and routes its answer", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+    const providerThreadId = ProviderThreadId.make("provider-thread:asking");
+    const runId = RunId.make("run:asking");
+    yield* store.apply({
+      id: EventId.make("event:asking-provider"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: shell.providerInstanceId,
+        providerSessionId: ProviderSessionId.make("provider-session:runtime"),
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* store.apply({
+      id: EventId.make("event:asking-run"),
+      type: "run.created",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: shell.providerInstanceId,
+        modelSelection: shell.modelSelection,
+        providerThreadId,
+        userMessageId: MessageId.make("message:asking"),
+        rootNodeId: NodeId.make("node:asking"),
+        activeAttemptId: RunAttemptId.make("attempt:asking"),
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    const ask = (questions: readonly unknown[], clientRequestId: string | null = "layout") =>
+      server
+        .callTool({
+          name: "ask_decision",
+          arguments: {
+            ...(clientRequestId ? { clientRequestId } : {}),
+            subject: "Inbox",
+            questions,
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const choice = {
+      question: "Which layout?",
+      context: "The inbox must fit on a phone.",
+      options: [
+        { label: "List", description: "Show more names." },
+        { label: "Grid", description: "Show larger images." },
+      ],
+      recommendation: { choice: 1, confidence: 85, reason: "Names are easier to scan." },
+      visual: { html: "<p>Preview of both layouts</p>", height: 160 },
+    };
+    const fact = { question: "How many names?", context: "This determines the sample size." };
+    expect(String(yield* Effect.flip(ask([{ question: "Which?" }])))).toContain("context");
+    expect(
+      (yield* ask([{ ...choice, recommendation: { ...choice.recommendation, choice: 3 } }]))
+        .isError,
+    ).toBe(true);
+    expect((yield* ask([{ ...choice, visual: { path: "/tmp/denied.html" } }])).isError).toBe(true);
+    expect(
+      (yield* threads.getThreadRecords(threadId, ["runtimeRequests"])).runtimeRequests,
+    ).toHaveLength(0);
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const before = yield* fs.readDirectory(config.attachmentsDir);
+    expect((yield* ask([choice, fact])).isError).toBe(true);
+    expect(yield* fs.readDirectory(config.attachmentsDir)).toEqual(before);
+    yield* sessions.set({
+      environmentId,
+      threadId,
+      providerSessionId: "mcp-core-session",
+      providerInstanceId: shell.providerInstanceId,
+      endpoint: "http://localhost/mcp",
+      authorizationHeader: "test",
+      browserToolsAvailable: false,
+    });
+    const destination = {
+      handoffId: "move:decision",
+      environmentId: EnvironmentId.make("environment:other"),
+      label: "Other",
+    };
+    yield* threads.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("move:before-question"),
+      threadId,
+      expected: null,
+      handoff: { ...destination, state: "pending" },
+    });
+    expect((yield* ask([choice], "moving")).isError).toBe(true);
+    expect(yield* fs.readDirectory(config.attachmentsDir)).toEqual(before);
+    yield* threads.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("move:cancel"),
+      threadId,
+      expected: "pending",
+      handoff: null,
+    });
+    const result = yield* ask([choice, fact]);
+    expect(result.isError).not.toBe(true);
+    expect((yield* ask([choice, fact])).structuredContent).toEqual(result.structuredContent);
+    const records = yield* threads.getThreadRecords(threadId, [
+      "turnItems",
+      "runtimeRequests",
+      "runs",
+    ]);
+    expect((yield* ask([fact], null)).isError).not.toBe(true);
+    const sample = (yield* threads.getThreadRecords(threadId, [
+      "runtimeRequests",
+    ])).runtimeRequests.find((candidate) => candidate.id !== records.runtimeRequests[0]?.id)!;
+    const spoof = yield* Effect.flip(
+      threads.dispatch({
+        type: "runtime-request.respond",
+        threadId,
+        requestId: sample.id,
+        commandId: CommandId.make("respond:cancel-with-answer"),
+        createdBy: "agent",
+        decision: "cancel",
+        answers: { "1": "Ten" },
+      }),
+    );
+    expect(spoof).toMatchObject({ cause: "Only the user can answer this decision." });
+    yield* threads.dispatch({
+      type: "thread.user-input.dismiss",
+      commandId: CommandId.make("dismiss:sample"),
+      threadId,
+      requestId: sample.id,
+    });
+    const dismissed = yield* store.getRuntimeResponseContext(threadId, sample.id);
+    expect(dismissed.item?.status).toBe("cancelled");
+    expect(dismissed.request?.answers).toBeUndefined();
+    const run = records.runs[0]!;
+    yield* store.apply({
+      id: EventId.make("event:asking-finished"),
+      type: "run.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
+    });
+    const moved = yield* Effect.flip(
+      threads.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("move:pending-decision"),
+        threadId,
+        expected: null,
+        handoff: { ...destination, state: "departing" },
+      }),
+    );
+    expect(moved).toMatchObject({
+      cause: "Answer or dismiss the decision before moving this thread.",
+    });
+    expect(records.runtimeRequests).toHaveLength(1);
+    const request = records.runtimeRequests[0]!;
+    expect(request).toMatchObject({
+      kind: "user_input",
+      status: "pending",
+      responseCapability: { type: "message" },
+    });
+    expect(records.turnItems).toHaveLength(1);
+    const item = records.turnItems[0]!;
+    if (item.type !== "user_input_request") throw new Error("Missing native input");
+    const attachmentId = item.questions[0]?.decision?.htmlRender?.attachmentId;
+    expect(attachmentId).toBeTruthy();
+    expect(yield* store.getThreadAttachmentIds(threadId)).toContain(attachmentId);
+    expect(
+      yield* fs.readFileString(path.join(config.attachmentsDir, `${attachmentId}.html`)),
+    ).toContain("Preview of both layouts");
+    expect(item.questions[1]?.decision?.htmlRender).toBeUndefined();
+    expect(item.questions[0]?.decision?.recommendation).toEqual(choice.recommendation);
+    const forged = yield* Effect.flip(
+      threads.dispatch({
+        type: "runtime-request.respond",
+        threadId,
+        requestId: request.id,
+        commandId: CommandId.make("respond:agent"),
+        createdBy: "agent",
+        creationSource: "mcp",
+        answers: { "1": "Grid", "2": "Ten" },
+      }),
+    );
+    expect(forged).toMatchObject({ cause: "Only the user can answer this decision." });
+    yield* threads.dispatch({
+      type: "runtime-request.respond",
+      threadId,
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("respond:decision"),
+      requestId: request.id,
+      answers: { "1": "List", "2": "Eight" },
+    });
+    const after = yield* threads.getThreadRecords(threadId, [
+      "runtimeRequests",
+      "messages",
+      "turnItems",
+    ]);
+    expect(after.runtimeRequests.find((r) => r.id === request.id)?.status).toBe("resolved");
+    expect(after.messages.some((m) => m.text.includes("List") && m.text.includes("Eight"))).toBe(
+      true,
+    );
+    expect(after.turnItems.find((i) => i.id === item.id)).toMatchObject({
+      questions: item.questions,
+    });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerHtmlToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provide(ThreadViewers.layer),
+        Layer.provide(PreviewBrowser.layer),
+        Layer.provideMerge(
+          layerCoreSupport({
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId, {
+                runtimeMode: "approval-required",
+                activeRunId: null,
+              }),
+            ],
+            adapterRegistry: ProviderAdapterRegistry.layerSingle(
+              McpToolkitSupport.makeScriptedProviderAdapter({
+                instanceId: ProviderInstanceId.make("codex"),
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5",
+                cwd: process.cwd(),
+                capabilities: CodexProviderCapabilities,
+                turns: [],
+              }),
+            ),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect("returns an HTML render reference that Codex and Claude tool rows both carry", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
