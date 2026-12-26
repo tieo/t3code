@@ -2272,7 +2272,10 @@ const make = Effect.gen(function* () {
         message.text,
       );
       if (typeof data === "string") return yield* stay(data);
-      if (!scratch && !(yield* git.canPlace(cwd))) return yield* stay("workspace_incomplete");
+      if (!scratch) {
+        const blocker = yield* git.placementBlocker(cwd);
+        if (blocker) return yield* stay(blocker);
+      }
       while (true) {
         const decision = choose(yield* Clock.currentTimeMillis);
         if (decision.kind !== "place" || decision.environmentId === hereId)
@@ -2313,11 +2316,18 @@ const make = Effect.gen(function* () {
         return true;
       }
     },
-    Effect.catch((error) =>
-      Effect.logWarning("ThreadHandoff.placement unavailable", { reason: error._tag }).pipe(
-        Effect.as(false),
+    (effect, threadId, runId, _message, origin) =>
+      effect.pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("ThreadHandoff.placement unavailable", {
+            threadId,
+            runId,
+            origin,
+            reason: error._tag,
+            ...(error._tag === "HandoffGitStepError" ? { step: error.step } : {}),
+          }).pipe(Effect.as(false)),
+        ),
       ),
-    ),
   );
   if (Option.isSome(placement) && Option.isSome(scheduler))
     yield* Deferred.succeed(placement.value, placeRun);

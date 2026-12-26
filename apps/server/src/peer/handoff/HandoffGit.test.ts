@@ -170,6 +170,25 @@ const makeHttpSubmodule = (
   });
 
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
+  it.effect("keeps a plain folder local and accepts linked checkouts", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, laptop, outDir } = yield* repos;
+        assert.equal(yield* handoff.placementBlocker(outDir), "workspace_not_checkout");
+        assert.isUndefined(yield* handoff.placementBlocker(laptop));
+        const path = yield* Path.Path;
+        const linked = path.join(root, "linked");
+        yield* sh(laptop, ["worktree", "add", "--detach", linked, "HEAD"]);
+        assert.isUndefined(yield* handoff.placementBlocker(linked));
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(path.join(outDir, ".git"), "invalid gitfile\n");
+        const failure = yield* Effect.flip(handoff.placementBlocker(outDir));
+        assert.equal(failure.step, "rev-parse");
+      }),
+    ),
+  );
+
   it.effect("moves a sparse checkout containing orphaned gitlinks without .gitmodules", () =>
     Effect.scoped(
       Effect.gen(function* () {

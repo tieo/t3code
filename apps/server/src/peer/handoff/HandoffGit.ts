@@ -166,7 +166,12 @@ export class HandoffGit extends Context.Service<
   {
     /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
     readonly canPack: (cwd: string) => Effect.Effect<boolean>;
-    readonly canPlace: (cwd: string) => Effect.Effect<boolean, HandoffGitError>;
+    readonly placementBlocker: (
+      cwd: string,
+    ) => Effect.Effect<
+      "workspace_not_checkout" | "workspace_incomplete" | undefined,
+      HandoffGitStepError
+    >;
     /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
@@ -1379,9 +1384,15 @@ const make = Effect.gen(function* () {
     );
     return ignored.stdout === "" && !ignored.stdoutTruncated;
   });
-  const canPlace = Effect.fn("HandoffGit.canPlace")(function* (cwd: string) {
+  const placementBlocker = Effect.fn("HandoffGit.placementBlocker")(function* (cwd: string) {
+    // A linked worktree has a .git file. A subfolder must never move its parent checkout.
+    const marker = yield* fileSystem
+      .exists(path.join(cwd, ".git"))
+      .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "stat", cause })));
+    if (!marker) return "workspace_not_checkout" as const;
     const topLevel = yield* outPath(cwd, ["rev-parse", "--show-toplevel"]);
-    return path.resolve(cwd) === topLevel && (yield* includesAllFiles(topLevel));
+    if (path.resolve(cwd) !== topLevel) return "workspace_not_checkout" as const;
+    return (yield* includesAllFiles(topLevel)) ? undefined : ("workspace_incomplete" as const);
   });
 
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
@@ -2436,7 +2447,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, canPlace, pack, apply });
+  return HandoffGit.of({ canPack, placementBlocker, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);
