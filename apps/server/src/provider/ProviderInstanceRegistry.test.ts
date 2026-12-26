@@ -294,6 +294,49 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("an interrupted build leaves the registry usable for the next reconcile", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const never = yield* Deferred.make<void>();
+      let creates = 0;
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: (input) =>
+          Effect.gen(function* () {
+            creates++;
+            if (creates === 1) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(never);
+            }
+            return yield* CodexDriver.create({
+              ...input,
+              instanceId: ProviderInstanceId.make("live"),
+            });
+          }),
+      };
+      const instanceId = ProviderInstanceId.make("interrupted");
+      const entry = {
+        driver: CodexDriver.driverKind,
+        enabled: false,
+        config: makeCodexConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: {},
+      });
+      const fiber = yield* mutator
+        .reconcile({ [instanceId]: entry })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(entered);
+      yield* Fiber.interrupt(fiber);
+      yield* Fiber.await(fiber);
+      expect(yield* registry.getInstance(instanceId)).toBeUndefined();
+      yield* mutator.reconcile({ [instanceId]: entry });
+      expect(creates).toBe(2);
+      expect(yield* registry.getInstance(instanceId)).toBeDefined();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps the live instance when only displayName changes", () =>
     Effect.gen(function* () {
       let closed = 0;
