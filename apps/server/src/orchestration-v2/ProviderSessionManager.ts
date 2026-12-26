@@ -123,7 +123,7 @@ const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
 /** A provider process that never answers its handshake fails the open, not hangs the turn start. */
-export const PROVIDER_SESSION_OPEN_TIMEOUT_MS = 60_000;
+const PROVIDER_SESSION_OPEN_TIMEOUT_MS = 60_000;
 
 const busyTurnPrefix = (providerThreadId: ProviderThreadId) => `${providerThreadId}#`;
 const busyTurnKey = (providerThreadId: ProviderThreadId, runOrdinal: number) =>

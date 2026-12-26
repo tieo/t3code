@@ -149,13 +149,7 @@ const compileOnlyNotRun: ReadonlyArray<RegExp> = [
   /\bby\s+compiling(?:\s+it)?,?\s+not\s+(?:by\s+)?running\b/iu,
 ];
 
-/**
- * An explicit unverified or compile-only statement refuses settle unless negated.
- * Backtick-quoted spans do not count: a report that quotes gate output,
- * identifiers, or another thread's refusal mentions those strings without
- * claiming them (2026-12-26: a verified-ancestry report quoting
- * `latest message leaves work unverified` refused its own thread).
- */
+/** Quoted gate output can mention unverified work without making a claim about this thread. */
 function openUnverifiedSentence(sentences: string[]): string | null {
   for (const sentence of sentences) {
     const normalized = withoutCodeSpans(sentence);

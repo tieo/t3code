@@ -52,7 +52,7 @@ export const referencesLocalPath = (text: string) =>
 
 const GIB = 1024 ** 3;
 
-export function inferRolesFromLegacyLabels(
+function inferRolesFromLegacyLabels(
   label: string | undefined,
   settings: Pick<
     ServerSettings,
@@ -82,7 +82,7 @@ export function isUsableProviderSeat(
   return provider.auth.status === "authenticated";
 }
 
-export function usableProvidersOf(
+function usableProvidersOf(
   providers: ReadonlyArray<UsableProviderSeatInput>,
 ): ReadonlyArray<string> {
   const usable = new Set<string>();

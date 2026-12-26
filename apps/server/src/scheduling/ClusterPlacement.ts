@@ -121,7 +121,7 @@ export function matchesCapabilities(
   return true;
 }
 
-export function matchesProviderEligibility(
+function matchesProviderEligibility(
   node: Pick<HostNodeSnapshot, "usableProviders">,
   workload: Pick<PlacementWorkload, "provider" | "seatId">,
 ): boolean {
