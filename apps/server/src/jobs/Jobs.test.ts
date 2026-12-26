@@ -654,6 +654,7 @@ it.live("wakes its thread once when background work kept through a restart ends"
       yield* jobs.sweep;
       assert.lengthOf(dispatched, 0, "woke the thread while its work still ran");
       handedOver[0] = { ...kept, ended: true };
+      handedOver.push({ ...kept, unit: "t3code-muse-bbbbbbbb.scope", ended: true, processes: [] });
       yield* jobs.sweep;
       yield* jobs.sweep;
     }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, handedOver, settled })));
@@ -664,7 +665,10 @@ it.live("wakes its thread once when background work kept through a restart ends"
     assert.include(wake.text, `Output: ${outputPath}`);
     assert.include(wake.text, "line40");
     assert.include(wake.text, "exit status is unknown");
-    assert.deepEqual(settled, [{ unit: kept.unit, stop: false }]);
+    assert.deepEqual(settled, [
+      { unit: kept.unit, stop: false },
+      { unit: "t3code-muse-bbbbbbbb.scope", stop: false },
+    ]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
