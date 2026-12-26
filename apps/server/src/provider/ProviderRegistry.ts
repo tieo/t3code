@@ -86,6 +86,11 @@ export class ProviderRegistry extends Context.Service<
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
+    /** A launch must never rely on the display cache after a failed or superseded probe. */
+    readonly probeInstance: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<ServerProvider | undefined>;
+
     /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
     readonly reloadSecretsAndRefresh: (
       instanceId?: ProviderInstanceId,
@@ -916,7 +921,7 @@ export const layer = Layer.effect(
         .getInstance(instance.instanceId)
         .pipe(Effect.map((current) => current === instance));
 
-    const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
+    const probeSource = Effect.fn("probeSource")(function* (instance: ProviderInstance) {
       const providerSource = buildSnapshotSource(instance);
       // Enrichment can publish a newer snapshot before refresh returns its pre-enrichment probe.
       const probe = yield* providerSource.refresh.pipe(
@@ -924,13 +929,14 @@ export const layer = Layer.effect(
         Effect.exit,
       );
       // Settings can replace or remove the instance mid-probe; its late result or failure is stale.
-      if (!(yield* isCurrentInstance(instance))) {
-        return yield* Ref.get(providersRef);
-      }
-      const nextProvider = yield* probe;
-      return yield* correlateSnapshotWithSource(providerSource, nextProvider).pipe(
-        Effect.flatMap(syncProvider),
-      );
+      if (!(yield* isCurrentInstance(instance))) return undefined;
+      return yield* correlateSnapshotWithSource(providerSource, yield* probe);
+    });
+
+    const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
+      const provider = yield* probeSource(instance);
+      if (!provider) return yield* Ref.get(providersRef);
+      return yield* syncProvider(provider);
     });
 
     type RefreshAllCompletion = Deferred.Deferred<ReadonlyArray<ServerProvider>>;
@@ -1824,6 +1830,21 @@ export const layer = Layer.effect(
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
         refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+      probeInstance: Effect.fn("ProviderRegistry.probeInstance")(
+        function* (instanceId: ProviderInstanceId) {
+          yield* syncLiveSourcesAndContinue;
+          const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
+          if (!instance) return undefined;
+          const provider = yield* probeSource(instance);
+          if (provider) yield* syncProvider(provider);
+          return provider;
+        },
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Provider launch probe failed", { cause }).pipe(Effect.as(undefined)),
+        ),
+      ),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
         reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(
@@ -1864,6 +1885,7 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
     preloadAdapter: Effect.fn("ProviderRegistry.preloadAdapter")(() => Effect.void),
     refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
     refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),
+    probeInstance: () => Effect.undefined,
     reloadSecretsAndRefresh: Effect.fn("ProviderRegistry.reloadSecretsAndRefresh")(() =>
       Effect.succeed([]),
     ),

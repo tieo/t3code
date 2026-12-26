@@ -220,6 +220,8 @@ function makeRegistry(
       getProviders: Ref.get(providersRef),
       refresh: () => Ref.get(providersRef),
       refreshInstance: () => Ref.get(providersRef),
+      probeInstance: (id) =>
+        Ref.get(providersRef).pipe(Effect.map((list) => list.find((p) => p.instanceId === id))),
       reloadSecretsAndRefresh: () => Ref.get(providersRef),
       rebuildMissingAndRefresh: Ref.get(providersRef),
       applySecretAndRefresh: () => Ref.get(providersRef),

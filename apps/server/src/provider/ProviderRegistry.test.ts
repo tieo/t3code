@@ -3241,6 +3241,8 @@ it.layer(
           assert.deepStrictEqual(yield* registry.refreshInstance(codexInstanceId), [
             withBundledCompatibility(cachedProvider),
           ]);
+          assert.strictEqual(yield* registry.probeInstance(codexInstanceId), undefined);
+          assert.strictEqual((yield* registry.getProviders)[0]?.auth.status, "authenticated");
         }).pipe(Effect.provide(runtimeServices));
       }),
     );

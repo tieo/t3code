@@ -531,22 +531,22 @@ const launchesThread = McpToolAccess.startsThreads(
             ? requestedSelection
             : { ...requestedSelection, options };
         });
-        const providers =
-          input.delegatedFrom === undefined
-            ? yield* registry.getProviders
-            : yield* registry
-                .refreshInstance(instanceId)
-                .pipe(Effect.timeoutOption("5 seconds"), Effect.map(Option.getOrUndefined));
+        let providers: ReadonlyArray<ServerProvider>;
         if (input.delegatedFrom !== undefined) {
-          const instance = providers?.find((provider) => provider.instanceId === instanceId);
+          const instance = yield* registry
+            .probeInstance(instanceId)
+            .pipe(Effect.timeoutOption("5 seconds"), Effect.map(Option.getOrUndefined));
           if (!instance || !ClusterScheduler.isUsableProviderSeat(instance)) {
             return yield* new OrchestratorMcpFailure({
               code: "provider_unavailable",
               message: `No authenticated provider instance ${instanceId} is ready for delegation.`,
             });
           }
+          providers = [instance];
+        } else {
+          providers = yield* registry.getProviders;
         }
-        const checked = validateSelection(providers ?? []);
+        const checked = validateSelection(providers);
         validatedModelSelection = yield* cwd === undefined
           ? checked
           : checked.pipe(
