@@ -14785,6 +14785,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND json_extract(prompt.payload_json, '$.scheduledTaskId') IS NOT NULL
                 )
                 OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_messages reply
+                  WHERE reply.run_id = r.run_id AND reply.role = 'assistant'
+                    AND json_array_length(reply.payload_json, '$.attachments') > 0
+                )
+                OR EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items shown
                   WHERE shown.run_id = r.run_id AND shown.inline_work_output = 1
                     AND shown.type = 'dynamic_tool' AND shown.status = 'completed'

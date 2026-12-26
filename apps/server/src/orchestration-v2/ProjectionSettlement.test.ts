@@ -919,6 +919,7 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
         readonly createdBy: "user" | "agent";
         readonly creationSource: "web" | "mcp";
         readonly scheduledTaskId?: ScheduledTaskId;
+        readonly imageRunId?: RunId;
       },
     ) {
       yield* store.apply({
@@ -931,11 +932,22 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
           creationSource: overrides.creationSource,
           id: MessageId.make(id),
           threadId,
-          runId: null,
+          runId: overrides.imageRunId ?? null,
           nodeId: null,
-          role: "user",
+          role: overrides.imageRunId === undefined ? "user" : "assistant",
           text: "prompt",
-          attachments: [],
+          attachments:
+            overrides.imageRunId === undefined
+              ? []
+              : [
+                  {
+                    type: "image",
+                    id: "result",
+                    name: "result.png",
+                    mimeType: "image/png",
+                    sizeBytes: 120,
+                  },
+                ],
           streaming: false,
           createdAt: old,
           updatedAt: old,
@@ -984,6 +996,12 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
     yield* createRun(agentMcp);
     yield* message(agentMcp, `message:${agentMcp}`, { createdBy: "agent", creationSource: "mcp" });
 
+    const agentReport = yield* createThread("agent-report", { createdBy: "agent" });
+    yield* message(agentReport, `message:${agentReport}`, {
+      createdBy: "agent",
+      creationSource: "mcp",
+      imageRunId: yield* createRun(agentReport),
+    });
     const agentScheduled = yield* createThread("agent-scheduled-only", { createdBy: "agent" });
     yield* createRun(agentScheduled);
     yield* message(agentScheduled, `message:${agentScheduled}`, {
@@ -1013,6 +1031,8 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
     assert.equal(byId.get(human)?.hasHumanParticipation, true);
     assert.equal(byId.get(agentMcp)?.hasHumanParticipation, false);
     assert.equal(byId.get(agentScheduled)?.hasHumanParticipation, false);
+    assert.equal(byId.get(agentReport)?.hasReviewOutput, true);
+    assert.equal(byId.get(agentMcp)?.hasReviewOutput, false);
     assert.equal(byId.get(agentUserMessage)?.hasHumanParticipation, true);
     assert.equal(byId.get(agentResolved)?.hasHumanParticipation, true);
     assert.include(
