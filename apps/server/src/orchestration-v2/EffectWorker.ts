@@ -391,9 +391,7 @@ export const layerExecutorWithOptions = (
       // Age is durable from the run's requested time: the in-memory streak resets
       // whenever the start effect is requeued or redispatched, which stranded
       // aged starts behind pressure forever.
-      const runRow = yield* projectionStore
-        .getRun(effect.threadId, runId)
-        .pipe(Effect.option);
+      const runRow = yield* projectionStore.getRun(effect.threadId, runId).pipe(Effect.option);
       const requestedAtMs =
         Option.isSome(runRow) && runRow.value !== undefined
           ? DateTime.toEpochMillis(runRow.value.requestedAt)
@@ -406,8 +404,7 @@ export const layerExecutorWithOptions = (
           : priorDeferral !== undefined &&
             nowForAgeMs - priorDeferral.sinceMs >= AGED_START_PRESSURE_BYPASS_MS;
       const agedPastLocalLimit =
-        requestedAtMs !== undefined &&
-        nowForAgeMs - requestedAtMs >= AGED_START_LOCAL_BYPASS_MS;
+        requestedAtMs !== undefined && nowForAgeMs - requestedAtMs >= AGED_START_LOCAL_BYPASS_MS;
       const pressureExempt = startExempt || agedPastPressure;
       const hold: { readonly reason: OrchestrationV2StartDeferralReason } | undefined =
         effect.request.type !== "provider-turn.start"

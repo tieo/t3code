@@ -78,10 +78,7 @@ const LIGHT_ROLE_PENALTY: Record<HostNodeRole, number> = {
   desktop: 50,
 };
 
-function isWorkSeatId(
-  seatId: string | undefined,
-  workSeatIds?: ReadonlyArray<string>,
-): boolean {
+function isWorkSeatId(seatId: string | undefined, workSeatIds?: ReadonlyArray<string>): boolean {
   if (seatId === undefined) return false;
   const trimmed = seatId.trim();
   if (trimmed === "") return false;
