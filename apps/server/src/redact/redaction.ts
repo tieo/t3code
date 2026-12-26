@@ -161,7 +161,7 @@ const quote = (identifier: string) => `"${identifier.replaceAll('"', '""')}"`;
  * Rewrites the text and blob values that hold a value, then drops the old pages. Works on bytes,
  * since a JavaScript string round trip truncates at NUL and replaces invalid UTF-8.
  */
-export function redactDatabase(path: string, values: ReadonlyArray<string>): number {
+function redactDatabase(path: string, values: ReadonlyArray<string>): number {
   const needles = secretForms(values).map((form) => Buffer.from(form));
   const db = new NodeSqlite.DatabaseSync(path, { enableForeignKeyConstraints: false });
   try {
