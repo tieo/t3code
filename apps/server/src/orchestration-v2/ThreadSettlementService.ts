@@ -277,6 +277,7 @@ export function isAutoSettlementCandidate(
   thread: Omit<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">,
   nowMs: number,
 ): boolean {
+  if (thread.unansweredMessageIds?.length) return false;
   if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
   if (
     thread.settledOverride === "active" &&
@@ -323,6 +324,7 @@ export function threadWaitsOnBackgroundWork(
   thread: ProjectionStore.ProjectionSettlementCandidate,
   nowMs: number,
 ): boolean {
+  if (thread.unansweredMessageIds?.length) return false;
   if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;
@@ -374,6 +376,7 @@ export function threadWaitSnoozeUntil(
   nowMs: number,
   jobPending = false,
 ): ThreadWaitSignal | null {
+  if (thread.unansweredMessageIds?.length) return null;
   if (thread.archivedAt !== null || thread.settledOverride != null) return null;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return null;
   if (thread.pendingRuntimeRequest !== null || (thread.pendingGuestMessageCount ?? 0) > 0)

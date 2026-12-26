@@ -1071,3 +1071,82 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
     assert.isFalse("snoozeReason" in shell.threads.find((thread) => thread.id === agentMcp)!);
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect(
+  "keeps failed human prompts visible across unrelated turns until answered, repeated or dismissed",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* createThread("unanswered");
+      const message = Effect.fn(function* (
+        runId: RunId,
+        text: string,
+        seconds: number,
+        role: "user" | "assistant" = "user",
+      ) {
+        const id = MessageId.make(role === "user" ? `message:${runId}` : `answer:${runId}`);
+        const at = DateTime.add(old, { seconds });
+        yield* store.apply({
+          id: EventId.make(`event:${id}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id,
+            threadId,
+            runId,
+            nodeId: null,
+            role,
+            text,
+            attachments: [],
+            streaming: false,
+            createdBy: role === "user" ? "user" : "agent",
+            creationSource: role === "user" ? "web" : "provider",
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        return id;
+      });
+      const first = yield* createRun(threadId, "failed", 233);
+      const question = yield* message(first, "What is the inbox?", 1);
+      const request = yield* message(
+        yield* createRun(threadId, "failed", 234),
+        "Share the tips",
+        2,
+      );
+      const other = yield* createRun(threadId, "completed", 235);
+      yield* message(other, "Open the video", 3);
+      yield* message(other, "Opened", 4, "assistant");
+      const pending = Effect.gen(function* () {
+        return (yield* store.getThreadShell(threadId))?.unansweredMessageIds ?? [];
+      });
+      assert.deepEqual(yield* pending, [question, request]);
+      const candidate = (yield* store.getSettlementCandidates()).find((row) => row.id === threadId);
+      assert.isDefined(candidate);
+      assert.deepEqual(candidate.unansweredMessageIds, [question, request]);
+      assert.isFalse(
+        ThreadSettlementService.isAutoSettlementCandidate(candidate, DateTime.toEpochMillis(now)),
+      );
+      yield* message(first, "The sidebar", 5, "assistant");
+      assert.deepEqual(yield* pending, [request]);
+      yield* message(yield* createRun(threadId, "completed", 236), "Share the tips", 6);
+      yield* message(yield* createRun(threadId, "cancelled", 237), "Withdrawn", 7);
+      assert.deepEqual(yield* pending, []);
+      const last = yield* message(yield* createRun(threadId, "failed", 238), "One more", 8);
+      assert.deepEqual(yield* pending, [last]);
+      yield* store.apply({
+        id: EventId.make("event:dismiss"),
+        type: "thread.settled",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...(yield* store.getThread(threadId)),
+          settledOverride: "settled",
+          settledAt: now,
+          dismissedFailuresThrough: DateTime.formatIso(now),
+        },
+      });
+      assert.deepEqual(yield* pending, []);
+    }).pipe(Effect.provide(layerSql)),
+);

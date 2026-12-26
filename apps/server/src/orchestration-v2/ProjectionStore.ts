@@ -391,6 +391,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunStartedAt"
   | "latestRunCompletedAt"
   | "attention"
+  | "unansweredMessageIds"
   | "latestRunQuiet"
   | "latestUserMessageAt"
   | "status"
@@ -2128,6 +2129,7 @@ type ShellThreadRow = {
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
+  readonly unanswered_json: string;
   readonly latest_run_quiet_tools_json: string | null;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -2181,6 +2183,7 @@ type SettlementThreadRow = Pick<
   | "latest_run_requested_at"
   | "latest_run_started_at"
   | "latest_run_completed_at"
+  | "unanswered_json"
   | "latest_run_quiet_tools_json"
   | "latest_user_message_at"
   | "has_actionable_proposed_plan"
@@ -3253,6 +3256,7 @@ function isToolReply(item: { readonly toolName: string | null; readonly output?:
   return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
 }
 
+const decodeUnanswered = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(MessageId)));
 const decodeQuietRunTools = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Array(Schema.Struct({ toolName: Schema.NullOr(Schema.String), output: Schema.Unknown })),
@@ -3293,6 +3297,7 @@ type ShellThreadState = {
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
+  readonly unansweredMessageIds?: ReadonlyArray<MessageId> | undefined;
   readonly latestRunQuiet: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -3388,6 +3393,7 @@ function shellFromState(input: {
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
+    unansweredMessageIds: input.state.unansweredMessageIds,
     latestRunQuiet: input.state.latestRunQuiet,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -14324,6 +14330,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    // A later successful turn may be unrelated. Only a response on this run or a
+    // replacement human request with the same content retires the failed prompt.
+    const unansweredMessages = sql`(
+      SELECT json_group_array(m.message_id ORDER BY f.ordinal)
+      FROM orchestration_v2_projection_runs f
+      JOIN orchestration_v2_projection_messages m
+        ON m.message_id = json_extract(f.payload_json, '$.userMessageId')
+        AND m.run_id = f.run_id
+      WHERE f.thread_id = t.thread_id AND f.status = 'failed'
+        AND COALESCE(f.completed_at, f.requested_at) > COALESCE(json_extract(t.payload_json, '$.dismissedFailuresThrough'), '')
+        AND m.role = 'user' AND m.streaming = 0
+        AND json_extract(m.payload_json, '$.createdBy') = 'user'
+        AND json_extract(m.payload_json, '$.creationSource') IN ('web', 'mobile')
+        AND (trim(json_extract(m.payload_json, '$.text')) <> '' OR json_array_length(m.payload_json, '$.attachments') > 0)
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages a
+          WHERE a.run_id = f.run_id AND a.role = 'assistant' AND a.streaming = 0
+            AND (trim(json_extract(a.payload_json, '$.text')) <> '' OR json_array_length(a.payload_json, '$.attachments') > 0)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages n
+          WHERE n.thread_id = m.thread_id AND n.created_at > m.created_at AND n.role = 'user'
+            AND n.streaming = 0 AND json_extract(n.payload_json, '$.createdBy') = 'user'
+            AND json_extract(n.payload_json, '$.creationSource') IN ('web', 'mobile')
+            AND trim(json_extract(n.payload_json, '$.text')) = trim(json_extract(m.payload_json, '$.text'))
+            AND json_extract(n.payload_json, '$.attachments') IS json_extract(m.payload_json, '$.attachments')
+        )
+    )`;
+
     // Mirrors isQuietRunForShell up to the tool check, which quietRunFromToolsJson finishes.
     // NULL when the run is not a quiet candidate, else a JSON array of its possible tool replies.
     // A sent message or rendered page always sets inline_work_output, and the markers keep
@@ -14469,6 +14504,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
+              ${unansweredMessages} AS unanswered_json,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
@@ -14950,6 +14986,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
+              ${unansweredMessages} AS unanswered_json,
               json_extract(r.payload_json, '$.queueHeld') AS latest_run_queue_held,
               json_extract(r.payload_json, '$.queueHoldReason') AS latest_run_queue_hold_reason,
               json_extract(r.payload_json, '$.queueRetryAt') AS latest_run_queue_retry_at,
@@ -15201,6 +15238,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_run_completed_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
+                  unansweredMessageIds:
+                    row.unanswered_json === "[]"
+                      ? undefined
+                      : yield* decodeUnanswered(row.unanswered_json),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
                   ...(row.latest_run_queue_held === 1 ? { latestRunQueueHeld: true } : {}),
                   ...(row.latest_run_queue_hold_reason === "restart" ||
@@ -15530,6 +15571,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
+          unansweredMessageIds:
+            row.unanswered_json === "[]" ? undefined : yield* decodeUnanswered(row.unanswered_json),
           latestRunQuiet,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
