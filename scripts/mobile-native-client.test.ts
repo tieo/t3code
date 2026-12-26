@@ -8,7 +8,14 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { FetchHttpClient } from "effect/http";
 
-import { NativeClientError, nativeBuildMode, resolveArtifact } from "./mobile-native-client.ts";
+import {
+  NativeClientError,
+  extractSavedServerOrigins,
+  isLoopbackServerOrigin,
+  isPrivateServerHost,
+  nativeBuildMode,
+  resolveArtifact,
+} from "./mobile-native-client.ts";
 
 const fingerprint = "b".repeat(40);
 // No PATH and no shared cache: a build or Blacksmith dispatch that slips through fails fast.
@@ -83,6 +90,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.la
           Effect.provideService(HostProcess.Environment, env),
         );
         assert.strictEqual(artifact.source, "local");
+      }),
+    );
+  },
+);
+
+// The post-install saved-server check (bug my4cd9ar-61f76a0e): origins are
+// mined from the raw client database bytes; loopback T3 origins are dead on
+// a phone, private/LAN/tailnet hosts are plausible saved servers.
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer))(
+  "saved server origins",
+  (it) => {
+    it.effect("extracts unique origins and classifies hosts", () =>
+      Effect.gen(function* () {
+        const dbText = [
+          "payload {\"environments\":[{\"baseUrl\":\"https://t3.example.com\"},{\"baseUrl\":\"http://127.0.0.1:16644\"}]}",
+          "cache https://github.com/tieo/t3code/pull/12 and http://192.0.2.50:16644/stream",
+          "dup https://t3.example.com/pair#token=ABC trailing http://[::1 garbage",
+        ].join("\n");
+        assert.deepEqual(extractSavedServerOrigins(dbText), [
+          "http://127.0.0.1:16644",
+          "http://192.0.2.50:16644",
+          "https://github.com",
+          "https://t3.example.com",
+        ]);
+        assert.isTrue(isLoopbackServerOrigin("http://127.0.0.1:16644"));
+        assert.isTrue(isLoopbackServerOrigin("http://localhost:8081"));
+        assert.isFalse(isLoopbackServerOrigin("https://t3.example.com"));
+        assert.isTrue(isPrivateServerHost("http://printer.local:16644"));
+        assert.isTrue(isPrivateServerHost("https://host.tail1234.ts.net"));
+        assert.isFalse(isPrivateServerHost("http://192.0.2.50:16644"));
+        assert.isFalse(isPrivateServerHost("https://t3.example.com"));
+        assert.isFalse(isPrivateServerHost("https://github.com"));
       }),
     );
   },
