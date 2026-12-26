@@ -6,8 +6,10 @@ import { classifyHostHealth } from "./hostHealth.ts";
 import {
   DEFAULT_WAKE_BURST_LIMITER_CONFIG,
   evaluateWakeBurstAdmission,
+  HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS,
   initialWakeBurstLimiterState,
   isAutomaticWakeMessage,
+  isPriorityWakeTarget,
   releaseWakeBurstSlot,
   wakeBurstTargetForMessage,
 } from "./wakeBurstLimiter.ts";
@@ -143,6 +145,84 @@ describe("wakeBurstLimiter", () => {
     if (!decision.allowed) {
       NodeAssert.equal(decision.reason, "sender_thread_cap");
     }
+  });
+
+  it("admits a priority target past every cap while the same wake without priority is paced", () => {
+    const t0 = Date.parse("2026-12-26T00:30:00Z");
+    // Sender cap, concurrency cap, and rate cap all tripped at once.
+    const primed = {
+      inFlight: 99,
+      recentWakeTimestampsMs: Array.from({ length: 10 }, () => t0),
+      recentBySender: new Map([
+        [
+          `thread:${orchestratorThreadId}`,
+          [1, 2, 3].map((index) => ({
+            targetThreadId: ThreadId.make(`thread:primed-${index}`),
+            timestampMs: t0,
+          })),
+        ],
+      ]),
+      nextPacedSlotMs: 0,
+    };
+    const message = { createdBy: "system" as const };
+    const targetThreadId = ThreadId.make("thread:priority-target");
+
+    const paced = evaluateWakeBurstAdmission(primed, elevated12Core, t0 + 1_000, {
+      ...wakeBurstTargetForMessage(targetThreadId, message),
+      senderKey: `thread:${orchestratorThreadId}`,
+    });
+    NodeAssert.equal(paced.allowed, false);
+
+    const priorityTarget = wakeBurstTargetForMessage(targetThreadId, message, {
+      priority: true,
+    });
+    NodeAssert.equal(priorityTarget.priority, true);
+    const admitted = evaluateWakeBurstAdmission(primed, elevated12Core, t0 + 1_000, {
+      ...priorityTarget,
+      senderKey: `thread:${orchestratorThreadId}`,
+    });
+    NodeAssert.equal(admitted.allowed, true);
+    if (admitted.allowed) {
+      // Priority wakes still record, so they count against later discretionary wakes.
+      NodeAssert.equal(admitted.nextState.inFlight, 100);
+      NodeAssert.equal(admitted.nextState.recentWakeTimestampsMs.length, 11);
+    }
+  });
+
+  it("counts pinned and recently human-driven threads as priority wake targets", () => {
+    const nowMs = Date.parse("2026-12-26T00:30:00Z");
+    NodeAssert.equal(
+      isPriorityWakeTarget({ pinned: true, latestUserAuthoredAtMs: null, nowMs }),
+      true,
+    );
+    NodeAssert.equal(
+      isPriorityWakeTarget({
+        pinned: false,
+        latestUserAuthoredAtMs: nowMs - 5 * 60_000,
+        nowMs,
+      }),
+      true,
+    );
+    NodeAssert.equal(
+      isPriorityWakeTarget({
+        pinned: false,
+        latestUserAuthoredAtMs: nowMs - HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS - 1,
+        nowMs,
+      }),
+      false,
+    );
+    NodeAssert.equal(
+      isPriorityWakeTarget({ pinned: false, latestUserAuthoredAtMs: null, nowMs }),
+      false,
+    );
+    NodeAssert.equal(
+      isPriorityWakeTarget({
+        pinned: false,
+        latestUserAuthoredAtMs: nowMs + 60_000,
+        nowMs,
+      }),
+      false,
+    );
   });
 
   it("replays the 2026-12-25T19:41:17Z wake-burst incident (20 wakes in 80s on a 12-core host): caps at <=3/60s and queues all 20 without dropping", () => {

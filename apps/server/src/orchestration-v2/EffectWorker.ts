@@ -59,6 +59,7 @@ import {
   evaluateWakeBurstAdmission,
   initialWakeBurstLimiterState,
   isAutomaticWakeMessage,
+  isPriorityWakeTarget,
   releaseWakeBurstSlot,
   wakeBurstTargetForMessage,
   type WakeBurstLimiterConfig,
@@ -267,7 +268,24 @@ export const layerExecutorWithOptions = (
       if (automaticWake) {
         const health = readHealth();
         const nowMs = yield* Clock.currentTimeMillis;
-        const target = wakeBurstTargetForMessage(effect.threadId, runMessage);
+        // A pinned or recently human-driven thread's wake is never paced: the person
+        // driving it must not wait behind caps meant for discretionary wakes.
+        const shell = yield* projectionStore
+          .getThreadShell(effect.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        const priority = isPriorityWakeTarget({
+          pinned: shell?.pinnedAt != null,
+          latestUserAuthoredAtMs:
+            shell?.latestUserAuthoredMessageAt == null
+              ? null
+              : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
+          nowMs,
+        });
+        const target = wakeBurstTargetForMessage(
+          effect.threadId,
+          runMessage,
+          priority ? { priority: true } : undefined,
+        );
         const admission = yield* Ref.modify(wakeLimiter, (state) => {
           const decision = evaluateWakeBurstAdmission(
             state,

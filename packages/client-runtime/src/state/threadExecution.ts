@@ -171,6 +171,8 @@ export function presentProviderStarting(input: {
   readonly driver: ProviderDriverKind | undefined;
   readonly displayName?: string | undefined;
   readonly phase?: string | undefined;
+  /** The server has not begun the provider turn yet (paced, held, or queued behind capacity). */
+  readonly waitingToStart?: boolean;
 }): Pick<
   ThreadRunSummary,
   "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting"
@@ -179,9 +181,11 @@ export function presentProviderStarting(input: {
     input.displayName?.trim() ||
     (input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver]);
   const label =
-    name === undefined
-      ? msg({ context: "a provider is launching" })`Starting`
-      : providerStartingPhase(input.phase, name);
+    input.waitingToStart === true
+      ? msg`Waiting to start`
+      : name === undefined
+        ? msg({ context: "a provider is launching" })`Starting`
+        : providerStartingPhase(input.phase, name);
   return {
     providerStartingLabel: markedTextEnglish([label]),
     providerStartingLabelMsg: label,
@@ -207,6 +211,7 @@ function providerStarting(
   session: OrchestrationV2ProviderSession | undefined,
   phase: string | undefined,
   providers: ProviderDrivers | undefined,
+  waitingToStart = false,
 ) {
   const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
   return presentProviderStarting({
@@ -214,6 +219,7 @@ function providerStarting(
     driver: session?.driver ?? provider?.driver,
     displayName: provider?.displayName,
     phase,
+    waitingToStart,
   });
 }
 
@@ -252,7 +258,16 @@ function summarizeThreadRun(
     ...(turnStatus === undefined
       ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
         (phase !== undefined || sessionNeedsLaunch(session))
-        ? providerStarting(run, session, phase, providers)
+        ? providerStarting(
+            run,
+            session,
+            phase,
+            providers,
+            // No phase and no turn yet: the server has not begun the launch (a paced or
+            // held start), so naming the provider as starting would look hung.
+            phase === undefined &&
+              !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId),
+          )
         : {}
       : turnStatus === "pending" || turnStatus === "running"
         ? phase === undefined || runHasProviderOutput(projection, run.id)

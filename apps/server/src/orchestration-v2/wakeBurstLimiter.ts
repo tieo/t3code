@@ -63,6 +63,27 @@ export interface WakeBurstTarget {
   readonly senderKey: string;
   /** True when the sender is waking a different thread (counts toward the per-sender other-threads cap). */
   readonly isOtherThread: boolean;
+  /**
+   * True for a pinned or recently human-driven target thread. Priority wakes are admitted
+   * past every burst cap (they still record their timestamps, so they count for later
+   * non-priority wakes): a worker restart burst must never starve the thread a person
+   * is actively driving behind the caps meant for discretionary wakes.
+   */
+  readonly priority?: boolean;
+}
+
+/** How recent a human-authored message must be for its thread's wakes to count as priority. */
+export const HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS = 15 * 60_000;
+
+export function isPriorityWakeTarget(input: {
+  readonly pinned: boolean;
+  readonly latestUserAuthoredAtMs: number | null;
+  readonly nowMs: number;
+}): boolean {
+  if (input.pinned) return true;
+  if (input.latestUserAuthoredAtMs === null) return false;
+  const ageMs = input.nowMs - input.latestUserAuthoredAtMs;
+  return ageMs >= 0 && ageMs < HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS;
 }
 
 export type WakeBurstDeferReason = "sender_thread_cap" | "concurrency_cap" | "rate_cap";
@@ -97,12 +118,15 @@ export function wakeBurstTargetForMessage(
     OrchestrationV2ConversationMessage,
     "senderThreadId" | "linkedSender" | "scheduledTaskId" | "createdBy"
   >,
+  options?: { readonly priority?: boolean },
 ): WakeBurstTarget {
+  const priority = options?.priority === true ? { priority: true as const } : {};
   if (message.linkedSender !== undefined) {
     return {
       targetThreadId,
       senderKey: `linked:${message.linkedSender.environmentId}:${message.linkedSender.threadId}`,
       isOtherThread: true,
+      ...priority,
     };
   }
   if (message.senderThreadId !== undefined) {
@@ -110,6 +134,7 @@ export function wakeBurstTargetForMessage(
       targetThreadId,
       senderKey: `thread:${message.senderThreadId}`,
       isOtherThread: message.senderThreadId !== targetThreadId,
+      ...priority,
     };
   }
   if (message.scheduledTaskId !== undefined) {
@@ -117,12 +142,14 @@ export function wakeBurstTargetForMessage(
       targetThreadId,
       senderKey: `scheduled:${message.scheduledTaskId}`,
       isOtherThread: true,
+      ...priority,
     };
   }
   return {
     targetThreadId,
     senderKey: `system:${message.createdBy}`,
     isOtherThread: true,
+    ...priority,
   };
 }
 
@@ -228,7 +255,7 @@ export function evaluateWakeBurstAdmission(
     };
   }
 
-  if (target.isOtherThread) {
+  if (target.isOtherThread && target.priority !== true) {
     const senderEntries = prunedSenders.get(target.senderKey) ?? [];
     const distinctTargets = new Set(senderEntries.map((entry) => entry.targetThreadId));
     if (
@@ -261,7 +288,7 @@ export function evaluateWakeBurstAdmission(
   const maxConcurrent = severe ? config.maxConcurrentSevereLoad : config.maxConcurrentHighLoad;
   const maxPerMinute = severe ? config.maxPerMinuteSevereLoad : config.maxPerMinuteHighLoad;
 
-  if (state.inFlight >= maxConcurrent) {
+  if (target.priority !== true && state.inFlight >= maxConcurrent) {
     const baseTarget = nowMs + config.paceIntervalMs;
     const { retryDelayMs, nextPacedSlotMs } = computeStaggeredDelay(
       nowMs,
@@ -283,7 +310,7 @@ export function evaluateWakeBurstAdmission(
     };
   }
 
-  if (bounded.length >= maxPerMinute) {
+  if (target.priority !== true && bounded.length >= maxPerMinute) {
     const oldestRelevantTs = bounded[bounded.length - maxPerMinute] ?? nowMs;
     const windowResetMs = oldestRelevantTs + config.windowMs;
     const baseTarget = Math.max(nowMs + config.paceIntervalMs, windowResetMs);

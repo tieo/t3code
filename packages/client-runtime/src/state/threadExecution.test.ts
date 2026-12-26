@@ -452,7 +452,56 @@ describe("thread execution presentation", () => {
   });
 
   it("names a starting provider by its instance display name, falling back to the driver label", () => {
-    const startingRun = run("run-starting", 1, "starting");
+    const attemptId = RunAttemptId.make("attempt-starting");
+    const startingRun = { ...run("run-starting", 1, "starting"), activeAttemptId: attemptId };
+    const projection = {
+      ...v2Projection,
+      runs: [startingRun],
+      providerTurns: [
+        {
+          id: ProviderTurnId.make("provider-turn-starting"),
+          providerThreadId: ProviderThreadId.make("provider-thread-starting"),
+          nodeId: NodeId.make("node-starting"),
+          runAttemptId: attemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "pending" as const,
+          startedAt: now,
+          completedAt: null,
+        },
+      ],
+      providerSessions: [
+        {
+          id: ProviderSessionId.make("session-starting"),
+          driver: ProviderDriverKind.make("acpRegistry"),
+          providerInstanceId: startingRun.providerInstanceId,
+          status: "starting" as const,
+          cwd: "/repo",
+          model: null,
+          capabilities: {} as never,
+          startupPhase: "plugins",
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      ],
+      updatedAt: now,
+    };
+    const instanceId = startingRun.providerInstanceId;
+    const driver = ProviderDriverKind.make("acpRegistry");
+
+    expect(
+      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }])
+        ?.providerStartingLabel,
+    ).toBe("Loading OMP plugins");
+    expect(
+      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: undefined }])
+        ?.providerStartingLabel,
+    ).toBe("Loading ACP Registry plugins");
+  });
+
+  it("shows a pre-turn starting run as waiting to start, not as a provider launch", () => {
+    const startingRun = run("run-deferred", 1, "starting");
     const projection = { ...v2Projection, runs: [startingRun], updatedAt: now };
     const instanceId = startingRun.providerInstanceId;
     const driver = ProviderDriverKind.make("acpRegistry");
@@ -460,11 +509,7 @@ describe("thread execution presentation", () => {
     expect(
       deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }])
         ?.providerStartingLabel,
-    ).toBe("Starting OMP");
-    expect(
-      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: undefined }])
-        ?.providerStartingLabel,
-    ).toBe("Starting ACP Registry");
+    ).toBe("Waiting to start");
   });
 });
 

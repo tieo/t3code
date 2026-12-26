@@ -15,6 +15,8 @@ import {
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+
+import { isAutomaticWakeMessage } from "./wakeBurstLimiter.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -295,6 +297,40 @@ function resolveDeliveryIntent(
     return { type: "restart_active", targetRunId: activeRun.id };
   }
   return { type: "queue_after_active" };
+}
+
+/**
+ * The pre-turn automatic wake a human message supersedes instead of queueing behind:
+ * nothing has run yet, so stopping it loses no output. A wake whose turn already
+ * exists is left alone; the message joins that turn normally.
+ */
+export function humanTakeoverOfPrestartAutomaticRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "providerTurns">,
+  message: Pick<
+    Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    "createdBy" | "scheduledTaskId"
+  >,
+): RunId | undefined {
+  if (message.createdBy !== "user" || message.scheduledTaskId !== undefined) return undefined;
+  const active = projection.runs.findLast(isActiveRun);
+  if (active?.status !== "starting") return undefined;
+  if (
+    active.activeAttemptId != null &&
+    projection.providerTurns.some((turn) => turn.runAttemptId === active.activeAttemptId)
+  ) {
+    return undefined;
+  }
+  const activeMessage = projection.messages.find(
+    (candidate) => candidate.id === active.userMessageId,
+  );
+  if (
+    activeMessage === undefined ||
+    !isAutomaticWakeMessage(activeMessage) ||
+    isNativeMaintenanceCommand(activeMessage)
+  ) {
+    return undefined;
+  }
+  return active.id;
 }
 
 interface CapabilityCheckInput {

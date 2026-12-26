@@ -177,6 +177,7 @@ import {
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
+  humanTakeoverOfPrestartAutomaticRun,
   isActiveRun,
   isNativeMaintenanceCommand,
   providerSwitchWaitsForTurn,
@@ -10896,6 +10897,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           skipsHeldQueue: true,
         };
         dispatchMode = { type: "queue_after_active" };
+      }
+    }
+    // A human message never waits behind an automatic wake whose turn has not begun:
+    // that start may be paced for minutes under host load, and nothing has run yet,
+    // so the wake is stopped and the person's turn goes first in the queue.
+    if (
+      queuedRunStop === undefined &&
+      goalCommand === null &&
+      freshContext !== true &&
+      dispatchMode.type === "queue_after_active"
+    ) {
+      const takeoverRunId = humanTakeoverOfPrestartAutomaticRun(projection, command);
+      if (
+        takeoverRunId !== undefined &&
+        !(yield* stopReachedRun(command, command.threadId, takeoverRunId))
+      ) {
+        queuedRunStop = {
+          runId: takeoverRunId,
+          reason: "Stopped so your message starts now",
+          skipsHeldQueue: true,
+        };
       }
     }
     // Deliver background results under the thread lock. Never interrupt or restart a turn for one.

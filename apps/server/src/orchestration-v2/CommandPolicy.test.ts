@@ -9,6 +9,7 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -133,6 +134,62 @@ it.each(["preparing"] as const)(
     );
   },
 );
+
+it("lets a human message supersede a pre-start automatic wake, and nothing else", () => {
+  const projection = (
+    message: Record<string, unknown>,
+    turns: ReadonlyArray<Record<string, unknown>> = [],
+  ) =>
+    ({
+      runs: [{ id: activeRunId, status: "starting", activeAttemptId, userMessageId }],
+      messages: [{ id: userMessageId, text: "wake up", attachments: [], ...message }],
+      providerTurns: turns,
+    }) as unknown as OrchestrationV2ThreadProjection;
+  const human = { createdBy: "user" as const, scheduledTaskId: undefined };
+  const automatic = { createdBy: "system" as const };
+
+  // The deferred-wake shape: starting, no provider turn yet, automatic message.
+  assert.equal(
+    CommandPolicy.humanTakeoverOfPrestartAutomaticRun(projection(automatic), human),
+    activeRunId,
+  );
+  // Once the turn exists, the wake is launching for real and is left alone.
+  assert.equal(
+    CommandPolicy.humanTakeoverOfPrestartAutomaticRun(
+      projection(automatic, [{ runAttemptId: activeAttemptId, status: "pending" }]),
+      human,
+    ),
+    undefined,
+  );
+  // Agents and scheduled sends never supersede.
+  assert.equal(
+    CommandPolicy.humanTakeoverOfPrestartAutomaticRun(projection(automatic), {
+      createdBy: "agent",
+      scheduledTaskId: undefined,
+    }),
+    undefined,
+  );
+  assert.equal(
+    CommandPolicy.humanTakeoverOfPrestartAutomaticRun(projection(automatic), {
+      createdBy: "user",
+      scheduledTaskId: ScheduledTaskId.make("sched:1"),
+    }),
+    undefined,
+  );
+  // A human-started run is not superseded by the next human message.
+  assert.equal(
+    CommandPolicy.humanTakeoverOfPrestartAutomaticRun(projection(human), human),
+    undefined,
+  );
+  // A maintenance command already starting is never stopped for a takeover.
+  assert.equal(
+    CommandPolicy.humanTakeoverOfPrestartAutomaticRun(
+      projection({ createdBy: "system", text: "/compact" }),
+      human,
+    ),
+    undefined,
+  );
+});
 
 it.each([
   ["has completed", [{ runAttemptId: activeAttemptId, status: "completed" }]],
