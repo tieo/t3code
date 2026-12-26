@@ -4478,7 +4478,13 @@ it.effect("dequeues consecutive job receipts once and stops at a user message", 
     const threadId = ThreadId.make("thread:jobs");
     const { run } = yield* seedActiveThread(threadId, RunId.make("run:jobs"));
     const job = (index: number) => jobReceiptCommand(threadId, index);
+    const handover = {
+      ...job(5),
+      commandId: CommandId.make("command:t3-handover:t3code-muse-0123abcd.scope"),
+      messageId: MessageId.make("message:t3-handover:t3code-muse-0123abcd.scope"),
+    };
     yield* orchestrator.dispatch(job(1));
+    yield* orchestrator.dispatch(handover);
     yield* orchestrator.dispatch(job(2));
     yield* orchestrator.dispatch({
       type: "message.dispatch",
@@ -4519,7 +4525,7 @@ it.effect("dequeues consecutive job receipts once and stops at a user message", 
     yield* orchestrator.dispatch(job(4));
     const records = yield* projections.getThreadProjection(threadId);
     const first = records.messages.find((m) => m.id === job(1).messageId);
-    assert.equal(first?.text, [job(1).text, job(2).text].join("\n\n"));
+    assert.equal(first?.text, [job(1).text, handover.text, job(2).text].join("\n\n"));
     assert.equal(first?.notification?.outcome, "failed");
     assert.equal(first?.notification?.detail, first?.text);
     assert.equal(records.messages.filter((m) => m.id === job(2).messageId).length, 1);
