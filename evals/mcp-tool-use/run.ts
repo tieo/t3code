@@ -3122,6 +3122,8 @@ const callCodex = Effect.fn("evaluateMcpToolUse.callCodex")(function* (
 // lets a sample wait out a busy spell, with jitter so samples do not retry in step.
 const RETRY = Schedule.min([Schedule.exponential("2 seconds"), Schedule.spaced("1 minute")]).pipe(
   Schedule.jittered,
+  // retryTransient can extend the backoff to a full quota reset. Leave that sample ungraded.
+  Schedule.while(HttpClient.retryAfterAtMost("1 minute")),
 );
 
 const postModel = Effect.fn("evaluateMcpToolUse.postModel")(function* (
