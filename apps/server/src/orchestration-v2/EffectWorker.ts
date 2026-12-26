@@ -58,6 +58,7 @@ import {
   startCircuitBreakerRefusal,
 } from "./hostHealth.ts";
 import {
+  AGED_WAKE_PRIORITY_MS,
   DEFAULT_WAKE_BURST_LIMITER_CONFIG,
   evaluateWakeBurstAdmission,
   initialWakeBurstLimiterState,
@@ -67,6 +68,7 @@ import {
   releaseWakeBurstSlot,
   wakeBurstPressureExempt,
   wakeBurstTargetForMessage,
+  type WakeBurstDeferReason,
   type WakeBurstLimiterConfig,
 } from "./wakeBurstLimiter.ts";
 
@@ -101,6 +103,32 @@ export const pressureDeferralRetryDelayMs = (consecutiveDeferrals: number): numb
 const LONG_START_DEFERRAL_REPORT_MS = 300_000;
 const AGED_START_PRESSURE_BYPASS_MS = 600_000;
 const AGED_START_LOCAL_BYPASS_MS = 30 * 60_000;
+
+// A retry is the first opportunity to apply the age exemption. Keep the
+// normal backoff for gates that still apply after the threshold.
+export function startRetryBeforeExemption(
+  reason: OrchestrationV2StartDeferralReason | WakeBurstDeferReason,
+  delayMs: number,
+  ageMs: number | undefined,
+): number {
+  if (ageMs === undefined) return delayMs;
+  let threshold: number;
+  switch (reason) {
+    case "pressure_hold":
+      threshold = AGED_START_PRESSURE_BYPASS_MS;
+      break;
+    case "local_turn_limit":
+      threshold = AGED_START_LOCAL_BYPASS_MS;
+      break;
+    case "rate_cap":
+    case "sender_thread_cap":
+      threshold = AGED_WAKE_PRIORITY_MS;
+      break;
+    default:
+      return delayMs;
+  }
+  return ageMs < threshold ? Math.min(delayMs, threshold - ageMs) : delayMs;
+}
 
 const isDeferredExecutionFailure = (cause: Cause.Cause<unknown>) =>
   Cause.findErrorOption(cause).pipe(
@@ -437,7 +465,15 @@ export const layerExecutorWithOptions = (
           updated.set(effect.id, next);
           return [next, updated] as const;
         });
-        const retryDelayMs = pressureDeferralRetryDelayMs(entry.consecutive);
+        const retryDelayMs = startRetryBeforeExemption(
+          hold.reason,
+          pressureDeferralRetryDelayMs(entry.consecutive),
+          requestedAtMs === undefined
+            ? hold.reason === "pressure_hold"
+              ? nowMs - entry.sinceMs
+              : undefined
+            : nowMs - requestedAtMs,
+        );
         yield* Effect.logInfo("Deferring local provider start under host pressure", {
           ...hold,
           threadId: effect.threadId,
@@ -544,10 +580,15 @@ export const layerExecutorWithOptions = (
           // Under severe load the paced delay alone keeps hundreds of deferred wakes cycling
           // every minute or so, each re-entering admission. Stretch it so the queue churn
           // stops sustaining the overload that keeps deferring it.
-          const severeDeferral =
+          const severeDeferral = startRetryBeforeExemption(
+            admission.reason,
             health.saturated || health.loadPerCpu >= 2.5
               ? Math.min(240_000, admission.retryDelayMs * 4)
-              : admission.retryDelayMs;
+              : admission.retryDelayMs,
+            startingRun?.status === "starting"
+              ? nowMs - DateTime.toEpochMillis(startingRun.requestedAt)
+              : undefined,
+          );
           yield* Effect.logInfo("Deferring automatic wake under elevated host load", {
             effectId: effect.id,
             threadId: effect.threadId,

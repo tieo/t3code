@@ -135,6 +135,17 @@ it("backs off consecutive pressure deferrals exponentially to a cap", () => {
   assert.equal(delay(7), 192_000);
   assert.equal(delay(8), EffectWorker.PRESSURE_DEFERRAL_MAX_MS);
   assert.equal(delay(50), EffectWorker.PRESSURE_DEFERRAL_MAX_MS);
+  const retry = EffectWorker.startRetryBeforeExemption;
+  const age = 594_000;
+  for (const reason of ["sender_thread_cap", "rate_cap", "pressure_hold"] as const) {
+    assert.equal(retry(reason, delay(8), age), 6_000);
+    assert.equal(retry(reason, delay(1), age), 3_000);
+  }
+  assert.equal(retry("local_turn_limit", delay(8), 1_794_000), 6_000);
+  assert.equal(retry("local_turn_limit", delay(8), age), delay(8));
+  assert.equal(retry("concurrency_cap", delay(8), age), delay(8));
+  assert.equal(retry("capacity_unavailable", delay(8), age), delay(8));
+  assert.equal(retry("rate_cap", delay(8), undefined), delay(8));
 });
 
 it.effect(
