@@ -370,6 +370,18 @@ export const layerExecutorWithOptions = (
       const shell = yield* projectionStore
         .getThreadShell(effect.threadId)
         .pipe(Effect.orElseSucceed(() => null));
+      // A deleted thread's start is done: deletion cancels pending starts, but an
+      // effect claimed at that moment reschedules into deferral retries forever.
+      // Swallow it here so nothing keeps deferring for a thread that is gone.
+      if (shell?.deletedAt != null) {
+        yield* Ref.update(pressureDeferrals, (counts) => {
+          if (!counts.has(effect.id)) return counts;
+          const updated = new Map(counts);
+          updated.delete(effect.id);
+          return updated;
+        });
+        return;
+      }
       const wakePriority = isPriorityWakeTarget({
         pinned: shell?.pinnedAt != null,
         latestUserAuthoredAtMs:

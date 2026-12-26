@@ -929,6 +929,12 @@ it.effect(
         createdBy: "agent",
         senderThreadId: orchestratorThreadId,
       });
+      const deletedThreadId = ThreadId.make("thread:deleted");
+      const deletedRunId = RunId.make("run:deleted");
+      messagesByRun.set(deletedRunId, {
+        createdBy: "agent",
+        senderThreadId: orchestratorThreadId,
+      });
 
       const layerDatabase = SqlitePersistence.layerMemory;
       const baseRuntime = ProviderReplayHarness.layerWithRegistry(
@@ -949,7 +955,9 @@ it.effect(
               Effect.succeed(
                 targetThreadId === pinnedThreadId
                   ? ({ pinnedAt: {}, latestUserAuthoredMessageAt: null } as never)
-                  : (null as never),
+                  : targetThreadId === deletedThreadId
+                    ? ({ deletedAt: {}, pinnedAt: null, latestUserAuthoredMessageAt: null } as never)
+                    : (null as never),
               ),
           });
         }),
@@ -1123,6 +1131,18 @@ it.effect(
         yield* worker.drain(5);
         assert.equal(running.size, 11);
         running.delete(humanLoadedRunId);
+        // A deleted thread's pending start is cancelled, never deferred again.
+        yield* outbox.enqueue([
+          {
+            id: "effect:deleted",
+            threadId: deletedThreadId,
+            commandId: CommandId.make("command:deleted"),
+            request: { type: "provider-turn.start", runId: deletedRunId },
+          },
+        ]);
+        yield* worker.drain(5);
+        assert.equal(running.size, 10);
+        assert.equal(Option.getOrThrow(yield* outbox.get("effect:deleted")).status, "succeeded");
         // Five remaining turns leave one slot. Racing workers must agree who owns it.
         for (const id of [...running].slice(5)) running.delete(id);
         yield* TestClock.adjust(Duration.seconds(66));
