@@ -2020,8 +2020,10 @@ export const sweepStaleStarts = Effect.gen(function* () {
             runId,
             attemptCount: effect.attemptCount,
           });
-          return;
         }
+        // A worker can claim or settle the row between listing and refresh.
+        // A missed refresh must never fail that worker's run.
+        return;
       }
       if (run !== undefined && run.activeAttemptId !== null && run.rootNodeId !== null) {
         yield* providerTurnStart.failStartingRun({
