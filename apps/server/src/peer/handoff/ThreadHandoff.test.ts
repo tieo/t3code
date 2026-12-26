@@ -368,6 +368,7 @@ const serveBox = (
             McpHttpServer.layerEnvironmentToolkit.pipe(
               Layer.provide(signedIn),
               Layer.provide(resourcesFor(environmentProbes)),
+              Layer.provide(Layer.succeed(HostResources.HostSystemProbes, environmentProbes)),
             ),
           ]),
     ).pipe(
