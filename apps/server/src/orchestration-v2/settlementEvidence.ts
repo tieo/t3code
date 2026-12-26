@@ -253,9 +253,42 @@ const deliverableUnverified =
  * A missing historical reply is not missing current proof: with current-outcome
  * proof in the same message it settles; an unverified requested path still refuses.
  */
+const externalEvidenceFrame =
+  /\b(?:historical|old|previous|prior|earlier|public|records?|sources?|archives?|evidence|external|third[- ]party)\b/iu;
+
+/**
+ * First-person failure to verify the author's own work, or author work left
+ * unresolved. "I could not verify X" about external/historical evidence is a
+ * delivered research result; about shipped work it is unfinished verification.
+ */
+function authorWorkLeftUnverified(normalized: string): boolean {
+  const shippedClaim = /\b(?:shipped|implemented|deployed|fixed|pushed|built|released)\b/iu.test(
+    normalized,
+  );
+  const external = externalEvidenceFrame.test(normalized);
+  const firstPersonNotVerified =
+    /\b(?:i|we)\b[^.!?]*\b(?:could not|couldn't|cannot|can't|can not|unable to|did not)\b[^.!?]*\bverif/iu.test(
+      normalized,
+    );
+  if (
+    firstPersonNotVerified &&
+    (authorWorkNoun.test(normalized) || shippedClaim) &&
+    !(external && !shippedClaim)
+  ) {
+    return true;
+  }
+  return (
+    /\bunresolved\b/iu.test(normalized) &&
+    authorWorkNoun.test(normalized) &&
+    !external &&
+    !/\b(?:deploy(?:ment)?)\s+(?:date|time)\b/iu.test(normalized)
+  );
+}
+
 function openUnverifiedSentence(sentences: string[], hasCurrentProof: boolean): string | null {
   for (const sentence of sentences) {
     const normalized = withoutCodeSpans(sentence);
+    if (authorWorkLeftUnverified(normalized)) return sentence;
     if (/\bunverified\b/iu.test(normalized)) {
       if (
         !contrastingClause.test(normalized) &&

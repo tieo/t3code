@@ -273,6 +273,22 @@ describe("settlement evidence gate", () => {
     expect(gate("The historical answer remains unverified.").allowed).toBe(false);
   });
 
+  it("allows read-only 'could not verify' findings, refuses unverified own implementation", () => {
+    // Historical/external evidence the author could not establish is the result.
+    expect(
+      gate("I could not verify the historical deployment date from the available records.").allowed,
+    ).toBe(true);
+    expect(gate("Some historical evidence remains unresolved.").allowed).toBe(true);
+    expect(gate("Historical evidence is unverified in public sources.").allowed).toBe(true);
+    expect(gate("I could not verify whether the old claim was true.").allowed).toBe(true);
+
+    // The author's own implementation left without verification still refuses.
+    expect(gate("I shipped the fix but could not verify it in production.").allowed).toBe(false);
+    expect(gate("I could not verify the migration in production.").allowed).toBe(false);
+    expect(gate("The implementation remains unresolved.").allowed).toBe(false);
+    expect(gate("The migration remains unresolved.").allowed).toBe(false);
+  });
+
   it("allows a report that quotes gate strings and identifiers in code spans", () => {
     // 2026-12-26: a verified-ancestry report quoted the gate's own reason
     // string and identifier, plus another thread's refusal, and the gate
