@@ -47,6 +47,53 @@ async function attachAndroidAssets({
   return { uploaded: plan.upload, skipped: plan.skip, sumsUpdated };
 }
 
+/**
+ * Merge built checksum entries into the published SHA256SUMS text: every
+ * published entry is preserved, expected entries not already present are
+ * appended, and a digest conflict or malformed published line throws before
+ * any write. Returns merged text with a trailing newline.
+ */
+function mergeSumsEntries(publishedText, expectedEntries) {
+  const lines = [];
+  const publishedByName = new Map();
+  for (const raw of String(publishedText ?? "").split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
+    if (!match) {
+      throw new Error(`Published SHA256SUMS line is malformed: ${line}; refusing to overwrite it`);
+    }
+    const [, digest, name] = match;
+    const prior = publishedByName.get(name);
+    if (prior !== undefined && prior !== digest) {
+      throw new Error(
+        `Published SHA256SUMS has conflicting entries for ${name}; refusing to overwrite it`,
+      );
+    }
+    if (prior === undefined) {
+      publishedByName.set(name, digest);
+      lines.push(line);
+    }
+  }
+  for (const { name, sha256 } of expectedEntries) {
+    if (!/^[a-f0-9]{64}$/.test(sha256 ?? "")) {
+      throw new Error(`Built checksum entry for ${name} is not a SHA-256 digest`);
+    }
+    const published = publishedByName.get(name);
+    if (published !== undefined) {
+      if (published !== sha256) {
+        throw new Error(
+          `Published SHA256SUMS entry for ${name} (${published}) does not match the built ${sha256}; refusing to overwrite published bytes`,
+        );
+      }
+      continue;
+    }
+    lines.push(`${sha256}  ${name}`);
+    publishedByName.set(name, sha256);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
 function releaseProfile(profile, full) {
   if (full && profile !== undefined && profile !== "safe") {
     throw new Error("--full requires the safe release profile");
@@ -646,6 +693,7 @@ module.exports = {
   staleCheckoutReason,
   androidAttachPlan,
   attachAndroidAssets,
+  mergeSumsEntries,
   androidDeliveryPending,
   androidInputsChanged,
   askCeiling,

@@ -62,6 +62,7 @@ const {
 const RECEIPT_DAYS = 180;
 const {
   attachAndroidAssets,
+  mergeSumsEntries,
   androidDeliveryPending,
   androidInputsChanged,
   archiveFromReceipts,
@@ -2534,22 +2535,27 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         if (sha256(NodePath.join(local, name)) !== expected) {
           throw new Error(`${name} does not match the checksum its build reported`);
         }
-        NodeFS.appendFileSync(NodePath.join(local, "SHA256SUMS"), `${expected}  ${name}\n`);
       }
       const apkManifest = NodePath.join(local, "apks.json");
       NodeFS.writeFileSync(apkManifest, `${JSON.stringify(apks.manifest, null, 2)}\n`);
-      NodeFS.appendFileSync(
-        NodePath.join(local, "SHA256SUMS"),
-        `${sha256(apkManifest)}  apks.json\n`,
-      );
       log(`Verified ${apks.files.map(({ name }) => name).join(", ")}`);
+      const expectedSumsEntries = [
+        { name: archiveName, sha256: archiveSha256 },
+        ...apks.files.map(({ name, sha256: fileSha }) => ({ name, sha256: fileSha })),
+        { name: "apks.json", sha256: sha256(apkManifest) },
+      ];
       if (dryRun) {
+        NodeFS.writeFileSync(
+          NodePath.join(local, "SHA256SUMS"),
+          mergeSumsEntries("", expectedSumsEntries),
+        );
         log(`Dry run: ${result.tag} Android apps verified in ${elapsed(start)}, not published`);
         return;
       }
-      // Preflight published digests first: matching assets are skipped,
-      // mismatches throw before any write, missing assets upload without
-      // --clobber, and SHA256SUMS is updated last only when it differs.
+      // Preflight published digests first: matching assets skipped,
+      // mismatches throw before any write, missing upload without
+      // --clobber, published SHA256SUMS entries merged (never dropped)
+      // and updated last only when the merged digest differs.
       const existingDigests: Record<string, string> = Object.fromEntries(
         (
           JSON.parse(
@@ -2561,6 +2567,29 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             ),
           ) as { assets?: Array<{ name: string; digest?: string }> }
         ).assets?.map((assetItem) => [assetItem.name, assetItem.digest ?? ""]) ?? [],
+      );
+      const publishedSums =
+        existingDigests.SHA256SUMS !== undefined
+          ? read(
+              "gh",
+              [
+                "release",
+                "download",
+                result.tag,
+                "--repo",
+                REPO,
+                "--pattern",
+                "SHA256SUMS",
+                "--output",
+                "-",
+              ],
+              undefined,
+              { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+            )
+          : "";
+      NodeFS.writeFileSync(
+        NodePath.join(local, "SHA256SUMS"),
+        mergeSumsEntries(publishedSums, expectedSumsEntries),
       );
       const attachResult = await attachAndroidAssets({
         existingDigests,

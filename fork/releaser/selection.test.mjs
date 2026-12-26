@@ -706,6 +706,44 @@ test("android attach rejects a digest conflict before any write", async () => {
   NodeAssert.deepEqual(calls, []);
 });
 
+test("mergeSumsEntries preserves published entries and refuses conflicts", () => {
+  const { mergeSumsEntries } = selection;
+  const archive = { name: "t3-1.0-linux-x64.tar.gz", sha256: "a".repeat(64) };
+  const apk = { name: "app.apk", sha256: "b".repeat(64) };
+  const manifest = { name: "apks.json", sha256: "c".repeat(64) };
+  const archiveLine = `${archive.sha256}  ${archive.name}`;
+  const extraLine = `${"e".repeat(64)}  notes.txt`;
+  // Unrelated published entries survive verbatim; missing entries append.
+  NodeAssert.equal(
+    mergeSumsEntries(`${archiveLine}\n${extraLine}\n`, [archive, apk, manifest]),
+    `${archiveLine}\n${extraLine}\n${apk.sha256}  app.apk\n${manifest.sha256}  apks.json\n`,
+  );
+  // Archive-only published sums (fresh publish) gain the Android entries.
+  NodeAssert.equal(
+    mergeSumsEntries(`${archiveLine}\n`, [archive, apk]),
+    `${archiveLine}\n${apk.sha256}  app.apk\n`,
+  );
+  // Complete published sums are returned unchanged.
+  const complete = `${archiveLine}\n${apk.sha256}  app.apk\n`;
+  NodeAssert.equal(mergeSumsEntries(complete, [archive, apk]), complete);
+  // No published sums yet: expected entries only.
+  NodeAssert.equal(
+    mergeSumsEntries("", [archive, apk]),
+    `${archiveLine}\n${apk.sha256}  app.apk\n`,
+  );
+  // Digest conflict for an expected entry refuses before any overwrite.
+  NodeAssert.throws(
+    () => mergeSumsEntries(`${"9".repeat(64)}  app.apk\n`, [apk]),
+    /does not match the built/,
+  );
+  // Malformed or duplicated-conflicting published lines refuse too.
+  NodeAssert.throws(() => mergeSumsEntries("not-a-checksum-line\n", [apk]), /malformed/);
+  NodeAssert.throws(
+    () => mergeSumsEntries(`${apk.sha256}  app.apk\n${"9".repeat(64)}  app.apk\n`, [apk]),
+    /conflicting entries/,
+  );
+});
+
 test("android attach complete rerun writes nothing", async () => {
   const { attachAndroidAssets } = selection;
   const expected = { "t3code-mobile-android-1.apk": "a".repeat(64), "apks.json": "c".repeat(64) };
