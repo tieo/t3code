@@ -110,6 +110,40 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// Effect reports a signal exit only as this message (see launchedChild.ts).
+const SIGNAL_EXIT = /receipt of signal: '(SIG[A-Z0-9]+)'/;
+
+/** The signal named anywhere in a failed exit read's cause chain, when it carries one. */
+const signalFromCauseTexts = (texts: ReadonlyArray<string>) => {
+  for (const text of texts) {
+    const signal = SIGNAL_EXIT.exec(text)?.[1];
+    if (signal !== undefined) return signal;
+  }
+  return null;
+};
+
+const causeTexts = (value: unknown, depth = 0): Array<string> => {
+  if (depth > 6 || value === null || value === undefined) return [];
+  if (typeof value === "string") return [value];
+  if (value instanceof Error) {
+    const description = "description" in value ? value.description : undefined;
+    return [
+      value.message,
+      ...(typeof description === "string" ? [description] : []),
+      ...causeTexts("cause" in value ? value.cause : undefined, depth + 1),
+      ...causeTexts("reason" in value ? value.reason : undefined, depth + 1),
+    ];
+  }
+  if (typeof value === "object") {
+    const description = "description" in value ? value.description : undefined;
+    return [
+      ...(typeof description === "string" ? [description] : []),
+      ...causeTexts("cause" in value ? value.cause : undefined, depth + 1),
+      ...causeTexts("reason" in value ? value.reason : undefined, depth + 1),
+    ];
+  }
+  return [String(value)];
+};
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
 /**
@@ -1927,44 +1961,49 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 input.keepLineCallbacksAfterTruncation,
               ),
             ),
-            // A signaled process has no exit code, so exitStatus names its signal, while
-            // exitCode is still awaited: it settles with the process and carries the code.
+            // Both reads are awaited and captured as exits: exitCode carries the code and
+            // either failure may still name the signal, so neither short-circuits the other.
             Effect.zipWith(
-              child.exitStatus,
-              child.exitCode.pipe(Effect.option),
-              (status, code) => ({
-                status,
-                code,
-              }),
+              Effect.exit(child.exitStatus),
+              Effect.exit(child.exitCode),
+              (status, code) => ({ status, code }),
             ).pipe(
-              Effect.matchEffect({
-                onSuccess: ({ status, code }) =>
-                  status._tag === "Exited"
-                    ? Effect.succeed(
-                        stoppedAtLimit
-                          ? ChildProcessSpawner.ExitCode(0)
-                          : code._tag === "Some"
-                            ? code.value
-                            : status.code,
-                      )
-                    : stoppedAtLimit
-                      ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
-                      : Effect.fail(
-                          new GitCommandError({
-                            ...gitCommandContext(commandInput),
-                            detail: `Git process was terminated by signal ${status.signal}.`,
-                          }),
-                        ),
-                onFailure: (cause) =>
-                  stoppedAtLimit
-                    ? Effect.succeed(ChildProcessSpawner.ExitCode(0))
+              Effect.flatMap(({ status, code }) => {
+                if (stoppedAtLimit) return Effect.succeed(ChildProcessSpawner.ExitCode(0));
+                if (status._tag === "Success") {
+                  return status.value._tag === "Exited"
+                    ? Effect.succeed(code._tag === "Success" ? code.value : status.value.code)
                     : Effect.fail(
                         new GitCommandError({
                           ...gitCommandContext(commandInput),
-                          detail: "Failed to read Git process exit code.",
-                          cause,
+                          detail: `Git process was terminated by signal ${status.value.signal}.`,
                         }),
-                      ),
+                      );
+                }
+                if (Cause.hasInterruptsOnly(status.cause)) {
+                  return Effect.failCause(status.cause as unknown as Cause.Cause<GitCommandError>);
+                }
+                const signal = signalFromCauseTexts([
+                  Cause.pretty(status.cause),
+                  ...(code._tag === "Failure" ? [Cause.pretty(code.cause)] : []),
+                  ...causeTexts(Cause.squash(status.cause)),
+                  ...(code._tag === "Failure" ? causeTexts(Cause.squash(code.cause)) : []),
+                ]);
+                return signal === null
+                  ? Effect.fail(
+                      new GitCommandError({
+                        ...gitCommandContext(commandInput),
+                        detail: "Failed to read Git process exit code.",
+                        cause: Cause.squash(status.cause),
+                      }),
+                    )
+                  : Effect.fail(
+                      new GitCommandError({
+                        ...gitCommandContext(commandInput),
+                        detail: `Git process was terminated by signal ${signal}.`,
+                        cause: Cause.squash(status.cause),
+                      }),
+                    );
               }),
             ),
             input.stdin === undefined

@@ -2284,6 +2284,100 @@ it.effect("names the signal when Git is killed instead of failing to read its ex
   ),
 );
 
+it.effect("names the signal from a failed exit read that carries it", () =>
+  Effect.gen(function* () {
+    const failedRead = PlatformError.systemError({
+      _tag: "Unknown",
+      module: "ChildProcess",
+      method: "exitCode",
+      description: "Process interrupted due to receipt of signal: 'SIGTERM'",
+    });
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (!ChildProcess.isStandardCommand(command)) return Effect.die("expected Git command");
+      if (!command.args.includes("lost-probe")) return Effect.succeed(makeSuccessfulHandle(""));
+      // The spawner can fail exitStatus itself (its end state was lost) while
+      // the failure it hands back still names the signal that ended Git.
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.fail(failedRead),
+          exitStatus: Effect.fail(failedRead),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    });
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    const error = yield* driver
+      .execute({ operation: "GitVcsDriver.test.lostExit", cwd, args: ["lost-probe"] })
+      .pipe(Effect.flip);
+
+    assert.include(error.detail, "SIGTERM");
+    assert.notInclude(error.detail, "Failed to read Git process exit code");
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("keeps an interrupted exit wait interrupted", () =>
+  Effect.gen(function* () {
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (!ChildProcess.isStandardCommand(command)) return Effect.die("expected Git command");
+      if (!command.args.includes("interrupted-probe"))
+        return Effect.succeed(makeSuccessfulHandle(""));
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.interrupt,
+          exitStatus: Effect.interrupt,
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    });
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    const exit = yield* Effect.exit(
+      driver.execute({
+        operation: "GitVcsDriver.test.interruptedExit",
+        cwd,
+        args: ["interrupted-probe"],
+      }),
+    );
+
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause));
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect("retries a fetch that lost a ref update to another Git process", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
