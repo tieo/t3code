@@ -369,6 +369,7 @@ import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
+  readEnvironmentScopeDenied,
   readPreparedConnection,
   useEnvironmentScope,
   usePreparedConnection,
@@ -1675,14 +1676,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !composerDraftHasUserContent(composerDraft) &&
     !messageHasPreparingImages &&
     !isEditingQueuedMessage;
+  const offlineDraft =
+    environmentUnavailable !== null &&
+    routeKind !== "draft" &&
+    !activePendingProgress &&
+    !activePendingApproval &&
+    !isEditingQueuedMessage &&
+    hasMessageToSend;
   const collapsedComposerPrimaryActionDisabled =
     phase === "running" ||
     isSendBusy ||
     composerSendHeld ||
     isSendDisabled ||
-    noProviderAvailable ||
+    (!offlineDraft && (noProviderAvailable || environmentUnavailable !== null)) ||
     projectSelectionRequired ||
-    environmentUnavailable !== null ||
     (!hasMessageToSend && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
@@ -2499,7 +2506,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
-    noProviderAvailable,
+    noProviderAvailable: noProviderAvailable && !offlineDraft,
     sendDisabledReason,
     attachmentBlockReason,
     environmentUnavailable: environmentUnavailable !== null,
@@ -2518,8 +2525,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
     (speechInput.preparing ? gt`Preparing voice input` : null);
   const primaryActionEnvironmentUnavailable =
-    environmentUnavailable !== null ||
-    (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+    (!offlineDraft && environmentUnavailable !== null) ||
+    (!activePendingProgress &&
+      ((!offlineDraft && noProviderAvailable) || projectSelectionRequired));
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
@@ -3047,7 +3055,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
       submissionBlocked ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      (offlineDraft
+        ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
+        : !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
     ) {
       event?.preventDefault();
       return false;
@@ -5486,6 +5496,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
+                    offlineDraft={offlineDraft}
                     pendingAction={pendingPrimaryAction}
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     canInterrupt={canInterrupt}

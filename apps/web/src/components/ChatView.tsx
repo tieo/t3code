@@ -4702,7 +4702,7 @@ export default function ChatView(props: ChatViewProps) {
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread
+                                  (activeEnvironmentUnavailable ? deniedOperate : !canOperateThread)
                                     ? gt`This connection cannot change threads.`
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
@@ -4714,7 +4714,7 @@ export default function ChatView(props: ChatViewProps) {
                                           ? gt`Rewinding conversation`
                                           : feedbackUploading
                                             ? gt`Sending feedback`
-                                            : threadDetailLoading
+                                            : threadDetailLoading && !activeEnvironmentUnavailable
                                               ? gt`Messages loading`
                                               : worktreeSetupBlocksSend
                                                 ? gt`Preparing worktree`

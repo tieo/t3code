@@ -51,6 +51,7 @@ function dispatchProjection(
               userMessageId,
             },
           ],
+    runtimeRequests: [],
     messages: [{ id: userMessageId, text: "first", attachments: [] }],
     providerThreads:
       sessionCapabilities === undefined ? [] : [{ id: providerThreadId, providerSessionId }],
@@ -220,6 +221,55 @@ it.each([
   );
 });
 
+it.each(["auto", "steer"] as const)(
+  "queues %s input when a question starts waiting before the send arrives",
+  (intent) => {
+    const projection = dispatchProjection(baseCapabilities);
+    assert.deepEqual(
+      CommandPolicy.resolveMessageDispatchIntent(
+        { ...projection, runs: projection.runs.map((run) => ({ ...run, status: "waiting" })) },
+        { type: "start_immediately" },
+        intent,
+      ),
+      { type: "queue_after_active" },
+    );
+  },
+);
+
+it.each(["mobile", "web"] as const)(
+  "keeps %s messages separate from a live question but steers after its answer",
+  (creationSource) => {
+    const projection = dispatchProjection(baseCapabilities);
+    for (const status of ["pending", "resolved"] as const) {
+      const current = {
+        ...projection,
+        providerTurns: [{ id: "turn", runAttemptId: activeAttemptId, status: "running" }],
+        runtimeRequests: [
+          {
+            id: "question",
+            kind: "user_input",
+            status,
+            providerTurnId: "turn",
+            responseCapability: { type: "live" },
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      assert.deepEqual(
+        CommandPolicy.resolveMessageDispatch(current, {
+          creationSource,
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "steer",
+          text: "Other work",
+          attachments: [],
+        }),
+        status === "pending"
+          ? { type: "queue_after_active" }
+          : { type: "steer_active", targetRunId: activeRunId },
+      );
+    }
+  },
+);
+
 // regression: #26695 an interrupt-restart steer cancels Copilot's background agents
 it("queues a steer for a provider that cannot steer either way", () => {
   const projection = dispatchProjection(
@@ -278,6 +328,7 @@ it.each([
       CommandPolicy.resolveMessageDispatch(projection, {
         dispatchMode: { type: "start_immediately" },
         deliveryIntent,
+        creationSource: "mobile",
         text,
         attachments: [],
       }),

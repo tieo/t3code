@@ -37,6 +37,7 @@ import {
   EnvironmentName,
   HostNodeCapabilities,
   HostNodeRole,
+  ScopedThreadRef,
   HostSeatGroup,
   ThreadEnvMode,
   WorktreeSubmodules,
@@ -1699,6 +1700,8 @@ export const ServerSettings = Schema.Struct({
   balanceOverflowHostLabels: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** In priority order. A receiving host must also declare its own inbox. */
+  messageBackupInboxes: Schema.optionalKey(Schema.Array(ScopedThreadRef)),
   /** Threads balance placement must never auto-move (manual handoff only). */
   balanceNeverMoveThreadIds: Schema.Array(ThreadId).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),

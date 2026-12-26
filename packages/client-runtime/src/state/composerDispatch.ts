@@ -1,9 +1,13 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import type { EnvironmentThreadShell } from "./models.ts";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
@@ -86,4 +90,71 @@ export function composerRunsDraftLocally(input: {
     (input.fork && isForkComposerCommand(commandText)) ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
+}
+
+export function threadNeedsBackup(
+  shell: EnvironmentThreadShell | null | undefined,
+  now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
+) {
+  const runtime = shell?.runtime;
+  if (runtime?.status === "starting" && shell) {
+    // Match EffectWorker's outer start timeout. Activity time can include an earlier
+    // turn continued by a wake, so use only this run or a shell that stopped changing.
+    const started =
+      shell.latestRun?.runId === runtime.activeRunId
+        ? (shell.latestRun.startedAt ?? runtime.updatedAt)
+        : runtime.updatedAt;
+    return now - Date.parse(started) >= 150_000;
+  }
+  return (
+    runtime?.status === "failed" &&
+    runtime.providerInstanceId === shell?.modelSelection.instanceId &&
+    (runtime.lastErrorClass === "seat_unavailable" ||
+      runtime.lastErrorClass === "network" ||
+      runtime.lastErrorClass === "transport_error" ||
+      (runtime.lastErrorClass === "usage_limit" &&
+        runtime.usageLimitResetAt != null &&
+        Date.parse(runtime.usageLimitResetAt) > now))
+  );
+}
+
+// Decide before first dispatch. A missing receipt after dispatch can mean the original
+// host accepted the message, so retries must stay with the destination chosen here.
+export function backupComposerMessage(input: {
+  readonly source: ScopedThreadRef;
+  readonly text: string;
+  readonly inboxes: readonly ScopedThreadRef[] | undefined;
+  readonly read: (ref: ScopedThreadRef) => {
+    readonly inboxes: readonly ScopedThreadRef[] | undefined;
+    readonly shell: EnvironmentThreadShell | null;
+    readonly label: string;
+  } | null;
+}) {
+  if (!input.text.trim() || input.text.trimStart().startsWith("/")) return null;
+  for (const ref of input.inboxes ?? []) {
+    if (ref.environmentId === input.source.environmentId) continue;
+    const target = input.read(ref);
+    const shell = target?.shell;
+    if (
+      !shell ||
+      threadNeedsBackup(shell) ||
+      shell.archivedAt !== null ||
+      shell.handoff !== null ||
+      shell.hasPendingApprovals ||
+      shell.hasPendingUserInput ||
+      shell.environmentId !== ref.environmentId ||
+      shell.id !== ref.threadId ||
+      !target.inboxes?.some(
+        (entry) => entry.environmentId === ref.environmentId && entry.threadId === ref.threadId,
+      )
+    )
+      continue;
+    return {
+      ref,
+      shell,
+      destination: `${target.label} / ${shell.title}`,
+      text: `${formatThreadLink(input.source)}\n\n${input.text}`,
+    };
+  }
+  return null;
 }

@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
+  liveQuestionRequestIds,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
@@ -136,6 +137,12 @@ export function runStopRequested(
   );
 }
 
+function questionBlocksSteering(projection: Projection): boolean {
+  return (
+    Boolean(projection.runtimeRequests?.length) && liveQuestionRequestIds(projection).length > 0
+  );
+}
+
 export function threadCanSteer(
   projection: Projection | null,
   input: {
@@ -148,6 +155,7 @@ export function threadCanSteer(
   // A steer submitted before the session attaches can wait for its provider turn.
   if (turns && !supportsSteering(turns)) return false;
   if (runStopRequested(projection, input.activeRunId)) return false;
+  if (projection && questionBlocksSteering(projection)) return false;
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,
     compactionRunning: input.compactionRunning,
@@ -248,7 +256,7 @@ export function deriveThreadQueueWorkflowState(
       promoteSkipsCompaction ||
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
-      (hasSteerableProviderTurn && canSteer),
+      (hasSteerableProviderTurn && canSteer && !questionBlocksSteering(projection)),
     promoteSkipsCompaction,
   };
 }

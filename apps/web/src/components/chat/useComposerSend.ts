@@ -117,6 +117,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { readThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
@@ -128,6 +129,8 @@ import {
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
+  backupComposerMessage,
+  threadNeedsBackup,
   FORK_UNAVAILABLE,
   type ComposerDispatchMode,
   type ForkLatest,
@@ -154,12 +157,17 @@ import {
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import {
+  cancelOfflineComposerSend,
   enqueueOfflineComposerSend,
   getOfflineQueuedComposerSend,
   takeOfflineComposerSend,
 } from "./offlineQueuedSend";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
+import {
+  readEnvironmentScope,
+  readEnvironmentScopeDenied,
+  readPreparedConnection,
+} from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -565,14 +573,16 @@ export function useComposerSend(input: ComposerSendInput) {
       );
     };
     if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      (activeEnvironmentUnavailable
+        ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)
+        : !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) ||
       !activeThread ||
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
       (input.workspaceMissing &&
         (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
-      threadDetailLoading ||
+      (threadDetailLoading && !activeEnvironmentUnavailable) ||
       readPendingEnvironmentChange() !== null ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
@@ -616,15 +626,89 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
+    const canQueueOffline =
+      !directAnnotation &&
+      !detachedOverride &&
+      !queuedRunEdit.isEditing &&
+      !sendCtx?.answeringPendingUserInput;
+    if (activeEnvironmentUnavailable || threadNeedsBackup(activeThread)) {
+      const source = readEnvironmentPresentation(environmentId);
+      const backup =
+        canQueueOffline &&
+        isServerThread &&
+        !readFreshSessionArm(routeThreadKey) &&
+        !source?.connection.awaitingApproval &&
+        pendingApprovals.length === 0 &&
+        !draftHasNonPromptContent(composerDraftTarget) &&
+        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0
+          ? backupComposerMessage({
+              source: scopeThreadRef(environmentId, activeThread.id),
+              text: promptAtSend,
+              inboxes: source?.serverConfig?.settings.messageBackupInboxes,
+              read: (ref) => {
+                const target = readEnvironmentPresentation(ref.environmentId);
+                if (
+                  target?.connection.phase !== "connected" ||
+                  !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+                )
+                  return null;
+                return {
+                  shell: readThreadShell(ref),
+                  label: target.entry.target.label,
+                  inboxes: target.serverConfig?.settings.messageBackupInboxes,
+                };
+              },
+            })
+          : null;
+      if (backup) {
+        sendInFlightRef.current = true;
+        cancelOfflineComposerSend(composerTargetKey(composerDraftTarget));
+        try {
+          const result = await startThreadTurn({
+            environmentId: backup.ref.environmentId,
+            input: {
+              threadId: backup.ref.threadId,
+              message: {
+                messageId: newMessageId(),
+                role: "user",
+                text: backup.text,
+                attachments: [],
+              },
+              runtimeMode: backup.shell.runtimeMode,
+              interactionMode: backup.shell.interactionMode,
+              dispatchMode: "steer",
+            },
+          });
+          if (result._tag === "Failure") {
+            setThreadError(
+              activeThread.id,
+              thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+                m(msg("Failed to send message.")),
+            );
+            return;
+          }
+          if (
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ===
+            promptAtSend
+          ) {
+            setComposerDraftPrompt(composerDraftTarget, "");
+            if (isCurrentRouteThread()) {
+              promptRef.current = "";
+              composerRef.current?.resetCursorState();
+            }
+          }
+          toastManager.add({
+            type: "success",
+            title: backup.destination,
+            description: promptAtSend.slice(0, 100),
+          });
+        } finally {
+          sendInFlightRef.current = false;
+        }
+        return;
+      }
+    }
     if (activeEnvironmentUnavailable) {
-      // Hold the draft as a queued send instead of dropping the press: it flushes itself once
-      // the environment is back. Detached, annotation, and queued-edit sends keep the old refusal,
-      // since none of them is the draft on screen to re-send later.
-      const canQueueOffline =
-        !directAnnotation &&
-        !detachedOverride &&
-        !queuedRunEdit.isEditing &&
-        !sendCtx?.answeringPendingUserInput;
       if (canQueueOffline) {
         enqueueOfflineComposerSend({
           targetKey: composerTargetKey(composerDraftTarget),
@@ -2130,9 +2214,7 @@ export function useComposerSend(input: ComposerSendInput) {
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
   const captureDetachedSend = useStableCallback(() => onSend);
   const offlineQueuedSendTargetKey = composerTargetKey(composerDraftTarget);
-  // Flush a send queued while the environment was down. Waits out whatever else would refuse
-  // the re-send (a loading thread, a busy or in-flight send, no provider yet); a draft edited
-  // since the press instead drops the queue with a notice, like a held send.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flush the offline send when the connection and provider are ready again
   useEffect(() => {
     if (activeEnvironmentUnavailable) return;
     if (phase === "disconnected" || phase === "connecting") return;
@@ -2162,6 +2244,7 @@ export function useComposerSend(input: ComposerSendInput) {
     composerRef,
     environmentId,
     isSendBusy,
+    m,
     offlineQueuedSendTargetKey,
     phase,
     sendInFlightRef,

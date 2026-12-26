@@ -8,9 +8,11 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
+  backupComposerMessage,
+  threadNeedsBackup,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -28,6 +30,7 @@ import {
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
+  MessageId,
   type ChatAttachment,
   type ComposerContextRecord,
   type OrchestrationMessageContext,
@@ -132,7 +135,12 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { randomUUID } from "../../platform/native.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
@@ -148,7 +156,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { environmentThreadShells, sendMessage, threadEnvironment } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -160,7 +168,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { notice, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
@@ -1248,6 +1256,65 @@ export const Composer = memo(function Composer(props: {
       props.onSend === undefined &&
       queuedEdit === null &&
       approvals.length === 0;
+    if (
+      (!connected ||
+        threadNeedsBackup(
+          appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef)),
+        )) &&
+      threadCommand &&
+      !freshSession &&
+      !sending.length &&
+      !records.length &&
+      !sendingReviewCommentIds.size &&
+      !appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))?.connection
+        .awaitingApproval
+    ) {
+      const backup = backupComposerMessage({
+        source: props.threadRef,
+        text,
+        inboxes: picks.config?.settings.messageBackupInboxes,
+        read: (ref) => {
+          const target = appAtomRegistry.get(
+            environmentPresentations.presentationAtom(ref.environmentId),
+          );
+          if (
+            target?.connection.phase !== "connected" ||
+            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+          )
+            return null;
+          return {
+            shell: appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)),
+            label: target.entry.target.label,
+            inboxes: target.serverConfig?.settings.messageBackupInboxes,
+          };
+        },
+      });
+      if (backup) {
+        const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+          environmentId: backup.ref.environmentId,
+          input: {
+            threadId: backup.ref.threadId,
+            creationSource: "mobile",
+            message: {
+              messageId: MessageId.make(randomUUID()),
+              role: "user",
+              text: backup.text,
+              attachments: [],
+            },
+            runtimeMode: backup.shell.runtimeMode,
+            interactionMode: backup.shell.interactionMode,
+            dispatchMode: "steer",
+          },
+        });
+        if (result._tag === "Failure") {
+          setError(failureText(result.cause));
+        } else {
+          if (readComposerDraft(draftKey).text === typed) clearDraft();
+          notice(backup.destination, text.slice(0, 100));
+        }
+        return;
+      }
+    }
     if (queuedEdit !== null && parseSideChatCommand(text)) {
       void showAlert(
         "Queued message not updated",

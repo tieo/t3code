@@ -410,7 +410,7 @@ describe("thread workflows", () => {
     ]);
   });
 
-  it.each(["preparing", "waiting"] as const)(
+  it.each(["preparing", "starting", "waiting"] as const)(
     "defers steering during setup and blocks it while waiting (%s)",
     (status) => {
       const state = deriveThreadQueueWorkflowState({
@@ -451,6 +451,49 @@ describe("thread workflows", () => {
       } as never);
 
       expect(state.canPromoteToSteer).toBe(status !== "waiting");
+    },
+  );
+
+  it.each(["pending", "resolved"] as const)(
+    "gates both send controls for a %s live question",
+    (status) => {
+      const projection = {
+        thread: { id: "thread", activeProviderThreadId: "provider" },
+        runs: [
+          {
+            id: "active",
+            activeAttemptId: "attempt",
+            status: "running",
+            providerThreadId: "provider",
+          },
+        ],
+        messages: [],
+        turnItems: [],
+        providerThreads: [{ id: "provider", providerSessionId: "session" }],
+        providerSessions: [
+          { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
+        ],
+        providerTurns: [{ id: "turn", runAttemptId: "attempt", status: "running" }],
+        runtimeRequests: [
+          {
+            id: "request",
+            status,
+            kind: "user_input",
+            responseCapability: { type: "live" },
+            providerTurnId: "turn",
+          },
+        ],
+      } as never;
+      expect(deriveThreadQueueWorkflowState(projection).canPromoteToSteer).toBe(
+        status === "resolved",
+      );
+      expect(
+        threadCanSteer(projection, {
+          activeRunId: RunId.make("active"),
+          compactionRunning: false,
+          compactCommandIsActive: false,
+        }),
+      ).toBe(status === "resolved");
     },
   );
 

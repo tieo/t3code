@@ -1,6 +1,7 @@
 import {
   type ChatAttachment,
   CommandId,
+  liveQuestionRequestIds,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
@@ -123,7 +124,7 @@ export function resolveMessageDispatch(
   projection: OrchestrationV2ThreadProjection,
   message: Pick<
     Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    "dispatchMode" | "deliveryIntent" | "text" | "attachments"
+    "dispatchMode" | "deliveryIntent" | "text" | "attachments" | "creationSource"
   >,
 ): MessageDispatchMode {
   const mode = resolveMessageDispatchIntent(
@@ -131,6 +132,16 @@ export function resolveMessageDispatch(
     message.dispatchMode,
     message.deliveryIntent,
   );
+  // A live question can arrive after the composer chose Steer. Its answer has a
+  // separate request id, so ordinary text must survive until the turn resumes.
+  if (
+    mode.type === "steer_active" &&
+    (message.creationSource === "mobile" || message.creationSource === "web") &&
+    projection.runtimeRequests.length > 0 &&
+    liveQuestionRequestIds(projection).length > 0
+  ) {
+    return { type: "queue_after_active" };
+  }
   // A provider runs a steered command in place of the turn's task, so commands wait.
   return mode.type === "steer_active" && isSlashCommand(message)
     ? { type: "queue_after_active" }
@@ -268,6 +279,9 @@ function resolveDeliveryIntent(
 
   const activeRun = projection.runs.findLast(isActiveRun);
   if (activeRun === undefined) return { type: "start_immediately" };
+  if (activeRun.status === "waiting" && deliveryIntent !== "restart") {
+    return { type: "queue_after_active" };
+  }
   if (deliveryIntent === "steer") {
     return { type: "steer_active", targetRunId: activeRun.id };
   }
