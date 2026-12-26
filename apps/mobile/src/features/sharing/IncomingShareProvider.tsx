@@ -206,6 +206,12 @@ const incomingShareInbox = new IncomingShareInbox({
   cleanupReplayedPayloads: removeReplayedPayloadFiles,
   idForPayloads: incomingShareIdForPayloads,
   now: () => new Date().toISOString(),
+  onRedelivery: (shareId) => {
+    // Android can send the same content URIs again after the picker was dismissed.
+    if (Platform.OS === "android" && presentation.dismissedShareId === shareId) {
+      presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
+    }
+  },
   onClearError: (error) => {
     console.warn("[incoming-share] could not acknowledge native payload", error);
   },

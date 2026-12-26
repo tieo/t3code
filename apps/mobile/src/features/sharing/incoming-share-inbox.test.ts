@@ -74,6 +74,27 @@ describe("IncomingShareInbox", () => {
     expect(buildDraft).not.toHaveBeenCalled();
   });
 
+  it("reports a new handoff of the same selection without duplicating its draft on resume", async () => {
+    const onRedelivery = vi.fn();
+    let payloads: ReadonlyArray<SharePayload> = [PAYLOAD];
+    const { inbox, persisted } = createHarness({
+      getPayloads: () => payloads,
+      clearPayloads: () => {
+        payloads = [];
+      },
+      onRedelivery,
+    });
+    const resume = () => inbox.refresh({ ingestNative: true });
+    await resume();
+    await resume();
+    expect(onRedelivery).not.toHaveBeenCalled();
+
+    payloads = [PAYLOAD];
+    await Promise.all([resume(), resume()]);
+    expect(onRedelivery).toHaveBeenCalledExactlyOnceWith("share-stable");
+    expect(persisted.size).toBe(1);
+  });
+
   it("keeps the native handoff available when persistence fails and acknowledges it after retry", async () => {
     let failWrite = true;
     const { inbox, persisted } = createHarness({
@@ -97,16 +118,20 @@ describe("IncomingShareInbox", () => {
   it("keeps the persisted share when native payload acknowledgement throws", async () => {
     const clearError = new Error("clear failed");
     const onClearError = vi.fn();
+    const onRedelivery = vi.fn();
     const { inbox, persisted } = createHarness({
       clearPayloads: () => {
         throw clearError;
       },
       onClearError,
+      onRedelivery,
     });
 
     await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([draft("share-stable")]);
     expect([...persisted.values()]).toEqual([draft("share-stable")]);
     expect(onClearError).toHaveBeenCalledWith(clearError);
+    await inbox.refresh({ ingestNative: true });
+    expect(onRedelivery).not.toHaveBeenCalled();
   });
 
   it("reads the stored drafts again only for a native handoff or after a failure", async () => {

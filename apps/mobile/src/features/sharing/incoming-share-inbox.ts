@@ -26,6 +26,7 @@ export interface IncomingShareInboxDependencies {
   readonly cleanupReplayedPayloads?: (payloads: ReadonlyArray<SharePayload>) => Promise<void>;
   readonly idForPayloads: (payloads: ReadonlyArray<SharePayload>) => Promise<string>;
   readonly now: () => string;
+  readonly onRedelivery?: (shareId: string) => void;
   readonly onClearError?: (error: unknown) => void;
   readonly onCleanupError?: (error: unknown) => void;
 }
@@ -68,10 +69,14 @@ export class IncomingShareInbox {
     });
   }
 
-  private clearNativePayloads(): void {
+  private unacknowledgedId: string | null = null;
+
+  private clearNativePayloads(shareId: string): void {
     try {
       this.dependencies.clearPayloads();
+      this.unacknowledgedId = null;
     } catch (error) {
+      this.unacknowledgedId = shareId;
       this.dependencies.onClearError?.(error);
     }
   }
@@ -103,7 +108,10 @@ export class IncomingShareInbox {
         if (this.dependencies.cleanupReplayedPayloads) {
           await this.cleanup(() => this.dependencies.cleanupReplayedPayloads!(payloads));
         }
-        this.clearNativePayloads();
+        // A failed acknowledgement leaves the previous payload in the native slot.
+        const redelivered = this.unacknowledgedId !== shareId;
+        this.clearNativePayloads(shareId);
+        if (redelivered) this.dependencies.onRedelivery?.(shareId);
         return persisted;
       }
 
@@ -115,7 +123,7 @@ export class IncomingShareInbox {
       const { draft } = built;
       if (!hasIncomingShareContent(draft)) {
         await this.cleanup(built.cleanup);
-        this.clearNativePayloads();
+        this.clearNativePayloads(shareId);
         throw new Error(
           draft.warnings[0] ??
             (await getMessages())(msg("The shared content is not supported by the composer.")),
@@ -132,7 +140,7 @@ export class IncomingShareInbox {
         throw error;
       }
       await this.cleanup(built.cleanup);
-      this.clearNativePayloads();
+      this.clearNativePayloads(shareId);
       return sortAndDedupeIncomingShares([draft, ...persisted]);
     });
   }
