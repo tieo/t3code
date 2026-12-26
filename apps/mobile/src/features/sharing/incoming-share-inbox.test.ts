@@ -95,6 +95,34 @@ describe("IncomingShareInbox", () => {
     expect(persisted.size).toBe(1);
   });
 
+  it("puts the explicitly shared selection first even when a newer draft exists", async () => {
+    const onRedelivery = vi.fn();
+    const { inbox, persisted } = createHarness({ onRedelivery });
+    const first = draft("share-stable");
+    const second = draft("share-other", "2026-07-16T08:01:00.000Z");
+    persisted.set(first.id, first);
+    persisted.set(second.id, second);
+    await expect(inbox.refresh({ ingestNative: false })).resolves.toEqual([second, first]);
+
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([first, second]);
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([first, second]);
+    expect(onRedelivery).toHaveBeenCalledExactlyOnceWith(first.id);
+    expect(persisted.size).toBe(2);
+  });
+
+  it("retries a failed acknowledgement without recreating a consumed share", async () => {
+    const clearPayloads = vi.fn().mockImplementationOnce(() => {
+      throw new Error("clear failed");
+    });
+    const { inbox, persisted } = createHarness({ clearPayloads });
+    await inbox.refresh({ ingestNative: true });
+    await inbox.consume("share-stable");
+
+    await expect(inbox.refresh({ ingestNative: true })).resolves.toEqual([]);
+    expect(clearPayloads).toHaveBeenCalledTimes(2);
+    expect(persisted.size).toBe(0);
+  });
+
   it("keeps the native handoff available when persistence fails and acknowledges it after retry", async () => {
     let failWrite = true;
     const { inbox, persisted } = createHarness({

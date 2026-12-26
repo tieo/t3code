@@ -1,6 +1,6 @@
 export interface IncomingSharePresentationState {
   readonly presentedShareId: string | null;
-  readonly dismissedShareId: string | null;
+  readonly dismissedShareIds: ReadonlyArray<string>;
 }
 
 export interface IncomingSharePresentationTransition {
@@ -10,7 +10,7 @@ export interface IncomingSharePresentationTransition {
 
 export const EMPTY_INCOMING_SHARE_PRESENTATION_STATE: IncomingSharePresentationState = {
   presentedShareId: null,
-  dismissedShareId: null,
+  dismissedShareIds: [],
 };
 
 export function transitionIncomingSharePresentation(
@@ -20,47 +20,35 @@ export function transitionIncomingSharePresentation(
     readonly pendingShareId: string | null;
   },
 ): IncomingSharePresentationTransition {
+  const pending = input.pendingShareId;
+  if (pending === null) {
+    return { state: EMPTY_INCOMING_SHARE_PRESENTATION_STATE, shareIdToPresent: null };
+  }
+
   if (input.isShareSheetPresented) {
-    if (state.presentedShareId !== null && input.pendingShareId !== state.presentedShareId) {
-      // Forget consumed presentations immediately so later handoffs can reuse their ids.
-      return {
-        state: EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
-        shareIdToPresent: null,
-      };
-    }
-    return { state, shareIdToPresent: null };
-  }
-
-  let nextState = state;
-  if (state.presentedShareId !== null) {
-    if (input.pendingShareId === state.presentedShareId) {
-      return {
-        state: {
-          presentedShareId: null,
-          dismissedShareId: state.presentedShareId,
-        },
-        shareIdToPresent: null,
-      };
-    }
-    nextState = { ...state, presentedShareId: null };
-  }
-
-  if (input.pendingShareId === null) {
+    // An import can consume the displayed draft before its route closes.
     return {
-      state: EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
+      state: state.presentedShareId === pending ? state : { ...state, presentedShareId: null },
       shareIdToPresent: null,
     };
   }
 
-  if (nextState.dismissedShareId === input.pendingShareId) {
-    return { state: nextState, shareIdToPresent: null };
+  if (state.presentedShareId === pending) {
+    return {
+      state: {
+        presentedShareId: null,
+        dismissedShareIds: [...state.dismissedShareIds, pending],
+      },
+      shareIdToPresent: null,
+    };
+  }
+
+  if (state.dismissedShareIds.includes(pending)) {
+    return { state: { ...state, presentedShareId: null }, shareIdToPresent: null };
   }
 
   return {
-    state: {
-      presentedShareId: input.pendingShareId,
-      dismissedShareId: null,
-    },
-    shareIdToPresent: input.pendingShareId,
+    state: { ...state, presentedShareId: pending },
+    shareIdToPresent: pending,
   };
 }

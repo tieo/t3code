@@ -208,8 +208,11 @@ const incomingShareInbox = new IncomingShareInbox({
   now: () => new Date().toISOString(),
   onRedelivery: (shareId) => {
     // Android can send the same content URIs again after the picker was dismissed.
-    if (Platform.OS === "android" && presentation.dismissedShareId === shareId) {
-      presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
+    if (Platform.OS === "android") {
+      presentation = {
+        ...presentation,
+        dismissedShareIds: presentation.dismissedShareIds.filter((id) => id !== shareId),
+      };
     }
   },
   onClearError: (error) => {
@@ -276,7 +279,7 @@ const refreshIncomingShares = coalescedRun(async () => {
 });
 
 /**
- * Opens the destination picker for the oldest pending share unless the user already
+ * Opens the destination picker for the first pending share unless the user already
  * dismissed it. Runs whenever the inbox or the root navigation state changes.
  */
 export function presentPendingIncomingShare(): void {

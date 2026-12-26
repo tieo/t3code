@@ -105,15 +105,20 @@ export class IncomingShareInbox {
 
       // Payload-derived ids reuse the inbox item after a crash between durable write and native acknowledgement.
       const shareId = await this.dependencies.idForPayloads(payloads);
-      if (loaded.some((draft) => draft.id === shareId)) {
+      // The import can consume its draft before native acknowledgement succeeds.
+      if (this.unacknowledgedId === shareId) {
+        this.clearNativePayloads(shareId);
+        return this.drafts ?? persisted;
+      }
+      const existing = persisted.find((draft) => draft.id === shareId);
+      if (existing) {
         if (this.dependencies.cleanupReplayedPayloads) {
           await this.cleanup(() => this.dependencies.cleanupReplayedPayloads!(payloads));
         }
-        // A failed acknowledgement can leave the previous payload in the native slot.
-        const redelivered = this.unacknowledgedId !== shareId;
         this.clearNativePayloads(shareId);
-        if (redelivered) this.dependencies.onRedelivery?.(shareId);
-        return persisted;
+        this.dependencies.onRedelivery?.(shareId);
+        // Prefer the explicit selection without changing its timestamp or reservation.
+        return [existing, ...persisted.filter((draft) => draft.id !== shareId)];
       }
 
       const built = await this.dependencies.buildDraft({
