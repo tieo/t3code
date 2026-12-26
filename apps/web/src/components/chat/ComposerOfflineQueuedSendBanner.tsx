@@ -1,7 +1,7 @@
 import { msg } from "gt-react";
 import { ClockIcon } from "lucide-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { Button } from "../ui/button";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
@@ -10,7 +10,7 @@ export const OFFLINE_QUEUED_SEND_BANNER_ID = "offline-queued-composer-send";
 /** Shown while a send waits for its environment to reconnect. */
 export function offlineQueuedComposerSendBannerItem(
   input: { readonly onCancel: () => void },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): ComposerBannerStackItem {
   return {
     id: OFFLINE_QUEUED_SEND_BANNER_ID,
