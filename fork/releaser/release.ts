@@ -42,6 +42,7 @@ const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 // Every tool in the container sizes its parallelism from the CPUs it may run on; sized to the
 // whole busy host from the low priority batch slice, browser tests starved past their timeouts.
 const BUILD_CPUS = 8;
+const WORKER_CPUS = 4;
 const MAX_CHECKS_CPUS = 12;
 // A release waits this long for heavy-queue's room at most, then stops with QUEUE_GAVE_UP, so a
 // stuck queue shows well before a caller's two hour wait runs out.
@@ -1094,7 +1095,13 @@ function build(values: Map<string, string | true>): void {
     );
     // A later commit gets a higher versionCode, so each release installs over the one before.
     const versionCode = String(Math.floor(Number(git("log", "-1", "--format=%ct", "HEAD")) / 60));
-    run(process.execPath, [NodePath.join(HERE, "android.ts"), worktree, versionCode, outDir]);
+    run(process.execPath, [
+      NodePath.join(HERE, "android.ts"),
+      worktree,
+      versionCode,
+      outDir,
+      String(WORKER_CPUS),
+    ]);
     run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
     log(`Built the Android apps of ${sha} in ${elapsed(start)}`);
     const line = ANDROID_PREFIX + JSON.stringify({ sha, outDir });
@@ -2155,7 +2162,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
                   ? asks.android
                   : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
-            String(kind === "checks" ? asks.checksCpu : 4),
+            String(kind === "checks" ? asks.checksCpu : WORKER_CPUS),
             // One label per step plus this rev: heavy-queue learns a step's peak across
             // revs by kind, and the rev suffix lets it serialize releasers per host
             // (defer other revs, cancel their pending jobs at admission).

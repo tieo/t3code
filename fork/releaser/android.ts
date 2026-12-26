@@ -1,4 +1,4 @@
-// `node android.ts <checkout> <versionCode> <outDir>` builds both Android apps as release APKs on the
+// `node android.ts <checkout> <versionCode> <outDir> <cpus>` builds both Android apps as release APKs on the
 // build host, where the SDK, nixpkgs' bun and the fork signing key are; the key never enters the repo.
 // Every APK must carry the fork certificate so it installs over the fork apps already on devices.
 import * as NodeChildProcess from "node:child_process";
@@ -24,9 +24,16 @@ const APPS = {
   nitro: { dir: "apps/mobile-nitro", packageId: "com.t3tools.nitrotrial" },
 } as const;
 
-const [checkoutArg, versionCode, outArg] = process.argv.slice(2);
-if (!checkoutArg || !/^\d+$/.test(versionCode ?? "") || !outArg) {
-  throw new Error("usage: node android.ts <checkout> <versionCode> <outDir>");
+const [checkoutArg, versionCode, outArg, cpuArg] = process.argv.slice(2);
+const cpus = Number(cpuArg);
+if (
+  !Number.isSafeInteger(cpus) ||
+  cpus < 1 ||
+  !checkoutArg ||
+  !/^\d+$/.test(versionCode ?? "") ||
+  !outArg
+) {
+  throw new Error("usage: node android.ts <checkout> <versionCode> <outDir> <cpus>");
 }
 const checkout = NodePath.resolve(checkoutArg);
 const out = NodePath.resolve(outArg);
@@ -46,6 +53,18 @@ const env = {
   CMAKE_BUILD_PARALLEL_LEVEL: "1",
   NODE_OPTIONS: "--max-old-space-size=4096",
 };
+
+// Gradle invokes Ninja directly, so CMAKE_BUILD_PARALLEL_LEVEL cannot limit its workers.
+const nativeInit = NodePath.join(checkout, "native-jobs.gradle");
+function gradleWorkers(requested: number) {
+  const workers = Math.min(requested, cpus);
+  return [
+    `--max-workers=${workers}`,
+    "--init-script",
+    nativeInit,
+    `-Pt3NativeJobs=${Math.floor(cpus / workers)}`,
+  ];
+}
 
 function run(cwd: string, command: string, args: ReadonlyArray<string>): void {
   console.log(`[android] ${NodePath.relative(checkout, cwd) || "."}: ${command} ${args.join(" ")}`);
@@ -91,7 +110,7 @@ function buildMobile(dir: string): string {
   const gradleArgs = (heap: string) => [
     "--no-daemon",
     "--build-cache",
-    "--max-workers=1",
+    ...gradleWorkers(1),
     `-Dorg.gradle.jvmargs=-Xmx${heap} -XX:MaxMetaspaceSize=768m -XX:ActiveProcessorCount=2`,
     "-Pkotlin.compiler.execution.strategy=in-process",
     `-PreactNativeArchitectures=${ABIS.join(",")}`,
@@ -125,7 +144,7 @@ function buildNitro(dir: string): string {
   run(android, "./gradlew", [
     "--no-daemon",
     "--build-cache",
-    "--max-workers=2",
+    ...gradleWorkers(2),
     `-PnitroUIAbis=${ABIS.join(",")}`,
     `-PnitroVersionCode=${versionCode}`,
     ":app:assembleRelease",
@@ -142,6 +161,23 @@ for (const file of ["t3code-fork.jks", "keystore.pass"]) {
   }
 }
 NodeFS.mkdirSync(out, { recursive: true });
+NodeFS.writeFileSync(
+  nativeInit,
+  `allprojects { project ->
+  ["com.android.application", "com.android.library"].each { id ->
+    project.pluginManager.withPlugin(id) {
+      project.androidComponents.finalizeDsl { dsl ->
+        dsl.defaultConfig.externalNativeBuild.cmake.arguments(
+          "-DCMAKE_JOB_POOLS=t3native=" + project.property("t3NativeJobs"),
+          "-DCMAKE_JOB_POOL_COMPILE=t3native",
+          "-DCMAKE_JOB_POOL_LINK=t3native"
+        )
+      }
+    }
+  }
+}
+`,
+);
 
 run(checkout, pnpm[0]!, [...pnpm.slice(1), "install", "--frozen-lockfile", "--prefer-offline"]);
 for (const [app, { dir, packageId }] of Object.entries(APPS)) {
