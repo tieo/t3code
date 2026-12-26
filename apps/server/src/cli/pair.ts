@@ -191,7 +191,7 @@ const resolveDirectPairingBaseUrl = (
  * public HTTPS origin set this so `t3 pair` prints that origin instead.
  * Unset keeps the previous output byte for byte.
  */
-export const resolvePairBaseUrlOverride = (raw: string | undefined): string | null => {
+const resolvePairBaseUrlOverride = (raw: string | undefined): string | null => {
   if (raw === undefined || raw.trim().length === 0) {
     return null;
   }
