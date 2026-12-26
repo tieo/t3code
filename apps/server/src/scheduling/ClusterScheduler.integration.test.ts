@@ -2,15 +2,19 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  NodeId,
+  OrchestratorMcpFailure,
   ProviderDriverKind,
   ProviderInstanceId,
   type HostNodeSnapshot,
   ZERO_HOST_PSI,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { placeDelegate } from "../peer/RemoteDelegation.ts";
 import * as PullProtocol from "../peer/handoff/PullProtocol.ts";
 import { chooseHost, type PlacementWorkload } from "./ClusterPlacement.ts";
 import { buildLocalHostNodeSnapshot } from "./ClusterSchedulerTag.ts";
@@ -209,6 +213,7 @@ describe("ClusterScheduler Stage 3 integration", () => {
       environmentId: ENV_WORK,
       label: "work-laptop",
       seatGroups: ["work"],
+      usableProviderInstances: ["claudeWork"],
     };
     const admitted = chooseHost(
       {
@@ -248,6 +253,67 @@ describe("ClusterScheduler Stage 3 integration", () => {
     });
   });
 
+  it.effect(
+    "retries a refused delegate on another authenticated host, never an ambiguous launch",
+    () =>
+      Effect.gen(function* () {
+        const sampledAtMs = yield* Clock.currentTimeMillis;
+        const nodes = makeClusterNodes(false)
+          .slice(0, 3)
+          .map((node) => ({
+            ...node,
+            usableProviderInstances: ["claudeAgent"],
+            sampledAtMs,
+          }));
+        const workload = {
+          kind: "subagent",
+          weight: "light",
+          seatGroup: "personal",
+          seatId: "claudeAgent",
+          minMemGiB: 1.5,
+          currentHostId: ENV_HUB,
+        } as const;
+        const taskId = NodeId.make("task:retry");
+        const attempted: EnvironmentId[] = [];
+        const result = yield* placeDelegate(workload, nodes, (id) => {
+          attempted.push(id);
+          return id === ENV_WORKER
+            ? Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "provider_unavailable",
+                  message: "seat expired",
+                }),
+              )
+            : Effect.succeed({ taskId });
+        });
+        expect(attempted).toEqual([ENV_WORKER, ENV_OVERFLOW]);
+        expect(result).toEqual({ taskId });
+        attempted.length = 0;
+        const lost = yield* Effect.result(
+          placeDelegate(workload, nodes, (id) => {
+            attempted.push(id);
+            return Effect.fail(
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: "lost reply" }),
+            );
+          }),
+        );
+        expect(lost._tag).toBe("Failure");
+        expect(attempted).toEqual([ENV_WORKER]);
+        const blocked = yield* Effect.result(
+          placeDelegate(
+            workload,
+            nodes.map((node) =>
+              node.environmentId === ENV_HUB
+                ? { ...node, usableProviderInstances: [] }
+                : { ...node, draining: true },
+            ),
+            () => Effect.die("No host may start this task"),
+          ),
+        );
+        expect(blocked._tag).toBe("Failure");
+      }),
+  );
+
   it("refuses to place a thread on a host whose provider seats are signed out", () => {
     const signedOutOverflow: HostNodeSnapshot = {
       ...makeClusterNodes(false)[2]!,
@@ -262,7 +328,30 @@ describe("ClusterScheduler Stage 3 integration", () => {
       ...makeClusterNodes(false)[0]!,
       cpuUsedPercent: 60,
       usableProviders: ["claudeAgent", "codex"],
+      usableProviderInstances: ["claudeAgent", "codex"],
     };
+
+    const delegated = {
+      kind: "subagent",
+      weight: "light",
+      minMemGiB: 1.5,
+      seatGroup: "personal",
+      provider: "claudeAgent",
+      seatId: "claudeAgent",
+    } as const;
+    const otherSeat = {
+      ...signedOutOverflow,
+      usableProviders: ["claudeAgent", "other"],
+      usableProviderInstances: ["other"],
+    };
+    expect(chooseHost(delegated, [otherSeat, signedInHub], NOW_MS)).toMatchObject({
+      kind: "place",
+      environmentId: ENV_HUB,
+    });
+    expect(chooseHost({ ...delegated, seatId: "other" }, [otherSeat], NOW_MS)).toMatchObject({
+      kind: "place",
+      environmentId: ENV_OVERFLOW,
+    });
 
     // Even though tv has the lowest load and matching seatGroup, it has no signed-in Claude seat.
     const placed = chooseHost(
@@ -295,7 +384,14 @@ describe("ClusterScheduler Stage 3 integration", () => {
         seatId: "codex",
         currentHostId: ENV_HUB,
       },
-      [signedOutOverflow, { ...signedInHub, usableProviders: ["claudeAgent"] }],
+      [
+        signedOutOverflow,
+        {
+          ...signedInHub,
+          usableProviders: ["claudeAgent"],
+          usableProviderInstances: ["claudeAgent"],
+        },
+      ],
       NOW_MS,
     );
     expect(rejected).toEqual({
@@ -386,6 +482,7 @@ describe("ClusterScheduler Stage 3 integration", () => {
       ],
     });
     expect(snapshot.usableProviders).toEqual(["antigravity"]);
+    expect(snapshot.usableProviderInstances).toEqual(["antigravity"]);
     expect(snapshot.unknownProviderSeats).toEqual(["muse", "muse-broken"]);
     expect(
       chooseHost(

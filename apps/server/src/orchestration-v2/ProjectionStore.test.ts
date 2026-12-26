@@ -202,6 +202,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
 
 const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate")(function* (
   suffix: string,
+  delegatedFrom?: OrchestrationV2DelegatedFrom,
 ) {
   const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
@@ -237,6 +238,7 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
       id: threadId,
       projectId: ProjectId.make(`project:${suffix}`),
       title: "Rolled-back recovery candidate",
+      ...(delegatedFrom === undefined ? {} : { delegatedFrom }),
       providerInstanceId,
       modelSelection,
       runtimeMode: "full-access",
@@ -10908,6 +10910,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         retryable: null,
       },
     ],
+    [
+      "a first seat failure owned by a remote parent",
+      {
+        class: "seat_unavailable" as const,
+        message: "Sign in again.",
+        code: null,
+        retryable: null,
+      },
+      true,
+    ],
     // Stored before Antigravity's verification refusal was read as the seat's.
     [
       "a permission failure asking to verify the account",
@@ -10919,11 +10931,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       },
     ],
   ] as const)(
-    "%s makes its thread a recovery candidate, and keeps its seat off its picks",
-    ([, failure]) =>
+    "only the retry owner recovers %s and excludes the failed seat from further picks",
+    ([, failure, parentRetriesStart]) =>
       Effect.gen(function* () {
         const store = yield* ProjectionStore.ProjectionStoreV2;
-        const threadId = yield* addRolledBackRecoveryCandidate(`seat-failure:${failure.class}`);
+        const threadId = yield* addRolledBackRecoveryCandidate(
+          `seat-failure:${failure.class}`,
+          parentRetriesStart
+            ? {
+                parentRetriesStart,
+                environmentId: EnvironmentId.make("remote"),
+                threadId: ThreadId.make("parent"),
+                title: "Parent",
+              }
+            : undefined,
+        );
         const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
         const now = yield* DateTime.now;
         yield* store.apply({
@@ -10961,6 +10983,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const found = (yield* store.getLimitRecoveryCandidates(options)).find(
           (row) => row.id === threadId,
         );
+        if (parentRetriesStart) {
+          assert.isUndefined(found);
+          return;
+        }
         assert.strictEqual(found?.lastErrorClass, "seat_unavailable");
         assert.strictEqual(found?.latestRunId, original.id);
         const context = yield* store.getSeatMoveContext({ threadId, runId: original.id, now });

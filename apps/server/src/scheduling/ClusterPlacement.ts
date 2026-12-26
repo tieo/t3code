@@ -122,18 +122,13 @@ export function matchesCapabilities(
 }
 
 function matchesProviderEligibility(
-  node: Pick<HostNodeSnapshot, "usableProviders">,
+  node: Pick<HostNodeSnapshot, "usableProviders" | "usableProviderInstances">,
   workload: Pick<PlacementWorkload, "provider" | "seatId">,
 ): boolean {
-  const requiredProvider = workload.provider?.trim();
-  if (requiredProvider !== undefined && requiredProvider !== "") {
-    return node.usableProviders !== undefined && node.usableProviders.includes(requiredProvider);
-  }
-  const requiredSeat = workload.seatId?.trim();
-  if (requiredSeat !== undefined && requiredSeat !== "" && node.usableProviders !== undefined) {
-    return node.usableProviders.includes(requiredSeat);
-  }
-  return true;
+  const seat = workload.seatId?.trim();
+  if (seat && !node.usableProviderInstances?.includes(seat)) return false;
+  const provider = workload.provider?.trim();
+  return !provider || node.usableProviders?.includes(provider) === true;
 }
 
 function rolePenalty(roles: ReadonlyArray<HostNodeRole>, weight: PlacementWorkloadWeight): number {

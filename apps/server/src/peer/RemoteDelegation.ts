@@ -2,6 +2,7 @@ import {
   canonicalJsonDigest,
   CommandId,
   type EnvironmentId,
+  type HostNodeSnapshot,
   MessageId,
   NodeId,
   RuntimeRequestId,
@@ -23,6 +24,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { RolledUpRequest } from "@t3tools/shared/subagentRequests";
+import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -38,6 +40,7 @@ import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
+import { chooseHost, type PlacementWorkload } from "../scheduling/ClusterPlacement.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -110,6 +113,7 @@ export class RemoteDelegation extends Context.Service<
           readonly environmentId: EnvironmentId;
         };
       },
+      automatic?: boolean,
     ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
     /**
      * A `t3_thread_send` there that started or queued a run on the thread of
@@ -179,6 +183,74 @@ const isFinal = (error: OrchestratorMcpFailure) =>
 
 /** The peer's No project, which it opens itself when the launch asks for it. */
 const SCRATCH = "scratch" as const;
+
+/** Retry only a known provider refusal. A lost launch reply may hide a running child. */
+export const placeDelegate = Effect.fn("RemoteDelegation.placeDelegate")(function* (
+  workload: PlacementWorkload,
+  nodes: ReadonlyArray<HostNodeSnapshot>,
+  launch: (id: EnvironmentId) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>,
+) {
+  let candidates = nodes;
+  while (true) {
+    const decision = chooseHost(workload, candidates, yield* Clock.currentTimeMillis);
+    if (decision.kind === "queue") {
+      // Capacity may defer a local start. It cannot authorize a different account.
+      const here = candidates.filter((node) => node.environmentId === workload.currentHostId);
+      if (
+        here.length &&
+        chooseHost(workload, here, yield* Clock.currentTimeMillis).kind !== "reject"
+      )
+        return undefined;
+      return yield* new OrchestratorMcpFailure({
+        code: "provider_unavailable",
+        message: "No authenticated host is currently available for delegation.",
+      });
+    }
+    if (decision.kind === "reject") {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `Cluster placement rejected delegated task (${decision.reason}).`,
+      });
+    }
+    if (decision.environmentId === workload.currentHostId) return undefined;
+    const result = yield* Effect.result(launch(decision.environmentId));
+    if (result._tag === "Success") return result.success;
+    if (result.failure.code !== "provider_unavailable") return yield* result.failure;
+    yield* Effect.logWarning("Delegation retry after provider refusal", {
+      environmentId: decision.environmentId,
+      seatId: workload.seatId,
+      reason: result.failure.message,
+    });
+    candidates = candidates.filter((node) => node.environmentId !== decision.environmentId);
+    if (!candidates.length) return yield* result.failure;
+  }
+});
+
+/** Only a terminal sign-in refusal before any agent action permits another launch. */
+export function refusedBeforeWork(
+  items: ReadonlyArray<
+    Pick<OrchestratorMcpThreadTimelineItem, "type" | "title" | "text" | "runId" | "seatUnavailable">
+  >,
+  runId: RunId,
+) {
+  return (
+    items.some(
+      (item) => item.runId === runId && item.type === "error" && item.seatUnavailable === true,
+    ) &&
+    items.every(
+      (item) =>
+        item.runId === runId &&
+        (item.type === "user_message" ||
+          item.type === "checkpoint" ||
+          (item.type === "error" && item.seatUnavailable === true) ||
+          (item.type === "command_execution" && item.title === "Workspace ready") ||
+          (item.type === "assistant_message" &&
+            /^Failed to authenticate: OAuth session expired and could not be refreshed\s*$/.test(
+              item.text ?? "",
+            ))),
+    )
+  );
+}
 
 const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
@@ -302,7 +374,7 @@ const make = Effect.gen(function* () {
   });
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
-    function* (scope, input) {
+    function* (scope, input, automatic = false) {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
         Effect.mapError(
           () =>
@@ -416,6 +488,7 @@ const make = Effect.gen(function* () {
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {
+            ...(automatic ? { parentRetriesStart: true as const } : {}),
             environmentId: hereId,
             threadId: parent.thread.id,
             title: parent.thread.title,
@@ -449,6 +522,48 @@ const make = Effect.gen(function* () {
         title,
         ...(launched.runId === null ? {} : { runId: launched.runId }),
       };
+      // A stale successful probe can be invalidated by the provider's first request.
+      // An ambiguous reply always keeps the original child and its normal follower.
+      if (automatic && launched.runId !== null) {
+        const runId = launched.runId;
+        const refused = yield* Effect.gen(function* () {
+          const waited = yield* forwarding.waitForThread(scope, target.environmentId, {
+            threadId: launched.threadId,
+            runId,
+            timeoutMs: 2000,
+          });
+          if (waited.timedOut || waited.runId !== runId || waited.status !== "failed") return false;
+          const activity = yield* forwarding.readThread(scope, target.environmentId, {
+            threadId: launched.threadId,
+            view: "activity",
+            afterPosition: -1,
+            limit: 12,
+            maxCharsPerItem: 512,
+          });
+          return (
+            !activity.hasMore &&
+            activity.thread.delegatedFrom?.parentRetriesStart === true &&
+            activity.thread.delegatedFrom.threadId === parent.thread.id &&
+            activity.thread.delegatedFrom.environmentId === hereId &&
+            activity.thread.runCount === 1 &&
+            activity.thread.status === "failed" &&
+            refusedBeforeWork(activity.items, runId)
+          );
+        }).pipe(
+          Effect.timeout("4 seconds"),
+          Effect.catch((cause) =>
+            Effect.logWarning("Delegation startup check unavailable", { cause }).pipe(
+              Effect.as(false),
+            ),
+          ),
+        );
+        if (refused) {
+          return yield* new OrchestratorMcpFailure({
+            code: "provider_unavailable",
+            message: `Provider ${instanceId} refused authentication before work started.`,
+          });
+        }
+      }
       const recorded = yield* threads
         .dispatch({
           type: "delegated_task.remote.request",

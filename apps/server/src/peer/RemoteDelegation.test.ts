@@ -254,6 +254,7 @@ const boxProjects: ReadonlyArray<Project> = [
 ];
 
 interface BoxOptions {
+  readonly seatUnavailable?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
 }
@@ -275,6 +276,7 @@ const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
 const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
   const workspaceRoot = options?.workspaceRoot;
+  const failureClass = options?.seatUnavailable ? "seat_unavailable" : "provider_error";
   const withWorkspaceRoot = (all: ReadonlyArray<Project>) =>
     workspaceRoot === undefined
       ? all
@@ -285,10 +287,15 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     Effect.gen(function* () {
       if ((yield* Ref.get(thread.launched)) !== threadId) return null;
       const linkOrigin = yield* Ref.get(thread.linkOrigin);
+      const delegatedFrom = yield* Ref.get(thread.delegatedFrom);
       return {
         ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+        ...((yield* Ref.get(thread.status)) === "failed"
+          ? { status: "failed" as const, latestRunId: runId, activeRunId: null }
+          : {}),
         projectId: boxProject,
         ...(linkOrigin === null ? {} : { linkOrigin }),
+        ...(delegatedFrom === null ? {} : { delegatedFrom }),
       };
     });
   const runOf = (
@@ -574,7 +581,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                     ...baseItem,
                     type: "error",
                     failure: {
-                      class: "provider_error",
+                      class: failureClass,
                       message: text,
                       code: null,
                       retryable: null,
@@ -815,7 +822,9 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
+    Layer.provide(
+      ProviderRegistryMock.layer([boxClaude, { ...boxClaude, instanceId, driver, models: [] }]),
+    ),
     Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
     Layer.provide(
       Layer.effect(
@@ -865,7 +874,7 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-/** The box's only provider: a Claude instance, under its own id. */
+/** The box uses a different ID for its Claude instance. */
 const boxClaude: ServerProvider = {
   instanceId: ProviderInstanceId.make("claude-box"),
   driver: ProviderDriverKind.make("claudeAgent"),
@@ -1245,6 +1254,97 @@ const setupDelegation = (options?: {
     yield* seedParent(a, options?.parentModelSelection);
     return { thread, b, offers, database, a };
   });
+
+it("retries an expired session only before the child does any work", () => {
+  const runId = boxRunId;
+  const activity = [
+    { type: "user_message", title: null, text: "Check the build", runId },
+    { type: "command_execution", title: "Workspace ready", text: null, runId },
+    {
+      type: "assistant_message",
+      title: null,
+      text: "Failed to authenticate: OAuth session expired and could not be refreshed",
+      runId,
+    },
+    {
+      type: "error",
+      title: "Seat unavailable",
+      seatUnavailable: true as const,
+      text: "Claude could not authenticate.",
+      runId,
+    },
+    { type: "checkpoint", title: null, text: null, runId },
+  ];
+  expect(RemoteDelegation.refusedBeforeWork(activity, runId)).toBe(true);
+  expect(RemoteDelegation.refusedBeforeWork(activity, boxLaterRunId)).toBe(false);
+  expect(
+    RemoteDelegation.refusedBeforeWork(
+      activity.map(({ type, title, text, runId }) => ({ type, title, text, runId })),
+      runId,
+    ),
+  ).toBe(false);
+  expect(RemoteDelegation.refusedBeforeWork(activity.slice(0, 3), runId)).toBe(false);
+  for (const type of ["command_execution", "assistant_message", "file_change", "tool_call"]) {
+    expect(
+      RemoteDelegation.refusedBeforeWork(
+        [...activity, { type, title: null, text: "Already worked", runId }],
+        runId,
+      ),
+    ).toBe(false);
+  }
+});
+
+it.effect(
+  "an automatic launch returns a confirmed seat refusal across the link before recording the task",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { thread, a } = yield* setupDelegation({ box: { seatUnavailable: true } });
+        yield* Ref.set(
+          thread.reply,
+          "Failed to authenticate: OAuth session expired and could not be refreshed",
+        );
+        yield* Ref.set(thread.error, "Claude could not authenticate.");
+        yield* Ref.set(thread.status, "failed");
+        yield* Ref.set(thread.pageSize, 12);
+        yield* Deferred.succeed(thread.finished, undefined);
+        const caller = yield* McpInvocationContext.requireThreadScope(parentScope, "delegate_task");
+        const result = yield* Effect.result(
+          a.remote.delegate(
+            caller,
+            {
+              task: "Check the build",
+              target: { environmentId: box.environmentId },
+              clientRequestId: "seat-refusal",
+            },
+            true,
+          ),
+        );
+        expect(yield* Ref.get(thread.launched)).not.toBeNull();
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { code: "provider_unavailable" },
+        });
+        expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(
+          0,
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a delegated launch refuses a missing instance before creating the remote thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation();
+      const result = yield* a.call("delegate_task", {
+        task: "Check the build",
+        target: { environmentId: box.environmentId, providerInstanceId: "absent", model: "test" },
+      });
+      expect(result.isError).toBe(true);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(

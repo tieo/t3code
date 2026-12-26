@@ -152,6 +152,8 @@ export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread
  * this thread is that parent's subagent, run here instead of there.
  */
 export const OrchestrationV2DelegatedFrom = Schema.Struct({
+  /** Only the parent may retry a first run rejected by the seat, possibly on another host. */
+  parentRetriesStart: Schema.optional(Schema.Literal(true)),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: Schema.String,

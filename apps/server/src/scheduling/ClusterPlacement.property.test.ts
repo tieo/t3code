@@ -75,6 +75,7 @@ function arbNodeWithId(id: string): fc.Arbitrary<HostNodeSnapshot> {
       roles: raw.roles,
       capabilities: raw.capabilities,
       seatGroups: raw.seatGroups,
+      usableProviderInstances: ["claudePersonal", "claudeWork", "seat-corp-1"],
       maxConcurrentRuns: raw.maxConcurrentRuns,
       sampledAtMs: NOW_MS - raw.ageMs,
       cores: raw.cores,

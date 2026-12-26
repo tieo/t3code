@@ -7720,6 +7720,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            -- The parent can already have retried this launch on another host.
+            AND (r.ordinal <> 1 OR json_extract(t.payload_json, '$.delegatedFrom.parentRetriesStart') IS NOT 1)
             -- isStoredSeatFailure. No age limit: a thread no seat could take waits for one.
             AND CASE WHEN json_valid(item.payload_json) THEN
               json_extract(item.payload_json, '$.failure.class') = 'seat_unavailable'

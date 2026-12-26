@@ -121,6 +121,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -1544,6 +1546,9 @@ function timelineItem(input: {
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
     type: input.row.item.type,
+    ...(activity.type === "error" && activity.failure.class === "seat_unavailable"
+      ? { seatUnavailable: true as const }
+      : {}),
     ...(operation === undefined ? {} : { fileOperation: operation }),
     status: input.row.item.status,
     title: input.row.item.title,
@@ -2989,7 +2994,8 @@ const make = Effect.gen(function* () {
     return task;
   });
 
-  return OrchestratorMcpService.of({
+  const delegationLocks = yield* KeyedLock.make<string>();
+  const service = OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
@@ -3621,58 +3627,68 @@ const make = Effect.gen(function* () {
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);
-      let environmentId =
-        input.target === undefined
-          ? undefined
-          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (environmentId === undefined && input.target?.environmentId === undefined) {
-        const [schedulerOpt, currentSettings] = yield* Effect.all(
-          [
-            Effect.serviceOption(ClusterScheduler.ClusterScheduler),
-            serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null)),
-          ],
-          { concurrency: "unbounded" },
+      const requested = PeerForwarding.remoteTarget(callerScope, input.target?.environmentId);
+      const caller = yield* requireThreadScope(callerScope, "delegate_task");
+      yield* requireCapability(caller);
+      const resultFor = (id: NodeId) =>
+        input.mode === "wait"
+          ? awaitTask(caller, id, id, input.timeoutMs)
+          : readTask(caller, id, false, true);
+      const delegateThere = (environmentId: NonNullable<typeof requested>) =>
+        remoteDelegation.delegate(
+          caller,
+          {
+            ...input,
+            ...(title === undefined ? {} : { title }),
+            target: { ...input.target, environmentId },
+          },
+          requested === undefined,
         );
-        if (Option.isSome(schedulerOpt) && currentSettings?.handoffAutoAccept === true) {
-          const weight =
-            input.role === "implementation" || input.role === "test" ? "heavy" : "light";
-          const decision = yield* schedulerOpt.value.chooseHost(callerScope, {
-            kind: "subagent",
-            weight,
-            minMemGiB: 1.5,
-            seatGroup: "personal",
-            provider:
-              input.target?.driverKind ??
-              (input.target?.providerInstanceId !== undefined
-                ? (currentSettings?.providerInstances[input.target.providerInstanceId]?.driver ??
-                  input.target.providerInstanceId)
-                : undefined),
-            seatId: input.target?.providerInstanceId,
-            currentHostId: callerScope.environmentId,
-          });
-          if (decision.kind === "reject") {
-            return yield* failure(
-              "invalid_request",
-              `Cluster placement rejected delegated task (${decision.reason}).`,
-            );
-          }
-          if (decision.kind === "place" && decision.environmentId !== callerScope.environmentId) {
-            environmentId = decision.environmentId;
-          }
+      if (requested !== undefined)
+        return yield* resultFor((yield* delegateThere(requested)).taskId);
+      if (input.target?.environmentId === undefined && input.target?.projectId === undefined) {
+        // A retry after a load or authentication change still owns its first task.
+        const existingKey = input.clientRequestId;
+        if (existingKey !== undefined) {
+          const ids = ["remote-delegate", "delegate-task"].map((operation) =>
+            IdAllocator.derive.delegatedTaskNode({
+              commandId: stableCommandId({
+                scope: caller,
+                requestKey: existingKey,
+                operation,
+              }),
+            }),
+          );
+          const prior = (yield* loadTasks(caller.thread.threadId, ids)).find((task) =>
+            ids.includes(task.id),
+          );
+          if (prior) return yield* resultFor(prior.id);
         }
-      }
-      if (environmentId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
-        // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
-          ...input,
-          ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
-        });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-          : readTask(scope, taskId, false, true);
+        const scheduler = yield* Effect.serviceOption(ClusterScheduler.ClusterScheduler);
+        const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+        if (Option.isSome(scheduler) && settings?.handoffAutoAccept) {
+          const seatId =
+            input.target?.providerInstanceId ??
+            (input.target?.driverKind === undefined ? caller.thread.providerInstanceId : undefined);
+          const workload = {
+            kind: "subagent",
+            weight: input.role === "implementation" || input.role === "test" ? "heavy" : "light",
+            minMemGiB: 1.5,
+            seatGroup:
+              seatId && settings.providerInstances[seatId]?.seatGroup === "work"
+                ? "work"
+                : "personal",
+            provider: input.target?.driverKind,
+            seatId,
+            currentHostId: callerScope.environmentId,
+          } as const;
+          const remote = yield* RemoteDelegation.placeDelegate(
+            workload,
+            yield* scheduler.value.clusterSnapshots(caller),
+            delegateThere,
+          );
+          if (remote !== undefined) return yield* resultFor(remote.taskId);
+        }
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
@@ -5086,6 +5102,21 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
+  });
+  return OrchestratorMcpService.of({
+    ...service,
+    delegateTask: (scope, input) => {
+      const delegate = service.delegateTask(scope, input);
+      // Concurrent retries must see the first receipt before choosing a different host.
+      if (input.clientRequestId === undefined || input.target?.environmentId !== undefined)
+        return delegate;
+      const key = stableCommandId({
+        scope,
+        operation: "delegate-task",
+        requestKey: input.clientRequestId,
+      });
+      return delegationLocks.withLock(key, delegate);
+    },
   });
 });
 

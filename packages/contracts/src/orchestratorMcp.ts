@@ -669,6 +669,7 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   senderThreadId: Schema.optional(ThreadId),
   type: Schema.String,
   fileOperation: Schema.optional(OrchestrationV2FileOperation),
+  seatUnavailable: Schema.optional(Schema.Literal(true)),
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),
   /** A provider description appears on the first text page only. */

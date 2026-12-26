@@ -149,6 +149,9 @@ export function buildLocalHostNodeSnapshot(input: {
     ...(input.providers !== undefined
       ? {
           usableProviders: [...usableProvidersOf(input.providers)],
+          usableProviderInstances: input.providers
+            .filter(isUsableProviderSeat)
+            .map((p) => p.instanceId),
           unknownProviderSeats: input.providers
             .filter((p) => p.enabled && p.installed && p.auth.status === "unknown")
             .map((p) => p.instanceId),

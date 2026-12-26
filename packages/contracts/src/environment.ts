@@ -400,6 +400,8 @@ export const HostNodeSnapshot = Schema.Struct({
   seatGroups: Schema.Array(HostSeatGroup),
   /** Provider drivers and instance IDs with at least one enabled, installed, authenticated/usable seat. */
   usableProviders: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /** Driver names can equal the default instance ID even when only a sibling is signed in. */
+  usableProviderInstances: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   unknownProviderSeats: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   maxConcurrentRuns: PositiveInt,
   sampledAtMs: NonNegativeInt,
