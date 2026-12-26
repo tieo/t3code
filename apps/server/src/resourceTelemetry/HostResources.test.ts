@@ -1381,6 +1381,36 @@ describe("HostResources Linux PSI, MemAvailable, and uiActive", () => {
     ),
   );
 
+  it.effect("admits a locked desktop only while its away signal is fresh", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_700_000_000_000);
+      assert.strictEqual((yield* read).uiActive, false);
+      yield* TestClock.adjust("90 seconds");
+      assert.strictEqual((yield* read).uiActive, true);
+      yield* TestClock.adjust("6 seconds");
+      assert.strictEqual((yield* read).uiActive, false);
+      yield* TestClock.adjust("6 seconds");
+      assert.strictEqual((yield* read).uiActive, true);
+      yield* TestClock.adjust("6 seconds");
+      assert.strictEqual((yield* read).uiActive, true);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/run/systemd/seats/seat0": ["ACTIVE=7\n"],
+          "/run/systemd/sessions/7": ["STATE=active\nREMOTE=0\nTYPE=wayland\n"],
+          "/run/desktop/away": ["1700000000\n", "1700000000\n", "1700000095\n", "", "1700000200\n"],
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(HostProcess.Environment, {
+              T3CODE_DESKTOP_AWAY_FILE: "/run/desktop/away",
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "detects active graphical desktop sessions as uiActive and idle/locked as inactive",
     () =>
