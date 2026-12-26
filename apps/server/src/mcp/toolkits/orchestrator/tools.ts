@@ -68,16 +68,6 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 import * as Jobs from "../../../jobs/Jobs.ts";
-import * as Notices from "../../../agenda/Notices.ts";
-import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import {
-  AgendaConversationAnswerInput,
-  AgendaConversationAnswerResult,
-  AgendaConversationFocusInput,
-  AgendaConversationFocusResult,
-  AgendaConversationReadInput,
-  AgendaConversationReadResult,
-} from "@t3tools/contracts/agendaConversation";
 import { OrchestratorMcpThreadSendQueued } from "@t3tools/contracts/peerLinkOutbox";
 
 const dependencies = [
@@ -95,12 +85,6 @@ const linkingDependencies = [
 ];
 /** A send there may record a follow-up to a remote task. */
 const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
-/** The Agenda tools read the Agenda through the notices service. */
-const infoItemDependencies = [
-  McpInvocationContext.McpInvocationContext,
-  ThreadManagementService.ThreadManagementService,
-  Notices.Notices,
-];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -266,48 +250,6 @@ const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
 })
   .annotate(Tool.Title, "Delete a scheduled task")
   .annotate(Tool.Destructive, true);
-
-const AgendaReadTool = Tool.make("agenda_read", {
-  description:
-    "The user's Agenda items that wait on him, decisions first then oldest, each with its `itemId` and, for decisions, its open `questions` with their option `id`s. Only the workspace assistant's conversation may call it.",
-  parameters: AgendaConversationReadInput,
-  success: AgendaConversationReadResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: infoItemDependencies,
-})
-  .annotate(Tool.Title, "Read the user's Agenda")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true);
-
-const AgendaAnswerTool = Tool.make("agenda_answer", {
-  description:
-    "Answer an Agenda decision for the user with the user's own words: `optionId` from agenda_read plus his `note`, or his free `reply`. Pass the `questionId` of the question he answered. It reaches the deciding thread as his chat message. Call it only for what the user said.",
-  parameters: AgendaConversationAnswerInput,
-  success: AgendaConversationAnswerResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: [...infoItemDependencies, Orchestrator.OrchestratorV2],
-})
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
-  .annotate(Tool.Title, "Answer an Agenda decision")
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, false);
-
-const AgendaFocusTool = Tool.make("agenda_focus", {
-  description:
-    "Show the user's screen the Agenda item you are discussing (`itemId`, with its 1-based `position` of `total` and a `title` of a few words). Call it each time you move to another item.",
-  parameters: AgendaConversationFocusInput,
-  success: AgendaConversationFocusResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies: infoItemDependencies,
-})
-  .annotate(Tool.Title, "Show an Agenda item")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true);
 
 const RequestSecretTool = Tool.make("request_secret", {
   description:
@@ -520,9 +462,6 @@ export const OrchestratorToolkit = Toolkit.make(
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
-  AgendaReadTool,
-  AgendaAnswerTool,
-  AgendaFocusTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,

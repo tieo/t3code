@@ -21,8 +21,6 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-import * as Notices from "../src/agenda/Notices.ts";
-import * as Requests from "../src/agenda/Requests.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as McpSessionRegistryTestkit from "../src/mcp/McpSessionRegistry.testkit.ts";
@@ -240,9 +238,7 @@ export function runOrchestratorV2ProviderReplayScenario<
   | Error
   | Migrator.MigrationError
   | PlatformError.PlatformError
-  | SqlError.SqlError
-  | Notices.InfoItemsStorageError
-  | Requests.OpenItemsStorageError,
+  | SqlError.SqlError,
   never
 > {
   const replayGate = makeProviderReplayGate(
@@ -274,12 +270,7 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | EventSink.EventSinkV2
   | CommandOutputRecorder.CommandOutputRecorder
   | ProviderSessionManager.ProviderSessionManagerV2,
-  | Error
-  | Migrator.MigrationError
-  | PlatformError.PlatformError
-  | SqlError.SqlError
-  | Notices.InfoItemsStorageError
-  | Requests.OpenItemsStorageError
+  Error | Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(
     scenario.transcript,

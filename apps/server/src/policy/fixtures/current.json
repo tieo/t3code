@@ -4,18 +4,6 @@
   "supportUrl": "https://it.example/t3",
   "settings": {
     "addProjectBaseDirectory": { "value": "", "locked": true },
-    "agendaAssistant": {
-      "value": {
-        "modelSelection": null,
-        "packPath": "",
-        "matchPackPath": "",
-        "backfillSince": "",
-        "budgetUsdPerDay": 2,
-        "concurrency": 3,
-        "askForEtas": false
-      },
-      "locked": true
-    },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
     "agentInstructionFiles": { "value": [], "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },

@@ -1,6 +1,5 @@
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
-import type { AgendaSuggestionsParams } from "@t3tools/client-runtime/state/agenda";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -19,7 +18,6 @@ import type {
   PullRequestReviewPosition,
   PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
@@ -159,13 +157,6 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly turnCount?: number;
     readonly path?: string;
   };
-  /** The Agenda, opened from the thread list; `current` is the chat it opened from. */
-  Agenda: ScopedThreadRef | undefined;
-  /** One Agenda item in the stream; `key` is its row key, `current` the chat the Agenda opened from. */
-  AgendaItem: { readonly key: string; readonly current: ScopedThreadRef | null };
-  AgendaSuggestions: AgendaSuggestionsParams;
-  /** The answered decisions of one host, newest first. */
-  AgendaAnswered: { readonly environmentId: EnvironmentId };
   /** An agent's HTML render full screen. */
   HtmlRender: {
     readonly citeItemId?: TurnItemId;

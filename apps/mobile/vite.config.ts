@@ -61,7 +61,6 @@ const reactTests = [
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
-  "src/features/zen-overview/ZenRowControls.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
@@ -94,7 +93,6 @@ const nativeDomAliases = [
     replacement: shim("appActivityIndicator.tsx"),
   },
   { find: /^.*\/components\/ui\/EmptyState$/, replacement: shim("emptyState.tsx") },
-  { find: /^.*\/zen-overview\/ZenStyle$/, replacement: shim("zenStyle.ts") },
   { find: /^.*\/i18n\/formattingLocale$/, replacement: shim("formattingLocale.ts") },
   { find: /^.*\/threads\/HtmlRenderWebView$/, replacement: shim("htmlRenderWebView.tsx") },
   { find: /^.*\/native\/NativeScrollViewMarker$/, replacement: shim("nativeScrollView.tsx") },

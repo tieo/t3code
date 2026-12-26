@@ -183,7 +183,6 @@
   "apps/mobile/src/widgets/SubscriptionUsageCoordinator.test.tsx",
   "apps/mobile/src/widgets/useSubscriptionUsage.test.ts",
   "apps/server/benchmarks/wireTransferBenchmark.integration.test.ts",
-  "apps/server/src/agenda/Delivery.test.ts",
   "apps/server/src/jobs/Jobs.test.ts",
   "apps/server/src/mcp/McpHttpServer.test.ts",
   "apps/server/src/mcp/toolkits/orchestrator/openItemCalls.test.ts",

@@ -103,25 +103,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.vcsSwitchRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,
 
-  [ORCHESTRATION_V2_WS_METHODS.getWorkspaceAssistant]: AuthOrchestrationReadScope,
   // Starts an agent session on this environment that can read its logs and database.
   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
-  // Closing an item tells every session the user's request is settled.
-  [WS_METHODS.openItemsClose]: AuthOrchestrationOperateScope,
-  [WS_METHODS.openItemsReopen]: AuthOrchestrationOperateScope,
-  [WS_METHODS.agendaCandidateWatch]: AuthOrchestrationReadScope,
-  [WS_METHODS.agendaCandidateRead]: AuthOrchestrationReadScope,
-  [WS_METHODS.agendaCandidateDecide]: AuthOrchestrationOperateScope,
   // Creates a thread and binds the request to it.
-  [WS_METHODS.agendaStartRequestThread]: AuthOrchestrationOperateScope,
-  [WS_METHODS.agendaRetryDecisionMock]: AuthOrchestrationOperateScope,
-  [WS_METHODS.agendaAnswerText]: AuthOrchestrationReadScope,
-  [WS_METHODS.agendaAnswered]: AuthOrchestrationReadScope,
-  [WS_METHODS.agendaAnswerDismiss]: AuthOrchestrationOperateScope,
   // A replay reads every thread's messages and spends model calls.
-  [WS_METHODS.agendaAssistantReplay]: AuthOrchestrationOperateScope,
   // A scan spends model calls over every thread.
-  [WS_METHODS.agendaAssistantScan]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
@@ -188,8 +174,6 @@ export function clientRpcRequiredScopes(
       AuthFilesystemReadScope,
       AuthFilesystemWriteScope,
     ];
-  if (method === WS_METHODS.agendaCandidateDecide)
-    return [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

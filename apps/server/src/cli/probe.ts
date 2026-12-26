@@ -284,7 +284,7 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
       const threadId = ThreadId.make(yield* uuid);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId: CommandId.make(yield* uuid),
-        // Not a person's message: the Agenda reads only messages typed in a client.
+        // Not a person's message: server-created threads are not user prompts.
         creationSource: "server",
         threadId,
         projectId,

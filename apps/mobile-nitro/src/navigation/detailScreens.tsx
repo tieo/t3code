@@ -56,10 +56,6 @@ import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import { WrappedScreen } from "../features/wrapped/WrappedScreen.tsx";
-import { AgendaItemScreen } from "../features/agenda/AgendaItemScreen.tsx";
-import { AgendaAnsweredScreen } from "../features/agenda/AgendaAnsweredScreen.tsx";
-import { AgendaSuggestionsScreen } from "../features/agenda/AgendaSuggestionsScreen.tsx";
-import { AgendaScreen } from "../features/agenda/AgendaScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
@@ -298,15 +294,6 @@ export function detailScreens(m: MessageResolver) {
         component={WorkflowRunScreen}
         getId={({ params }) => `${params.environmentId}:${params.runId}`}
         options={({ route }) => ({ title: route.params.title })}
-      />
-      <DetailStack.Screen name="AgendaSuggestions" component={AgendaSuggestionsScreen} />
-      <DetailStack.Screen name="AgendaAnswered" component={AgendaAnsweredScreen} />
-      <DetailStack.Screen name="AgendaItem" component={AgendaItemScreen} />
-      <DetailStack.Screen
-        name="Agenda"
-        component={AgendaScreen}
-        getId={({ params }) => (params ? undefined : "Agenda")}
-        options={{ title: m(msg("Agenda")) }}
       />
       <DetailStack.Screen
         name="WorkflowStep"

@@ -24,8 +24,6 @@ import {
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import { isUnheldQueuedRun, makeQueuedMessageIntake } from "./QueuedMessageIntake.ts";
-import { installAgendaSchema } from "../agenda/Schema.ts";
-import { captureAgendaSource, queueAssistantPass } from "../agenda/Intake.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Clock from "effect/Clock";
@@ -358,7 +356,6 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* installAgendaSchema(sql).pipe(Effect.orDie);
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -799,21 +796,6 @@ const layerBase: Layer.Layer<
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
         yield* projectionStore.applyStoredEvents(storedEvents);
-        for (const stored of storedEvents) {
-          if (
-            stored.event.type === "transcript.edited" ||
-            (stored.event.type === "turn-item.updated" &&
-              stored.event.payload.type === "dynamic_tool" &&
-              stored.event.payload.status === "completed") ||
-            (stored.event.type === "message.updated" && !stored.event.payload.streaming)
-          )
-            yield* captureAgendaSource(sql, stored);
-          if (
-            stored.event.type === "run.updated" ||
-            (stored.event.type === "message.updated" && !stored.event.payload.streaming)
-          )
-            yield* queueAssistantPass(sql, stored);
-        }
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
@@ -959,7 +941,6 @@ const layerBase: Layer.Layer<
         batch === undefined &&
         event !== undefined &&
         input.events.length === 1 &&
-        // Agenda intake and its checkpoint must commit with completed source events.
         !(event.type === "message.updated" && !event.payload.streaming) &&
         !(
           event.type === "turn-item.updated" &&

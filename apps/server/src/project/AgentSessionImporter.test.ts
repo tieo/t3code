@@ -56,7 +56,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as Requests from "../agenda/Requests.ts";
 
 const projectId = ProjectId.make("agent-session-import-project");
 const timestamp = "2026-09-01T10:00:00.000Z";
@@ -1011,11 +1010,6 @@ const archivingOrchestrator = (commands: Array<string>, refuseOnce = new Set<Thr
     }),
   );
 
-const withOpenItems = Layer.provideMerge(
-  Requests.layer.pipe(Layer.provide(NodeCrypto.layer)),
-  persistence,
-);
-
 it.effect(
   "repairs a session imported once per instance home: keeps the thread with T3 history",
   () =>
@@ -1023,7 +1017,6 @@ it.effect(
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const sink = yield* EventSink.EventSinkV2;
       const ids = yield* IdAllocator.IdAllocatorV2;
-      const openItems = yield* Requests.Requests;
       const sessionId = "c3dfeba2-b2b8-5e5b-9212-5019d561662f";
       const oldest = yield* seedImportThread({
         instanceId: CLAUDE_MODEL_SELECTION.instanceId,
@@ -1034,6 +1027,7 @@ it.effect(
         instanceId: SEAT_B,
         sessionId,
         createdAt: "2026-09-01T10:00:01.000Z",
+        runsAt: ["2026-09-01T10:05:00.000Z"],
       });
       const alreadyArchived = yield* seedImportThread({
         instanceId: SEAT_C,
@@ -1046,29 +1040,6 @@ it.effect(
         sessionId: "dd5fe388-ac45-531c-8a68-786bebd07423",
         createdAt: "2026-09-01T10:00:00.000Z",
       });
-      // The thread agents worked in holds two items, the oldest one; the oldest one's moves over.
-      for (const askerThreadId of [worked, worked]) {
-        yield* openItems.create({ text: "worked", kind: "request", askerThreadId });
-      }
-      const moved = yield* openItems.create({
-        text: "asked the oldest",
-        kind: "request",
-        askerThreadId: unrelated,
-        blockedOnThreadId: oldest,
-      });
-      const closed = yield* openItems.create({
-        text: "closed on the oldest",
-        kind: "request",
-        askerThreadId: oldest,
-      });
-      yield* openItems.close({ itemId: closed.itemId, resolution: "done" });
-      // Archived by hand, or by a start that ended before it moved the items.
-      const leftBehind = yield* openItems.create({
-        text: "left on the archived copy",
-        kind: "request",
-        askerThreadId: alreadyArchived,
-      });
-
       const commands: Array<string> = [];
       const repair = AgentSessionImporter.repairSessionThreads().pipe(
         Effect.provide(archivingOrchestrator(commands)),
@@ -1082,13 +1053,6 @@ it.effect(
       for (const kept of [worked, unrelated]) {
         expect((yield* projections.getThread(kept)).archivedAt).toBeNull();
       }
-      expect((yield* openItems.list({ state: "open", threadId: oldest })).length).toBe(0);
-      expect(
-        (yield* openItems.list({ state: "open", threadId: worked })).map((item) => item.itemId),
-      ).toEqual(expect.arrayContaining([moved.itemId, leftBehind.itemId]));
-      expect(
-        (yield* openItems.list({ state: "closed", threadId: oldest })).map((item) => item.itemId),
-      ).toEqual([closed.itemId]);
       expect((yield* projections.getThread(alreadyArchived)).archivedAt).not.toBeNull();
 
       // Repeated, it changes nothing; a thread the user unarchives stays.
@@ -1106,12 +1070,10 @@ it.effect(
           },
         ],
       });
-      yield* openItems.create({ text: "after unarchive", kind: "request", askerThreadId: oldest });
       expect(yield* repair).toEqual({ archivedCount: 0, reportedCount: 0 });
       expect(commands).toHaveLength(1);
       expect((yield* projections.getThread(oldest)).archivedAt).toBeNull();
-      expect((yield* openItems.list({ state: "open", threadId: oldest })).length).toBe(1);
-    }).pipe(Effect.scoped, Effect.provide(withOpenItems)),
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
 it.effect(
@@ -1120,7 +1082,6 @@ it.effect(
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-09-20T00:00:00.000Z"));
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const openItems = yield* Requests.Requests;
       const sessionId = "b2e343c7-061f-5525-be3e-d57ffeaa27b7";
       // T3 started it a month ago and it has sat idle since; a copy imported later ran yesterday.
       const idleT3Thread = yield* seedImportThread({
@@ -1156,19 +1117,9 @@ it.effect(
       expect((yield* projections.getThread(ranYesterday)).archivedAt).toBeNull();
       expect((yield* projections.getThread(neverRan)).archivedAt).not.toBeNull();
 
-      const [question, ...others] = yield* openItems.list({ state: "open" });
-      expect(others).toEqual([]);
-      // Asked on the copy that ran last, the one the session's transcript updates go to.
-      expect(question).toMatchObject({ kind: "question", askerThreadId: ranYesterday });
-      for (const part of ["TV setup", "TV", "seat-b", "claudeAgent", "2026-09-19 10:00 UTC"]) {
-        expect(question?.text).toContain(part);
-      }
-      expect(question?.text).not.toContain("import:");
-
       // Asked once, not on every start.
       expect(yield* repair).toEqual({ archivedCount: 0, reportedCount: 0 });
-      expect((yield* openItems.list({ state: "open" })).length).toBe(1);
-    }).pipe(Effect.scoped, Effect.provide(withOpenItems)),
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
 it.effect("retries an archive the server refused on a later start", () =>
@@ -1197,7 +1148,7 @@ it.effect("retries an archive the server refused on a later start", () =>
     expect(yield* repair).toEqual({ archivedCount: 1, reportedCount: 0 });
     expect((yield* projections.getThread(busy)).archivedAt).not.toBeNull();
     expect(new Set(commands).size).toBe(2);
-  }).pipe(Effect.scoped, Effect.provide(withOpenItems)),
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
 it.effect("keeps a registry agent's sessions apart from another agent's with the same id", () =>

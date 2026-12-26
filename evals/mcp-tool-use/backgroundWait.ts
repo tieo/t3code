@@ -39,8 +39,6 @@ import * as PeerForwarding from "../../apps/server/src/peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../apps/server/src/peer/PeerLinkRequests.ts";
 import * as ThreadHandoff from "../../apps/server/src/peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "../../apps/server/src/peer/PeerLinks.ts";
-import * as Notices from "../../apps/server/src/agenda/Notices.ts";
-import * as Requests from "../../apps/server/src/agenda/Requests.ts";
 import * as RemoteDelegation from "../../apps/server/src/peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../../apps/server/src/persistence/Sqlite.ts";
 import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
@@ -115,8 +113,6 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
       ),
       Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
       Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
-      Layer.provide(Layer.mock(Requests.Requests)({})),
-      Layer.provide(Layer.mock(Notices.Notices)({})),
       Layer.provide(Layer.mock(Orchestrator.OrchestratorV2)({})),
     ),
   );

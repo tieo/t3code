@@ -420,14 +420,6 @@ export function openAppLink(link: AppLink): void {
         );
       }
       return;
-    case "zen":
-      showDetailInTab(
-        hasTab("Chats") ? "Chats" : "SettingsTab",
-        { name: "Agenda" },
-        [],
-        (route) => route.name === "Agenda" && route.params === undefined,
-      );
-      return;
     case "workflows":
       selectForgeList("workflows");
       container.navigate("Tabs", {

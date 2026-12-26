@@ -253,11 +253,6 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
-    generateAgendaText: (input) =>
-      byOpenCodeRuntime(resolve, {
-        v1: v1.generateAgendaText(input),
-        v2: v2.generateAgendaText(input),
-      }),
   };
 }
 

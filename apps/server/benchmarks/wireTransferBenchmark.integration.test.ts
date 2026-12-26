@@ -117,10 +117,6 @@ import * as SessionEditor from "../src/sessionEditor/SessionEditor.ts";
 import * as SessionEditorPending from "../src/sessionEditor/SessionEditorPending.ts";
 import { TextGeneration } from "../src/textGeneration/TextGeneration.ts";
 import * as PullRequestHttp from "../src/pullRequest/http.ts";
-import * as AgendaAssistant from "../src/agenda/Assistant.ts";
-import * as DecisionMocks from "../src/agenda/DecisionMocks.ts";
-import * as Notices from "../src/agenda/Notices.ts";
-import * as Requests from "../src/agenda/Requests.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
@@ -993,9 +989,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(LinkerInbound.LinkerInbound)({}),
         Layer.mock(PeerEnvironmentForward.PeerEnvironmentForward)({}),
         Layer.mock(ThreadPull.ThreadPull)({}),
-        Notices.layerProvided.pipe(Layer.provideMerge(Requests.layer)),
-        Layer.mock(AgendaAssistant.AgendaAssistant)({}),
-        Layer.mock(DecisionMocks.DecisionMocks)({}),
         Layer.mock(PersonalSettings.PersonalSettings)({}),
         Layer.mock(TextGeneration)({}),
         Layer.mock(PersonalSettingsSync)({ status: Effect.succeed([]) }),
@@ -1030,7 +1023,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Ws.OrchestrationDispatchWsRpcGroup,
         Ws.VcsStatusAndWorkspaceWsRpcGroup,
         Ws.TerminalWsRpcGroup,
-        Ws.OpenItemsWsRpcGroup,
       );
 
       const layerBenchmarkWsRoute = Ws.makeWsRoute((connection) =>
@@ -1051,7 +1043,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               }),
               Ws.layerVcsStatusAndWorkspaceWsRpc,
               Ws.layerTerminalWsRpc,
-              Ws.layerOpenItemsWsRpc,
             ),
           ),
         ),
@@ -2287,44 +2278,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
       );
       yield* wsVcs.close;
-
-      // The thread list's badge holds the open-items stream open all day.
-      // Idle, they send nothing; the window runs from one received frame to the next, which
-      // with no change is one round of the protocol's own ping, the traffic every open socket
-      // pays whatever it subscribes to.
-      const wsBadge = yield* openWs();
-      const badgeOpen = yield* Queue.unbounded<unknown>();
-      yield* wsBadge.client[WS_METHODS.openItemsSubscribe]({}).pipe(
-        Stream.runForEach((event) => Queue.offer(badgeOpen, event)),
-        Scope.provide(wsBadge.scope),
-        Effect.forkIn(wsBadge.scope),
-      );
-      yield* Queue.take(badgeOpen);
-      yield* wsBadge.recorder.awaitFlushed;
-      yield* wsBadge.recorder.awaitRxMessages(wsBadge.recorder.totals().rxMessages + 1);
-      const beforeBadgeIdle = wsBadge.recorder.totals();
-      const idleStartedAt = yield* Clock.currentTimeMillis;
-      yield* wsBadge.recorder.awaitRxMessages(beforeBadgeIdle.rxMessages + 1);
-      const idleMs = (yield* Clock.currentTimeMillis) - idleStartedAt;
-      yield* wsBadge.recorder.awaitFlushed;
-      const badgeIdleTotals = diffWebSocketTransferTotals(
-        wsBadge.recorder.totals(),
-        beforeBadgeIdle,
-      );
-      // Nothing changed, so the stream sent nothing: the window's bytes are the ping's.
-      assert.equal(yield* Queue.size(badgeOpen), 0);
-      yield* Effect.logInfo(
-        `badge idle: ${Math.round((badgeIdleTotals.totalWireBytes * 60_000) / idleMs)} wire bytes per minute over ${idleMs} ms, all protocol ping, none from the streams (${mode})`,
-      );
-      scenarios.push(
-        wsScenarioInput({
-          bucket: "active-streaming-ws",
-          id: "zen-badge-idle",
-          label: "WS open items held idle, one ping round",
-          totals: badgeIdleTotals,
-        }),
-      );
-      yield* wsBadge.close;
 
       // Multi-file review diff preview (exercises splitLargeSocketFrames + joinSocketFrameParts) and workspace entries.
       const wsWorkspace = yield* openWs();

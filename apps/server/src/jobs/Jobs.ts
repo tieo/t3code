@@ -25,14 +25,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Tool from "effect/ai/Tool";
 
 import * as ServerConfig from "../config.ts";
-import * as Notices from "../agenda/Notices.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
-import { installAgendaJobs } from "../agenda/Changes.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
   JOB_FILES,
@@ -339,16 +337,6 @@ const make = Effect.gen(function* () {
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
-  const infos = yield* Notices.Notices;
-  yield* installAgendaJobs(sql).pipe(Effect.mapError(storageError("index Agenda jobs for")));
-  // Reconcile on activation and transitions only. A failed projection must
-  // never turn a successful launch into a retry of the command.
-  let statusesPending = true;
-  const refreshStatuses = Effect.gen(function* () {
-    statusesPending = false;
-    yield* infos.notifyAgenda();
-  });
-
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
     if (
       !NodePath.isAbsolute(input.cwd) ||
@@ -536,7 +524,6 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.ignore),
       ),
     );
-    yield* refreshStatuses;
     return {
       jobId,
       outputPath: NodePath.join(dir, JOB_FILES.output),
@@ -603,11 +590,6 @@ const make = Effect.gen(function* () {
           THEN 'none' ELSE wake END
       WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
       Effect.mapError(storageError("update")),
-      Effect.tap(() =>
-        Effect.sync(() => {
-          statusesPending = true;
-        }),
-      ),
       Effect.tap(() =>
         row.wake === "none" || (row.receipt_only_on_success === 1 && update.state === "exited")
           ? releaseDelegatedTask(row)
@@ -748,7 +730,6 @@ const make = Effect.gen(function* () {
         Effect.mapError(storageError("remove")),
       );
     }
-    if (expired.length) yield* infos.notifyAgenda();
   });
 
   /**
@@ -818,7 +799,6 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    if (statusesPending) yield* refreshStatuses;
     const owed = yield* sql<JobRow>`
       SELECT * FROM t3_jobs WHERE state != 'running' AND wake = 'pending'
         AND (wake_next_at IS NULL OR wake_next_at <= ${yield* now})`.pipe(

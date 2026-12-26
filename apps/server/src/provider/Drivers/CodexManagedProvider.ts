@@ -400,8 +400,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         "generateTranscriptionPostProcessing",
         nativeGeneration.generateTranscriptionPostProcessing(value),
       ),
-    generateAgendaText: (value) =>
-      protect("generateAgendaText", nativeGeneration.generateAgendaText(value)),
   };
   return {
     instanceId,

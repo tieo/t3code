@@ -534,6 +534,7 @@ const migrationEntries = [
   ],
   [192, "RefreshEscapeSearchText", () => import("./Migrations/192_RefreshEscapeSearchText.ts")],
   [193, "WorkflowStepMessage", () => import("./Migrations/193_WorkflowStepMessage.ts")],
+  [194, "RetireAgendaTriggers", () => import("./Migrations/194_RetireAgendaTriggers.ts")],
   [196, "DeletedThreadCleanupClaims", () => import("./Migrations/196_DeletedThreadCleanupClaims.ts")],
   [197, "LatestAuthoredMessageIndex", () => import("./Migrations/197_LatestAuthoredMessageIndex.ts")],
   [198, "FewerEventIndexWrites", () => import("./Migrations/198_FewerEventIndexWrites.ts")],

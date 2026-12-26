@@ -1,4 +1,3 @@
-import { Platform } from "react-native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
@@ -25,8 +24,6 @@ import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
-import { openAgenda } from "../../agenda/openAgenda";
-import { useAgendaActionCount } from "../../agenda/useAgendaActionCount";
 
 const SEARCH_LABELS = {
   threads: msg("Search threads"),
@@ -41,7 +38,6 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const zenCount = useAgendaActionCount();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
@@ -250,17 +246,6 @@ export function WorkspaceToolbar(props: {
         <Toolbar placement="right">
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
-          {selectedTab === "threads" ? (
-            <Toolbar.Button
-              accessibilityLabel={
-                Platform.OS === "android"
-                  ? gt`Agenda`
-                  : gt`Zen overview, ${{ count: zenCount }} waiting`
-              }
-              icon={Platform.OS === "android" ? "checklist" : "water.waves"}
-              onPress={openAgenda}
-            />
-          ) : null}
           {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (

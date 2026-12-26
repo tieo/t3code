@@ -1,4 +1,3 @@
-import { AgendaButton } from "../components/agenda/AgendaButton";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -127,11 +126,7 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <WorkspacePageHeader electron={isElectron} className="justify-end">
-        <div className="[-webkit-app-region:no-drag]">
-          <AgendaButton />
-        </div>
-      </WorkspacePageHeader>
+      <WorkspacePageHeader electron={isElectron} />
       <Empty className="flex-1">
         <EmptyHeader className="max-w-md">
           <EmptyTitle>

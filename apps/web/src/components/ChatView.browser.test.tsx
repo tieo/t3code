@@ -26,7 +26,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -68,7 +67,6 @@ import {
   addPreparingComposerImages,
   removePreparingComposerImages,
 } from "~/components/chat/preparingComposerImages";
-import * as session from "~/state/session";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -163,36 +161,14 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
-vi.mock(import("~/state/session"), { spy: true });
-
-it("keeps Agenda available when Zen is hidden and waits for conversation permissions", async () => {
-  const thread = threadWithHistory("agenda-entry", 1);
+it("opens a thread without the retired mode controls", async () => {
+  const thread = threadWithHistory("mode-controls", 1);
   using _environment = installFakeEnvironment([thread]);
   await page.viewport(1100, 800);
-  const key = "t3code.hiddenNavigationEntries";
-  const originalSetting = localStorage.getItem(key);
-  localStorage.setItem(key, '["zen"]');
-  const { useEnvironmentScope } = await vi.importActual<typeof session>("~/state/session");
-  using _grant = vi.spyOn(session, "useEnvironmentScope").mockImplementation((id, scope) => {
-    const granted = useEnvironmentScope(id, scope);
-    return scope === AuthOrchestrationOperateScope ? false : granted;
-  });
-  using _denial = vi.spyOn(session, "useEnvironmentScopeDenied").mockReturnValue(false);
-  try {
-    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-    expect(page.getByRole("button", { name: "Conversation mode" }).query()).toBeNull();
-    expect(page.getByRole("button", { name: "Zen", exact: true }).query()).toBeNull();
-    const agenda = page.getByRole("button", { name: "Agenda", exact: true });
-    await agenda.click();
-    const panel = page.getByRole("complementary", { name: "Agenda" });
-    await expect.element(panel).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(panel).not.toBeInTheDocument();
-    await expect.element(agenda).toHaveFocus();
-  } finally {
-    if (originalSetting === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, originalSetting);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  for (const name of ["Agenda", "Zen", "Conversation mode"]) {
+    expect(page.getByRole("button", { name, exact: true }).query()).toBeNull();
   }
 });
 

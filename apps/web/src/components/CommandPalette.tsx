@@ -73,7 +73,6 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
-  LayoutGridIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -143,7 +142,6 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
-import { toggleAgenda } from "./agenda/agendaStore";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { useNewProject } from "../hooks/useNewProject";
@@ -2111,27 +2109,6 @@ function OpenCommandPaletteDialog(props: {
     run: async () => {
       await navigate({ to: "/wrapped" });
     },
-  });
-
-  actionItems.push({
-    kind: "action",
-    value: "action:agenda",
-    searchTerms: [
-      "agenda",
-      "catch up",
-      "zen",
-      "overview",
-      "sessions",
-      "requests",
-      "results",
-      "status",
-      "waiting",
-      "approvals",
-    ],
-    title: gt`Agenda`,
-    icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
-    shortcutCommand: "zen.overview",
-    run: async () => toggleAgenda(),
   });
 
   for (const direction of [1, -1] as const) {

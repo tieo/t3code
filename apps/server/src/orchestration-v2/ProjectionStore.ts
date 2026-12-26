@@ -193,7 +193,6 @@ import {
 } from "./threadHistoryPaging.ts";
 import { resumingMessageCondition } from "./resumingMessage.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-import { assistantThreadPrefix, isAssistantThread } from "./workspaceAssistant.ts";
 import { usageLimitRefusedContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import type { ThreadJobHold } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { makeSnapshotWindowCache, snapshotWindowCacheKey } from "./ThreadSnapshotWindowCache.ts";
@@ -1249,10 +1248,6 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, ProjectionStoreV2Error>;
-  readonly getWorkspaceAssistant: () => Effect.Effect<
-    { readonly threadId: ThreadId; readonly exists: boolean },
-    ProjectionStoreV2Error
-  >;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
@@ -16321,23 +16316,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     }, Effect.mapError(shellSnapshotReadError));
 
-    // Shell snapshots omit older settled threads. Tombstones keep their ids forever, so all
-    // clients derive the same next id until a normal thread.create commits.
-    const getWorkspaceAssistant = Effect.fn("ProjectionStore.getWorkspaceAssistant")(function* () {
-      const rows = yield* sql<{ thread_id: ThreadId; deleted_at: string | null }>`
-        SELECT thread_id, deleted_at FROM orchestration_v2_projection_threads
-        WHERE thread_id GLOB ${assistantThreadPrefix + "*"}
-        ORDER BY length(thread_id), thread_id
-      `;
-      let generation = 1;
-      for (const row of rows) {
-        if (!isAssistantThread(row.thread_id)) continue;
-        if (row.deleted_at === null) return { threadId: row.thread_id, exists: true };
-        generation = Number(row.thread_id.slice(assistantThreadPrefix.length)) + 1;
-      }
-      return { threadId: ThreadId.make(assistantThreadPrefix + generation), exists: false };
-    }, Effect.mapError(shellSnapshotReadError));
-
     const getThreadTitles = Effect.fn("ProjectionStore.getThreadTitles")(function* (
       threadIds: ReadonlyArray<ThreadId>,
     ) {
@@ -16570,7 +16548,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
-      getWorkspaceAssistant: readOnReader(getWorkspaceAssistant),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),

@@ -1131,9 +1131,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const syncStatus = useThreadSyncStatus(threadRef, m);
   const canRetrySync = syncStatus?.view.kind === "failed" && syncStatus.view.retryable;
   const headerActions = [
-    ...(Platform.OS === "android" && inspectorPreview === undefined
-      ? [{ id: "agenda", title: m(msg("Agenda")), systemImage: "checklist" }]
-      : []),
     ...(inspectorPreview?.onBackToAgents === undefined
       ? []
       : [
@@ -1421,9 +1418,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 actions: {
                   items: headerActions,
                   onSelect: (id) => {
-                    if (id === "agenda") {
-                      navigation.push("Agenda", threadRef);
-                    } else if (id === "back-to-agents") {
+                    if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
                     } else if (id === "sync-retry") {
                       void runAtomCommand(appAtomRegistry, threadEnvironment.retrySync, {

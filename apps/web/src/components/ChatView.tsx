@@ -503,9 +503,6 @@ import {
   makeThreadErrorSetter,
 } from "./ChatView.logic";
 import { subagentRequest } from "@t3tools/shared/subagentRequests";
-import { ChatConversation } from "./chat/ChatConversation";
-import { AgendaButton } from "./agenda/AgendaButton";
-import { CommandId } from "@t3tools/contracts/baseSchemas";
 import { rememberedModelSelection } from "../lib/chatThreadActions";
 import { useEnvironmentScopeDenied } from "~/state/session";
 import { SessionEditorView } from "./sessionEditor/SessionEditorView";
@@ -658,7 +655,6 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
-  const [conversationThreadKey, setConversationThreadKey] = useState<string | null>(null);
   const deniedOperate = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
@@ -2339,34 +2335,6 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
-  const sendConversationVoiceReply = async (target: string, text: string, messageId: MessageId) => {
-    if (
-      target !== currentRouteThreadKeyRef.current ||
-      activeThreadShell == null ||
-      activeThreadShell.archivedAt !== null ||
-      !canOperateThread ||
-      pendingUserInputs.length > 0 ||
-      pendingApprovals.length > 0
-    ) {
-      throw new Error(gt`Cannot send a voice reply in this chat right now.`);
-    }
-    const result = await startThreadTurn({
-      environmentId,
-      input: {
-        commandId: CommandId.make(messageId),
-        threadId: activeThreadShell.id,
-        message: { messageId, role: "user", text, attachments: [] },
-        runtimeMode,
-        interactionMode: activeThreadShell.interactionMode,
-        dispatchMode: "queue",
-      },
-    });
-    if (result._tag !== "Success") {
-      const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
-      throw error instanceof Error ? error : new Error(gt`Could not send the voice reply.`);
-    }
-  };
-  const sendConversationVoiceReplyStable = useStableCallback(sendConversationVoiceReply);
 
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
@@ -4274,29 +4242,8 @@ export default function ChatView(props: ChatViewProps) {
     keybindings,
     "rightPanel.toggleMaximized",
   );
-  const canStartConversation =
-    canOperateThread && !rightPanelMaximized && activeThreadShell?.archivedAt === null;
-  const conversationActive = canStartConversation && conversationThreadKey === routeThreadKey;
-  if (conversationThreadKey !== null && !conversationActive) setConversationThreadKey(null);
-  const conversationControl =
-    !embedded && isServerThread && activeThreadRef && !rightPanelMaximized ? (
-      <ChatConversation
-        key={`conversation:${displayedTimelineKey}`}
-        threadKey={displayedTimelineKey}
-        thread={activeThreadRef}
-        rows={serverConversationRows}
-        runs={serverProjection?.runs ?? EMPTY_RUNS}
-        projectId={activeProject?.id ?? null}
-        canSpeak={canStartConversation}
-        active={conversationActive}
-        onActiveChange={(active) => setConversationThreadKey(active ? routeThreadKey : null)}
-        send={sendConversationVoiceReplyStable}
-      />
-    ) : null;
   const panelToggleControls = (
     <div className="flex h-full shrink-0 items-center gap-1">
-      {deniedOperate ? conversationControl : null}
-      {!embedded && !rightPanelMaximized ? <AgendaButton /> : null}
       <PanelLayoutControls
         {...panelToggleControlProps}
         showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
@@ -4705,8 +4652,6 @@ export default function ChatView(props: ChatViewProps) {
                             {!composerMounted ? null : (
                               <ChatComposer
                                 onPromptEdit={prepareWorktreeOnEdit}
-                                conversationActive={conversationActive}
-                                conversationControl={canOperateThread ? conversationControl : null}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
