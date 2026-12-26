@@ -124,7 +124,13 @@ export function resolveMessageDispatch(
   projection: OrchestrationV2ThreadProjection,
   message: Pick<
     Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    "dispatchMode" | "deliveryIntent" | "text" | "attachments" | "creationSource"
+    | "dispatchMode"
+    | "deliveryIntent"
+    | "text"
+    | "attachments"
+    | "creationSource"
+    | "createdBy"
+    | "scheduledTaskId"
   >,
 ): MessageDispatchMode {
   const mode = resolveMessageDispatchIntent(
@@ -132,6 +138,13 @@ export function resolveMessageDispatch(
     message.dispatchMode,
     message.deliveryIntent,
   );
+  // Only the queue path can stop an automatic wake before its provider turn exists.
+  if (
+    mode.type === "steer_active" &&
+    humanTakeoverOfPrestartAutomaticRun(projection, message) === mode.targetRunId
+  ) {
+    return { type: "queue_after_active" };
+  }
   // A live question can arrive after the composer chose Steer. Its answer has a
   // separate request id, so ordinary text must survive until the turn resumes.
   if (

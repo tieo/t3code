@@ -142,6 +142,7 @@ it("lets a human message supersede a pre-start automatic wake, and nothing else"
     turns: ReadonlyArray<Record<string, unknown>> = [],
   ) =>
     ({
+      ...dispatchProjection(baseCapabilities),
       runs: [{ id: activeRunId, status: "starting", activeAttemptId, userMessageId }],
       messages: [{ id: userMessageId, text: "wake up", attachments: [], ...message }],
       providerTurns: turns,
@@ -154,6 +155,21 @@ it("lets a human message supersede a pre-start automatic wake, and nothing else"
     CommandPolicy.humanTakeoverOfPrestartAutomaticRun(projection(automatic), human),
     activeRunId,
   );
+  const steer = {
+    ...human,
+    creationSource: "mobile",
+    dispatchMode: { type: "start_immediately" },
+    deliveryIntent: "steer",
+    text: "Check progress",
+    attachments: [],
+  } as const;
+  assert.deepEqual(CommandPolicy.resolveMessageDispatch(projection(automatic), steer), {
+    type: "queue_after_active",
+  });
+  assert.deepEqual(CommandPolicy.resolveMessageDispatch(projection(human), steer), {
+    type: "steer_active",
+    targetRunId: activeRunId,
+  });
   // Once the turn exists, the wake is launching for real and is left alone.
   assert.equal(
     CommandPolicy.humanTakeoverOfPrestartAutomaticRun(
@@ -257,6 +273,7 @@ it.each(["mobile", "web"] as const)(
       assert.deepEqual(
         CommandPolicy.resolveMessageDispatch(current, {
           creationSource,
+          createdBy: "user",
           dispatchMode: { type: "start_immediately" },
           deliveryIntent: "steer",
           text: "Other work",
@@ -329,6 +346,7 @@ it.each([
         dispatchMode: { type: "start_immediately" },
         deliveryIntent,
         creationSource: "mobile",
+        createdBy: "user",
         text,
         attachments: [],
       }),
