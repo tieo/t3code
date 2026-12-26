@@ -894,6 +894,7 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
     let replaceBundle = false;
+    let receiverBase: string | undefined;
     const attempt = Effect.gen(function* () {
       const projectId =
         handoff.sentScratch !== undefined
@@ -1029,6 +1030,7 @@ const make = Effect.gen(function* () {
                 cwd,
                 handoffId: handoff.handoffId,
                 requireCompleteWorkspace: handoff.placementRunId !== undefined,
+                ...(receiverBase === undefined ? {} : { receiverBase }),
                 ...(placementData ? { requiredFiles: placementData.requiredFiles } : {}),
                 outDir: tempDir,
                 trackedFolders,
@@ -1053,7 +1055,7 @@ const make = Effect.gen(function* () {
         });
       }
       if (packed !== undefined) {
-        if (replaceBundle) uncertain = true;
+        if (replaceBundle && handoff.confirmingImport) uncertain = true;
         const attachmentId = yield* upload(scope, handoff.environmentId, packed);
         const { branch, tip, snapshot, extras, lfs } = packed;
         recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
@@ -1191,7 +1193,9 @@ const make = Effect.gen(function* () {
             ...(bundle === undefined ? {} : { sentBundle: bundle }),
             ...(scratch === undefined ? {} : { sentScratch: scratch }),
           },
-          "confirming-import",
+          receiverBase === undefined
+            ? "confirming-import"
+            : `replace-bundle:${bundle?.attachmentId}`,
         ).pipe(
           Effect.tap(() => Effect.sync(() => recovering.set(threadId, recovery))),
           Effect.uninterruptible,
@@ -1233,6 +1237,21 @@ const make = Effect.gen(function* () {
         reply = yield* Effect.result(importThere);
       }
       if (reply._tag === "Success") return reply.success;
+      // Only a definitive pre-import refusal permits replacing an initial upload.
+      // An uncertain reply must always be reconciled against the saved fence.
+      if (
+        bundle &&
+        handoff.placementRunId &&
+        !handoff.confirmingImport &&
+        !replaceBundle &&
+        reply.failure.code === "thread_not_found" &&
+        reply.failure.handoffBase !== undefined
+      ) {
+        receiverBase = reply.failure.handoffBase;
+        delete recovery.upload;
+        replaceBundle = true;
+        return yield* fromRemote(reply.failure);
+      }
       if (
         bundle !== undefined &&
         (reply.failure.code === "thread_not_found" || reply.failure.code === "invalid_request") &&
@@ -1262,7 +1281,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.scoped, Effect.result);
     let result = yield* attempt;
     // Replace once per sweep. On the initial send the next sweep must read the persisted fence.
-    if (replaceBundle && handoff.confirmingImport) {
+    if (replaceBundle && (handoff.confirmingImport || receiverBase !== undefined)) {
       result = yield* attempt;
     }
     if (result._tag === "Failure") {

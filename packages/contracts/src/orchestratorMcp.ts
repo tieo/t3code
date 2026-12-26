@@ -1446,6 +1446,10 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
+    /** Receiver commit available for a replacement bundle after a failed fetch. */
+    handoffBase: Schema.optional(
+      Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)),
+    ),
     /** A message that was sent although the call failed after it; never send it again. */
     messageId: Schema.optional(MessageId),
   },

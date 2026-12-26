@@ -973,6 +973,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                       ? "thread_not_found"
                       : "orchestration_error",
                   message: error.message,
+                  ...(error._tag === "OrchestratorMcpFailure" && error.handoffBase
+                    ? { handoffBase: error.handoffBase }
+                    : {}),
                 }),
             ),
           );

@@ -2216,6 +2216,7 @@ it.live("handoffAutoAccept: a message the user wrote still calls the move off", 
 it.live.each([
   { turn: "new", queued: false, ignored: false },
   { turn: "completed command", queued: true, ignored: false },
+  { turn: "lagging replica", queued: true, ignored: false },
   { turn: "provider buffer", queued: false, ignored: false },
   { turn: "checkout file", queued: true, ignored: false },
   { turn: "escaping checkout", queued: false, ignored: false },
@@ -2233,6 +2234,13 @@ it.live.each([
         const path = yield* Path.Path;
         const fs = yield* FileSystem.FileSystem;
         const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        if (turn === "lagging replica") {
+          yield* fs.writeFileString(path.join(laptopRepo, "app.ts"), "export const version = 2;\n");
+          yield* git(laptopRepo, ["commit", "--quiet", "-am", "published update"]);
+          yield* git(laptopRepo, ["push", "--quiet", "origin", "main"]);
+          // The receiver's upstream mirror stays at the previous commit.
+          yield* git(boxRepo, ["config", "remote.origin.uploadpack", "false"]);
+        }
         const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const b = yield* serveBox(
           boxRepo,
@@ -2345,6 +2353,12 @@ it.live.each([
         expect((yield* Ref.get(turns)).map((turn) => turn.threadId)).toEqual(
           queued ? [threadId, moved.threadId] : [moved.threadId],
         );
+        if (turn === "lagging replica") {
+          expect(
+            yield* fs.readFileString(path.join(target.thread.worktreePath!, "app.ts")),
+          ).toContain("version = 2");
+          expect(yield* fs.readFileString(path.join(boxRepo, "app.ts"))).toContain("version = 1");
+        }
         if (turn === "checkout file") {
           expect(target.messages.map((m) => m.text)).toContain("See [app](./app.ts:1).");
         }

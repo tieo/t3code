@@ -104,7 +104,7 @@ export class HandoffTooLargeError extends Schema.TaggedError<HandoffTooLargeErro
 /** The checkout here lacks the commits the bundle builds on, even after fetching. */
 export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBaseError>()(
   "HandoffMissingBaseError",
-  {},
+  { base: Schema.optional(Schema.String) },
 ) {
   override get message(): string {
     return "This checkout lacks the commits the handoff builds on, even after fetching. Push the branch where it came from, then hand off again.";
@@ -176,6 +176,7 @@ export class HandoffGit extends Context.Service<
       readonly handoffId: string;
       readonly outDir: string;
       readonly requireCompleteWorkspace?: boolean;
+      readonly receiverBase?: string;
       readonly requiredFiles?: ReadonlySet<string>;
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
       /** A new subagent checkout, or a branch carried by a previous move. */
@@ -1397,6 +1398,18 @@ const make = Effect.gen(function* () {
         });
     }
     const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
+    const receiverBase = input.receiverBase;
+    if (
+      receiverBase !== undefined &&
+      (receiverBase.length !== tip.length ||
+        !/^[0-9a-f]+$/.test(receiverBase) ||
+        !(yield* ok(topLevel, ["merge-base", "--is-ancestor", receiverBase, tip])))
+    ) {
+      return yield* new HandoffGitStepError({
+        step: "placement",
+        detail: "The receiver's commit is not a known ancestor of this checkout.",
+      });
+    }
     for (const folder of input.trackedFolders ?? []) {
       yield* requireCleanTrackedRepository(folder, topLevel);
     }
@@ -1490,13 +1503,18 @@ const make = Effect.gen(function* () {
         { discard: true },
       ).pipe(
         Effect.andThen(
-          // Only what the base remote lacks: the peer fetches the rest from it.
+          // A lagging mirror can lack even published commits. Its verified base
+          // replaces the remote exclusions on the single recovery attempt.
           git(topLevel, [
             "bundle",
             "create",
             bundlePath,
             ...refs.map(({ ref }) => ref),
-            ...(remote === null ? [] : ["--not", `--remotes=${remote}`]),
+            ...(receiverBase !== undefined
+              ? ["--not", receiverBase]
+              : remote === null
+                ? []
+                : ["--not", `--remotes=${remote}`]),
           ]),
         ),
         Effect.ensuring(
@@ -2022,7 +2040,12 @@ const make = Effect.gen(function* () {
           if (verified) break;
         }
         if (!verified) {
-          return yield* new HandoffMissingBaseError();
+          const head = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
+            allowNonZeroExit: true,
+          });
+          return yield* new HandoffMissingBaseError(
+            head.exitCode === 0 ? { base: head.stdout.trim() } : {},
+          );
         }
       }
       // Older senders bundle no index; their moves reset the index to the tip as before.

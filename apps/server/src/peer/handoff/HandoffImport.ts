@@ -222,6 +222,9 @@ const make = Effect.gen(function* () {
                 // Git setup failures occur before the imported thread is written.
                 code: "invalid_request",
                 message: error.message,
+                ...(!input.fenced && error._tag === "HandoffMissingBaseError" && error.base
+                  ? { handoffBase: error.base }
+                  : {}),
               }),
           ),
         );
