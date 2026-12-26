@@ -662,6 +662,7 @@ it.effect(
         Effect.provide(
           sweepLayer({
             run: {
+              id: runId,
               status: "starting",
               activeAttemptId: staleAttemptId,
               rootNodeId: staleRootNodeId,
@@ -724,6 +725,7 @@ it.effect("sweeping leaves a run that already started alone", () =>
       Effect.provide(
         sweepLayer({
           run: {
+            id: runId,
             status: "running",
             activeAttemptId: staleAttemptId,
             rootNodeId: staleRootNodeId,
@@ -1105,6 +1107,7 @@ it.effect("sweeping leaves a starting run whose attempt already reached the prov
       Effect.provide(
         sweepLayer({
           run: {
+            id: runId,
             status: "starting",
             activeAttemptId: staleAttemptId,
             rootNodeId: staleRootNodeId,
