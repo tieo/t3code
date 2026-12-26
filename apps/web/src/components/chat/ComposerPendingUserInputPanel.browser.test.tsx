@@ -278,6 +278,7 @@ it("shows the next question from the top after the previous one was scrolled", a
     id: `tall-${index}`,
     header: `Topic ${index + 1}`,
     question: `Question ${index + 1} text`,
+    decision: { context: "Compare all twelve options." },
     options: Array.from({ length: 12 }, (_, option) => ({
       label: `Option ${index + 1}.${option + 1}`,
       description: "A description long enough to make the card taller than its scroll area.",
@@ -306,10 +307,14 @@ it("shows the next question from the top after the previous one was scrolled", a
   expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
   viewport.scrollTop = viewport.scrollHeight;
   expect(viewport.scrollTop).toBeGreaterThan(0);
+  const last = screen.getByRole("button", { name: /Option 1\.12/ });
+  await expect.element(last.getByText(/^12$/)).toBeVisible();
 
   await screen.rerender(tallPanel(1));
   await expect.element(screen.getByText("Question 2 text")).toBeInTheDocument();
 
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
+  const first = screen.getByRole("button", { name: /Option 2\.1 / });
+  await expect.element(first.getByText(/^1$/)).toBeVisible();
 });

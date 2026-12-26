@@ -407,9 +407,15 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         </span>
                       ) : null}
                     </div>
-                    {index < 9 ? (
+                    {index < 9 || decision ? (
                       <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
-                        <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
+                        {index < 9 ? (
+                          <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
+                        ) : (
+                          <span className="text-2xs text-secondary-label tabular-nums">
+                            {index + 1}
+                          </span>
+                        )}
                       </span>
                     ) : null}
                   </>
