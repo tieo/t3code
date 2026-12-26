@@ -96,7 +96,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",
+    "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, re-probes while blocked, and recovers on network-changed",
     () => {
       const direct = Story.Host.define("env-direct", {
         label: "Direct Box",
@@ -131,9 +131,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
         }),
 
-        // Blocked stays idle across 1 hour with zero retries.
-        Story.advance("1 hour"),
+        // Blocked re-probes on the 5-minute cadence instead of parking until a wakeup:
+        // no retry before the bound, one retry attempt at it, still blocked after.
+        Story.advance("4 minutes"),
         Connection.expectTransport(direct, { socketCount: 1 }),
+        Story.advance("1 minute"),
+        Connection.expectTransport(direct, { socketCount: 2 }),
 
         // 200 probe confirms valid auth so handshake failure stays transient in backoff.
         Auth.setHostFault(direct, { wsTicket: null }),
