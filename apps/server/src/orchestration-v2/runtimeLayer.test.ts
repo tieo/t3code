@@ -2035,6 +2035,166 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect("queues a new immediate send behind an already queued run", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("runtime-queue-jump-behind-held");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("runtime-run-end-isolation-project"),
+        title: threadId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:first`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const activeRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* eventSink.write({
+        commandId: CommandId.make(`${threadId}:running`),
+        events: [
+          {
+            id: EventId.make(`${threadId}:running-event`),
+            type: "run.updated",
+            threadId,
+            runId: activeRun.id,
+            occurredAt: now,
+            payload: { ...activeRun, status: "running", startedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:person-cmd`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:person`),
+        text: "Person follow-up.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const personRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:person`),
+      )!;
+      yield* eventSink.write({
+        commandId: CommandId.make(`${threadId}:restart-hold`),
+        events: [
+          {
+            id: EventId.make(`${personRun.id}:restart-hold`),
+            type: "run.updated" as const,
+            threadId,
+            runId: personRun.id,
+            occurredAt: now,
+            payload: {
+              ...personRun,
+              queueHeld: true,
+              queueHoldReason: "restart" as const,
+              queueHeldAt: now,
+            },
+          },
+        ],
+      });
+      // Stop the active run and let the drain start the held run, then seed the
+      // live orphan state directly: that run queued again with nothing active,
+      // which is where the production queue sat while newer sends jumped it.
+      const personStarted = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === personRun.id &&
+            event.payload.status !== "queued",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* eventSink.write({
+        commandId: CommandId.make(`${threadId}:cancelled`),
+        events: [
+          {
+            id: EventId.make(`${threadId}:cancelled-event`),
+            type: "run.updated",
+            threadId,
+            runId: activeRun.id,
+            occurredAt: now,
+            payload: { ...activeRun, status: "cancelled", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* Fiber.join(personStarted);
+      const startedPerson = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === personRun.id,
+      )!;
+      yield* eventSink.write({
+        commandId: CommandId.make(`${threadId}:orphaned`),
+        events: [
+          {
+            id: EventId.make(`${personRun.id}:orphaned`),
+            type: "run.updated" as const,
+            threadId,
+            runId: personRun.id,
+            occurredAt: now,
+            payload: {
+              ...startedPerson,
+              status: "queued" as const,
+              startedAt: null,
+              completedAt: null,
+              queueHeld: true,
+              queueHoldReason: "restart" as const,
+              queueHeldAt: now,
+            },
+          },
+        ],
+      });
+      const idle = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        idle.runs.find((run) => run.id === personRun.id)?.status,
+        "queued",
+        "older run sits queued with nothing active",
+      );
+      // A new immediate send in this idle-but-queued state must queue behind it,
+      // not jump the queue and start while the older run still waits.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make(`${threadId}:later-cmd`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:later`),
+        text: "Later send.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const laterRun = after.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:later`),
+      )!;
+      assert.equal(
+        laterRun.status,
+        "queued",
+        "new send queues behind the already queued run instead of jumping it",
+      );
+    }),
+  );
+
   it.effect("starts a queued run once its predecessor's checkpoint capture gives up", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
