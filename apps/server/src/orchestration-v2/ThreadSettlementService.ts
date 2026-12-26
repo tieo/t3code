@@ -70,6 +70,15 @@ type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const SETTLE_SCRIPT_SLOT_TIMEOUT = "5 minutes";
 
+/** A restart continuation refuses settlement until it lands; the next sweep retries. */
+const isRestartContinuationRefusal = (cause: Cause.Cause<unknown>): boolean => {
+  const error = Cause.squash(cause) as { readonly _tag?: unknown; readonly cause?: unknown };
+  return (
+    error._tag === "OrchestratorDispatchError" &&
+    error.cause === Orchestrator.RESTART_CONTINUATION_WAIT_MESSAGE
+  );
+};
+
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
   return value == null ? null : DateTime.toEpochMillis(value);
 }
@@ -907,10 +916,15 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("automatic thread settlement skipped", {
-                threadId: thread.id,
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.as(null)),
+              (isRestartContinuationRefusal(cause)
+                ? Effect.logInfo("automatic thread settlement deferred for restart continuation", {
+                    threadId: thread.id,
+                  })
+                : Effect.logWarning("automatic thread settlement skipped", {
+                    threadId: thread.id,
+                    cause: Cause.pretty(cause),
+                  })
+              ).pipe(Effect.as(null)),
           ),
         ),
     );
@@ -1210,10 +1224,15 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("automatic thread settlement skipped", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.andThen(settleDeferred(group))),
+              (isRestartContinuationRefusal(cause)
+                ? Effect.logInfo("automatic thread settlement deferred for restart continuation", {
+                    threadIds: group.map((thread) => thread.id),
+                  })
+                : Effect.logWarning("automatic thread settlement skipped", {
+                    threadIds: group.map((thread) => thread.id),
+                    cause: Cause.pretty(cause),
+                  })
+              ).pipe(Effect.andThen(settleDeferred(group))),
           ),
         ),
       { concurrency: 8, discard: true },

@@ -324,6 +324,9 @@ function formatQuestionReplyText(
   return (typeof answer === "string" ? resolve(answer) : answer.map(resolve).join(", ")).trim();
 }
 
+export const RESTART_CONTINUATION_WAIT_MESSAGE =
+  "The thread is waiting for a restart continuation.";
+
 export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDispatchError>()(
   "OrchestratorDispatchError",
   {
@@ -20958,7 +20961,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: "The thread is waiting for a restart continuation.",
+            cause: RESTART_CONTINUATION_WAIT_MESSAGE,
           });
         }
         if (
