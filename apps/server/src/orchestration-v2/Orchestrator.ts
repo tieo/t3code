@@ -5020,6 +5020,59 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  // A cancelled, interrupted or failed run ends the queue's wait just as a completed one does,
+  // unless the run itself was stopped: restart holds go regardless of who queued them, stop
+  // holds only for unattended messages nobody reviews. Startup passes stopOnly, because the
+  // restart decision owns restart holds there.
+  const releaseHoldsPastEndedRun = Effect.fn("Orchestrator.releaseHoldsPastEndedRun")(function* (
+    threadId: ThreadId,
+    endedRunId: RunId,
+    stopOnly = false,
+  ) {
+    const held = (yield* projectionStore.getHeldQueuedRuns(threadId)).filter(
+      (run) => run.queueHoldReason === "stop" || (!stopOnly && run.queueHoldReason === "restart"),
+    );
+    if (held.length === 0) return;
+    const projection = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "messages", "turnItems"],
+      {
+        messageIds: held.map((run) => run.userMessageId),
+        turnItemTypes: ["run_interrupt_request"],
+        turnItemStatuses: ["completed"],
+        turnItemRunIds: [endedRunId],
+      },
+    );
+    if (projection.turnItems.length > 0) return;
+    if (latestExecutedRun(projection.runs)?.id !== endedRunId) return;
+    if (
+      held.some((run) => run.queueHoldReason === "restart") &&
+      Option.isSome(yield* effectOutbox.get(`effect:restart-continuation:${endedRunId}`))
+    ) {
+      return;
+    }
+    const unattended = new Set(
+      projection.messages
+        .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
+        .map((message) => message.id),
+    );
+    const released = held.filter(
+      (run) => run.queueHoldReason === "restart" || unattended.has(run.userMessageId),
+    );
+    if (released.length === 0) return;
+    const now = yield* DateTime.now;
+    yield* writeSystemEvents(
+      released.map((run) => ({
+        type: "run.updated" as const,
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: withoutQueueHoldMetadata(run, false),
+      })),
+    );
+  });
+
   // The title model cannot hear a voice message, so a thread opened by one is named from metadata
   // alone. Once the first reply shows what was asked, title the thread again from the conversation.
   const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
@@ -5808,7 +5861,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!(yield* projectionStore.canStartQueuedRun(threadId))) return false;
         return yield* threadDispatch.withLock(
           threadId,
-          startNextQueuedRun(threadId, { collected: true }),
+          Effect.gen(function* () {
+            const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+            const latestId = latestExecutedRun(runs)?.id;
+            if (latestId !== undefined) {
+              yield* releaseHoldsPastEndedRun(threadId, latestId, true);
+            }
+            return yield* startNextQueuedRun(threadId, { collected: true });
+          }),
         );
       }).pipe(
         Effect.catch((cause) =>
@@ -22526,8 +22586,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (run.status === "completed"
               ? releaseHoldsPastCompletedRun(threadId, run.id)
               : run.status === "failed"
-                ? releaseRestartHoldsPastFailedRun(threadId, run.id)
-                : Effect.void
+                ? releaseRestartHoldsPastFailedRun(threadId, run.id).pipe(
+                    Effect.andThen(releaseHoldsPastEndedRun(threadId, run.id)),
+                  )
+                : run.status === "cancelled" || run.status === "interrupted"
+                  ? releaseHoldsPastEndedRun(threadId, run.id)
+                  : Effect.void
             ).pipe(
               Effect.andThen(
                 requeueUnreadSteers(threadId, [run.id]).pipe(
