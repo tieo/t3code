@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { withDefaultReasoningLevelModels } from "@t3tools/shared/reasoningDefault";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -32,6 +33,21 @@ import {
   usageProbeTime,
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
+
+/**
+ * Like `Effect.ignoreCause({ log: true })`, but an interrupts-only cause is
+ * not logged: at shutdown every long-running subscription fiber dies
+ * interrupted, and reporting each one buries real failures in noise.
+ */
+export const ignoreCauseUnlessInterrupted = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<void, never, R> =>
+  effect.pipe(
+    Effect.asVoid,
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError(cause).pipe(Effect.asVoid),
+    ),
+  );
 
 interface ProviderSnapshotState {
   readonly snapshot: ServerProvider;
@@ -285,7 +301,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               Effect.ensuring(Deferred.succeed(barrier.done, undefined)),
             ),
           ),
-          Effect.ignoreCause({ log: true }),
+          ignoreCauseUnlessInterrupted,
           Effect.forkIn(scope),
         );
 
@@ -727,7 +743,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   // A failed check must not end this subscription: the next settings change
   // retries, like the periodic and initial checks below.
   yield* Stream.runForEach(input.streamSettings, (nextSettings) =>
-    Effect.asVoid(applySnapshot(nextSettings)).pipe(Effect.ignoreCause({ log: true })),
+    Effect.asVoid(applySnapshot(nextSettings)).pipe(ignoreCauseUnlessInterrupted),
   ).pipe(Effect.forkScoped);
 
   yield* Effect.forever(
@@ -763,7 +779,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           ),
         );
       }),
-      Effect.ignoreCause({ log: true }),
+      ignoreCauseUnlessInterrupted,
     ),
   ).pipe(
     // Runs for the provider's lifetime; under this span every check would join one endless trace.
@@ -781,7 +797,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ),
       ),
     ),
-    Effect.ignoreCause({ log: true }),
+    ignoreCauseUnlessInterrupted,
     Effect.forkScoped,
   );
 
