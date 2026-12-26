@@ -951,6 +951,9 @@ const isGitCommandError = Schema.is(GitCommandError);
 const STATUS_INDEX_PATH_OPERATION = "GitVcsDriver.statusDetails.indexPath";
 const STATUS_INDEX_LOCKED_DETAIL =
   "Git index is locked. Status will resume when the index lock is removed.";
+// A lock older than any live index write belongs to a Git process that died holding it;
+// nothing clears it on its own, so status treats it as stale and removes it.
+const STALE_INDEX_LOCK_MS = 60 * 60 * 1000;
 
 /** A status read refused because another Git process held the index lock past its short retry. */
 export function isStatusIndexLockedError(error: unknown): boolean {
@@ -4990,16 +4993,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: STATUS_INDEX_LOCKED_DETAIL,
       });
       // Status can succeed while locked, repeatedly running LFS clean filters without caching.
-      yield* fileSystem.exists(lockPath).pipe(
-        Effect.mapError(
-          (cause) =>
-            new GitCommandError({
-              ...lockError,
-              detail: "Failed to check the Git index lock.",
-              cause,
-            }),
-        ),
-        Effect.flatMap((locked) => (locked ? Effect.fail(lockError) : Effect.void)),
+      yield* Effect.gen(function* () {
+        const info = yield* fileSystem.stat(lockPath).pipe(
+          Effect.catchIf(
+            ({ reason }) => reason._tag === "NotFound",
+            () => Effect.succeed(null),
+          ),
+          Effect.mapError(
+            (cause) =>
+              new GitCommandError({
+                ...lockError,
+                detail: "Failed to check the Git index lock.",
+                cause,
+              }),
+          ),
+        );
+        if (info === null) return;
+        const now = yield* Clock.currentTimeMillis;
+        const stale =
+          Option.isSome(info.mtime) && now - info.mtime.value.getTime() > STALE_INDEX_LOCK_MS;
+        if (!stale) return yield* lockError;
+        yield* fileSystem.remove(lockPath, { force: true }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new GitCommandError({
+                ...lockError,
+                detail: "Failed to remove the stale Git index lock.",
+                cause,
+              }),
+          ),
+        );
+        yield* Effect.logWarning("Removed stale Git index lock", { lockPath });
+      }).pipe(
         Effect.retry({
           while: (error) => error === lockError,
           times: 5,

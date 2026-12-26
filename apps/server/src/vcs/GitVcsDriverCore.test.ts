@@ -550,13 +550,11 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       const reader = yield* makeGitVcsDriverCore().pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
-          exists: (file) =>
+          stat: (file) =>
             fs
-              .exists(file)
+              .stat(file)
               .pipe(
-                Effect.tap((exists) =>
-                  exists && file.endsWith("index.lock") ? fs.remove(lockPath) : Effect.void,
-                ),
+                Effect.tap(() => (file.endsWith("index.lock") ? fs.remove(lockPath) : Effect.void)),
               ),
         }),
       );
@@ -564,6 +562,24 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       assert.isFalse(status.hasWorkingTreeChanges);
       assert.include(yield* fs.readFileString(runsPath), "clean");
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("removes a stale index lock left by a killed Git process and resumes status", () =>
+  Effect.gen(function* () {
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
+    const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
+    yield* fs.writeFileString(lockPath, "");
+    NodeFS.utimesSync(lockPath, 0, 0);
+
+    const status = yield* TestClock.withLive(driver.statusDetailsLocal(cwd));
+    assert.isFalse(status.hasWorkingTreeChanges);
+    assert.isFalse(yield* fs.exists(lockPath));
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(["origin"] as const)(
