@@ -2222,13 +2222,17 @@ const make = Effect.gen(function* () {
       )
         return yield* stay("bound_run");
       const seatId = run.providerInstanceId;
-      const group = settings.providerInstances[seatId]?.seatGroup;
+      const seatGroup = ClusterPlacement.placementSeatGroup(
+        settings.providerInstances[seatId]?.seatGroup,
+        seatId,
+      );
+      if (seatGroup === undefined) return yield* stay("seat_group_unknown");
       const workload = {
         kind: "resumed_thread",
         currentHostId: hereId,
         weight: run.ordinal >= 3 ? "heavy" : "light",
         minMemGiB: 1.5,
-        seatGroup: group === "work" ? "work" : "personal",
+        seatGroup,
         provider: seatId,
         seatId,
       } as const;

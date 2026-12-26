@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import { placementSeatGroup } from "../../../scheduling/ClusterPlacement.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -665,25 +666,29 @@ const launchesThread = McpToolAccess.startsThreads(
           Option.isSome(forwardingOpt) &&
           rawSettings?.handoffAutoAccept === true
         ) {
-          const decision = yield* schedulerOpt.value.chooseHost(scope, {
-            kind: "new_thread",
-            weight: "light",
-            minMemGiB: 1.5,
-            seatGroup:
-              rawSettings.providerInstances[modelSelection.instanceId]?.seatGroup === "work"
-                ? "work"
-                : "personal",
-            provider: modelSelection.instanceId,
-            seatId: modelSelection.instanceId,
-            currentHostId: scope.environmentId,
-          });
-          if (decision.kind === "reject") {
+          const seatGroup = placementSeatGroup(
+            rawSettings.providerInstances[modelSelection.instanceId]?.seatGroup,
+            modelSelection.instanceId,
+          );
+          const decision =
+            seatGroup === undefined
+              ? null
+              : yield* schedulerOpt.value.chooseHost(scope, {
+                  kind: "new_thread",
+                  weight: "light",
+                  minMemGiB: 1.5,
+                  seatGroup,
+                  provider: modelSelection.instanceId,
+                  seatId: modelSelection.instanceId,
+                  currentHostId: scope.environmentId,
+                });
+          if (decision?.kind === "reject") {
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
               message: `Cluster placement rejected launch (${decision.reason}).`,
             });
           }
-          if (decision.kind === "place" && decision.environmentId !== scope.environmentId) {
+          if (decision?.kind === "place" && decision.environmentId !== scope.environmentId) {
             const remoteProjectId = yield* schedulerOpt.value.resolveRemoteProject(
               scope,
               decision.environmentId,

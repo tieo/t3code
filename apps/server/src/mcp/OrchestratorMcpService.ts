@@ -191,6 +191,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { placementSeatGroup } from "../scheduling/ClusterPlacement.ts";
 import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -3670,24 +3671,27 @@ const make = Effect.gen(function* () {
           const seatId =
             input.target?.providerInstanceId ??
             (input.target?.driverKind === undefined ? caller.thread.providerInstanceId : undefined);
-          const workload = {
-            kind: "subagent",
-            weight: input.role === "implementation" || input.role === "test" ? "heavy" : "light",
-            minMemGiB: 1.5,
-            seatGroup:
-              seatId && settings.providerInstances[seatId]?.seatGroup === "work"
-                ? "work"
-                : "personal",
-            provider: input.target?.driverKind,
+          const seatGroup = placementSeatGroup(
+            seatId === undefined ? undefined : settings.providerInstances[seatId]?.seatGroup,
             seatId,
-            currentHostId: callerScope.environmentId,
-          } as const;
-          const remote = yield* RemoteDelegation.placeDelegate(
-            workload,
-            yield* scheduler.value.clusterSnapshots(caller),
-            delegateThere,
           );
-          if (remote !== undefined) return yield* resultFor(remote.taskId);
+          if (seatGroup !== undefined) {
+            const workload = {
+              kind: "subagent",
+              weight: input.role === "implementation" || input.role === "test" ? "heavy" : "light",
+              minMemGiB: 1.5,
+              seatGroup,
+              provider: input.target?.driverKind,
+              seatId,
+              currentHostId: callerScope.environmentId,
+            } as const;
+            const remote = yield* RemoteDelegation.placeDelegate(
+              workload,
+              yield* scheduler.value.clusterSnapshots(caller),
+              delegateThere,
+            );
+            if (remote !== undefined) return yield* resultFor(remote.taskId);
+          }
         }
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");

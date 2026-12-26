@@ -76,7 +76,10 @@ const LIGHT_ROLE_PENALTY: Record<HostNodeRole, number> = {
   desktop: 50,
 };
 
-function isWorkSeatId(seatId: string | undefined, workSeatIds?: ReadonlyArray<string>): boolean {
+export function isWorkSeatId(
+  seatId: string | undefined,
+  workSeatIds?: ReadonlyArray<string>,
+): boolean {
   if (seatId === undefined) return false;
   const trimmed = seatId.trim();
   if (trimmed === "") return false;
@@ -95,6 +98,27 @@ export function effectiveSeatGroup(
     return "work";
   }
   return "personal";
+}
+
+/**
+ * The group a workload may be placed under, from its seat's configured group.
+ * An unconfigured seat is unknown, not personal: return undefined so callers
+ * skip placement instead of guessing a group privacy depends on.
+ */
+export function placementSeatGroup(
+  configuredGroup: string | undefined,
+  seatId: string | undefined,
+): HostSeatGroup | undefined {
+  if (configuredGroup === "work" || isWorkSeatId(seatId)) return "work";
+  if (configuredGroup === "personal") return "personal";
+  return undefined;
+}
+
+/** A host holds a work seat when it declares the work group or a usable/unknown seat is a work seat. */
+export function nodeHoldsWorkSeat(node: HostNodeSnapshot): boolean {
+  if (node.seatGroups.includes("work")) return true;
+  const seats = [...(node.usableProviderInstances ?? []), ...(node.unknownProviderSeats ?? [])];
+  return seats.some((seatId) => isWorkSeatId(seatId));
 }
 
 export function matchesCapabilities(
@@ -203,6 +227,11 @@ function checkStaticEligibility(
     return "pinned_host_mismatch";
   }
   if (!node.seatGroups.includes(requiredSeatGroup)) {
+    return "seat_group_isolated";
+  }
+  // Personal work never lands on a host holding a work seat, even when that
+  // host also declares the personal group (or an older peer still defaults to it).
+  if (requiredSeatGroup === "personal" && nodeHoldsWorkSeat(node)) {
     return "seat_group_isolated";
   }
   if (!matchesProviderEligibility(node, workload)) {

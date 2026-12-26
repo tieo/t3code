@@ -18,6 +18,7 @@ import {
   WARM_LOCALITY_BONUS,
   chooseHost,
   effectiveSeatGroup,
+  placementSeatGroup,
   matchesCapabilities,
   scoreNode,
   type PlacementRequiredCapabilities,
@@ -149,6 +150,54 @@ function makeHealthyNode(id: string, overrides: Partial<HostNodeSnapshot> = {}):
 }
 
 describe("ClusterPlacement.chooseHost property tests", () => {
+  it("never places a personal workload on a host holding a work seat", () => {
+    const workload: PlacementWorkload = {
+      kind: "resumed_thread",
+      weight: "light",
+      minMemGiB: 1.5,
+      seatGroup: "personal",
+      provider: "claudeAgent",
+      seatId: "claudeAgent",
+    };
+    const laptopLike = makeHealthyNode("laptop", {
+      usableProviders: ["claudeAgent"],
+      usableProviderInstances: ["claudeAgent", "claudeWork"],
+    });
+    const mixedDeclared = makeHealthyNode("mixed", {
+      seatGroups: ["work", "personal"],
+      usableProviderInstances: ["claudeAgent"],
+    });
+    const refused: Record<string, string> = {};
+    const rejected = chooseHost(workload, [laptopLike, mixedDeclared], NOW_MS, (id, reason) => {
+      refused[id] = reason;
+    });
+    expect(rejected).toEqual({ kind: "reject", reason: "no_host_matching_seat_group" });
+    expect(refused[laptopLike.environmentId]).toBe("seat_group_isolated");
+    expect(refused[mixedDeclared.environmentId]).toBe("seat_group_isolated");
+    const personalOnly = makeHealthyNode("personal-host", {
+      usableProviders: ["claudeAgent"],
+      usableProviderInstances: ["claudeAgent"],
+    });
+    const placed = chooseHost(workload, [laptopLike, personalOnly], NOW_MS, (id, reason) => {
+      refused[id] = reason;
+    });
+    expect(placed).toEqual({
+      kind: "place",
+      environmentId: personalOnly.environmentId,
+      reason: "lowest_score",
+    });
+    if (placed.kind === "place") {
+      expect(placed.environmentId).toBe(personalOnly.environmentId);
+    }
+  });
+
+  it("treats an unconfigured seat group as unknown, not personal", () => {
+    expect(placementSeatGroup(undefined, "claudeAgent")).toBeUndefined();
+    expect(placementSeatGroup("personal", "claudeAgent")).toBe("personal");
+    expect(placementSeatGroup(undefined, "claudeWork")).toBe("work");
+    expect(placementSeatGroup("work", "claudeAgent")).toBe("work");
+  });
+
   it("enforces work-seat isolation so work seats never land on private hosts", () => {
     fc.assert(
       fc.property(

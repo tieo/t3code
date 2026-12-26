@@ -453,6 +453,7 @@ describe("ClusterScheduler Stage 3 integration", () => {
         hostCapabilities: { gpu: "none", emulator: false, nixBuilder: false },
         hostSeatGroups: ["personal"],
         hostMaxConcurrentRuns: null,
+        providerInstances: {},
         balanceLightHostLabels: [],
         balanceHeavyHostLabels: [],
         balanceOverflowHostLabels: [],
@@ -526,6 +527,66 @@ describe("ClusterScheduler Stage 3 integration", () => {
         NOW_MS,
       ),
     ).toEqual({ kind: "reject", reason: "provider_auth_unknown" });
+  });
+
+  it("advertises no seat group when none is declared, and never personal on a work-seat host", () => {
+    const resources = {
+      sampledAt: NOW_MS,
+      cpuCount: 8,
+      cpuUtilization: 0.1,
+      totalMemoryBytes: 16 * 1024 ** 3,
+      availableMemoryBytes: 12 * 1024 ** 3,
+    };
+    const undeclared = buildLocalHostNodeSnapshot({
+      environmentId: ENV_OVERFLOW,
+      label: "undeclared",
+      settings: {
+        hostRoles: ["worker"],
+        hostCapabilities: { gpu: "none", emulator: false, nixBuilder: false },
+        hostSeatGroups: [],
+        hostMaxConcurrentRuns: null,
+        providerInstances: {},
+        balanceLightHostLabels: [],
+        balanceHeavyHostLabels: [],
+        balanceOverflowHostLabels: [],
+      },
+      resources,
+      activeRuns: 0,
+      draining: false,
+      providers: [],
+    });
+    expect(undeclared.seatGroups).toEqual([]);
+    const workHost = buildLocalHostNodeSnapshot({
+      environmentId: ENV_OVERFLOW,
+      label: "laptop",
+      settings: {
+        hostRoles: ["worker"],
+        hostCapabilities: { gpu: "none", emulator: false, nixBuilder: false },
+        hostSeatGroups: ["personal"],
+        hostMaxConcurrentRuns: null,
+        providerInstances: {
+          claudeAgent: { seatGroup: "work" },
+        } as never,
+        balanceLightHostLabels: [],
+        balanceHeavyHostLabels: [],
+        balanceOverflowHostLabels: [],
+      },
+      resources,
+      activeRuns: 0,
+      draining: false,
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+        },
+      ],
+    });
+    expect(workHost.seatGroups).toEqual([]);
+    expect(workHost.usableProviderInstances).toEqual(["claudeAgent"]);
   });
 
   it.effect(

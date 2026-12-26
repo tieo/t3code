@@ -16,7 +16,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import type { PlacementDecision, PlacementWorkload } from "./ClusterPlacement.ts";
+import {
+  isWorkSeatId,
+  type PlacementDecision,
+  type PlacementWorkload,
+} from "./ClusterPlacement.ts";
 
 export const makeActiveRunsCount = Effect.serviceOption(SqlClient.SqlClient).pipe(
   Effect.map((sqlOption) =>
@@ -106,6 +110,7 @@ export function buildLocalHostNodeSnapshot(input: {
     | "hostCapabilities"
     | "hostSeatGroups"
     | "hostMaxConcurrentRuns"
+    | "providerInstances"
     | "balanceLightHostLabels"
     | "balanceHeavyHostLabels"
     | "balanceOverflowHostLabels"
@@ -129,8 +134,18 @@ export function buildLocalHostNodeSnapshot(input: {
     input.settings.hostRoles.length > 0
       ? input.settings.hostRoles
       : inferRolesFromLegacyLabels(input.label, input.settings);
-  const seatGroups: ReadonlyArray<HostSeatGroup> =
-    input.settings.hostSeatGroups.length > 0 ? input.settings.hostSeatGroups : ["personal"];
+  // Undeclared means no placement: never guess a group for a host.
+  const declaredSeatGroups: ReadonlyArray<HostSeatGroup> = input.settings.hostSeatGroups;
+  const holdsWorkSeat =
+    input.providers?.some(
+      (provider) =>
+        isUsableProviderSeat(provider) &&
+        (input.settings.providerInstances[provider.instanceId]?.seatGroup === "work" ||
+          isWorkSeatId(provider.instanceId)),
+    ) ?? false;
+  const seatGroups: ReadonlyArray<HostSeatGroup> = holdsWorkSeat
+    ? declaredSeatGroups.filter((group) => group !== "personal")
+    : declaredSeatGroups;
   const maxConcurrentRuns = input.settings.hostMaxConcurrentRuns ?? defaultMaxConcurrentRuns(cores);
   const cpuUsedPercent =
     input.resources.cpuUtilization === null
