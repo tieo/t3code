@@ -596,7 +596,13 @@ function staleStartEffect() {
 }
 
 function sweepLayer(input: {
-  readonly run: unknown;
+  readonly run:
+    | {
+        readonly status: string;
+        readonly activeAttemptId: RunAttemptId;
+        readonly rootNodeId: NodeId;
+      }
+    | undefined;
   readonly attempt?: unknown;
   readonly failed: Ref.Ref<
     ReadonlyArray<{ threadId: ThreadId; runId: RunId; attemptId: unknown; rootNodeId: unknown }>
@@ -612,7 +618,7 @@ function sweepLayer(input: {
     Layer.succeed(ProjectionStore.ProjectionStoreV2, {
       getTurnStartContext: () =>
         Effect.succeed({
-          runs: input.run === undefined ? [] : [input.run],
+          runs: input.run === undefined ? [] : [{ ...input.run, id: runId }],
           attempts: input.attempt === undefined ? [] : [input.attempt],
         } as never),
     } as never),
