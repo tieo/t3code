@@ -37,6 +37,20 @@ describe("settlement evidence gate", () => {
     expect(result.refusals.map((r) => r.kind)).toContain("not-done");
   });
 
+  it("allows subject-negated remains-open closings, refuses genuinely open ones", () => {
+    // Thread 813afb0e: the closing sentence says the opposite of the pattern it contains.
+    expect(
+      gate(
+        "Both findings are filed and verified; nothing else in this thread remains open from my side.",
+      ).allowed,
+    ).toBe(true);
+    expect(gate("The issue is no longer open.").allowed).toBe(true);
+    expect(gate("Nothing remains open.").allowed).toBe(true);
+
+    expect(gate("The issue remains open.").allowed).toBe(false);
+    expect(gate("Nothing works, but the deploy remains open.").allowed).toBe(false);
+  });
+
   it("refuses verification-pending claims", () => {
     const result = gate(
       "Settings sync fixed; verification partly done, commit once check reports.",

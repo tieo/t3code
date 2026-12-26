@@ -97,6 +97,38 @@ function firstMatch(patterns: ReadonlyArray<RegExp>, sentences: string[]): strin
   return null;
 }
 
+const remainsOpenPattern = hardNotDone[1]!;
+
+/**
+ * "Nothing else remains open" says the opposite of the stays-open pattern it
+ * contains. Subject-negated and no-longer forms exempt; a contrasting clause
+ * ("nothing works, but the issue remains open") still refuses.
+ */
+function negatedRemainsOpen(normalized: string): boolean {
+  if (/\b(?:but|however|except|although|though)\b/iu.test(normalized)) return false;
+  return (
+    /^\s*(?:[-•*]\s*)?(?:nothing|none|no)\b[^.!?]*\b(?:remains?|stays?|is|still|left)\s+open\b/iu.test(
+      normalized,
+    ) ||
+    /\bnothing else\b[^.!?]*\b(?:remains?|stays?|is|still|left)\s+open\b/iu.test(normalized) ||
+    /\bno longer\b[^.!?]*\b(?:remains?|stays?|is|still)?\s*open\b/iu.test(normalized) ||
+    /\bnot\s+(?:still\s+|longer\s+)?open\s+(?:anymore|longer)\b/iu.test(normalized)
+  );
+}
+
+function hardNotDoneSentence(sentences: string[]): string | null {
+  for (const sentence of sentences) {
+    for (const pattern of hardNotDone) {
+      if (!pattern.test(sentence)) continue;
+      if (pattern === remainsOpenPattern && negatedRemainsOpen(withoutCodeSpans(sentence))) {
+        continue;
+      }
+      return sentence;
+    }
+  }
+  return null;
+}
+
 const clearedBlockerLabel =
   /^(?:[-•]\s*)?(?:(?:open|remaining|active|current|known)\s+)?blockers?\s*:\s*(?:none(?:\s+(?:remaining|left|found|observed|identified|open|active))?|no\s+(?:open\s+|remaining\s+|active\s+)?blockers?|nothing|nil|n\/a|0|zero|-+)\s*[.!?]*$/iu;
 
@@ -242,7 +274,7 @@ export function evaluateSettlementEvidence(input: {
     escalationRef !== "" ||
     deployedTextEvidence.test(text);
 
-  const hard = firstMatch(hardNotDone, sentences);
+  const hard = hardNotDoneSentence(sentences);
   if (hard !== null) {
     refusals.push({ kind: "not-done", reason: `latest message states not done: "${hard}"` });
   }
