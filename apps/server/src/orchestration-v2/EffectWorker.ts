@@ -82,6 +82,17 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
 
+// Pressure deferrals back off exponentially (deferred retries preserve
+// attemptCount, so the streak count lives here keyed by effect id).
+export const PRESSURE_DEFERRAL_BASE_MS = 3_000;
+export const PRESSURE_DEFERRAL_MAX_MS = 240_000;
+
+export const pressureDeferralRetryDelayMs = (consecutiveDeferrals: number): number =>
+  Math.min(
+    PRESSURE_DEFERRAL_MAX_MS,
+    PRESSURE_DEFERRAL_BASE_MS * 2 ** Math.max(0, consecutiveDeferrals - 1),
+  );
+
 const isDeferredExecutionFailure = (cause: Cause.Cause<unknown>) =>
   Cause.findErrorOption(cause).pipe(
     Option.exists((error) => isOrchestrationEffectExecutionError(error) && error.deferred === true),
@@ -196,6 +207,7 @@ export const layerExecutorWithOptions = (
     // Wake-burst limiter: paces automatic wakes (snooze-expiry, scheduled, agent/MCP)
     // when host load/CPU is elevated while leaving direct human user messages exempt.
     const wakeLimiter = yield* Ref.make(initialWakeBurstLimiterState);
+    const pressureDeferrals = yield* Ref.make(new Map<string, number>());
     const recordBreakerFailure = Effect.gen(function* () {
       const health = readHealth();
       const nowMs = yield* Clock.currentTimeMillis;
@@ -238,18 +250,33 @@ export const layerExecutorWithOptions = (
         effect.request.type === "provider-turn.start" &&
         (yield* RunPlacement.underPressure(holdTime))
       ) {
+        const consecutive = yield* Ref.modify(pressureDeferrals, (counts) => {
+          const next = (counts.get(effect.id) ?? 0) + 1;
+          const updated = new Map(counts);
+          updated.set(effect.id, next);
+          return [next, updated] as const;
+        });
+        const retryDelayMs = pressureDeferralRetryDelayMs(consecutive);
         yield* Effect.logInfo("Deferring local provider start under host pressure", {
           threadId: effect.threadId,
           runId,
+          retryDelayMs,
         });
         return yield* new OrchestrationEffectExecutionError({
           effectId: effect.id,
           effectType: effect.request.type,
           cause: "Host pressure",
-          retryDelayMs: 3_000,
+          retryDelayMs,
           deferred: true,
         });
       }
+      // Past the pressure gate the deferral streak is over.
+      yield* Ref.update(pressureDeferrals, (counts) => {
+        if (!counts.has(effect.id)) return counts;
+        const updated = new Map(counts);
+        updated.delete(effect.id);
+        return updated;
+      });
       const refusal = yield* breakerRefusalNow;
       if (refusal !== null) {
         yield* Effect.logWarning("Refusing provider turn start: circuit breaker open", {

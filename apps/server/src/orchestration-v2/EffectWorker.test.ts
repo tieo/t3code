@@ -114,6 +114,19 @@ function makeExecutorLayer(input: {
   );
 }
 
+// 2026-12-26: pressure deferrals retried at a fixed 3 s for 35+ min,
+// re-entering placement and logging every few seconds. Consecutive
+// deferrals back off exponentially to a 4 min cap; the first stays 3 s.
+it("backs off consecutive pressure deferrals exponentially to a cap", () => {
+  const delay = EffectWorker.pressureDeferralRetryDelayMs;
+  assert.equal(delay(1), 3_000);
+  assert.equal(delay(2), 6_000);
+  assert.equal(delay(3), 12_000);
+  assert.equal(delay(7), 192_000);
+  assert.equal(delay(8), EffectWorker.PRESSURE_DEFERRAL_MAX_MS);
+  assert.equal(delay(50), EffectWorker.PRESSURE_DEFERRAL_MAX_MS);
+});
+
 it.effect(
   "a 429 delays only that provider and retries rotate parents at the configured capacity",
   () =>
