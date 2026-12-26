@@ -7,6 +7,7 @@ import {
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Hex from "effect/encoding/Hex";
 import type { Tool } from "effect/ai";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
@@ -15,6 +16,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import * as PeerEnvironmentForward from "../../../peer/PeerEnvironmentForward.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   isThreadManagementError,
@@ -104,13 +107,40 @@ export const layer = McpToolAccess.toLayer(
         ),
         (_params, target, result) =>
           Effect.gen(function* () {
-            const { origin } = yield* McpInvocationContext.McpInvocationContext;
+            const invocation = yield* McpInvocationContext.McpInvocationContext;
+            const { origin } = invocation;
             const relativeUrl = `${peerForwardBasePath(target).slice(0, -1)}${result.relativeUrl}`;
             const base = {
               attachmentId: result.attachmentId,
               relativeUrl,
               expiresAt: result.expiresAt,
             };
+            // MCP-only links have no forward HTTP session (origin URL answers
+            // needs_code); the direct signed route needs no pairing beyond
+            // the link. Thread-bound callers take it first.
+            const directUrl = Effect.gen(function* () {
+              const links = yield* Effect.serviceOption(PeerLinks.PeerLinks);
+              if (Option.isNone(links)) return Option.none<string>();
+              const resolved = yield* links.value.resolve(target).pipe(Effect.option);
+              return Option.isSome(resolved)
+                ? Option.some(`${resolved.value.url}${relativeUrl}`)
+                : Option.none();
+            });
+            if (invocation.thread !== undefined) {
+              const direct = yield* directUrl;
+              if (Option.isSome(direct)) return { ...base, uploadUrl: direct.value };
+            } else {
+              const forward = yield* Effect.serviceOption(
+                PeerEnvironmentForward.PeerEnvironmentForward,
+              );
+              const forwardOk = Option.isSome(forward)
+                ? yield* forward.value.target(target).pipe(Effect.option)
+                : Option.none();
+              if (Option.isNone(forwardOk)) {
+                const direct = yield* directUrl;
+                if (Option.isSome(direct)) return { ...base, uploadUrl: direct.value };
+              }
+            }
             return origin === undefined ? base : { ...base, uploadUrl: `${origin}${relativeUrl}` };
           }),
       ),

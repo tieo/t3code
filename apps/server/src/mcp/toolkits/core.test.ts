@@ -50,6 +50,7 @@ import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
+import * as PeerLinks from "../../peer/PeerLinks.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
 import {
@@ -1587,6 +1588,15 @@ it.effect("attachment tools route to a linked environment and rewrite upload URL
   }> = [];
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const directLinks = PeerLinks.PeerLinks.of({
+      resolve: () =>
+        Effect.succeed({
+          url: "http://direct.example",
+          link: {},
+          token: "tok",
+          capabilities: {},
+        } as never),
+    } as never);
     const call = (
       name: string,
       args: Record<string, unknown>,
@@ -1597,6 +1607,7 @@ it.effect("attachment tools route to a linked environment and rewrite upload URL
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.provideService(PeerLinks.PeerLinks, directLinks),
         );
 
     const preparedWithOrigin = yield* call(
@@ -1608,10 +1619,12 @@ it.effect("attachment tools route to a linked environment and rewrite upload URL
       { ...scope, origin: "https://hub.example" },
     );
     expect(preparedWithOrigin).toMatchObject({ isError: false });
+    // No forward HTTP session exists for this link (needs_code), so the
+    // upload URL is the direct signed route handoff uses, not the origin's.
     expect(preparedWithOrigin.structuredContent).toEqual({
       attachmentId: "pending-remote-1",
       relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
-      uploadUrl: "https://hub.example/peers/env-remote/api/attachments/upload/tok.sig",
+      uploadUrl: "http://direct.example/peers/env-remote/api/attachments/upload/tok.sig",
       expiresAt: 1797595200000,
     });
 
@@ -1627,6 +1640,7 @@ it.effect("attachment tools route to a linked environment and rewrite upload URL
     expect(preparedWithoutOrigin.structuredContent).toEqual({
       attachmentId: "pending-remote-1",
       relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
+      uploadUrl: "http://direct.example/peers/env-remote/api/attachments/upload/tok.sig",
       expiresAt: 1797595200000,
     });
 
