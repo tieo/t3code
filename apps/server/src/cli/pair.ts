@@ -216,14 +216,8 @@ const resolveDirectPairingBaseUrl = (
     platform,
   });
 
-/**
- * The address a phone can really reach (T3_PAIR_BASE_URL), normalized to an
- * origin, or null when unset or not an http(s) URL. A server bound to
- * loopback prints 127.0.0.1, which pairs an emulator through adb reverse
- * but is dead on a physical phone; deployments fronting the server at a
- * public HTTPS origin set this so `t3 pair` prints that origin instead.
- * Unset keeps the previous output byte for byte.
- */
+// A physical phone needs a reachable origin even when the server behind
+// the reverse proxy listens only on loopback.
 const resolvePairBaseUrlOverride = (raw: string | undefined): string | null => {
   if (raw === undefined || raw.trim().length === 0) {
     return null;
