@@ -19,7 +19,6 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
@@ -208,17 +207,11 @@ export function QuestionVisual(props: {
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
 }) {
-  const iconColor = useUniwindTheme()["--color-icon-subtle"];
   const [width, setWidth] = useState(0);
   return (
     <View onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}>
       {width > 0 ? (
-        <ThreadHtmlRender
-          key={props.render.attachmentId}
-          {...props}
-          frameWidth={width}
-          iconColor={iconColor}
-        />
+        <ThreadHtmlRender key={props.render.attachmentId} {...props} frameWidth={width} />
       ) : null}
     </View>
   );
@@ -229,7 +222,7 @@ export function ThreadHtmlRender(props: {
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
-  readonly iconColor: ColorValue;
+  readonly iconColor?: ColorValue;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -290,6 +283,7 @@ export function ThreadHtmlRender(props: {
                 name="arrow.up.left.and.arrow.down.right"
                 size={12}
                 tintColor={props.iconColor}
+                tintColorClassName={props.iconColor ? undefined : "accent-icon-subtle"}
                 type="monochrome"
               />
             </View>

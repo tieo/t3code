@@ -11,14 +11,6 @@ import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { useChatShortcuts } from "./useChatShortcuts";
 
-vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: "data:text/html;charset=utf-8,<strong>Saved comparison</strong>",
-    expiresAt: Date.now() + 60 * 60_000,
-  }),
-}));
-
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 const prompt: PendingUserInput = {
@@ -37,7 +29,7 @@ const prompt: PendingUserInput = {
   ],
 };
 
-it("keeps a linked comparison with its draft and waits for explicit submission", async () => {
+it("keeps a decision draft answerable while its visual is unavailable", async () => {
   const request: PendingUserInput = {
     ...prompt,
     responseCapability: "message",
@@ -81,25 +73,21 @@ it("keeps a linked comparison with its draft and waits for explicit submission",
   await using screen = await render(view(false));
   await expect.element(screen.getByText("The phone and web client share a release.")).toBeVisible();
   await expect.element(screen.getByText(/Recommended 85/)).toBeVisible();
-  const frame = document.querySelector("iframe");
-  expect(frame?.title).toBe("Rollout preview");
+  expect(screen.container.querySelector("iframe")).toBeNull();
   const option = screen.getByRole("button", { name: /Incremental/ });
-  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  using _timers = fakeTimers();
   await option.click();
   expect(toggle).toHaveBeenCalledWith("question", "Incremental");
-  await act(async () => {
-    await vi.runOnlyPendingTimersAsync();
-  });
+  await act(() => vi.advanceTimersByTime(200));
   await screen.rerender(view(true));
   await expect.element(option).toHaveAttribute("aria-pressed", "true");
-  expect(document.querySelector("iframe")).toBe(frame);
   expect(advance).not.toHaveBeenCalled();
   await screen.rerender(<div />);
   await screen.rerender(view(true));
   await expect
     .element(screen.getByRole("button", { name: /Incremental/ }))
     .toHaveAttribute("aria-pressed", "true");
-  expect(document.querySelector("iframe")?.title).toBe("Rollout preview");
+  await expect.element(screen.getByText(/Recommended 85/)).toBeVisible();
 });
 
 function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
