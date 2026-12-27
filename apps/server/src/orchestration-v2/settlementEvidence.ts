@@ -183,6 +183,16 @@ function authorBlockedStatement(normalized: string): boolean {
 function descriptiveBlockerMention(normalized: string): boolean {
   if (authorBlockedStatement(normalized)) return false;
   if (
+    /^(?:i |we )?forwarded\b/iu.test(normalized) &&
+    /\b(?:findings|report|audit)\b/iu.test(normalized)
+  ) {
+    const remaining = normalized.replace(
+      /\bmissing (?:an? )?(?:eta|estimate)\s*(?:\/|and|or)\s*(?:root )?blocker\b/giu,
+      "",
+    );
+    if (!/\bblockers?\b/iu.test(remaining)) return true;
+  }
+  if (
     /\b(?:reports?|reported|treating|treats|treated|classifies|classified|marks|marked|flags|flagged|describes|described|counts|counted|lists|listed)\b[^.!?]*\bblockers?\b/iu.test(
       normalized,
     ) ||
