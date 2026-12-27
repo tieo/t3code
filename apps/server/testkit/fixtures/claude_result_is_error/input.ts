@@ -10,6 +10,8 @@ export function claudeResultIsErrorInput(): OrchestratorFixtureInput {
     steps: [
       { type: "message", text: CLAUDE_RESULT_IS_ERROR_PROMPT },
       { type: "message", text: CLAUDE_RESULT_IS_ERROR_FOLLOW_UP },
+      // The failed sign-in holds subsequent messages until the user retries.
+      { type: "start_queued_run", targetRunIndex: 2 },
     ],
   };
 }
