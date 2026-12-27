@@ -14,7 +14,8 @@ const ANCHOR =
 const PATTERNS: ReadonlyArray<RegExp> = [
   /()(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|(?![\s\S])))/g,
   // Lengths are low so a value the provider cut short still matches.
-  /(^|[^A-Za-z0-9_-])(sk-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{12,}|(?:gh[pousr]_|npm_|hf_)[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{10,}|xox[abeoprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{20,}|(?:(?:sk|rk|pk)_(?:live|test)|whsec)_[A-Za-z0-9]{10,}|ya29\.[A-Za-z0-9_-]{10,})/g,
+  // After a slash, a bare sk- is a slug in a web address.
+  /(^|[^A-Za-z0-9_-])((?:(?<!\/)sk-|sk-(?=ant-|proj-|or-v1-))(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{12,}|(?:gh[pousr]_|npm_|hf_)[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_-]{10,}|xox[abeoprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{20,}|(?:(?:sk|rk|pk)_(?:live|test)|whsec)_[A-Za-z0-9]{10,}|ya29\.[A-Za-z0-9_-]{10,})/g,
   /(^|[^A-Za-z0-9_-])(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*)?)/g,
   /(\b(?:[Bb]earer|[Aa]uthorization["']?[ \t]*[:=][ \t]*["']?(?:Basic|Token|token))[ \t]+)((?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{12,})/g,
   /(\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@"']*:)((?![$<{*[])[^\s/@"']{3,}(?=@))/g,

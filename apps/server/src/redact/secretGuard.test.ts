@@ -110,6 +110,7 @@ describe("secretGuard", () => {
   it("leaves ordinary output byte-identical", () => {
     const ordinary = [
       "risk-assessment-for-the-2026-release-plan",
+      "https://shop.example/s-anzeige/sk-kiosk-20cm-ovp/3601588",
       "MAX_TOKENS=100000 TOKEN_FILE=/run/secrets/token1",
       "const token = getToken(); // Bearer authentication",
       "https://user@example.com/a:b?c=1 sha256:9f2c1b7e4a",
