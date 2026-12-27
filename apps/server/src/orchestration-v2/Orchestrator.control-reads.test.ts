@@ -2998,6 +2998,28 @@ it.effect("records a new thread and delegates work without reading the parent's 
       targetRunId: child.runs[0]!.id,
     });
 
+    const reportId = MessageId.make("message:long-parent:child-report");
+    yield* projections.apply({
+      id: EventId.make(`event:${reportId}`),
+      type: "message.updated",
+      threadId: childThreadId,
+      occurredAt: now,
+      payload: {
+        id: reportId,
+        threadId: childThreadId,
+        runId: child.runs[0]!.id,
+        nodeId: child.runs[0]!.rootNodeId!,
+        createdBy: "agent",
+        creationSource: "server",
+        role: "assistant",
+        text: "The delegated work is finished.",
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+
     // The run listener skips reconcile commands, so the recovery below finishes the task here.
     yield* eventSink.write({
       commandId: CommandId.make("command:runtime-reconcile:long-parent"),
