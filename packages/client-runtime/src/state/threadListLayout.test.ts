@@ -87,7 +87,7 @@ it("collapses uncertain turns without losing search, selection, a new run or ope
   expect(
     hasUnseenCompletion({
       ...later,
-      lastVisitedAt: new Date(Date.parse(NOW) - 1000).toISOString(),
+      lastVisitedAt: "2026-06-01T23:59:59.000Z",
     }),
   ).toBe(false);
   const layout = buildThreadListItems(input);
