@@ -1420,7 +1420,7 @@ it.effect(
         // The room scenario below counts every drained effect and every start,
         // so remove still-held effects from the scenarios above before it begins.
         const cleanupSql = yield* SqlClient.SqlClient;
-        yield* cleanupSql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id IN ('effect:quiet', 'effect:waited-11-minutes')`;
+        yield* cleanupSql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id IN ('effect:quiet', 'effect:waited-11-minutes', 'effect:slot-1', 'effect:slot-2')`;
         running.clear();
         heldSince = undefined;
         healthSnapshot = classifyHostHealth(30, 20);
