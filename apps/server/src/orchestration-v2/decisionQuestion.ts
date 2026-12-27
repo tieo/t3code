@@ -5,7 +5,7 @@ const promise =
 const underway =
   /^(?:(?:i['’]m|we['’]re|i am|we are)\s+)?(?:(?:now|next|meanwhile|then|also)[,:]?\s+)*(?:running|using|rendering|auditing|correcting|filing|cleaning|compiling|generating|measuring|wiring|rebasing|re-running|adding|applying|upgrading|switching|implementing|preparing|comparing|tracing|looking|pulling|fetching|moving|opening|rebuilding|deploying|saving|sending|editing|searching|removing|finding|replacing|patching|checking|writing|building|testing|starting|rerunning|installing|reading|committing|pushing|verifying|retrying|investigating|reviewing|fixing|updating)\s+\S/iu;
 function isDecisionSentence(text: string): boolean {
-  const sentence = text.trim();
+  const sentence = text.trim().replace(/^([*_]{1,3})(.+\?)\1$/u, "$2");
   if (!sentence.endsWith("?") || !/\p{L}/u.test(sentence)) return false;
   if (underway.test(sentence) || promise.test(sentence)) return false;
   return question.test(sentence) || /\byou\b/iu.test(sentence);

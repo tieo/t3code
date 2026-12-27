@@ -107,6 +107,17 @@ describe("settlement evidence gate", () => {
   });
 
   it("allows descriptive blocker mentions, refuses blockers on the author's own work", () => {
+    expect(
+      gate("Forwarded the worker findings (missing ETA/root blocker) to the owner.").allowed,
+    ).toBe(true);
+    expect(
+      gate("Forwarded the report on missing ETA/root blocker, but I cannot ship.").allowed,
+    ).toBe(false);
+    expect(
+      gate("Forwarded the audit on missing ETA/root blocker and a migration blocker remains.")
+        .allowed,
+    ).toBe(false);
+    expect(gate("Forwarded a blocker to the release owner.").allowed).toBe(false);
     // Behaviour description and a delivered-round standing note: findings, not open work.
     expect(
       gate("Supersede (local and remote passes) reports a same-publication unit as a blocker;")

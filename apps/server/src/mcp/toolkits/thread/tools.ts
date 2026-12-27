@@ -15,6 +15,7 @@ import {
   OrchestrationV2UserInputQuestion,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
+  ThreadAttentionVote,
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -298,6 +299,17 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const ThreadAttentionTool = Tool.make("t3_thread_attention", {
+  ...commandTool,
+  description:
+    "Declare what this turn leaves for the human before your final reply. input: their action is needed. result: a new answer, change or deliverable to inspect. nothing: routine traffic, duplicate or agent work. A declaration never answers an open request.",
+  parameters: Schema.Struct({ vote: ThreadAttentionVote }),
+  success: Schema.Struct({ runId: RunId }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const SubmitOutputTool = Tool.make("t3_submit_output", {
   ...commandTool,
   description:
@@ -320,5 +332,6 @@ export const ThreadToolkit = Toolkit.make(
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,
+  ThreadAttentionTool,
   SubmitOutputTool,
 );

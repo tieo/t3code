@@ -294,6 +294,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import { protectsReview } from "./threadAttention.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -7699,7 +7700,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let snoozedUntil: DateTime.Utc | null = null;
     if (command.type === "thread.snooze") {
       const projection = yield* loadSnoozeRecords(command);
-      if (command.snapshotAt !== undefined && projection.runtimeRequests.length > 0) return;
+      if (command.snapshotAt !== undefined && threadHasUnfinishedWork(projection)) return;
+      // Sidebar corrections leave updatedAt unchanged, so the timestamp alone cannot invalidate a sweep.
+      if (command.snapshotAt !== undefined && protectsReview(thread.attention)) {
+        const shell = yield* projectionStore
+          .getThreadShell(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (shell?.latestRunId === thread.attention?.runId) return;
+      }
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
       if (
         Option.isNone(parsedSnoozedUntil) ||
@@ -7770,6 +7778,64 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    if (
+      command.type === "thread.metadata.update" &&
+      (command.attentionDeclaration || command.attention || command.attentionMove)
+    ) {
+      const shell = yield* projectionStore
+        .getThreadShell(command.threadId)
+        .pipe(mapDispatchError(command));
+      const declaration = command.attentionDeclaration;
+      const move = command.attentionMove;
+      const decision = command.attention ?? move;
+      if (
+        [declaration, command.attention, move].filter(Boolean).length !== 1 ||
+        Object.entries(command).some(
+          ([field, value]) =>
+            value !== undefined &&
+            ![
+              "type",
+              "threadId",
+              "commandId",
+              "attention",
+              "attentionMove",
+              "attentionDeclaration",
+            ].includes(field),
+        ) ||
+        shell === null ||
+        (move &&
+          (thread.attention?.runId !== move.runId ||
+            thread.attention.kind !== move.from ||
+            move.from === move.to ||
+            thread.group != null ||
+            thread.snoozedUntil != null ||
+            shell.pendingRuntimeRequest !== null ||
+            shell.hasActionableProposedPlan ||
+            (shell.pendingGuestMessageCount ?? 0) > 0)) ||
+        thread.archivedAt !== null ||
+        thread.handoff?.state === "departed" ||
+        (declaration && declaration.runId !== shell.activeRunId) ||
+        (decision &&
+          (decision.runId !== shell.latestRunId ||
+            shell.status !== "completed" ||
+            shell.activeRunId !== null ||
+            thread.settledOverride !== null ||
+            thread.pinnedAt != null))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The turn changed before its attention status could be recorded.",
+        });
+      }
+      if (command.attention && thread.attention?.runId === command.attention.runId) return;
+      if (
+        declaration &&
+        thread.attentionDeclaration?.runId === declaration.runId &&
+        thread.attentionDeclaration.vote === declaration.vote
+      )
+        return;
+    }
     let markUnreadVisitedAt: DateTime.Utc | null = null;
     if (command.type === "thread.mark-unread") {
       const shell = yield* projectionStore
@@ -7787,7 +7853,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} has no completed run to mark unread.`,
         });
       }
-      markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
+      const attention = shell?.attention;
+      const resultAt =
+        attention?.kind === "result" &&
+        attention.runId === shell?.latestRunId &&
+        attention.sourceCompletedAtMs !== undefined
+          ? DateTime.makeUnsafe(attention.sourceCompletedAtMs)
+          : latestRunCompletedAt;
+      markUnreadVisitedAt = DateTime.subtract(resultAt, { milliseconds: 1 });
     }
     const nextThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
@@ -7808,6 +7881,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
           return {
             ...thread,
+            attention: undefined,
+            attentionDeclaration: undefined,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
@@ -7994,6 +8069,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
+            ...(command.attentionDeclaration
+              ? { attentionDeclaration: command.attentionDeclaration }
+              : {}),
+            ...(command.attention ? { attention: command.attention } : {}),
+            ...(command.attentionMove && thread.attention
+              ? {
+                  attention: { ...thread.attention, kind: command.attentionMove.to },
+                  attentionFeedback: {
+                    move: command.attentionMove,
+                    pattern: thread.attention.pattern ?? "",
+                  },
+                }
+              : {}),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.compactWindowTokens === undefined
@@ -8048,7 +8136,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
-            updatedAt: now,
+            updatedAt:
+              command.attention || command.attentionDeclaration || command.attentionMove
+                ? thread.updatedAt
+                : now,
           };
         }
         case "thread.pull-request.link":
@@ -21640,6 +21731,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const latest = latestExecutedRun(runs);
+        if (latest && thread.attention?.runId === latest.id && protectsReview(thread.attention))
+          break;
         // latestExecutedRun skips a continuation cancelled by another restart before it started.
         const restartChain =
           latest === null
@@ -22461,6 +22554,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.auto-settle" ||
           ((command.type === "thread.snooze" || command.type === "thread.unsnooze") &&
             command.snapshotAt !== undefined) ||
+          (command.type === "thread.metadata.update" &&
+            (command.attention !== undefined || command.attentionDeclaration !== undefined)) ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.

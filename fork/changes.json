@@ -84,14 +84,20 @@
     },
     {
       "id": "waiting-snooze",
-      "summary": "Turn and job events keep questions and review results visible. Automatic snoozes name the job, background wake, pull request watch or usage reset. A one-shot deadline bounds a lost wake and startup reconciles persisted reasons. Routine unattended completions pass the settlement evidence gate. Agent MCP snoozes require a reason.",
+      "summary": "Turn and job events keep questions and review results visible. A disagreement about a result stays searchable in the collapsed Maybe group. Moving it corrects matching receipts in the same thread. Automatic snoozes name the job, background wake, pull request watch or usage reset. A one-shot deadline bounds a lost wake and startup reconciles persisted reasons. Routine unattended completions pass the settlement evidence gate. Agent MCP snoozes require a reason.",
       "terms": [
         "auto snooze waiting thread",
         "done means needs me",
+        "thread attention",
+        "maybe shelf",
+        "sidebar review results",
         "thread waiting on background work",
         "snooze until follow-up"
       ],
       "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/3131",
+        "https://github.com/pingdotgg/t3code/issues/4695",
+        "https://github.com/pingdotgg/t3code/pull/14213",
         "https://github.com/pingdotgg/t3code/pull/37722",
         "https://github.com/pingdotgg/t3code/pull/30913",
         "https://github.com/pingdotgg/t3code/pull/36539"

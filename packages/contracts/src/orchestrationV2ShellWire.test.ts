@@ -167,6 +167,11 @@ describe("compact shell wire codec", () => {
         rootThreadId: parentId,
       },
       latestRunId: RunId.make("run:latest-1"),
+      attention: {
+        runId: RunId.make("run:prior"),
+        sourceRunId: RunId.make("run:prior"),
+        kind: "maybe",
+      },
       activeRunId: RunId.make("run:latest-1"),
       status: "running",
       activityRunStatus: "running",

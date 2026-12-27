@@ -151,6 +151,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadHasUnseenCompletion,
   threadListMinute,
+  threadAttentionMove,
   type ThreadListStatus,
   type ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -512,6 +513,19 @@ const SHELF_COPY = {
     collapse: msg("Collapses the working threads."),
     expand: msg("Expands the working threads."),
   },
+  maybe: {
+    label: msg({ context: "thread list section" })`Maybe`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} thread in Maybe`,
+          other: part`${{ count }} threads in Maybe`,
+        },
+      )}`,
+    collapse: msg("Collapses the threads in Maybe."),
+    expand: msg("Expands the threads in Maybe."),
+  },
   snoozed: {
     label: msg({ context: "thread list section" })`Snoozed`,
     count: ({ count }: { count: number }) =>
@@ -585,6 +599,12 @@ export const ThreadListWorkingShelfHeader = memo(function ThreadListWorkingShelf
   props: ThreadListShelfHeaderProps,
 ) {
   return <ThreadListShelfHeader {...props} kind="working" />;
+});
+
+export const ThreadListMaybeShelfHeader = memo(function ThreadListMaybeShelfHeader(
+  props: ThreadListShelfHeaderProps,
+) {
+  return <ThreadListShelfHeader {...props} kind="maybe" />;
 });
 
 export const ThreadListSnoozedShelfHeader = memo(function ThreadListSnoozedShelfHeader(
@@ -1700,6 +1720,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const moveAttention = useAtomCommand(threadEnvironment.updateMetadata);
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const handleAcknowledgeWoke = useCallback(() => {
     if (selectionMode) {
@@ -1956,8 +1977,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ];
   }, [gt, props.canGroupThreads, props.threadGroups, thread.group]);
   const canMarkUnread = canMarkThreadUnread(thread);
+  const attentionTarget = threadAttentionMove(thread)?.to;
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
+      ...(attentionTarget
+        ? [
+            {
+              id: "move-attention",
+              title: attentionTarget === "maybe" ? gt`Move to Maybe` : gt`Move to main list`,
+              image: "list.bullet",
+            },
+          ]
+        : []),
       ...(canMarkUnread
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
@@ -1969,7 +2000,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         m,
       ),
     ],
-    [canMarkUnread, gt, m, props.titleRegenerationSupported, isRegeneratingTitle],
+    [attentionTarget, canMarkUnread, gt, m, props.titleRegenerationSupported, isRegeneratingTitle],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
@@ -2173,6 +2204,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
+      if (nativeEvent.event === "move-attention") {
+        const attentionMove = threadAttentionMove(thread);
+        if (attentionMove)
+          void moveAttention({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, attentionMove },
+          });
+      }
       if (nativeEvent.event === "mark-unread") {
         void markThreadUnread({
           environmentId: thread.environmentId,
@@ -2262,6 +2301,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnsettle,
       handleUnsnooze,
       markThreadUnread,
+      moveAttention,
       setCustomSnoozeOpen,
       snoozePresets,
       props.snoozePresets,

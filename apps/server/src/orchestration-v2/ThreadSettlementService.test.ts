@@ -13,6 +13,7 @@ import type {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
+import { decideThreadAttention } from "./threadAttention.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -50,8 +51,11 @@ type SettlementShell = OrchestrationV2ThreadShell &
     | "latestRunQueueHoldReason"
     | "latestRunQueueRetryAt"
     | "latestAssistantTextTail"
+    | "hasQueuedRun"
     | "hasHumanParticipation"
     | "hasReviewOutput"
+    | "attentionDeclaration"
+    | "humanPrompt"
   >;
 
 function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
@@ -532,7 +536,6 @@ describe("resolveAutoSettlementAt", () => {
     const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
     const thread = shell({
       branch: "planning",
-      latestRunId: RunId.make("planning"),
       latestUserMessageAt: at(-6 * 60_000),
       latestRunId: RunId.make("run-done"),
       latestRunCompletedAt: at(-100),
@@ -765,6 +768,28 @@ describe("resolveAutoSettlementAt", () => {
 describe("isSnoozed", () => {
   const snoozed = { snoozedAt: at(-2 * DAY_MS), snoozedUntil: at(DAY_MS) };
   it("defers existing input while new questions and approvals wake the thread", () => {
+    const runId = RunId.make("carried");
+    const carried = shell({
+      ...snoozed,
+      latestRunId: runId,
+      latestRunCompletedAt: at(-DAY_MS),
+      status: "completed",
+      attention: {
+        kind: "input",
+        runId,
+        sourceRunId: RunId.make("question"),
+        sourceCompletedAtMs: DateTime.toEpochMillis(snoozed.snoozedAt),
+      },
+    });
+    expect(ThreadSettlementService.isSnoozed(carried, NOW_MS)).toBe(true);
+    const fresh = { ...carried, snoozedAt: at(-2 * DAY_MS - 1) };
+    expect(ThreadSettlementService.isSnoozed(fresh, NOW_MS)).toBe(false);
+    expect(
+      ThreadSettlementService.isSnoozed({ ...fresh, snoozeWakesOnRequest: false }, NOW_MS),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isSnoozed({ ...fresh, latestRunId: RunId.make("next") }, NOW_MS),
+    ).toBe(true);
     const request = {
       id: RuntimeRequestId.make("question"),
       kind: "user_input" as const,
@@ -1144,9 +1169,21 @@ describe("delegated limit recovery sweep", () => {
             snoozedAt: at(-DAY_MS),
             snoozedUntil: at(-60_000),
           }),
+          shell({
+            id: ThreadId.make("queued-expired"),
+            hasQueuedRun: true,
+            snoozedAt: at(-DAY_MS),
+            snoozedUntil: at(-60_000),
+          }),
         ],
       });
-      expect(result.dispatched.map((command) => command.type)).toEqual(["thread.unsnooze"]);
+      expect(result.dispatched).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "thread.unsnooze", threadId: "thread-expired" }),
+          expect.objectContaining({ type: "thread.unsnooze", threadId: "queued-expired" }),
+        ]),
+      );
+      expect(result.dispatched).toHaveLength(2);
     }),
   );
 
@@ -1162,6 +1199,32 @@ describe("delegated limit recovery sweep", () => {
         ],
       });
       expect(result.dispatched).toEqual([]);
+    }),
+  );
+
+  it.effect("leaves queued notifications to the queue when a background task owes a wake", () =>
+    Effect.gen(function* () {
+      const completed = {
+        status: "completed" as const,
+        latestRunId: runId,
+        latestRunCompletedAt: at(-60_000),
+        pendingBackgroundTasks: [
+          { taskId: "task", kind: "command" as const, runId, awaited: true as const },
+        ],
+      };
+      const result = yield* runInitialSweep({
+        candidates: [
+          shell({ ...completed, id: ThreadId.make("background") }),
+          shell({ ...completed, id: ThreadId.make("queued"), hasQueuedRun: true }),
+        ],
+      });
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({
+          type: "thread.snooze",
+          threadId: "background",
+          snoozeReason: "signal:background-wake",
+        }),
+      ]);
     }),
   );
 
@@ -1259,6 +1322,7 @@ describe("delegated limit recovery sweep", () => {
         jobs: [{ jobId: "build", label: "Build", running: true, wake: "pending", endedAtMs: null }],
         candidates: [
           shell({ ...completed, id: ThreadId.make("build") }),
+          shell({ ...completed, id: ThreadId.make("queued-behind-build"), hasQueuedRun: true }),
           shell({ ...completed, id: ThreadId.make("report"), hasReviewOutput: true }),
           shell({
             ...completed,
@@ -1397,16 +1461,173 @@ describe("delegated limit recovery sweep", () => {
     }),
   );
 
+  it("preserves earlier results through automated receipts and ignores an old declaration", () => {
+    const runId = RunId.make("current");
+    const previousId = RunId.make("previous");
+    const receipt = { runId, human: false, text: "No changes.", hasOutput: false };
+    const previous = { runId: previousId, sourceRunId: previousId, kind: "result" as const };
+    expect(
+      decideThreadAttention({ ...receipt, previous, declaration: { runId, vote: "nothing" } }),
+    ).toEqual({ ...previous, runId });
+    expect(
+      decideThreadAttention({
+        ...receipt,
+        previous,
+        text: "The second build is live.",
+        declaration: { runId, vote: "result" },
+      }),
+    ).toMatchObject({ runId, sourceRunId: runId, kind: "result" });
+    expect(
+      decideThreadAttention({ ...receipt, declaration: { runId: previousId, vote: "nothing" } })
+        .kind,
+    ).toBe("unclassified");
+    expect(
+      decideThreadAttention({ ...receipt, text: "A report is available. ".repeat(30) }).kind,
+    ).toBe("unclassified");
+    expect(decideThreadAttention({ ...receipt, declaration: { runId, vote: "input" } }).kind).toBe(
+      "input",
+    );
+    const disputed = decideThreadAttention({ ...receipt, declaration: { runId, vote: "result" } });
+    expect(disputed.kind).toBe("maybe");
+    const feedback = {
+      move: { runId, from: "maybe" as const, to: "result" as const },
+      pattern: disputed.pattern!,
+    };
+    const repeated = {
+      ...receipt,
+      runId: previousId,
+      declaration: { runId: previousId, vote: "result" as const },
+      feedback,
+    };
+    expect(decideThreadAttention(repeated).kind).toBe("result");
+    const repeatedNotice = { ...repeated, text: "Report ready for review." };
+    const notice = decideThreadAttention(repeatedNotice);
+    const correctedNotice = {
+      ...repeatedNotice,
+      runId,
+      declaration: { runId, vote: "result" as const },
+      feedback: {
+        move: { runId: previousId, from: "result" as const, to: "maybe" as const },
+        pattern: notice.pattern!,
+      },
+    };
+    expect(decideThreadAttention(correctedNotice).kind).toBe("maybe");
+    expect(decideThreadAttention({ ...correctedNotice, hasOutput: true }).kind).toBe("result");
+    expect(decideThreadAttention({ ...correctedNotice, text: "What should I review?" }).kind).toBe(
+      "input",
+    );
+    expect(
+      decideThreadAttention({
+        ...correctedNotice,
+        text: "The mockups are ready.\n\n**Which direction, or what should I take from which?**",
+      }).kind,
+    ).toBe("input");
+    expect(
+      decideThreadAttention({ ...correctedNotice, text: "**I will verify what you asked?**" }).kind,
+    ).not.toBe("input");
+    expect(decideThreadAttention({ ...repeated, text: "Checks passed." }).kind).toBe("maybe");
+    expect(
+      decideThreadAttention({ ...repeated, text: "No changes. The new tab is live." }).kind,
+    ).toBe("result");
+    expect(decideThreadAttention({ ...repeated, text: "Fixed." }).kind).toBe("result");
+    expect(
+      decideThreadAttention({ ...receipt, declaration: { runId, vote: "nothing" } }).kind,
+    ).toBe("routine");
+    expect(decideThreadAttention({ ...receipt, hasOutput: true }).kind).toBe("result");
+    expect(decideThreadAttention({ ...receipt, text: "Which version should I keep?" }).kind).toBe(
+      "input",
+    );
+  });
+
+  it.effect(
+    "keeps a disputed result out of automatic settlement and replays its decision once",
+    () =>
+      Effect.gen(function* () {
+        const runId = RunId.make("disputed");
+        const candidate = shell({
+          status: "completed",
+          latestRunId: runId,
+          latestRunCompletedAt: at(-55),
+          hasHumanParticipation: false,
+          humanPrompt: false,
+          latestAssistantTextTail: "No changes.",
+          attentionDeclaration: { runId, vote: "result" },
+        });
+        const attention = { runId, sourceRunId: runId, kind: "maybe" as const };
+        const first = yield* runInitialSweep({ candidates: [candidate] });
+        expect(first.dispatched).toMatchObject([{ type: "thread.metadata.update", attention }]);
+        const again = yield* runInitialSweep({ candidates: [{ ...candidate, attention }] });
+        expect(again.dispatched).toEqual([]);
+      }),
+  );
+
+  it.effect("reconciles an unclassified receipt and an older result after a missed turn end", () =>
+    Effect.gen(function* () {
+      const completed = {
+        status: "completed" as const,
+        latestRunId: RunId.make("receipt"),
+        latestRunCompletedAt: at(-DAY_MS),
+        humanPrompt: false,
+        latestAssistantTextTail: "Worker finished.",
+      };
+      const previousId = RunId.make("open-result");
+      const previous = { runId: previousId, sourceRunId: previousId, kind: "result" as const };
+      const result = yield* runInitialSweep({
+        candidates: [
+          shell(completed),
+          {
+            ...shell({
+              ...completed,
+              id: ThreadId.make("with-result"),
+              latestRunId: RunId.make("later"),
+            }),
+            attention: previous,
+          },
+        ],
+      });
+      expect(result.dispatched).toHaveLength(2);
+      expect(result.dispatched).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            attention: expect.objectContaining({
+              kind: "unclassified",
+              runId: completed.latestRunId,
+            }),
+          }),
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            attention: { ...previous, runId: RunId.make("later") },
+          }),
+        ]),
+      );
+    }),
+  );
+
   it.effect("never auto-snoozes a completed thread whose reply asks a follow-up question", () =>
     Effect.gen(function* () {
+      const text = "What is your total budget in euros? Should I set that up?";
+      const runId = RunId.make("run-1");
       const result = yield* runInitialSweep({
         candidates: [
           shell({
             id: ThreadId.make("thread-drone"),
             status: "completed",
-            latestRunId: RunId.make("run-1"),
+            latestRunId: runId,
+            humanPrompt: false,
+            latestAssistantTextTail: text,
             latestRunCompletedAt: at(-55),
             latestUserMessageAt: at(-60_000),
+          }),
+          shell({
+            id: ThreadId.make("snoozed-question"),
+            status: "completed",
+            latestRunId: RunId.make("asked-after-snooze"),
+            humanPrompt: false,
+            latestAssistantTextTail: text,
+            latestRunCompletedAt: at(-55),
+            snoozedAt: at(-60_000),
+            snoozedUntil: at(DAY_MS),
           }),
         ],
         messages: [
@@ -1414,12 +1635,27 @@ describe("delegated limit recovery sweep", () => {
             role: "assistant",
             createdBy: "agent",
             streaming: false,
-            text: "What is your total budget in euros? Should I set that up?",
+            text,
             updatedAt: at(-200),
           },
         ],
       });
-      expect(result.dispatched).toEqual([]);
+      expect(result.dispatched).toHaveLength(2);
+      expect(result.dispatched).toEqual(
+        expect.arrayContaining(
+          [runId, RunId.make("asked-after-snooze")].map((id) =>
+            expect.objectContaining({
+              type: "thread.metadata.update",
+              attention: expect.objectContaining({
+                kind: "input",
+                runId: id,
+                sourceRunId: id,
+                sourceCompletedAtMs: NOW_MS - 55,
+              }),
+            }),
+          ),
+        ),
+      );
     }),
   );
 });

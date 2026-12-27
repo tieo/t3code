@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type ThreadId,
   RuntimeRequestId,
+  RunId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
@@ -157,6 +158,24 @@ describe("projectThreadAwarenessV2", () => {
     // Its background agent can still wait for an approval.
     expect(finishedChild(false, 1)).toEqual({ id: "request-link-card", waitsForInput: false });
     expect(finishedChild(false, 0)).toBeNull();
+  });
+
+  it("announces only a current result or a pending decision after classification", () => {
+    const runId = RunId.make("latest");
+    const phase = (kind: "input" | "result" | "maybe", sourceRunId = runId) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: {
+          ...v2Thread({ status: "completed" }),
+          latestRunId: runId,
+          attention: { runId, sourceRunId, kind },
+        },
+      })?.phase;
+    expect(phase("maybe")).toBeUndefined();
+    expect(phase("input")).toBe("waiting_for_input");
+    expect(phase("result")).toBe("completed");
+    expect(phase("result", RunId.make("prior"))).toBeUndefined();
   });
 
   it("still reports outcomes for threads stored with a null delegatedFrom", () => {

@@ -35,6 +35,12 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
+import {
+  decideThreadAttention,
+  needsReview,
+  protectsReview,
+  routineReceipt,
+} from "./threadAttention.ts";
 import { isDecisionQuestion } from "./decisionQuestion.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -356,17 +362,6 @@ export function hasActionableNextStep(
   return ACTIONABLE_NEXT_STEP.test(thread.latestAssistantTextTail ?? "");
 }
 
-function needsReview(thread: ProjectionStore.ProjectionSettlementCandidate) {
-  const reply = thread.latestAssistantTextTail ?? "";
-  return (
-    (thread.hasReviewOutput === true && thread.latestRunQuiet !== true) ||
-    isDecisionQuestion(reply) ||
-    /\?\s*[*_]*$|\b(?:for (?:your )?review|ready (?:for you|to (?:try|test|review|verify))|please (?:review|check|verify|try|test)|you (?:can|should|need to|must) (?:review|check|verify|try|test|approve|sign in)|your (?:input|approval|decision)|action required)\b/iu.test(
-      reply.trim(),
-    )
-  );
-}
-
 export function threadWaitSnoozeUntil(
   thread: ProjectionStore.ProjectionSettlementCandidate,
   nowMs: number,
@@ -410,11 +405,6 @@ export function threadWaitSnoozeUntil(
     return { untilMs: bound, signal: "pr-watch" };
   return null;
 }
-
-// Silence about review is not evidence that a result is disposable. Match the entire
-// receipt so a second sentence describing a change still reaches the user.
-const routineReceipt =
-  /^(?:ok|acknowledged|no (?:new )?(?:action (?:taken|needed|required)|changes?|findings?)|(?:health )?checks? passed|all checks passed)[.!]?$/iu;
 
 function routineCompletion(thread: ProjectionStore.ProjectionSettlementCandidate) {
   return (
@@ -646,6 +636,7 @@ export const make = Effect.gen(function* () {
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
     const routine = new Set<ThreadId>();
+    const review = new Set<ThreadId>();
     const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
       isDelegatedAppThread(thread) ||
       routine.has(thread.id) ||
@@ -676,7 +667,52 @@ export const make = Effect.gen(function* () {
               job.wake === "failed" &&
               (job.endedAtMs ?? Infinity) >= (toMillis(thread.latestRunCompletedAt) ?? 0),
           );
-          if (jobPending || wakeFailed) waitingSnoozedIds.add(id);
+          // A queued notification can sit behind the displayed run. Existing snoozes must still wake.
+          if (jobPending || wakeFailed || thread.hasQueuedRun) waitingSnoozedIds.add(id);
+          const runId = thread.latestRunId;
+          if (
+            runId !== null &&
+            thread.status === "completed" &&
+            thread.latestRunCompletedAt != null &&
+            thread.humanPrompt !== undefined &&
+            thread.activityRunStatus == null &&
+            !thread.hasQueuedRun &&
+            !isDelegatedAppThread(thread) &&
+            thread.settledOverride == null
+          ) {
+            const attention = decideThreadAttention({
+              runId,
+              completedAtMs: DateTime.toEpochMillis(thread.latestRunCompletedAt),
+              human: thread.humanPrompt,
+              text: thread.latestAssistantTextTail ?? "",
+              hasOutput: thread.hasReviewOutput === true && thread.latestRunQuiet !== true,
+              declaration: thread.attentionDeclaration,
+              previous: thread.attention,
+              feedback: thread.attentionFeedback,
+            });
+            if (attention.runId !== thread.attention?.runId) {
+              yield* orchestrator.dispatch({
+                type: "thread.metadata.update",
+                commandId: CommandId.make(`server:turn-attention:${runId}`),
+                threadId: id,
+                attention,
+              });
+            }
+            if (protectsReview(attention)) {
+              // No deadline, job, or subsequent sweep may dispose of a disputed result.
+              review.add(id);
+              waitingSnoozedIds.add(id);
+            } else if (
+              attention.kind === "unclassified" &&
+              thread.latestRunQuiet !== true &&
+              !(
+                routineCompletion(thread) &&
+                routineReceipt.test(thread.latestAssistantTextTail?.trim() ?? "")
+              )
+            ) {
+              waitingSnoozedIds.add(id);
+            }
+          }
           const failure =
             settings.autoSnoozeWaitingThreads &&
             thread.status === "failed" &&
@@ -684,7 +720,10 @@ export const make = Effect.gen(function* () {
               ? yield* projections.getThreadShell(id)
               : null;
           const wait =
-            settings.autoSnoozeWaitingThreads && !wakeFailed
+            settings.autoSnoozeWaitingThreads &&
+            !review.has(id) &&
+            !wakeFailed &&
+            !thread.hasQueuedRun
               ? threadWaitSnoozeUntil(
                   failure?.latestRunId === thread.latestRunId && failure !== null
                     ? {

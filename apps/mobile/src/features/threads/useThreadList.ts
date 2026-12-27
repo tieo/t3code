@@ -183,6 +183,7 @@ export function useThreadList(input: {
   readonly toggledGroupKeys?: ReadonlySet<string>;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
+  readonly maybeShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
@@ -306,6 +307,7 @@ export function useThreadList(input: {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
+        maybeShelfExpanded: input.maybeShelfExpanded === true,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -340,6 +342,7 @@ export function useThreadList(input: {
       layoutTime,
       workingShelfEnabled,
       input.workingShelfExpanded,
+      input.maybeShelfExpanded,
       projectFolders,
       inbox.returnedAt,
       inbox.isWorking,
@@ -392,8 +395,11 @@ export function useThreadList(input: {
       pendingTasks,
       projectFolders: layout.projectFolders,
       workingCount: layout.workingCount,
+      maybeCount: layout.maybeCount ?? 0,
       workingShelfExpanded: input.workingShelfExpanded,
+      maybeShelfExpanded: input.maybeShelfExpanded === true,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      maybeShelfHeaderIndex: layout.maybeShelfHeaderIndex ?? null,
       snoozedCount: layout.snoozedCount,
       snoozedShelfExpanded: input.snoozedShelfExpanded,
       snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -414,6 +420,7 @@ export function useThreadList(input: {
     layout,
     pendingTasks,
     input.workingShelfExpanded,
+    input.maybeShelfExpanded,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
     input.now,
