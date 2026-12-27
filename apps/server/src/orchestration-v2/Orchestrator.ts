@@ -3568,6 +3568,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
+      // A drain can beat the completion listener. Reapply its release before choosing
+      // the queue head, while startup still owns any undecided deliveries.
+      if (
+        !restartDecisions.has(threadId) &&
+        projection.runs.some((run) => run.status === "queued" && run.queueHoldReason === "restart")
+      ) {
+        const latest = latestExecutedRun(projection.runs);
+        if (latest?.status === "completed") {
+          yield* releaseHoldsPastCompletedRun(threadId, latest.id);
+          projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
+        }
+      }
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
       }
@@ -11072,7 +11084,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       const pendingRuns = projection.runs.filter(
-        (run) => run.status === "queued" && run.queueHeld !== true,
+        (run) =>
+          run.status === "queued" && (run.queueHeld !== true || run.queueHoldReason === "restart"),
       );
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);

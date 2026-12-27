@@ -15,6 +15,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -169,5 +170,79 @@ it.effect("a send that starts the thread's turn answers no position", () =>
     const started = yield* sendTo(idle, "go", "auto");
     assert.equal(started.delivery, "started");
     assert.deepEqual([started.queuePosition, started.queueLength], [null, 0]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+// state:svc.lifecycle=running,restart-mid-action
+it.effect("queues automatic agent sends behind an aged restart hold", () => {
+  const t1 = Thread.ref("restart-queued");
+  return Story.make({
+    name: "restart-queue-fairness",
+    continueThreadsAfterServerUpdate: true,
+  })(
+    Story.runningTurn(t1, "first task"),
+    Story.when(Thread.queue(t1, "queued follow-up")),
+    Story.runs(t1, ["running", "queued"]),
+
+    Story.reconcile("startup"),
+    Story.turnStarts(t1),
+    Story.projection(t1, (p) => {
+      const queued = p.runs.find((r) => r.status === "queued");
+      assert.isDefined(queued);
+      assert.equal(queued.queueHoldReason, "restart");
+    }),
+    Story.advance("5 minutes"),
+    Story.when(
+      Thread.send(t1, "late ping", {
+        createdBy: "agent",
+        creationSource: "mcp",
+        deliveryIntent: "auto",
+      }),
+    ),
+    Story.runs(t1, ["cancelled", "queued:held", "running", "queued:held"]),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.turnStarts(t1, "queued follow-up"),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.turnStarts(t1, /late ping/),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.runs(t1, ["cancelled", "completed", "completed", "completed"]),
+  );
+});
+
+// state:svc.lifecycle=running,restart-mid-action
+it.effect("drains restart holds in order when the completion listener missed the end", () =>
+  Effect.gen(function* () {
+    const threadId = yield* busyThread("restart-drain");
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const first = yield* sendTo(threadId, "first waiting", "queue");
+    const second = yield* sendTo(threadId, "second waiting", "queue");
+    const now = yield* DateTime.now;
+    const active = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    for (const run of [first.run, second.run]) {
+      yield* store.apply({
+        id: EventId.make(`held:${run.id}`),
+        type: "run.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, queueHeld: true, queueHoldReason: "restart", queueHeldAt: now },
+      });
+    }
+    yield* orchestrator.startQueuedRuns(threadId);
+    assert.equal((yield* store.getHeldQueuedRuns(threadId)).length, 2);
+    yield* store.apply({
+      id: EventId.make(`ended:${active.id}`),
+      type: "run.updated",
+      threadId,
+      runId: active.id,
+      occurredAt: now,
+      payload: { ...active, status: "completed", completedAt: now },
+    });
+    yield* orchestrator.startQueuedRuns(threadId);
+    assert.isEmpty(yield* store.getHeldQueuedRuns(threadId));
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(runs.find((run) => run.id === first.run.id)?.status, "starting");
+    assert.equal(runs.find((run) => run.id === second.run.id)?.status, "queued");
   }).pipe(Effect.provide(layerTest)),
 );

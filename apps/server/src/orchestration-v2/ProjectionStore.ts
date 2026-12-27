@@ -11042,7 +11042,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE thread_id = ${threadId} AND status = 'queued'
                 AND (
                   json_extract(payload_json, '$.queueHeld') IS NOT 1
-                  OR json_extract(payload_json, '$.queueHoldReason') = 'usageLimit'
+                  OR json_extract(payload_json, '$.queueHoldReason') IN ('usageLimit', 'restart')
                 ))
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
