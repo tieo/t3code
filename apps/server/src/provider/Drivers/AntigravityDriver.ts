@@ -1,3 +1,7 @@
+import {
+  relocateGlobalRules,
+  ANTIGRAVITY_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
 import { isT3McpServer } from "@t3tools/shared/agentTools";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -396,6 +400,8 @@ export const AntigravityDriver: ProviderDriver<
   AntigravityUsage.AntigravityUsage
 > = {
   driverKind: DRIVER,
+  globalRules: (_, environment) =>
+    relocateGlobalRules(ANTIGRAVITY_INSTRUCTION_SOURCES, "~/.gemini", environment.GEMINI_HOME),
   localStorage: {
     defaults: [".gemini", ".config/antigravity"],
     locations: [

@@ -1,3 +1,7 @@
+import {
+  relocateGlobalRules,
+  OPENCODE_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isT3McpServer } from "@t3tools/shared/agentTools";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
@@ -281,6 +285,13 @@ export const OpenCodeDriver: ProviderDriver<
   OpenCodeUsageReaderEnv
 > = {
   driverKind: DRIVER_KIND,
+  globalRules: (_, environment) =>
+    relocateGlobalRules(
+      OPENCODE_INSTRUCTION_SOURCES,
+      "~/.config/opencode",
+      environment.OPENCODE_CONFIG_DIR ||
+        (environment.XDG_CONFIG_HOME ? `${environment.XDG_CONFIG_HOME}/opencode` : undefined),
+    ),
   localStorage: {
     defaults: [".local/share/opencode", ".local/state/opencode", ".config/opencode"],
     locations: [

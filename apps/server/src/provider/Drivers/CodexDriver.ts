@@ -1,3 +1,4 @@
+import { codexInstructionSources } from "@t3tools/provider-core/server/userInstructions";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { CodexSettings } from "@t3tools/contracts/settings";
@@ -203,6 +204,10 @@ export const CodexDriver: ProviderDriver<
   Path.Path | CodexUsageHistory.CodexUsageHistory | ServerConfig.ServerConfig
 > = {
   driverKind: DRIVER_KIND,
+  globalRules: (config, environment) =>
+    codexInstructionSources(
+      config?.homePath?.trim() || environment.CODEX_HOME?.trim() || "~/.codex",
+    ).globalFiles,
   localStorage: { defaults: [".codex"], locations: [{ variable: "CODEX_HOME" }] },
   metadata: {
     displayName: "Codex",

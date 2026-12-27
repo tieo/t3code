@@ -1,3 +1,7 @@
+import {
+  relocateGlobalRules,
+  MUSE_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -84,6 +88,12 @@ export const MuseDriver: ProviderDriver<
   Path.Path | MuseUsageHome.MuseUsageHome
 > = {
   driverKind: DRIVER_KIND,
+  globalRules: (_, environment) =>
+    relocateGlobalRules(
+      MUSE_INSTRUCTION_SOURCES,
+      "~/.config/muse",
+      environment.XDG_CONFIG_HOME ? `${environment.XDG_CONFIG_HOME}/muse` : undefined,
+    ),
   localStorage: {
     defaults: [".local/share/muse", ".config/muse"],
     locations: [
