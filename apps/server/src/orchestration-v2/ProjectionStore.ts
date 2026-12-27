@@ -770,6 +770,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "latestStartedRunOnly",
   "forkSource",
   "delegatedDeliveriesOnly",
+  "delegatedTaskRunsOnly",
   "mailboxDelivery",
   "turnItemRunId",
   "turnItemRunIds",
@@ -798,6 +799,7 @@ export interface ProjectionRecordFilter {
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
   readonly delegatedTaskMessagesOnly?: true;
   readonly delegatedDeliveriesOnly?: true;
+  readonly delegatedTaskRunsOnly?: true;
   readonly mailboxDelivery?: { readonly messageId: MessageId; readonly parentRunId: RunId };
   readonly fullHandoffOmittingItemId?: TurnItemId;
   readonly turnItemId?: TurnItemId;
@@ -6646,7 +6648,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               filter.includeLatestExecutedRun !== true &&
               !(filter.runStatuses !== undefined && filter.includeLatestRun === true)
                 ? sql`INDEXED BY orchestration_v2_projection_runs_delegated_delivery_idx`
-                : sql``
+                : filter?.delegatedTaskRunsOnly
+                  ? sql`INDEXED BY orchestration_v2_projection_runs_delegated_task_idx`
+                  : sql``
             }
             WHERE ${threadColumn(
               completedRunFloor === undefined &&
@@ -6674,6 +6678,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       FROM orchestration_v2_projection_runs
                       WHERE thread_id = ${threadId} AND run_id = ${filter.throughRunId}
                     )`
+              }
+              ${
+                filter?.delegatedTaskRunsOnly
+                  ? sql`AND json_valid(payload_json)
+                    AND json_extract(payload_json, '$.delegatedTaskId') IS NOT NULL`
+                  : sql``
               }
               ${
                 filter?.delegatedDeliveriesOnly
