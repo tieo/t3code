@@ -6142,6 +6142,7 @@
   "af202eef507795c9": "Niepowodzenie",
   "af303641e397a79c": "Wyłącz powiadomienia",
   "af3f008d527296eb": "Zatrzymaj wejście głosowe",
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af5b12bdf2165f3d": [["environment"], " uruchamia wersję T3 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."],
   "af67486ef9577b7b": "To zadanie wcześniej uruchamiało się częściej niż raz na minutę. Zapisanie wymaga interwału co najmniej 1 minuty.",
   "af6e26f55b8534f4": ["Upewnij się, że T3 Code działa na ", ["host"], "."],

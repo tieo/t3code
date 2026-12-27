@@ -9086,6 +9086,7 @@
   "af3f008d527296eb": "Detener entrada de voz",
   "af431acfc9a22dfc": ["Cuadro de mensaje de la ", ["term", "select", { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }]],
   "af4a669aaea79520": ["Descartar la advertencia de dispositivos de ", ["host"]],
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af52f21d4bb04853": "Restablecer a la última selección",
   "af56b60c48c69b3a": ["No se pudo vincular la ", ["term", "select", { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }]],
   "af57c02fba4796eb": ["Esta acción hará commit y push de los cambios en \"", ["branch"], "\". Puedes continuar en esta ref o crear una ref de funcionalidad y ejecutar allí la misma acción."],

@@ -5722,6 +5722,7 @@
   "af202eef507795c9": "Falló",
   "af303641e397a79c": "Desactivar notificaciones",
   "af3f008d527296eb": "Detener la entrada de voz",
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af5b12bdf2165f3d": [["environment"], " ejecuta una versión de T3 Code que no puede abrir sus páginas de localhost en este dispositivo. Actualízala allí y vuelve a intentarlo."],
   "af67486ef9577b7b": "Esta tarea se ejecutaba antes más de una vez por minuto. Para guardar se requiere un intervalo de al menos 1 minuto.",
   "af6e26f55b8534f4": ["Asegúrate de que T3 Code se está ejecutando en ", ["host"], "."],

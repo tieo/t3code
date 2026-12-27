@@ -1061,7 +1061,7 @@ export const OrchestrationV2StartDeferralReason = Schema.Literals([
 export type OrchestrationV2StartDeferralReason = typeof OrchestrationV2StartDeferralReason.Type;
 
 /** `model_list`: an imported session's first run started on the model list's first entry with room. */
-export const OrchestrationV2FullPickReason = Schema.Literal("model_list");
+export const OrchestrationV2FullPickReason = Schema.Literals(["model_list", "stale_pick"]);
 export type OrchestrationV2FullPickReason = typeof OrchestrationV2FullPickReason.Type;
 
 export const OrchestrationV2Run = Schema.Struct({

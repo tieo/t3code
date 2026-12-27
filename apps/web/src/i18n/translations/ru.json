@@ -8754,6 +8754,7 @@
   "af3f008d527296eb": "Stop voice input",
   "af431acfc9a22dfc": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " composer"],
   "af4a669aaea79520": ["Dismiss device warning for ", ["host"]],
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af52f21d4bb04853": "Reset to last selected",
   "af56b60c48c69b3a": ["Could not link the ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }]],
   "af57c02fba4796eb": ["This action will commit and push changes on \"", ["branch"], "\". You can continue on this ref or create a feature ref and run the same action there."],

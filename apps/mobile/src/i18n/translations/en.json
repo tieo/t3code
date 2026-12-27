@@ -5405,6 +5405,7 @@
   "af202eef507795c9": "Failed",
   "af303641e397a79c": "Disable notifications",
   "af3f008d527296eb": "Stop voice input",
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af5b12bdf2165f3d": [["environment"], " runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again."],
   "af67486ef9577b7b": "This task previously ran more than once per minute. Saving requires an interval of at least 1 minute.",
   "af6e26f55b8534f4": ["Make sure T3 Code is running on ", ["host"], "."],

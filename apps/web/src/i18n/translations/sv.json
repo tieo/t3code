@@ -8912,6 +8912,7 @@
   "af3f008d527296eb": "Stoppa röstinmatning",
   "af431acfc9a22dfc": ["Inmatningsfält för ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }]],
   "af4a669aaea79520": ["Stäng enhetsvarning för ", ["host"]],
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af52f21d4bb04853": "Återställ till senast vald",
   "af56b60c48c69b3a": ["Kunde inte länka ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }]],
   "af57c02fba4796eb": ["Den här åtgärden committar och pushar ändringar på ”", ["branch"], "”. Du kan fortsätta på den här ref:en eller skapa en funktions-ref och köra samma åtgärd där."],

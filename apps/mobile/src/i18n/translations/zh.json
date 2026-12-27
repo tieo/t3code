@@ -5117,6 +5117,7 @@
   "af202eef507795c9": "失败",
   "af303641e397a79c": "关闭通知",
   "af3f008d527296eb": "停止语音输入",
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af5b12bdf2165f3d": [["environment"], " 运行的 T3 Code 版本无法在此设备上打开其 localhost 页面。请在那里更新后重试。"],
   "af67486ef9577b7b": "此任务之前每分钟运行不止一次。保存时要求间隔至少为 1 分钟。",
   "af6e26f55b8534f4": ["请确认 ", ["host"], " 上的 T3 Code 正在运行。"],

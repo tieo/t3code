@@ -8449,6 +8449,7 @@
   "af3f008d527296eb": "停止语音输入",
   "af431acfc9a22dfc": [["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }], " 输入框"],
   "af4a669aaea79520": ["关闭 ", ["host"], " 的设备警告"],
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af52f21d4bb04853": "重置为上次选择",
   "af56b60c48c69b3a": ["无法关联该 ", ["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }]],
   "af57c02fba4796eb": ["此操作将在“", ["branch"], "”上提交并推送更改。你可以继续使用此引用，或创建功能引用并在其上执行相同操作。"],

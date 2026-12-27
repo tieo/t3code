@@ -146,7 +146,9 @@ export function ThreadFullPickDivider(props: {
       label={
         props.fullPick.reason === "model_list"
           ? gt`Started on ${{ ranOn: name(props.fullPick.to) }} from the model list · recorded on ${{ picked: name(props.fullPick.from) }}`
-          : gt`${{ picked: name(props.fullPick.from) }} was out of usage · ran on ${{ ranOn: name(props.fullPick.to) }}`
+          : props.fullPick.reason === "stale_pick"
+            ? gt`${{ picked: name(props.fullPick.from) }} no longer applies · ran on ${{ ranOn: name(props.fullPick.to) }}`
+            : gt`${{ picked: name(props.fullPick.from) }} was out of usage · ran on ${{ ranOn: name(props.fullPick.to) }}`
       }
       iconColor={props.iconColor}
     />

@@ -9657,6 +9657,7 @@
   "af3f008d527296eb": "Zatrzymaj wprowadzanie głosowe",
   "af431acfc9a22dfc": ["Edytor ", ["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }]],
   "af4a669aaea79520": ["Odrzuć ostrzeżenie urządzenia dla hosta ", ["host"]],
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af52f21d4bb04853": "Resetuj do ostatnio wybranego",
   "af56b60c48c69b3a": ["Nie udało się powiązać ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }]],
   "af57c02fba4796eb": ["To działanie zcommituje i wypchnie zmiany na \\\"", ["branch"], "\\\". Możesz kontynuować na tym refie lub utworzyć ref funkcjonalności i wykonać to samo działanie tam."],

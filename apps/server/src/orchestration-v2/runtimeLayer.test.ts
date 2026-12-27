@@ -10661,7 +10661,17 @@ it.layer(layerTest)("composer pick basis", (it) => {
       const { run, thread } = yield* runFor(threadId, "stale");
       assert.deepEqual(run.modelSelection, seat);
       assert.deepEqual(run.ignoredModelPick, pickA);
+      assert.deepEqual(run.fullModelPick, pickA);
+      assert.equal(run.fullModelPickReason, "stale_pick");
       assert.deepEqual(thread.modelSelection, seat);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const userMessage = projection.turnItems.find(
+        (item) =>
+          item.type === "user_message" && item.messageId === MessageId.make(`${threadId}:stale`),
+      );
+      assert.isDefined(userMessage);
+      assert.deepEqual(userMessage?.fullPick, { from: pickA, to: seat, reason: "stale_pick" });
     }),
   );
 

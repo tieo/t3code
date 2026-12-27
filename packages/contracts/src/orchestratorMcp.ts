@@ -712,7 +712,7 @@ export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 export const OrchestratorMcpModelSwitch = Schema.Struct({
   from: ModelSelection,
   to: ModelSelection,
-  reason: Schema.Literals(["out_of_usage", "model_list"]),
+  reason: Schema.Literals(["out_of_usage", "model_list", "stale_pick"]),
 });
 export type OrchestratorMcpModelSwitch = typeof OrchestratorMcpModelSwitch.Type;
 
@@ -795,7 +795,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   /** Messages waiting in the thread's queue after this send. Absent from older servers. */
   queueLength: Schema.optional(NonNegativeInt),
-  /** Set when this message started a run that left its picked model for one with room. */
+  /** Set when this message started a run that left its picked model: out of usage, the model list, or a lapsed pick. */
   modelSwitch: Schema.optional(OrchestratorMcpModelSwitch),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;

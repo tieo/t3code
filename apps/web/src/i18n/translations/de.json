@@ -9225,6 +9225,7 @@
   "af3f008d527296eb": "Spracheingabe stoppen",
   "af431acfc9a22dfc": [["term", "select", { "cr": "Eingabefeld für Änderungsanfrage", "mr": "Eingabefeld für Merge Request", "other": "Eingabefeld für Pull Request" }]],
   "af4a669aaea79520": ["Gerätewarnung für ", ["host"], " schließen"],
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af52f21d4bb04853": "Auf „Zuletzt ausgewählt“ zurücksetzen",
   "af56b60c48c69b3a": [["term", "select", { "cr": "Die Änderungsanfrage konnte nicht verknüpft werden", "mr": "Der Merge Request konnte nicht verknüpft werden", "other": "Der Pull Request konnte nicht verknüpft werden" }]],
   "af57c02fba4796eb": ["Diese Aktion committet und pusht Änderungen auf „", ["branch"], "“. Du kannst auf dieser Ref weitermachen oder eine Feature-Ref erstellen und dieselbe Aktion dort ausführen."],

@@ -98,6 +98,7 @@ import {
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   getProviderOptionCurrentValue,
+  modelSelectionsEqual,
   selectableProviderOptionChoices,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
@@ -1633,7 +1634,7 @@ function commandPage(
 const modelSwitchOf = (input: {
   readonly from: ModelSelection;
   readonly to: ModelSelection;
-  readonly reason?: "model_list" | undefined;
+  readonly reason?: "model_list" | "stale_pick" | undefined;
 }): OrchestratorMcpModelSwitch => ({
   from: input.from,
   to: input.to,
@@ -5176,7 +5177,17 @@ const make = Effect.gen(function* () {
                   : { reason: result.run.fullModelPickReason }),
               }),
             }
-          : {}),
+          : result.run.userMessageId === messageId &&
+              result.run.ignoredModelPick !== undefined &&
+              !modelSelectionsEqual(result.run.ignoredModelPick, result.run.modelSelection)
+            ? {
+                modelSwitch: modelSwitchOf({
+                  from: result.run.ignoredModelPick,
+                  to: result.run.modelSelection,
+                  reason: "stale_pick",
+                }),
+              }
+            : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

@@ -9120,6 +9120,7 @@
   "af3f008d527296eb": "Arrêter la saisie vocale",
   "af431acfc9a22dfc": ["Zone de saisie de la ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }]],
   "af4a669aaea79520": ["Ignorer l’avertissement d’appareil pour ", ["host"]],
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af52f21d4bb04853": "Revenir à la dernière sélection",
   "af56b60c48c69b3a": ["Impossible d’associer la ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }]],
   "af57c02fba4796eb": ["Cette action va commiter et pousser les modifications sur « ", ["branch"], " ». Vous pouvez continuer sur cette ref ou créer une ref de fonctionnalité et y lancer la même action."],

@@ -5563,6 +5563,7 @@
   "af202eef507795c9": "Misslyckad",
   "af303641e397a79c": "Inaktivera aviseringar",
   "af3f008d527296eb": "Stoppa röstinmatning",
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af5b12bdf2165f3d": [["environment"], " kör en version av T3 Code som inte kan öppna sina localhost-sidor på den här enheten. Uppdatera den där och försök sedan igen."],
   "af67486ef9577b7b": "Uppgiften kördes tidigare mer än en gång per minut. För att spara krävs ett intervall på minst 1 minut.",
   "af6e26f55b8534f4": ["Se till att T3 Code körs på ", ["host"], "."],
