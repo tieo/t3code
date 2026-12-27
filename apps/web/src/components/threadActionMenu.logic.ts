@@ -30,6 +30,7 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
+  | "move-attention"
   | "organize"
   | "hand-off"
   | "share-guest"
@@ -141,6 +142,7 @@ export interface ThreadActionMenuState {
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
+  readonly attentionTarget?: "maybe" | "result" | undefined;
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
@@ -193,22 +195,6 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-thread",
     "copy-thread-id",
   ].includes(action);
-}
-
-/**
- * A stopped run and a scheduled check that said nothing have no result of their own to mark
- * unread, so the menus leave the action out after one.
- */
-export function canMarkLatestRunUnread(
-  run: { readonly status: string; readonly completedAt?: string | null } | null | undefined,
-  source?: { readonly latestRunQuiet?: boolean | undefined } | undefined,
-): boolean {
-  return (
-    run?.completedAt != null &&
-    run.status !== "interrupted" &&
-    run.status !== "cancelled" &&
-    source?.latestRunQuiet !== true
-  );
 }
 
 export function isThreadTriageAction(action: string): boolean {
@@ -428,6 +414,17 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
+    ...(state.attentionTarget && !state.isRunning
+      ? [
+          {
+            id: "move-attention" as const,
+            label:
+              state.attentionTarget === "maybe"
+                ? resolve(msg("Move to Maybe"))
+                : resolve(msg("Move to main list")),
+          },
+        ]
+      : []),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
@@ -635,6 +632,17 @@ export function buildThreadActionMenuItems(
               : resolve(msg("Regenerate title")),
             icon: "refresh-cw",
             disabled: state.isRegeneratingTitle,
+          },
+        ]
+      : []),
+    ...(state.attentionTarget && !state.isRunning
+      ? [
+          {
+            id: "move-attention" as const,
+            label:
+              state.attentionTarget === "maybe"
+                ? resolve(msg("Move to Maybe"))
+                : resolve(msg("Move to main list")),
           },
         ]
       : []),

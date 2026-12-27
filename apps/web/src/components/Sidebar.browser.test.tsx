@@ -1614,6 +1614,114 @@ describe("sidebar thread card layout", () => {
     }
   });
 
+  it("keeps Maybe collapsed until requested and keeps open decisions above it", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const key = "t3code:sidebar:maybe-expanded";
+    const saved = window.localStorage.getItem(key);
+    stack.defer(() =>
+      saved === null
+        ? window.localStorage.removeItem(key)
+        : window.localStorage.setItem(key, saved),
+    );
+    window.localStorage.removeItem(key);
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const proj = project("t3code");
+    const runId = RunId.make("maybe-run");
+    const example = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("uncertain"),
+      projectId: proj.id,
+      title: "Duplicate report",
+      latestRun: {
+        runId,
+        status: "completed",
+        requestedAt: null,
+        startedAt: null,
+        completedAt: "2026-06-20T00:05:00.000Z",
+        assistantMessageId: null,
+      },
+      runtime: null,
+    });
+    const row = {
+      ...example,
+      source: {
+        ...example.source,
+        attention: { runId, sourceRunId: runId, kind: "maybe" as const },
+      },
+    };
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      row,
+      {
+        ...row,
+        id: ThreadId.make("question"),
+        title: "Choose an account",
+        hasPendingUserInput: true,
+      },
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[500px] w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const toggle = screen.getByRole("button", { name: /^Maybe\s*1$/ });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("Choose an account").first()).toBeVisible();
+    await expect.element(screen.getByText("Duplicate report")).not.toBeInTheDocument();
+    await userEvent.click(toggle);
+    await expect.element(screen.getByText("Duplicate report").first()).toBeVisible();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    const rowBox = (title: string) =>
+      screen
+        .getByText(title)
+        .first()
+        .element()
+        .closest("[data-sidebar-row]")!
+        .getBoundingClientRect();
+    await expect
+      .poll(() => {
+        const button = toggle.element();
+        const viewport = button
+          .closest('[data-slot="scroll-area-viewport"]')!
+          .getBoundingClientRect();
+        const question = rowBox("Choose an account");
+        const header = button.getBoundingClientRect();
+        const report = rowBox("Duplicate report");
+        return (
+          [question, header, report].every(
+            (box) =>
+              box.width > 0 &&
+              box.height > 0 &&
+              box.top >= viewport.top - 1 &&
+              box.bottom <= viewport.bottom + 1,
+          ) &&
+          question.bottom <= header.top + 1 &&
+          header.bottom <= report.top + 1
+        );
+      })
+      .toBe(true);
+    await userEvent.click(toggle);
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("Duplicate report")).not.toBeInTheDocument();
+  });
+
   it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();

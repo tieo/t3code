@@ -210,8 +210,37 @@ export type PartitionableThread = Pick<
   | "updatedAt"
   | "activeOrderKey"
 > & {
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest" | "attention">;
 };
+
+export function threadAttentionMove(
+  thread: PartitionableThread,
+): import("@t3tools/contracts/orchestrationV2").ThreadAttentionMove | null {
+  const attention = thread.source?.attention;
+  if (
+    !attention ||
+    attention.kind === "input" ||
+    attention.runId !== thread.latestRun?.runId ||
+    thread.latestRun.status !== "completed" ||
+    thread.pinnedAt != null ||
+    thread.group ||
+    thread.settledOverride != null ||
+    thread.snoozedUntil != null ||
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest ||
+    thread.pendingGuestMessageCount ||
+    thread.hasActionableProposedPlan ||
+    thread.source?.pendingRuntimeRequest ||
+    isThreadWorking(thread)
+  )
+    return null;
+  return {
+    runId: attention.runId,
+    from: attention.kind,
+    to: attention.kind === "result" || attention.kind === "unclassified" ? "maybe" : "result",
+  };
+}
 
 export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly threads: readonly T[];
@@ -245,6 +274,7 @@ export interface ThreadListPartition<T> {
   readonly workingThreads: readonly T[];
   readonly snoozedThreads: readonly T[];
   readonly settledThreads: readonly T[];
+  readonly maybeThreads: readonly T[];
   readonly searchableThreads: readonly T[];
   readonly nextSnoozeWakeAt: string | null;
 }
@@ -264,6 +294,7 @@ export function partitionThreadList<T extends PartitionableThread>(
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const pinned: T[] = [];
   const active: T[] = [];
+  const maybeThreads: T[] = [];
   const working: T[] = [];
   const snoozed: T[] = [];
   const settled: T[] = [];
@@ -283,6 +314,13 @@ export function partitionThreadList<T extends PartitionableThread>(
       );
       continue;
     }
+    const needsAction = Boolean(
+      thread.hasPendingApprovals ||
+      thread.hasPendingUserInput ||
+      thread.pendingSubagentRequest ||
+      thread.pendingGuestMessageCount ||
+      thread.hasActionableProposedPlan,
+    );
     const isSnoozed = effectiveSnoozed(thread, { now: input.now });
     const isSettled = thread.settledOverride === "settled" && queuedThreadKeys?.has(key) !== true;
     const isPinned = thread.pinnedAt != null;
@@ -296,9 +334,26 @@ export function partitionThreadList<T extends PartitionableThread>(
         !isSettled &&
         !isPinned &&
         workingShelfEnabled &&
+        !needsAction &&
         !thread.group &&
         checkWorking(thread),
     });
+    const attention = thread.source?.attention;
+    if (
+      section === "active" &&
+      !thread.group &&
+      thread.settledOverride == null &&
+      (attention?.kind === "maybe" || attention?.kind === "routine") &&
+      thread.latestRun?.status === "completed" &&
+      thread.latestRun.runId === attention.runId &&
+      !thread.source?.pendingRuntimeRequest &&
+      !needsAction &&
+      !queuedThreadKeys?.has(key) &&
+      !checkWorking(thread)
+    ) {
+      maybeThreads.push(thread);
+      continue;
+    }
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
@@ -332,10 +387,12 @@ export function partitionThreadList<T extends PartitionableThread>(
     workingThreads,
     snoozedThreads,
     settledThreads,
+    maybeThreads,
     searchableThreads: [
       ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
+      ...maybeThreads,
       ...snoozedThreads,
       ...settledThreads,
     ],

@@ -11485,6 +11485,7 @@
   "4a01165f8b389d92": "Base de datos",
   "14c2106d90e10d76": "Nube",
   "8660908b4c4be271": "Paquete",
+  "86632a707b4b587e": "Mover a la lista principal",
   "3bd49cfd79716c62": "Libros",
   "c8736e3e59638471": "Tubo de ensayo",
   "64aa2aea38f44e73": "Candado",
@@ -12680,6 +12681,7 @@
   "e42d269c5e4530d6": "No se puede ejecutar el comando",
   "e0e454ea066773e1": "Se produjo un error inesperado.",
   "58dcadb35e8e5fce": "Elige una carpeta en el equipo del hilo.",
+  "58df9f1a09890597": "Quizá",
   "cf90179b9f9ca510": "No se pudo añadir el proyecto de WSL",
   "8d2f1c8737f1706f": "Inicia el backend de WSL correspondiente y vuelve a elegir la carpeta.",
   "8d74df14454ea6d5": "Elige una carpeta del entorno en el que se clona el repositorio.",
@@ -31232,6 +31234,7 @@
       "name"
     ]
   ],
+  "83cd9fae03f3f069": "Mover a «Quizá»",
   "e78e2b3c49707388": "Sin conexión",
   "6cb2ba29a0e46a59": "La prueba del micrófono no está disponible en este navegador. Usa HTTPS o la app de escritorio.",
   "e1acd960a4559a88": "No se grabó audio. Inténtalo de nuevo.",

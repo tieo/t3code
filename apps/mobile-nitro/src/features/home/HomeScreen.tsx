@@ -214,7 +214,7 @@ import {
 import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type ShelfKind = "working" | "snoozed" | "settled";
+type ShelfKind = "maybe" | "working" | "snoozed" | "settled";
 
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "back",
@@ -279,6 +279,7 @@ const LIST_END_GAP = 16;
 
 const SHELF_PREFERENCE = {
   working: "threadListWorkingShelfExpanded",
+  maybe: "threadListMaybeShelfExpanded",
   snoozed: "threadListSnoozedShelfExpanded",
   settled: "threadListSettledShelfExpanded",
 } as const;
@@ -1156,6 +1157,7 @@ function ChatsContent() {
   ]);
   const {
     threadListWorkingShelfExpanded: workingShelfExpanded,
+    threadListMaybeShelfExpanded: maybeShelfExpanded,
     threadListSnoozedShelfExpanded: snoozedShelfExpanded,
     threadListSettledShelfExpanded: settledShelfExpanded,
     threadListToggledGroups,
@@ -1214,6 +1216,7 @@ function ChatsContent() {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded,
+        maybeShelfExpanded,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -1238,6 +1241,7 @@ function ChatsContent() {
       layoutTime,
       workingShelfEnabled,
       workingShelfExpanded,
+      maybeShelfExpanded,
       projectFolders,
       inbox,
       snoozedShelfExpanded,
@@ -1272,8 +1276,11 @@ function ChatsContent() {
         items: layout.items,
         pendingTasks,
         projectFolders: layout.projectFolders,
+        maybeCount: layout.maybeCount ?? 0,
+        maybeShelfHeaderIndex: layout.maybeShelfHeaderIndex ?? null,
         workingCount: layout.workingCount,
         workingShelfExpanded,
+        maybeShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
         snoozedCount: layout.snoozedCount,
         snoozedShelfExpanded,
@@ -1290,6 +1297,7 @@ function ChatsContent() {
       layout,
       pendingTasks,
       workingShelfExpanded,
+      maybeShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
       snoozeLabelNow,
@@ -1643,7 +1651,10 @@ function ChatsContent() {
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
   const mightFitShelves =
     items.length * SHELF_MIN_HEIGHT < height &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+    ((layout.maybeCount ?? 0) > 0 ||
+      layout.workingCount > 0 ||
+      layout.snoozedCount > 0 ||
+      layout.settledCount > 0);
   const topInset = useSafeArea(
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
@@ -1811,11 +1822,13 @@ function ChatsContent() {
         });
       } else {
         const kind: ShelfKind =
-          entry.type === "list-working-shelf"
-            ? "working"
-            : entry.type === "list-snoozed-shelf"
-              ? "snoozed"
-              : "settled";
+          entry.type === "list-maybe-shelf"
+            ? "maybe"
+            : entry.type === "list-working-shelf"
+              ? "working"
+              : entry.type === "list-snoozed-shelf"
+                ? "snoozed"
+                : "settled";
         listRows.push({
           type: "shelf",
           key: entry.key,

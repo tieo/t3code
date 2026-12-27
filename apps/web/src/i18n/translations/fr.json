@@ -11369,6 +11369,7 @@
   "4a01165f8b389d92": "Base de données",
   "14c2106d90e10d76": "Nuage",
   "8660908b4c4be271": "Colis",
+  "86632a707b4b587e": "Déplacer vers la liste principale",
   "3bd49cfd79716c62": "Livres",
   "c8736e3e59638471": "Tube à essai",
   "64aa2aea38f44e73": "Cadenas",
@@ -12549,6 +12550,7 @@
   "e42d269c5e4530d6": "Impossible d’exécuter la commande",
   "e0e454ea066773e1": "Une erreur inattendue s’est produite.",
   "58dcadb35e8e5fce": "Choisissez un dossier sur la machine de la conversation.",
+  "58df9f1a09890597": "Peut-être",
   "cf90179b9f9ca510": "Impossible d’ajouter le projet WSL",
   "8d2f1c8737f1706f": "Démarrez le backend WSL correspondant, puis choisissez à nouveau le dossier.",
   "8d74df14454ea6d5": "Choisissez un dossier dans l’environnement où le dépôt est cloné.",
@@ -31019,6 +31021,7 @@
       "name"
     ]
   ],
+  "83cd9fae03f3f069": "Déplacer vers « Peut-être »",
   "e78e2b3c49707388": "Non connecté",
   "6cb2ba29a0e46a59": "Le test du microphone n’est pas disponible dans ce navigateur. Utilisez HTTPS ou l’app de bureau.",
   "e1acd960a4559a88": "Aucun son n’a été enregistré. Réessayez.",

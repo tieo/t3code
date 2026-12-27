@@ -861,6 +861,9 @@ it.effect("sql: excludes threads with held user queues from auto-settlement cand
       },
     });
 
+    const queuedThread = yield* createThread("ordinary-queue");
+    yield* createRun(queuedThread, "queued", 1);
+    yield* createRun(queuedThread, "completed", 2);
     const heldNotificationThread = yield* createThread("held-notification-queue");
     yield* createRun(heldNotificationThread, "completed", 1);
     const heldNotifRunId = yield* createRun(heldNotificationThread, "queued", 2, {
@@ -895,6 +898,10 @@ it.effect("sql: excludes threads with held user queues from auto-settlement cand
     });
 
     const candidates = yield* store.getSettlementCandidates();
+    for (const id of [queuedThread, heldNotificationThread]) {
+      assert.isTrue(candidates.find((row) => row.id === id)?.hasQueuedRun);
+      assert.isTrue((yield* store.getSettlementCandidates(id))[0]?.hasQueuedRun);
+    }
     const candidateIds = candidates.map((row) => row.id);
     assert.notInclude(
       candidateIds,
@@ -1003,16 +1010,16 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
       imageRunId: yield* createRun(agentReport),
     });
     const agentScheduled = yield* createThread("agent-scheduled-only", { createdBy: "agent" });
-    yield* createRun(agentScheduled);
-    yield* message(agentScheduled, `message:${agentScheduled}`, {
+    const scheduledRun = yield* createRun(agentScheduled);
+    yield* message(agentScheduled, `message:${scheduledRun}`, {
       createdBy: "user",
       creationSource: "web",
       scheduledTaskId: ScheduledTaskId.make("task:candidate"),
     });
 
     const agentUserMessage = yield* createThread("agent-user-message", { createdBy: "agent" });
-    yield* createRun(agentUserMessage);
-    yield* message(agentUserMessage, `message:${agentUserMessage}`, {
+    const humanRun = yield* createRun(agentUserMessage);
+    yield* message(agentUserMessage, `message:${humanRun}`, {
       createdBy: "user",
       creationSource: "web",
     });
@@ -1031,6 +1038,10 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
     assert.equal(byId.get(human)?.hasHumanParticipation, true);
     assert.equal(byId.get(agentMcp)?.hasHumanParticipation, false);
     assert.equal(byId.get(agentScheduled)?.hasHumanParticipation, false);
+    assert.equal(byId.get(agentScheduled)?.humanPrompt, false);
+    assert.equal(byId.get(agentScheduled)?.hasReviewOutput, false);
+    assert.equal(byId.get(agentUserMessage)?.humanPrompt, true);
+    assert.equal(byId.get(agentMcp)?.humanPrompt, false);
     assert.equal(byId.get(agentReport)?.hasReviewOutput, true);
     assert.equal(byId.get(agentMcp)?.hasReviewOutput, false);
     assert.equal(byId.get(agentUserMessage)?.hasHumanParticipation, true);

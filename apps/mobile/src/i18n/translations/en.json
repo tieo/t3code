@@ -14888,6 +14888,26 @@
       }
     ]
   ],
+  "8395d74f8287caa8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " thread in Maybe"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " threads in Maybe"
+        ]
+      }
+    ]
+  ],
   "5906e2d9c2a37c35": [
     "'",
     [
@@ -21491,6 +21511,7 @@
   "129a5cce3c991555": "No activity matches these filters.",
   "624da266e73f125b": "Select a current line, then choose “Move draft to this line” from its menu.",
   "8731a3896978fa9f": "The branch changed. Reload before adding line comments.",
+  "873815b2db27caef": "Expands the threads in Maybe.",
   "099f09dc56979b98": "Loading more files…",
   "b53051b56dba06cd": [
     "Stack, ",
@@ -23179,6 +23200,7 @@
   ],
   "3a3930717d8d73b4": "Your draft is saved on this device. Connect to an environment to choose its first model.",
   "8110118e77641eb1": "Add an environment before creating a task.",
+  "81114ac0da04193b": "Collapses the threads in Maybe.",
   "bcac0eb9a240997a": "Loading projects from the saved environment.",
   "ead55509946ea5e7": "Choose a project for what you shared",
   "993aae06fd910ae5": "Choose a project for the image you shared",
@@ -24003,6 +24025,7 @@
   ],
   "7d74a624fd65f8a2": "Long press to copy.",
   "8657b4fbc05cc08e": "Verify Google account",
+  "86632a707b4b587e": "Move to main list",
   "5bc8a1e94c73fec7": [
     [
       "preview"
@@ -24065,6 +24088,7 @@
   ],
   "e7588632064e0364": "Copied",
   "83be7aade7ff6360": "Signed in",
+  "83cd9fae03f3f069": "Move to Maybe",
   "ec21b232e0eacd4a": "Sign in",
   "fb0dd04bced1d557": "Show less",
   "44ac2acedecb3119": "Show full script",
@@ -24101,6 +24125,7 @@
   ],
   "c28d4acb59f3bc45": "messages queued to send",
   "c222cb94d9e147e5": "regenerating title",
+  "c249ff921c10b760": "Maybe",
   "2dc9aa6d357cd5bd": "Remove queued message",
   "55bc2646699f71dc": "Open your T3 Code Wrapped 2026",
   "8354df41546ca2a0": [

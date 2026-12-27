@@ -14906,6 +14906,26 @@
       }
     ]
   ],
+  "8395d74f8287caa8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " tråd i Kanske"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " trådar i Kanske"
+        ]
+      }
+    ]
+  ],
   "5906e2d9c2a37c35": [
     "”",
     [
@@ -21480,6 +21500,7 @@
   "129a5cce3c991555": "Ingen aktivitet matchar de här filtren.",
   "624da266e73f125b": "Välj en aktuell rad och välj sedan ”Flytta utkastet till den här raden” i dess meny.",
   "8731a3896978fa9f": "Grenen har ändrats. Läs in igen innan du lägger till radkommentarer.",
+  "873815b2db27caef": "Fäller ut trådarna i Kanske.",
   "099f09dc56979b98": "Läser in fler filer…",
   "b53051b56dba06cd": [
     "Stack, ",
@@ -23158,6 +23179,7 @@
   ],
   "3a3930717d8d73b4": "Ditt utkast är sparat på den här enheten. Anslut till en miljö för att välja dess första modell.",
   "8110118e77641eb1": "Lägg till en miljö innan du skapar en uppgift.",
+  "81114ac0da04193b": "Fäller ihop trådarna i Kanske.",
   "bcac0eb9a240997a": "Läser in projekt från den sparade miljön.",
   "ead55509946ea5e7": "Välj ett projekt för det du delade",
   "993aae06fd910ae5": "Välj ett projekt för bilden du delade",
@@ -23988,6 +24010,7 @@
   ],
   "7d74a624fd65f8a2": "Tryck länge för att kopiera.",
   "8657b4fbc05cc08e": "Verifiera Google-konto",
+  "86632a707b4b587e": "Flytta till huvudlistan",
   "5bc8a1e94c73fec7": [
     [
       "preview"
@@ -24050,6 +24073,7 @@
   ],
   "e7588632064e0364": "Kopierat",
   "83be7aade7ff6360": "Inloggad",
+  "83cd9fae03f3f069": "Flytta till Kanske",
   "ec21b232e0eacd4a": "Logga in",
   "fb0dd04bced1d557": "Visa mindre",
   "44ac2acedecb3119": "Visa hela skriptet",
@@ -24086,6 +24110,7 @@
   ],
   "c28d4acb59f3bc45": "meddelanden köade för att skickas",
   "c222cb94d9e147e5": "genererar om titeln",
+  "c249ff921c10b760": "Kanske",
   "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
   "55bc2646699f71dc": "Öppna ditt T3 Code Wrapped 2026",
   "8354df41546ca2a0": [

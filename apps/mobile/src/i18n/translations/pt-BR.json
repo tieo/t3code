@@ -14923,6 +14923,26 @@
       }
     ]
   ],
+  "8395d74f8287caa8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " conversa em Talvez"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " conversas em Talvez"
+        ]
+      }
+    ]
+  ],
   "5906e2d9c2a37c35": [
     "'",
     [
@@ -21519,6 +21539,7 @@
   "129a5cce3c991555": "Nenhuma atividade corresponde a estes filtros.",
   "624da266e73f125b": "Selecione uma linha atual e escolha “Mover rascunho para esta linha” no menu dela.",
   "8731a3896978fa9f": "O branch mudou. Recarregue antes de adicionar comentários de linha.",
+  "873815b2db27caef": "Expande as conversas em Talvez.",
   "099f09dc56979b98": "Carregando mais arquivos…",
   "b53051b56dba06cd": [
     "Pilha, ",
@@ -23205,6 +23226,7 @@
   ],
   "3a3930717d8d73b4": "Seu rascunho está salvo neste dispositivo. Conecte-se a um ambiente para escolher o primeiro modelo.",
   "8110118e77641eb1": "Adicione um ambiente antes de criar uma tarefa.",
+  "81114ac0da04193b": "Recolhe as conversas em Talvez.",
   "bcac0eb9a240997a": "Carregando projetos do ambiente salvo.",
   "ead55509946ea5e7": "Escolha um projeto para o que você compartilhou",
   "993aae06fd910ae5": "Escolha um projeto para a imagem que você compartilhou",
@@ -24034,6 +24056,7 @@
   ],
   "7d74a624fd65f8a2": "Mantenha pressionado para copiar.",
   "8657b4fbc05cc08e": "Verificar conta Google",
+  "86632a707b4b587e": "Mover para a lista principal",
   "5bc8a1e94c73fec7": [
     [
       "preview"
@@ -24096,6 +24119,7 @@
   ],
   "e7588632064e0364": "Copiado",
   "83be7aade7ff6360": "Conectado",
+  "83cd9fae03f3f069": "Mover para Talvez",
   "ec21b232e0eacd4a": "Entrar",
   "fb0dd04bced1d557": "Mostrar menos",
   "44ac2acedecb3119": "Mostrar script completo",
@@ -24132,6 +24156,7 @@
   ],
   "c28d4acb59f3bc45": "mensagens na fila para envio",
   "c222cb94d9e147e5": "regenerando título",
+  "c249ff921c10b760": "Talvez",
   "2dc9aa6d357cd5bd": "Remover mensagem da fila",
   "55bc2646699f71dc": "Abrir seu T3 Code Wrapped 2026",
   "8354df41546ca2a0": [

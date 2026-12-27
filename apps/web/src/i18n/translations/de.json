@@ -11390,6 +11390,7 @@
   "4a01165f8b389d92": "Datenbank",
   "14c2106d90e10d76": "Cloud",
   "8660908b4c4be271": "Paket",
+  "86632a707b4b587e": "In die Hauptliste verschieben",
   "3bd49cfd79716c62": "Bücher",
   "c8736e3e59638471": "Reagenzglas",
   "64aa2aea38f44e73": "Schloss",
@@ -12570,6 +12571,7 @@
   "e42d269c5e4530d6": "Befehl kann nicht ausgeführt werden",
   "e0e454ea066773e1": "Ein unerwarteter Fehler ist aufgetreten.",
   "58dcadb35e8e5fce": "Wähle einen Ordner auf dem Rechner des Threads.",
+  "58df9f1a09890597": "Vielleicht",
   "cf90179b9f9ca510": "WSL-Projekt konnte nicht hinzugefügt werden",
   "8d2f1c8737f1706f": "Starte das passende WSL-Backend und wähle den Ordner dann erneut.",
   "8d74df14454ea6d5": "Wähle einen Ordner in der Umgebung, in die das Repository geklont wird.",
@@ -31238,6 +31240,7 @@
     ],
     " vergessen"
   ],
+  "83cd9fae03f3f069": "Nach „Vielleicht“ verschieben",
   "e78e2b3c49707388": "Nicht verbunden",
   "6cb2ba29a0e46a59": "Mikrofontest ist in diesem Browser nicht verfügbar. Verwende HTTPS oder die Desktop-App.",
   "e1acd960a4559a88": "Es wurde kein Ton aufgenommen. Versuch es erneut.",

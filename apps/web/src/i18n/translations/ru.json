@@ -11527,6 +11527,7 @@
   "4a01165f8b389d92": "Database",
   "14c2106d90e10d76": "Cloud",
   "8660908b4c4be271": "Package",
+  "86632a707b4b587e": "Переместить в основной список",
   "3bd49cfd79716c62": "Books",
   "c8736e3e59638471": "Test tube",
   "64aa2aea38f44e73": "Lock",
@@ -12763,6 +12764,7 @@
   "e42d269c5e4530d6": "Unable to run command",
   "e0e454ea066773e1": "An unexpected error occurred.",
   "58dcadb35e8e5fce": "Choose a folder on the thread's machine.",
+  "58df9f1a09890597": "Возможно",
   "cf90179b9f9ca510": "Could not add WSL project",
   "8d2f1c8737f1706f": "Start the matching WSL backend, then choose the folder again.",
   "8d74df14454ea6d5": "Choose a folder in the environment the repository is cloned into.",
@@ -31509,6 +31511,7 @@
       "name"
     ]
   ],
+  "83cd9fae03f3f069": "Переместить в «Возможно»",
   "e78e2b3c49707388": "Not connected",
   "6cb2ba29a0e46a59": "Microphone testing is unavailable in this browser. Use HTTPS or the desktop app.",
   "e1acd960a4559a88": "No audio was recorded. Try again.",

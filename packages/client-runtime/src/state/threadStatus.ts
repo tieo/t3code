@@ -38,23 +38,29 @@ export type ThreadListStatusInput = Pick<
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
   readonly source?:
-    | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt">
+    | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt" | "attention">
     | undefined;
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
-  // A scheduled check that said nothing has no result to mark Done, but the one before it may.
-  const completedAtMs =
-    thread.source?.latestRunQuiet === true
-      ? (thread.source.lastResultAt?.epochMilliseconds ?? NaN)
-      : Date.parse(thread.latestRun?.completedAt ?? "");
-  if (Number.isNaN(completedAtMs)) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
     return false;
   }
-  if (!thread.lastVisitedAt) return false;
+  const attention = thread.source?.attention;
+  const current = attention && attention.runId === thread.latestRun?.runId ? attention : null;
+  if (current && current.kind !== "result") return false;
+  // A later automated receipt must neither acknowledge an unread result nor announce it twice.
+  const carried = current && current.sourceRunId !== current.runId;
+  // A scheduled check that said nothing has no result to mark Done, but the one before it may.
+  const completedAtMs = carried
+    ? current.sourceCompletedAtMs
+    : thread.source?.latestRunQuiet === true
+      ? thread.source.lastResultAt?.epochMilliseconds
+      : Date.parse(thread.latestRun?.completedAt ?? "");
+  if (completedAtMs == null || !Number.isFinite(completedAtMs)) return false;
+  if (!thread.lastVisitedAt) return current !== null;
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;
   return completedAtMs > lastVisitedAtMs;

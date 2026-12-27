@@ -14814,6 +14814,26 @@
       }
     ]
   ],
+  "8395d74f8287caa8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " fil dans « Peut-être »"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " fils dans « Peut-être »"
+        ]
+      }
+    ]
+  ],
   "5906e2d9c2a37c35": [
     "« ",
     [
@@ -21403,6 +21423,7 @@
   "129a5cce3c991555": "Aucune activité ne correspond à ces filtres.",
   "624da266e73f125b": "Sélectionnez une ligne actuelle, puis choisissez « Déplacer le brouillon sur cette ligne » dans son menu.",
   "8731a3896978fa9f": "La branche a changé. Rechargez avant d’ajouter des commentaires de ligne.",
+  "873815b2db27caef": "Déplie les fils de « Peut-être ».",
   "099f09dc56979b98": "Chargement d’autres fichiers…",
   "b53051b56dba06cd": [
     "Pile, ",
@@ -23087,6 +23108,7 @@
   ],
   "3a3930717d8d73b4": "Votre brouillon est enregistré sur cet appareil. Connectez-vous à un environnement pour choisir son premier modèle.",
   "8110118e77641eb1": "Ajoutez un environnement avant de créer une tâche.",
+  "81114ac0da04193b": "Replie les fils de « Peut-être ».",
   "bcac0eb9a240997a": "Chargement des projets depuis l’environnement enregistré.",
   "ead55509946ea5e7": "Choisissez un projet pour ce que vous avez partagé",
   "993aae06fd910ae5": "Choisissez un projet pour l’image que vous avez partagée",
@@ -23916,6 +23938,7 @@
   ],
   "7d74a624fd65f8a2": "Appuyez longuement pour copier.",
   "8657b4fbc05cc08e": "Vérifier le compte Google",
+  "86632a707b4b587e": "Déplacer vers la liste principale",
   "5bc8a1e94c73fec7": [
     [
       "preview"
@@ -23978,6 +24001,7 @@
   ],
   "e7588632064e0364": "Copié",
   "83be7aade7ff6360": "Connecté",
+  "83cd9fae03f3f069": "Déplacer vers « Peut-être »",
   "ec21b232e0eacd4a": "Se connecter",
   "fb0dd04bced1d557": "Afficher moins",
   "44ac2acedecb3119": "Afficher le script complet",
@@ -24014,6 +24038,7 @@
   ],
   "c28d4acb59f3bc45": "messages en file d’attente d’envoi",
   "c222cb94d9e147e5": "régénération du titre",
+  "c249ff921c10b760": "Peut-être",
   "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
   "55bc2646699f71dc": "Ouvrir votre T3 Code Wrapped 2026",
   "8354df41546ca2a0": [

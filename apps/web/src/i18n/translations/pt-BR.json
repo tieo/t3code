@@ -11472,6 +11472,7 @@
   "4a01165f8b389d92": "Banco de dados",
   "14c2106d90e10d76": "Nuvem",
   "8660908b4c4be271": "Pacote",
+  "86632a707b4b587e": "Mover para a lista principal",
   "3bd49cfd79716c62": "Livros",
   "c8736e3e59638471": "Tubo de ensaio",
   "64aa2aea38f44e73": "Cadeado",
@@ -12656,6 +12657,7 @@
   "e42d269c5e4530d6": "Não foi possível executar o comando",
   "e0e454ea066773e1": "Ocorreu um erro inesperado.",
   "58dcadb35e8e5fce": "Escolha uma pasta na máquina da conversa.",
+  "58df9f1a09890597": "Talvez",
   "cf90179b9f9ca510": "Não foi possível adicionar o projeto do WSL",
   "8d2f1c8737f1706f": "Inicie o backend do WSL correspondente e escolha a pasta novamente.",
   "8d74df14454ea6d5": "Escolha uma pasta no ambiente em que o repositório foi clonado.",
@@ -31175,6 +31177,7 @@
       "name"
     ]
   ],
+  "83cd9fae03f3f069": "Mover para Talvez",
   "e78e2b3c49707388": "Não conectado",
   "6cb2ba29a0e46a59": "O teste de microfone não está disponível neste navegador. Use HTTPS ou o app desktop.",
   "e1acd960a4559a88": "Nenhum áudio foi gravado. Tente novamente.",

@@ -4304,6 +4304,71 @@ const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
     return { run, sessionId, providerThreadId };
   });
 
+it.effect("keeps a sidebar correction through replay and rejects a late declaration", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:attention");
+    const runId = RunId.make("run:attention");
+    const { run } = yield* seedActiveThread(threadId, runId);
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const command = (id: string) => ({
+      type: "thread.metadata.update" as const,
+      commandId: CommandId.make(id),
+      threadId,
+    });
+    const attentionDeclaration = { runId, vote: "nothing" as const };
+    yield* orchestrator.dispatch({ ...command("declare"), attentionDeclaration });
+    const completedAt = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("attention:completed"),
+      type: "run.updated",
+      threadId,
+      runId,
+      occurredAt: completedAt,
+      payload: { ...run, status: "completed", completedAt },
+    });
+    const [candidate] = yield* projections.getSettlementCandidates(threadId);
+    assert.deepEqual(candidate?.attentionDeclaration, attentionDeclaration);
+    assert.equal((yield* projections.getThreadShell(threadId))?.attention?.kind, "unclassified");
+    const attention = { runId, sourceRunId: runId, kind: "routine" as const, pattern: "match" };
+    yield* orchestrator.dispatch({ ...command("decision"), attention });
+    const snapshotAt = (yield* projections.getThread(threadId)).updatedAt;
+    const attentionMove = { runId, from: "routine" as const, to: "result" as const };
+    yield* orchestrator.dispatch({ ...command("correct"), attentionMove });
+    yield* orchestrator.dispatch({ ...command("repeat"), attention });
+    assert.isTrue(
+      Exit.isFailure(
+        yield* Effect.exit(
+          orchestrator.dispatch({
+            ...command("late"),
+            attentionDeclaration,
+          }),
+        ),
+      ),
+    );
+    const [corrected] = yield* projections.getSettlementCandidates(threadId);
+    assert.deepEqual(corrected?.attentionFeedback, { move: attentionMove, pattern: "match" });
+    assert.equal((yield* projections.getThreadShell(threadId))?.attention?.kind, "result");
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("stale-snooze"),
+      threadId,
+      snapshotAt,
+      snoozedUntil: DateTime.formatIso(DateTime.add(completedAt, { hours: 1 })),
+      snoozeReason: "signal:job",
+    });
+    const afterSnooze = yield* projections.getThread(threadId);
+    yield* orchestrator.dispatch({
+      type: "thread.auto-settle",
+      commandId: CommandId.make("stale-settle"),
+      threadId,
+      snapshotAt,
+    });
+    const afterSettle = yield* projections.getThread(threadId);
+    assert.deepEqual([afterSnooze.snoozedUntil, afterSettle.settledOverride], [null, null]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const jobReceiptCommand = (threadId: ThreadId, index: number) => {
   const jobId = "t3job-" + String(index).padStart(12, "0");
   const text = "T3 job " + jobId + " Full output: /logs/" + index;
@@ -5185,6 +5250,30 @@ it.effect("snoozes a thread without reading its finished runs or answered reques
     assert.equal(refused._tag, "OrchestratorDispatchError");
     assert.equal(refused.cause, `Thread ${threadId} has a running turn and cannot be snoozed.`);
     const now = yield* DateTime.now;
+    const snapshotAt = (yield* projections.getThread(threadId)).updatedAt;
+    yield* projections.apply({
+      id: EventId.make("snooze-queued"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "queued" },
+    });
+    yield* orchestrator.dispatch({
+      ...snooze,
+      commandId: CommandId.make("snooze-queued-snapshot"),
+      snapshotAt,
+    });
+    assert.isNull((yield* projections.getThread(threadId)).snoozedUntil);
+    const queued = yield* orchestrator
+      .dispatch({ ...snooze, commandId: CommandId.make("snooze-queued-manual") })
+      .pipe(Effect.flip);
+    assert.equal(queued._tag, "OrchestratorDispatchError");
+    assert.equal(queued.cause, `Thread ${threadId} has a queued run and cannot be snoozed.`);
+    const remaining = yield* projections.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    assert.equal(remaining.runs[0]?.userMessageId, run.userMessageId);
     yield* projections.apply({
       id: EventId.make("snooze-completed"),
       type: "run.updated",

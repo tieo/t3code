@@ -11478,6 +11478,7 @@
   "4a01165f8b389d92": "Databas",
   "14c2106d90e10d76": "Moln",
   "8660908b4c4be271": "Paket",
+  "86632a707b4b587e": "Flytta till huvudlistan",
   "3bd49cfd79716c62": "Böcker",
   "c8736e3e59638471": "Provrör",
   "64aa2aea38f44e73": "Lås",
@@ -12660,6 +12661,7 @@
   "e42d269c5e4530d6": "Det gick inte att köra kommandot",
   "e0e454ea066773e1": "Ett oväntat fel uppstod.",
   "58dcadb35e8e5fce": "Välj en mapp på trådens dator.",
+  "58df9f1a09890597": "Kanske",
   "cf90179b9f9ca510": "Kunde inte lägga till WSL-projekt",
   "8d2f1c8737f1706f": "Starta den matchande WSL-backenden och välj sedan mappen igen.",
   "8d74df14454ea6d5": "Välj en mapp i miljön som repot klonas till.",
@@ -31177,6 +31179,7 @@
       "name"
     ]
   ],
+  "83cd9fae03f3f069": "Flytta till Kanske",
   "e78e2b3c49707388": "Inte ansluten",
   "6cb2ba29a0e46a59": "Mikrofontest är inte tillgängligt i den här webbläsaren. Använd HTTPS eller skrivbordsappen.",
   "e1acd960a4559a88": "Inget ljud spelades in. Försök igen.",

@@ -15411,6 +15411,7 @@
   "4a01165f8b389d92": "Baza danych",
   "14c2106d90e10d76": "Chmura",
   "8660908b4c4be271": "Pakiet",
+  "86632a707b4b587e": "Przenieś na główną listę",
   "3bd49cfd79716c62": "Książki",
   "c8736e3e59638471": "Probówka",
   "64aa2aea38f44e73": "Kłódka",
@@ -16725,6 +16726,7 @@
   "e42d269c5e4530d6": "Nie można uruchomić polecenia",
   "e0e454ea066773e1": "Wystąpił nieoczekiwany błąd.",
   "58dcadb35e8e5fce": "Wybierz folder na komputerze, na którym działa wątek.",
+  "58df9f1a09890597": "Być może",
   "cf90179b9f9ca510": "Nie udało się dodać projektu WSL",
   "8d2f1c8737f1706f": "Uruchom pasujący backend WSL, a następnie wybierz folder ponownie.",
   "8d74df14454ea6d5": "Wybierz folder w środowisku, do którego sklonowano repozytorium.",
@@ -37744,6 +37746,7 @@
       "name"
     ]
   ],
+  "83cd9fae03f3f069": "Przenieś do „Być może”",
   "e78e2b3c49707388": "Niepołączony",
   "6cb2ba29a0e46a59": "Test mikrofonu nie jest dostępny w tej przeglądarce. Użyj HTTPS lub aplikacji pulpitowej.",
   "e1acd960a4559a88": "Nie nagrano żadnego dźwięku. Spróbuj ponownie.",

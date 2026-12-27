@@ -14924,6 +14924,26 @@
       }
     ]
   ],
+  "8395d74f8287caa8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " hilo en «Quizá»"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " hilos en «Quizá»"
+        ]
+      }
+    ]
+  ],
   "5906e2d9c2a37c35": [
     "'",
     [
@@ -21532,6 +21552,7 @@
   "129a5cce3c991555": "Ninguna actividad coincide con estos filtros.",
   "624da266e73f125b": "Selecciona una línea actual y elige «Mover el borrador a esta línea» en su menú.",
   "8731a3896978fa9f": "La rama cambió. Recarga antes de añadir comentarios de línea.",
+  "873815b2db27caef": "Expande los hilos de «Quizá».",
   "099f09dc56979b98": "Cargando más archivos…",
   "b53051b56dba06cd": [
     "Pila, ",
@@ -23216,6 +23237,7 @@
   ],
   "3a3930717d8d73b4": "Tu borrador está guardado en este dispositivo. Conéctate a un entorno para elegir su primer modelo.",
   "8110118e77641eb1": "Añade un entorno antes de crear una tarea.",
+  "81114ac0da04193b": "Contrae los hilos de «Quizá».",
   "bcac0eb9a240997a": "Cargando proyectos del entorno guardado.",
   "ead55509946ea5e7": "Elige un proyecto para lo que compartiste",
   "993aae06fd910ae5": "Elige un proyecto para la imagen que compartiste",
@@ -24047,6 +24069,7 @@
   ],
   "7d74a624fd65f8a2": "Mantén pulsado para copiar.",
   "8657b4fbc05cc08e": "Verificar cuenta de Google",
+  "86632a707b4b587e": "Mover a la lista principal",
   "5bc8a1e94c73fec7": [
     [
       "preview"
@@ -24109,6 +24132,7 @@
   ],
   "e7588632064e0364": "Copiado",
   "83be7aade7ff6360": "Sesión iniciada",
+  "83cd9fae03f3f069": "Mover a «Quizá»",
   "ec21b232e0eacd4a": "Iniciar sesión",
   "fb0dd04bced1d557": "Mostrar menos",
   "44ac2acedecb3119": "Mostrar el script completo",
@@ -24145,6 +24169,7 @@
   ],
   "c28d4acb59f3bc45": "mensajes en cola para enviar",
   "c222cb94d9e147e5": "regenerando título",
+  "c249ff921c10b760": "Quizá",
   "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
   "55bc2646699f71dc": "Abre tu T3 Code Wrapped 2026",
   "8354df41546ca2a0": [

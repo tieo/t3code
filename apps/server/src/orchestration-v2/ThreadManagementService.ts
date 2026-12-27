@@ -658,6 +658,7 @@ export interface ThreadManagementServiceShape {
   /** Waits for the agent's run and automatic follow-ups before settling or archiving.
    * A new user turn or an unsuccessful ending leaves the thread active. */
   readonly closeAfterRun: (input: {
+    readonly escalationRef?: string;
     readonly action: "settle" | "archive";
     readonly projectId: ProjectId;
     readonly threadId: ThreadId;
@@ -2222,6 +2223,7 @@ const make = Effect.gen(function* () {
             (link) => link.snapshot?.state === "merged",
           ),
           delegated: isDelegatedAppThread(records.thread),
+          ...(input.escalationRef === undefined ? {} : { escalationRef: input.escalationRef }),
         });
         if (refusal !== null) return true;
       }
@@ -2327,6 +2329,7 @@ const make = Effect.gen(function* () {
         projectId: shell.projectId,
         threadId: shell.id,
         runId: shell.activeRunId,
+        ...(input.escalationRef === undefined ? {} : { escalationRef: input.escalationRef }),
       }).pipe(
         Effect.ignoreCause({ log: true }),
         FiberMap.run(pendingCloses, `${input.action}:${shell.id}`),

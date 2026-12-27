@@ -14791,6 +14791,26 @@
       }
     ]
   ],
+  "8395d74f8287caa8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " Thread unter „Vielleicht“"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " Threads unter „Vielleicht“"
+        ]
+      }
+    ]
+  ],
   "5906e2d9c2a37c35": [
     "„",
     [
@@ -21400,6 +21420,7 @@
   "129a5cce3c991555": "Keine Aktivität entspricht diesen Filtern.",
   "624da266e73f125b": "Wähle eine aktuelle Zeile und dann „Entwurf in diese Zeile verschieben“ in ihrem Menü.",
   "8731a3896978fa9f": "Der Branch hat sich geändert. Lade neu, bevor du Zeilenkommentare hinzufügst.",
+  "873815b2db27caef": "Threads unter „Vielleicht“ ausklappen.",
   "099f09dc56979b98": "Weitere Dateien werden geladen…",
   "b53051b56dba06cd": [
     "Stack, ",
@@ -23100,6 +23121,7 @@
   ],
   "3a3930717d8d73b4": "Dein Entwurf ist auf diesem Gerät gespeichert. Verbinde dich mit einer Umgebung, um ihr erstes Modell zu wählen.",
   "8110118e77641eb1": "Füge eine Umgebung hinzu, bevor du eine Aufgabe erstellst.",
+  "81114ac0da04193b": "Threads unter „Vielleicht“ einklappen.",
   "bcac0eb9a240997a": "Projekte werden aus der gespeicherten Umgebung geladen.",
   "ead55509946ea5e7": "Wähle ein Projekt für das, was du geteilt hast",
   "993aae06fd910ae5": "Wähle ein Projekt für das geteilte Bild",
@@ -23953,6 +23975,7 @@
   ],
   "7d74a624fd65f8a2": "Lange drücken zum Kopieren.",
   "8657b4fbc05cc08e": "Google-Konto bestätigen",
+  "86632a707b4b587e": "In die Hauptliste verschieben",
   "5bc8a1e94c73fec7": [
     [
       "preview"
@@ -24015,6 +24038,7 @@
   ],
   "e7588632064e0364": "Kopiert",
   "83be7aade7ff6360": "Angemeldet",
+  "83cd9fae03f3f069": "Nach „Vielleicht“ verschieben",
   "ec21b232e0eacd4a": "Anmelden",
   "fb0dd04bced1d557": "Weniger anzeigen",
   "44ac2acedecb3119": "Vollständiges Skript anzeigen",
@@ -24049,6 +24073,7 @@
   ],
   "c28d4acb59f3bc45": "Nachrichten zum Senden eingereiht",
   "c222cb94d9e147e5": "Titel wird neu generiert",
+  "c249ff921c10b760": "Vielleicht",
   "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
   "55bc2646699f71dc": "Dein T3 Code Wrapped 2026 öffnen",
   "8354df41546ca2a0": [

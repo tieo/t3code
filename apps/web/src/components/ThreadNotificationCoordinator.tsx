@@ -1,3 +1,4 @@
+import { suppressesCompletionAnnouncement } from "@t3tools/shared/agentAwareness";
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -460,6 +461,7 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
+          suppressesCompletionAnnouncement(state.raw) ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });

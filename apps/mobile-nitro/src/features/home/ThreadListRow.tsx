@@ -30,6 +30,7 @@ import {
   type ThreadSwipePreferences,
   threadHasUnseenCompletion,
   threadListMinute,
+  threadAttentionMove,
   threadListRowsAreEqual,
   type ThreadListMenuAction,
   type ThreadListMenuGroup,
@@ -1417,6 +1418,9 @@ function ThreadListRowView(props: ThreadRowData) {
       case "regenerate-title":
         void Actions.regenerateThreadTitle(thread);
         return;
+      case "move-attention":
+        Actions.moveThreadAttention(thread);
+        return;
       case "mark-unread":
         Actions.markThreadUnread(thread);
         return;
@@ -2116,7 +2120,18 @@ function threadRowMenu(input: {
         },
       ]
     : [];
+  const attentionTarget = threadAttentionMove(thread)?.to;
   const secondaryMeta: RowMenuAction[] = [
+    ...(attentionTarget
+      ? [
+          {
+            id: "move-attention",
+            title:
+              attentionTarget === "maybe" ? m(msg("Move to Maybe")) : m(msg("Move to main list")),
+            image: "list.bullet",
+          },
+        ]
+      : []),
     ...(canMarkThreadUnread(thread)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
       : []),

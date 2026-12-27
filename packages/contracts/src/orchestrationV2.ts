@@ -635,7 +635,32 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+export const ThreadAttentionVote = Schema.Literals(["input", "result", "nothing"]);
+export const ThreadAttentionDeclaration = Schema.Struct({
+  runId: RunId,
+  vote: ThreadAttentionVote,
+});
+export const ThreadAttentionMove = Schema.Struct({
+  runId: RunId,
+  from: Schema.Literals(["result", "maybe", "routine", "unclassified"]),
+  to: Schema.Literals(["result", "maybe"]),
+});
+export type ThreadAttentionMove = typeof ThreadAttentionMove.Type;
+export const ThreadAttention = Schema.Struct({
+  pattern: Schema.optional(Schema.String),
+  runId: RunId,
+  kind: Schema.Literals(["input", "result", "maybe", "routine", "unclassified"]),
+  sourceRunId: RunId,
+  sourceCompletedAtMs: Schema.optional(Schema.Number),
+});
+export type ThreadAttention = typeof ThreadAttention.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
+  attentionFeedback: Schema.optional(
+    Schema.Struct({ move: ThreadAttentionMove, pattern: Schema.String }),
+  ),
+  attentionDeclaration: Schema.optional(ThreadAttentionDeclaration),
+  attention: Schema.optional(ThreadAttention),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -3164,6 +3189,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   /** The latest run is a completed scheduled task run with no reply. Absent from older servers. */
+  attention: Schema.optional(ThreadAttention),
   latestRunQuiet: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3279,6 +3305,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   latestRunCompletedAt: OrchestrationV2ThreadShell.fields.latestRunCompletedAt,
   latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
   latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
+  attention: OrchestrationV2ThreadShell.fields.attention,
   latestRunQuiet: OrchestrationV2ThreadShell.fields.latestRunQuiet,
   activeRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.activeRunId),
   activityRunStartedAt: OrchestrationV2ThreadShell.fields.activityRunStartedAt,
@@ -4219,6 +4246,9 @@ export const OrchestrationV2Command = Schema.Union([
     continuation: Schema.optional(Schema.Struct({ messageId: MessageId, resumeRunId: RunId })),
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
+    attentionMove: Schema.optional(ThreadAttentionMove),
+    attentionDeclaration: Schema.optional(ThreadAttentionDeclaration),
+    attention: Schema.optional(ThreadAttention),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */

@@ -24,6 +24,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  assertLiveCaller,
   dispatchFailure,
   newCommandId,
   readCaller,
@@ -486,6 +487,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
+  t3_thread_attention: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const context = yield* readCaller();
+      yield* assertLiveCaller(context);
+      const { caller, threads } = context;
+      if (!caller?.activeRunId) return yield* unavailable();
+      const runId = caller.activeRunId;
+      yield* threads
+        .dispatch({
+          type: "thread.metadata.update",
+          threadId: caller.id,
+          commandId: yield* newCommandId(),
+          attentionDeclaration: { runId, vote: input.vote },
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { runId };
+    }),
+  ),
   t3_submit_output: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
@@ -724,20 +743,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           let command: OrchestrationV2Command;
           switch (input.action) {
             case "snooze":
-              // An agent-declared snooze must never hide a thread the user still owes an answer,
-              // with one exception: a blocking decide card that is the only blocker snoozes until
-              // answered, because the card itself carries the question and answering wakes it.
               const shell = yield* threads
                 .getThreadShell(projection.thread.id)
-                .pipe(Effect.orElseSucceed(() => null));
-              const decideOnly =
-                shell?.pendingRuntimeRequest?.kind === "user_input" &&
-                shell.pendingRuntimeRequest.blocking !== false &&
-                (shell.pendingBackgroundTasks ?? []).length === 0;
+                .pipe(Effect.mapError(dispatchFailure));
+              if (shell === null) return yield* unavailable();
               if (
-                shell !== null &&
-                ((shell.pendingRuntimeRequest !== null && !decideOnly) ||
-                  (shell.pendingGuestMessageCount ?? 0) > 0)
+                shell.pendingRuntimeRequest !== null ||
+                (shell.pendingGuestMessageCount ?? 0) > 0
               ) {
                 return yield* new OrchestratorMcpFailure({
                   code: "invalid_request",

@@ -26,7 +26,7 @@ export const t3CodeOrchestrationSections = (
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-Ordinary coding tasks need no T3 tools.
+End every turn, even a one-line acknowledgement, with one \`t3_thread_attention\` call before replying. Vote input for a human decision, result for a new answer or change worth seeing, nothing for routine receipts or agent work.
 
 - ${
     nativeSubagents

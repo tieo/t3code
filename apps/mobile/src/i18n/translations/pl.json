@@ -19029,6 +19029,38 @@
       }
     ]
   ],
+  "8395d74f8287caa8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " wątek w sekcji „Być może”"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " wątku w sekcji „Być może”"
+        ],
+        "few": [
+          [
+            "count"
+          ],
+          " wątki w sekcji „Być może”"
+        ],
+        "many": [
+          [
+            "count"
+          ],
+          " wątków w sekcji „Być może”"
+        ]
+      }
+    ]
+  ],
   "5906e2d9c2a37c35": [
     "'",
     [
@@ -26491,6 +26523,7 @@
   "129a5cce3c991555": "Żadna aktywność nie pasuje do tych filtrów.",
   "624da266e73f125b": "Wybierz bieżący wiersz, a następnie wybierz z jego menu “Przenieś szkic do tego wiersza”.",
   "8731a3896978fa9f": "Gałąź się zmieniła. Przeładuj przed dodaniem komentarzy w wierszach.",
+  "873815b2db27caef": "Rozwija wątki w sekcji „Być może”.",
   "099f09dc56979b98": "Wczytywanie kolejnych plików…",
   "b53051b56dba06cd": [
     "Stos, ",
@@ -28256,6 +28289,7 @@
   ],
   "3a3930717d8d73b4": "Twój szkic jest zapisany na tym urządzeniu. Połącz się ze środowiskiem, aby wybrać jego pierwszy model.",
   "8110118e77641eb1": "Dodaj środowisko przed utworzeniem zadania.",
+  "81114ac0da04193b": "Zwija wątki w sekcji „Być może”.",
   "bcac0eb9a240997a": "Ładowanie projektów z zapisanego środowiska.",
   "ead55509946ea5e7": "Wybierz projekt dla udostępnionej treści",
   "993aae06fd910ae5": "Wybierz projekt dla udostępnionego obrazu",
@@ -29175,6 +29209,7 @@
   ],
   "7d74a624fd65f8a2": "Przytrzymaj, aby skopiować.",
   "8657b4fbc05cc08e": "Zweryfikuj konto Google",
+  "86632a707b4b587e": "Przenieś na główną listę",
   "5bc8a1e94c73fec7": [
     [
       "preview"
@@ -29265,6 +29300,7 @@
   ],
   "e7588632064e0364": "Skopiowano",
   "83be7aade7ff6360": "Zalogowano",
+  "83cd9fae03f3f069": "Przenieś do „Być może”",
   "ec21b232e0eacd4a": "Zaloguj się",
   "fb0dd04bced1d557": "Pokaż mniej",
   "44ac2acedecb3119": "Pokaż pełny skrypt",
@@ -29315,6 +29351,7 @@
   ],
   "c28d4acb59f3bc45": "wiadomości w kolejce do wysłania",
   "c222cb94d9e147e5": "ponowne generowanie tytułu",
+  "c249ff921c10b760": "Być może",
   "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
   "55bc2646699f71dc": "Otwórz swoje T3 Code Wrapped 2026",
   "8354df41546ca2a0": [
