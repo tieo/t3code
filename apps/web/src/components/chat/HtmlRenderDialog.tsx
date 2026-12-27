@@ -45,6 +45,7 @@ export function HtmlRenderDialog(props: {
   const { onClose } = props;
   // Expand is a real fullscreen: the card itself fills the screen where the
   // Fullscreen API is available, and the dialog becomes the fallback shell.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the state mirrors the browser's fullscreenchange event, which no render input holds
   useEffect(() => {
     const box = boxRef.current;
     if (!box || typeof box.requestFullscreen !== "function") return;
