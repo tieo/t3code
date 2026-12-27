@@ -13,7 +13,7 @@ import type {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import { decideThreadAttention } from "./threadAttention.ts";
+import { ATTENTION_TURN_CHANGED_MESSAGE, decideThreadAttention } from "./threadAttention.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1157,6 +1157,33 @@ describe("delegated limit recovery sweep", () => {
       });
       expect(unexpected.dispatched).toHaveLength(1);
       expect(unexpected.warnings).toHaveLength(1);
+    }),
+  );
+
+  // state:svc.concurrency=alone,out-of-order
+  it.effect("stays quiet when a newer turn beats the attention write", () =>
+    Effect.gen(function* () {
+      const candidates = [
+        shell({
+          id: childId,
+          status: "completed",
+          latestRunId: runId,
+          latestRunCompletedAt: at(-60_000),
+          humanPrompt: true,
+        }) as ProjectionStore.ProjectionSettlementCandidate,
+      ];
+      const alone = yield* runInitialSweep({ candidates });
+      expect(alone.warnings).toEqual([]);
+      const result = yield* runInitialSweep({
+        candidates,
+        dispatchError: new Orchestrator.OrchestratorDispatchError({
+          commandId: CommandId.make("cmd-stale"),
+          commandType: "thread.metadata.update",
+          cause: ATTENTION_TURN_CHANGED_MESSAGE,
+        }),
+      });
+      expect(result.dispatched.map((command) => command.type)).toEqual(["thread.metadata.update"]);
+      expect(result.warnings).toEqual([]);
     }),
   );
 

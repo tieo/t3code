@@ -302,7 +302,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { protectsReview } from "./threadAttention.ts";
+import { ATTENTION_TURN_CHANGED_MESSAGE, protectsReview } from "./threadAttention.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -8033,7 +8033,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "The turn changed before its attention status could be recorded.",
+          cause: ATTENTION_TURN_CHANGED_MESSAGE,
         });
       }
       if (command.attention && thread.attention?.runId === command.attention.runId) return;
