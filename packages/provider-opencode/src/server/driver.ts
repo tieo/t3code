@@ -452,8 +452,8 @@ export const OpenCodeDriver: ProviderDriver<
       serverPassword: effectiveConfig.serverPassword,
       directory: host.paths.cwd,
       environment: processEnv,
-      configureOwnedEnvironment: (environment) =>
-        Effect.gen(function* () {
+      configureOwnedEnvironment: Effect.fn("OpenCodeDriver.configureOwnedEnvironment")(
+        function* (environment: NodeJS.ProcessEnv) {
           const settings = yield* host.settings.get;
           const runtime = yield* runtimeProbe.lastSuccess;
           const mode =
@@ -465,13 +465,16 @@ export const OpenCodeDriver: ProviderDriver<
             nativeMcpServersOff(settings),
             mode,
           );
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not read agent MCP settings for OpenCode.", { error }).pipe(
-              Effect.as(environment),
+        },
+        (effect, environment) =>
+          effect.pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not read agent MCP settings for OpenCode.", { error }).pipe(
+                Effect.as(environment),
+              ),
             ),
           ),
-        ),
+      ),
       // Read at spawn, including after idle expiry. A shared server keeps its
       // setting until it exits so a toggle cannot interrupt another thread.
       disableBackgroundCompaction: Effect.gen(function* () {

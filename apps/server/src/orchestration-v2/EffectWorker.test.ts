@@ -224,7 +224,8 @@ it.effect.each([
   "scopes delegation holds to the allowance that was exhausted ($id)",
   ({ id, initiallyStarted }) => {
     const instanceId = ProviderInstanceId.make("antigravity");
-    const resetAt = new Date(60_000).toISOString();
+    const resetAt = DateTime.formatIso(DateTime.makeUnsafe(60_000));
+    const checkedAt = DateTime.formatIso(DateTime.makeUnsafe(1));
     const models = ["gemini-pro", "claude-sonnet"];
     const provider: ServerProvider = {
       instanceId,
@@ -234,12 +235,12 @@ it.effect.each([
       version: null,
       status: "ready",
       auth: { status: "authenticated" },
-      checkedAt: new Date(1).toISOString(),
+      checkedAt,
       models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
       slashCommands: [],
       skills: [],
       usageLimits: {
-        checkedAt: new Date(1).toISOString(),
+        checkedAt,
         windows: [{ id, label: id, kind: "session", usedPercent: 100, resetsAt: resetAt }],
       },
     };

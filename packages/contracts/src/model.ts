@@ -246,7 +246,7 @@ interface ProviderDefinition {
   readonly completeModelCatalog?: boolean;
 }
 
-export const PROVIDER_DEFINITIONS: Partial<Record<ProviderDriverKind, ProviderDefinition>> = {
+export const PROVIDER_DEFINITIONS: Readonly<Record<ProviderDriverKind, ProviderDefinition>> = {
   [ProviderDriverKind.make("antigravity")]: {
     label: "Antigravity",
     apiHost: "daily-cloudcode-pa.googleapis.com",

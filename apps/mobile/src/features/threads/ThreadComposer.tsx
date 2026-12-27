@@ -1119,7 +1119,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         {modelUnavailable ? (
           <Button
             label={
-              modelSelectionSendBlockReason(workspaceConfig, currentModelSelection, m) ??
+              modelSelectionSendBlockReason(workspaceConfig, currentModelSelection, messages) ??
               gt`Model unavailable. Open model settings.`
             }
             tone="text"

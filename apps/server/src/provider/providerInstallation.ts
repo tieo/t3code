@@ -38,6 +38,7 @@ import {
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
+const hasServerUrl = Schema.is(Schema.Struct({ serverUrl: Schema.String }));
 const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
@@ -258,8 +259,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     if (
       refuseCustomExecutable &&
       (vendorCliInstallCommand(driver, platform === "win32" ? "windows" : "linux") === null ||
-        (Schema.is(Schema.Struct({ serverUrl: Schema.String }))(config) &&
-          config.serverUrl.trim() !== ""))
+        (hasServerUrl(config) && config.serverUrl.trim() !== ""))
     ) {
       return yield* new ProviderSetupError({
         instanceId,

@@ -106,6 +106,25 @@ export const pickAgent = <Agent extends { readonly id: string; readonly label: s
     }
   });
 
+/** OpenCode 2 accepts a model in its interactive mini command; OpenCode 1 accepts it at root. */
+const openCodeModelPrefix = Effect.fn("triage.openCodeModelPrefix")(function* (
+  command: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  const version = yield* resolveSpawnCommand(command, ["--version"], { env: environment });
+  return yield* Effect.promise(
+    (signal) =>
+      new Promise<ReadonlyArray<string>>((resolve) => {
+        NodeChildProcess.execFile(
+          version.command,
+          [...version.args],
+          { env: environment, shell: version.shell, signal, timeout: 5000, windowsHide: true },
+          (error, stdout) => resolve(!error && /\bv?2\./.test(stdout.trim()) ? ["mini"] : []),
+        );
+      }),
+  );
+});
+
 const runInteractiveSession = Effect.fn("triage.runInteractiveSession")(function* (input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -284,28 +303,10 @@ export const triageCommand = Command.make("triage", {
           : yield* resolveCommandPath(selected.command, { env: environment });
       const command = onPath === null ? selected.command : NodePath.resolve(onPath);
       const modelArgs = model === undefined ? [] : ["--model", model];
-      // OpenCode 2 accepts a model in its interactive mini command; OpenCode 1 accepts it at root.
-      const prefix = yield* Effect.gen(function* () {
-        if (selected.id !== "opencode" || model === undefined) return [];
-        const version = yield* resolveSpawnCommand(command, ["--version"], { env: environment });
-        return yield* Effect.promise(
-          (signal) =>
-            new Promise<ReadonlyArray<string>>((resolve) => {
-              NodeChildProcess.execFile(
-                version.command,
-                [...version.args],
-                {
-                  env: environment,
-                  shell: version.shell,
-                  signal,
-                  timeout: 5000,
-                  windowsHide: true,
-                },
-                (error, stdout) => resolve(!error && /\bv?2\./.test(stdout.trim()) ? ["mini"] : []),
-              );
-            }),
-        );
-      });
+      const prefix =
+        selected.id === "opencode" && model !== undefined
+          ? yield* openCodeModelPrefix(command, environment)
+          : [];
       const spawnSpec = yield* resolveSpawnCommand(
         command,
         [...prefix, ...modelArgs, ...(selected.promptArgs ?? []), launchPrompt],

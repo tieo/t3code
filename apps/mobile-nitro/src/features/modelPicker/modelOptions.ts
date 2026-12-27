@@ -282,5 +282,9 @@ export function isModelSelectionUnavailable(
   ) {
     return true;
   }
+  // An account that is set up but that the server lists no provider for cannot take a message.
+  if (!provider && driver) {
+    return true;
+  }
   return providerSendBlock(provider, selection.model) !== null;
 }

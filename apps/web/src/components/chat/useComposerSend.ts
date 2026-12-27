@@ -939,7 +939,7 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       const reason = getProviderSendBlockReason(provider?.snapshot, ctxSelectedModel, m);
       if (reason) {
-        setThreadError(threadIdForSend, reason);
+        setThreadError(activeThread.id, reason);
         return;
       }
     }
