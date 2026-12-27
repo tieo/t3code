@@ -160,7 +160,7 @@ export type OrchestratorFixtureInputStep =
       >["creationSource"];
     }
   | {
-      readonly type: "cancel_queued_run";
+      readonly type: "cancel_queued_run" | "start_queued_run";
       readonly targetRunIndex: number;
     }
   | {
@@ -557,7 +557,9 @@ export function materializeFixtureInput(input: {
               activeRunDispatchKeys.add(key);
             } else if (!(
               nextStep !== undefined &&
-              (nextStep.type === "steer" || nextStep.type === "restart") &&
+              (nextStep.type === "steer" ||
+                nextStep.type === "restart" ||
+                nextStep.type === "start_queued_run") &&
               nextStep.targetRunIndex === runIndex
             )) {
               steps.push({ type: "await_thread_idle", threadId: ids.threadId });
@@ -599,6 +601,18 @@ export function materializeFixtureInput(input: {
           }
           break;
         }
+        case "start_queued_run":
+          pushDispatch({
+            type: "queued-run.start",
+            commandId: yield* idAllocator.allocate.command({
+              family: input.scenario,
+              commandName: `start-queued-run-${step.targetRunIndex}`,
+            }),
+            threadId: ids.threadId,
+            runId: runIdFor(step.targetRunIndex),
+          });
+          steps.push({ type: "await_thread_idle", threadId: ids.threadId });
+          break;
         case "cancel_queued_run":
           pushDispatch({
             type: "queued-run.cancel",

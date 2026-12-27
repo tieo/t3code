@@ -166,6 +166,15 @@ const CONVERSATION_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
   "failed",
 ]);
 
+// Requests settle through their runtime request, and child work can outlive the root turn.
+const SWEEP_EXCLUDED = new Set<OrchestrationV2TurnItem["type"]>([
+  "user_message",
+  "notification",
+  "user_input_request",
+  "approval_request",
+  "subagent",
+]);
+
 function runsOffNativeBranch(input: {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">;
   readonly providerThreadId: ProviderThreadId;
@@ -455,17 +464,9 @@ export const layer: Layer.Layer<
           }),
         );
       const terminalRunIds = new Set(records.runs.map((run) => run.id));
-      // Subagent/workflow items legitimately continue across a completed turn.
-      const excluded = new Set([
-        "user_message",
-        "notification",
-        "user_input_request",
-        "subagent",
-        "workflow",
-      ]);
       const zombies = records.turnItems.filter(
         (item) =>
-          !excluded.has(item.type) &&
+          !SWEEP_EXCLUDED.has(item.type) &&
           match(item, item.runId, item.runId !== null && terminalRunIds.has(item.runId)),
       );
       if (zombies.length === 0) return [];
@@ -827,6 +828,9 @@ export const layer: Layer.Layer<
               if (yield* repeatsEndedRootTurn(input, input.event)) return [];
               const providerTurn = yield* withTurnTiming(input, input.event.providerTurn);
               const endedTurnId = input.event.providerTurn.id;
+              // Only the root's turn.terminal says whether commands survived a failed prompt.
+              const deferCommands =
+                providerTurn.status === "failed" && providerTurn.runAttemptId !== null;
               return [
                 ...(isEndedProviderTurn(input.event.providerTurn.status)
                   ? [
@@ -838,8 +842,12 @@ export const layer: Layer.Layer<
                       )),
                       ...(input.event.threadId === undefined
                         ? []
-                        : yield* sweepZombieTurnItems(input, input.event.threadId, (item, runId) =>
-                            itemBelongsToTurn(item, runId, endedTurnId, input.runId),
+                        : yield* sweepZombieTurnItems(
+                            input,
+                            input.event.threadId,
+                            (item, runId) =>
+                              !(deferCommands && item.type === "command_execution") &&
+                              itemBelongsToTurn(item, runId, endedTurnId, input.runId),
                           )),
                     ]
                   : []),
@@ -922,13 +930,6 @@ export const layer: Layer.Layer<
               // A late publish for an already-ended turn/run (its exec session
               // died after the adapter's finish pass) must not resurrect the
               // item as running in the projection.
-              const sweepExcluded = new Set([
-                "user_message",
-                "notification",
-                "user_input_request",
-                "subagent",
-                "workflow",
-              ]);
               const itemOpen = ["idle", "pending", "running", "waiting"].includes(incoming.status);
               const ownTurnId = "providerTurnId" in incoming ? incoming.providerTurnId : null;
               const storedTurn =
@@ -954,7 +955,7 @@ export const layer: Layer.Layer<
                 );
               const zombie =
                 itemOpen &&
-                !sweepExcluded.has(incoming.type) &&
+                !SWEEP_EXCLUDED.has(incoming.type) &&
                 ((storedTurn !== undefined && isEndedProviderTurn(storedTurn.status)) || runEnded);
               const now = yield* DateTime.now;
               const settled = zombie
@@ -1053,6 +1054,8 @@ export const layer: Layer.Layer<
               return [];
             case "turn.terminal":
               const terminalTurnId = input.event.providerTurnId;
+              const childrenContinue =
+                "childTurnsContinue" in input.event && input.event.childTurnsContinue === true;
               const ended = [
                 ...(yield* dismissNativeRequests(
                   input,
@@ -1061,8 +1064,12 @@ export const layer: Layer.Layer<
                   input.event.retainedRuntimeRequestIds,
                 )),
                 ...(yield* endRootProviderTurn(input, input.event)),
-                ...(yield* sweepZombieTurnItems(input, input.threadId, (item, runId) =>
-                  itemBelongsToTurn(item, runId, terminalTurnId, input.runId),
+                ...(yield* sweepZombieTurnItems(
+                  input,
+                  input.threadId,
+                  (item, runId) =>
+                    !(childrenContinue && item.type === "command_execution") &&
+                    itemBelongsToTurn(item, runId, terminalTurnId, input.runId),
                 )),
               ];
               // Run execution owns the failure row for a provider that never started.

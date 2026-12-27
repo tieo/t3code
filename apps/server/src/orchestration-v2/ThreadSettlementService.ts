@@ -691,12 +691,17 @@ export const make = Effect.gen(function* () {
               feedback: thread.attentionFeedback,
             });
             if (attention.runId !== thread.attention?.runId) {
-              yield* orchestrator.dispatch({
+              const result = yield* orchestrator.dispatch({
                 type: "thread.metadata.update",
                 commandId: CommandId.make(`server:turn-attention:${runId}`),
                 threadId: id,
                 attention,
               });
+              // Only the sweep that committed this decision can act on its snapshot.
+              if (result.replayed || result.storedEvents.length === 0) {
+                waitingSnoozedIds.add(id);
+                return;
+              }
             }
             if (protectsReview(attention)) {
               // No deadline, job, or subsequent sweep may dispose of a disputed result.

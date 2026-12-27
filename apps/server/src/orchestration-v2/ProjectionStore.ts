@@ -11401,7 +11401,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       from: number,
       through: number,
     ) {
-      // Every rendered page and MCP app sets inline_work_output. A stopped recording does not, but
+      // Only dynamic tools set inline_work_output. A stopped recording does not, but
       // its result is a few short fields. Other tool outputs, gigabytes in a long thread, stay unread.
       const hasRenderMarker = sql`CASE
         WHEN item.inline_work_output = 1 THEN item.payload_json LIKE '%htmlRender%'
@@ -11447,7 +11447,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         json_each(item.payload_json, '$.questions') AS question
       WHERE item.thread_id = ${threadId}
         AND item.type = 'user_input_request'
-        AND ${isRenderInRuns}
+        AND ${itemInRuns}
         AND json_type(question.value, '$.decision.htmlRender.attachmentId') = 'text'
     `,
       ]);
