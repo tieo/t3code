@@ -32,6 +32,9 @@ import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
+const makeClientWorkspace = FileSystem.FileSystem.pipe(
+  Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-client-target-" })),
+);
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
@@ -62,7 +65,6 @@ const clientLaunchHarness = (input: {
     model: "claude-opus",
   };
   const projectDefaultModel = input.overrideModel === undefined ? modelSelection : null;
-  const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
   // Only tests supplying a real folder can probe Git for the default worktree base.
   const defaultThreadEnvMode =
     input.defaultThreadEnvMode ?? (input.workspaceRoot === undefined ? "local" : undefined);
@@ -106,6 +108,7 @@ const clientLaunchHarness = (input: {
   const layerSeed = Layer.effectDiscard(
     Effect.gen(function* () {
       const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const workspaceRoot = input.workspaceRoot ?? (yield* makeClientWorkspace);
       yield* projectStore.apply({
         sequence: 1,
         eventId: EventId.make("seed:project:client-target"),
@@ -608,6 +611,7 @@ it.effect("a launch on a signed-out provider creates no thread; unknown status l
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const workspaceRoot = yield* makeClientWorkspace.pipe(Effect.provide(NodeServices.layer));
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const providers: ServerProvider[] = ["claudeAgent", "codex"].map((driver) => ({
         instanceId: ProviderInstanceId.make(driver),
@@ -636,7 +640,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
           driver === "codex"
             ? [
                 {
-                  cwd: "/projects/client-target",
+                  cwd: workspaceRoot,
                   checkedAt: "2026-01-01T00:00:00Z",
                   slashCommands: [],
                   skills: [],
@@ -652,6 +656,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
         runtimeModeCeiling: "auto",
         launched,
         providers,
+        workspaceRoot,
       });
       const launchWith = (instanceId: string, model: string) =>
         call("t3_thread_launch", {
@@ -888,10 +893,12 @@ it.effect("a launch binds only an existing checkout that is one of the project's
 it.effect("a launch into a new worktree creates nothing when its base ref has no commit", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const workspaceRoot = yield* makeClientWorkspace.pipe(Effect.provide(NodeServices.layer));
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
+        workspaceRoot,
         checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
           workspaceStrategy.type !== "worktree"
             ? Effect.void
@@ -900,7 +907,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
                   new ThreadLaunch.ThreadLaunchBaseRefError({
                     projectId,
                     projectTitle: "Client target",
-                    workspaceRoot: "/projects/client-target",
+                    workspaceRoot,
                     baseRef: workspaceStrategy.baseRef,
                   }),
                 )
@@ -930,7 +937,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
       expect(refused).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining(
-          'Base ref "t3/renamed" does not resolve to a commit in project "Client target" (/projects/client-target). No thread was created. Pass a branch, tag, or commit that exists there',
+          `Base ref "t3/renamed" does not resolve to a commit in project "Client target" (${workspaceRoot}). No thread was created. Pass a branch, tag, or commit that exists there`,
         ),
       });
       expect((yield* launchFrom("main", "feature/taken")).at(-1)?.result).toMatchObject({
