@@ -25,10 +25,19 @@ class RedactError extends Schema.TaggedError<RedactError>()("RedactError", {
   }
 }
 
-// Never an argument: arguments reach shell history and the process list.
-const readSecret = Effect.gen(function* () {
-  if (!process.stdin.isTTY) return NodeFS.readFileSync(0, "utf8").replace(/\r?\n$/, "");
-  return Redacted.value(yield* Prompt.run(Prompt.Password({ message: "Value to redact" })));
+// Never an argument: arguments reach shell history and the process list. Piped input carries
+// one value per line, so every known secret goes in a single pass over the stores.
+const readSecrets = Effect.gen(function* () {
+  if (!process.stdin.isTTY) {
+    return [
+      ...new Set(
+        NodeFS.readFileSync(0, "utf8")
+          .split(/\r?\n/)
+          .filter((line) => line.length > 0),
+      ),
+    ];
+  }
+  return [Redacted.value(yield* Prompt.run(Prompt.Password({ message: "Value to redact" })))];
 });
 
 export const redactCommand = Command.make("redact", {
@@ -43,7 +52,7 @@ export const redactCommand = Command.make("redact", {
   ),
 }).pipe(
   Command.withDescription(
-    "Remove a secret from the event log, projections, search, attachments, logs and provider transcripts. Stop the server and every agent CLI first. Reads the value from a hidden prompt or from standard input.",
+    "Remove secrets from the event log, projections, search, attachments, logs and provider transcripts. Stop the server and every agent CLI first. Reads values from a hidden prompt or from standard input, one per line.",
   ),
   Command.withHandler(
     Effect.fn("cli.redact")(function* (flags) {
@@ -59,12 +68,14 @@ export const redactCommand = Command.make("redact", {
         }
         const values: ReadonlyArray<string> = Option.isSome(flags.item)
           ? itemContent(paths.dbPath, flags.item.value)
-          : [yield* readSecret];
+          : yield* readSecrets;
         if (values.length === 0 || values.some((value) => value.length < MIN_SECRET_LENGTH)) {
           return yield* new RedactError({
             detail: Option.isSome(flags.item)
               ? "No message or turn item with that id has content to redact."
-              : `The value needs at least ${MIN_SECRET_LENGTH} characters.`,
+              : values.length === 0
+                ? "No value was given."
+                : `Every value needs at least ${MIN_SECRET_LENGTH} characters.`,
           });
         }
         const scope = yield* redactionRoots({ baseDir: paths.baseDir, paths, also: flags.also });

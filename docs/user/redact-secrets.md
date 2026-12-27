@@ -11,7 +11,8 @@ Rotate the secret first. It has already been sent to the model provider.
 
 1. Quit T3 Code, or stop the server (`t3 service stop`). Close agent CLIs running in terminals.
 2. On that machine, as the user that runs the server, run `t3 redact` and paste the value at the
-   hidden prompt. For a value with several lines, pipe it in: `t3 redact < file`, then delete the file.
+   hidden prompt. To remove several values in one pass, pipe them in, one per line:
+   `t3 redact < file`, then delete the file.
 3. Start the server again.
 
 If the server uses another data directory, add `--base-dir <path>`. Add `--also <path>` for backups

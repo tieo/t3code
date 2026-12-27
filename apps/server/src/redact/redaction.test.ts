@@ -16,8 +16,9 @@ import { itemContent, secretForms } from "./redaction.ts";
 
 // A dummy with characters that JSON and URLs escape.
 const SECRET = 'dummy-token "A1\\B2" not-a-real-credential';
+const SECOND = "second-dummy-key-9f8e7d6c5b";
 
-/** Every file under `root` that holds any form of the dummy. */
+/** Every file under `root` that holds any form of either dummy. */
 function copies(root: string): ReadonlyArray<string> {
   return NodeFS.readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
@@ -25,10 +26,11 @@ function copies(root: string): ReadonlyArray<string> {
     .filter((path) => {
       const raw = NodeFS.readFileSync(path);
       const data = path.endsWith(".gz") ? NodeZlib.gunzipSync(raw) : raw;
-      return secretForms([SECRET]).some((form) => data.includes(form));
+      return secretForms([SECRET, SECOND]).some((form) => data.includes(form));
     });
 }
 
+// state:svc.data=current,shell-or-markup-characters
 it.layer(NodeServices.layer)("redaction", (it) => {
   it.effect("leaves no copy of a planted secret in any store", () =>
     Effect.gen(function* () {
@@ -41,7 +43,10 @@ it.layer(NodeServices.layer)("redaction", (it) => {
         Effect.provide(NodeSqliteClient.layer({ filename: paths.dbPath })),
       );
 
-      const payload = JSON.stringify({ text: `use ${SECRET} please`, role: "user" });
+      const payload = JSON.stringify({
+        text: `use ${SECRET} please and ${SECOND} too`,
+        role: "user",
+      });
       const db = new NodeSqlite.DatabaseSync(paths.dbPath);
       db.exec("PRAGMA journal_mode = WAL");
       db.prepare(
@@ -72,7 +77,7 @@ it.layer(NodeServices.layer)("redaction", (it) => {
       );
       NodeFS.writeFileSync(paths.providerEventLogPath, `{"delta":"${SECRET.slice(0, 9)}"}`);
       assert.isAbove(copies(home).length, 3);
-      assert.deepEqual(itemContent(paths.dbPath, "m1"), [`use ${SECRET} please`]);
+      assert.deepEqual(itemContent(paths.dbPath, "m1"), [`use ${SECRET} please and ${SECOND} too`]);
 
       const scope = yield* redactionRoots({
         baseDir,
@@ -81,14 +86,17 @@ it.layer(NodeServices.layer)("redaction", (it) => {
         userHome: home,
         environment: {},
       });
-      const report = yield* redactHome({ paths, ...scope, values: [SECRET] });
+      const report = yield* redactHome({ paths, ...scope, values: [SECRET, SECOND] });
 
       assert.deepEqual(report.remaining, []);
       assert.deepEqual(copies(home), []);
       assert.isFalse(NodeFS.existsSync(paths.providerEventLogPath));
       const after = new NodeSqlite.DatabaseSync(paths.dbPath, { readOnly: true });
       const row = after.prepare("SELECT payload_json FROM orchestration_events").get();
-      assert.strictEqual(JSON.parse(String(row?.["payload_json"])).text, "use [redacted] please");
+      assert.strictEqual(
+        JSON.parse(String(row?.["payload_json"])).text,
+        "use [redacted] please and [redacted] too",
+      );
       const found = after
         .prepare(
           `SELECT COUNT(*) AS n FROM orchestration_v2_message_search
