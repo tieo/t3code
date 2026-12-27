@@ -3663,6 +3663,53 @@ it.effect("ProviderSessionManagerV2 evicts idle sessions past the resident byte 
   }),
 );
 
+it.effect("ProviderSessionManagerV2 keeps listening sessions past the resident byte budget", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const projectId = yield* idAllocator.allocate.project({
+        fixtureName: "provider-session-manager-resident-budget-listening",
+      });
+      const openThread = (name: string) =>
+        Effect.gen(function* () {
+          const threadId = yield* idAllocator.allocate.thread({ fixtureName: name, projectId });
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return providerSessionId;
+        });
+      const first = yield* openThread("provider-session-manager-resident-budget-listening-1");
+      const second = yield* openThread("provider-session-manager-resident-budget-listening-2");
+      // Both sessions carry a listening agent server, so the budget evicts neither,
+      // matching the idle-pin path's listening-server exemption.
+      assert.isTrue(yield* manager.isLive(first));
+      assert.isTrue(yield* manager.isLive(second));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: ExclusiveCapabilities,
+          maxResidentProviderBytes: 300 * 1024 * 1024,
+          portDiscoveryLayer: PortScanner.layerTestWith({
+            hasAgentServerForThreads: () => Effect.succeed(true),
+          }),
+        }),
+      ),
+      Effect.scoped,
+    );
+  }),
+);
+
 it.effect(
   "ProviderSessionManagerV2 archives a delivered delegated child only once across parent detaches",
   () =>

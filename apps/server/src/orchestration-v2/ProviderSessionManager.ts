@@ -2370,11 +2370,21 @@ export const layerWithOptions = (
           DEFAULT_RESIDENT_PROVIDER_BYTES;
         let entries = [...(yield* Ref.get(sessions)).values()];
         let total = entries.reduce((sum, entry) => sum + estimate(entry), 0);
+        // A listening agent server pins past the idle cap above; the resident
+        // budget must not evict what the pin path explicitly protects.
+        const listeningProviderSessionIds = new Set<ProviderSessionId>();
+        for (const entry of entries) {
+          if (yield* hasListeningAgentServerFor(entry.attachedThreadIds)) {
+            listeningProviderSessionIds.add(entry.runtime.providerSessionId);
+          }
+        }
         while (total > budget) {
           const victim = entries
             .filter(
               (entry) =>
-                entry.busyTurns.size === 0 && entry.runtime.providerSessionId !== justOpened,
+                entry.busyTurns.size === 0 &&
+                entry.runtime.providerSessionId !== justOpened &&
+                !listeningProviderSessionIds.has(entry.runtime.providerSessionId),
             )
             .sort(
               (a, b) =>
