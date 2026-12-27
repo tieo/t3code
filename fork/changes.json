@@ -1,6 +1,12 @@
 {
   "changes": [
     {
+      "id": "addressed-composer-delivery",
+      "summary": "Keep offline messages addressed to their original thread and inherit user access for agent launches",
+      "terms": ["backup inbox", "agent runtime mode", "thread access mode"],
+      "upstream": []
+    },
+    {
       "id": "linked-thread-decisions",
       "summary": "Keep a session's free-form HTML, context and recommendation with an asynchronous thread question",
       "terms": [

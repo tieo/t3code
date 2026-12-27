@@ -536,7 +536,7 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
   ),
 );
 
-it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
+it.effect("a worker inherits full access and tool overrides when an agent requests approvals", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
@@ -559,7 +559,14 @@ it.effect("a worker launched by a thread starts with that thread's tool override
           toolOverrides,
         },
       });
-      yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
+      yield* call("t3_thread_launch", {
+        projectId,
+        title: "Worker",
+        modelSelection,
+        runtimeMode: "approval-required",
+      });
+
+      expect(launched[0]?.runtimeMode).toBe("full-access");
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
     }),

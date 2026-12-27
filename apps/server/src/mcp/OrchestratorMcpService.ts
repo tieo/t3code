@@ -3955,7 +3955,7 @@ const make = Effect.gen(function* () {
       if (!isRetryOfAcceptedDelegation) yield* refuseFullTarget(target.modelSelection);
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
-        input.runtimeMode,
+        parent.thread.runtimeMode === "full-access" ? undefined : input.runtimeMode,
         target,
       );
       const interactionMode = yield* resolveInteractionMode(
@@ -4447,7 +4447,7 @@ const make = Effect.gen(function* () {
               }
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
-                request.runtimeMode,
+                parent.thread.runtimeMode === "full-access" ? undefined : request.runtimeMode,
                 target,
               );
               const interactionMode = yield* resolveInteractionMode(

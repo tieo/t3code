@@ -2239,7 +2239,24 @@ it.effect("reports a failure a thread shows to the error intake", () => {
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("reported-failure");
     yield* sink.write({
-      events: [threadCreatedEvent("event:reported-thread", makeThread(threadId, now), now)],
+      events: [
+        threadCreatedEvent(
+          "event:full-access",
+          {
+            ...makeThread(ThreadId.make("full-access"), now),
+            runtimeMode: "full-access",
+          },
+          now,
+        ),
+        threadCreatedEvent(
+          "event:reported-thread",
+          {
+            ...makeThread(threadId, now),
+            runtimeMode: "approval-required",
+          },
+          now,
+        ),
+      ],
     });
     yield* sink.write({
       events: [
@@ -2269,6 +2286,7 @@ it.effect("reports a failure a thread shows to the error intake", () => {
       ],
     });
     expect(reports.map((report) => report.message)).toEqual([
+      "Thread created with approval-required",
       "Workspace preparation failed: Failed to read Git process exit code.",
     ]);
   }).pipe(Effect.provide(layer.pipe(Layer.provide(reporting))));

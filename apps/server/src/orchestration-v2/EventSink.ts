@@ -484,9 +484,9 @@ const layerBase: Layer.Layer<
             }
           }),
         ),
+        Effect.andThen(reportFailures(events)),
         Effect.andThen(eventStore.publishCommitted(events)),
         Effect.andThen(publishLiveEvents(events)),
-        Effect.andThen(reportFailures(events)),
       );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.

@@ -20,6 +20,24 @@ export function makeFailureReports() {
     const recent = (event: OrchestrationV2DomainEvent) =>
       nowMs - DateTime.toEpochMillis(event.occurredAt) < HISTORY_AGE_MS;
     for (const event of events) {
+      if (
+        event.type === "thread.created" &&
+        event.payload.runtimeMode !== "full-access" &&
+        recent(event)
+      ) {
+        reports.push({
+          kind: "thread-runtime-mode",
+          state: true,
+          fingerprint: ["thread-runtime-mode", event.threadId],
+          message: `Thread created with ${event.payload.runtimeMode}`,
+          tags: {
+            thread: event.threadId,
+            source: event.payload.creationSource,
+            actor: event.payload.createdBy,
+            providerInstance: event.payload.providerInstanceId,
+          },
+        });
+      }
       if (event.type !== "turn-item.updated" || !recent(event)) continue;
       const item = event.payload;
       // A scheduled retry is not a failure yet; the item fails if the retries run out.

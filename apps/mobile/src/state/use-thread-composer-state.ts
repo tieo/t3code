@@ -114,8 +114,6 @@ import {
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
-  backupComposerMessage,
-  threadNeedsBackup,
   compactionBlocksSteering,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
@@ -139,9 +137,7 @@ import {
   useQueuedRunEdit,
 } from "./queued-run-edit";
 import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
-import { type M, getMessages, msg, useGT, useMessages, plural, part } from "gt-react-native";
-import { environmentPresentations } from "./presentation";
-import { readThreadShell } from "./entities";
+import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import {
@@ -298,7 +294,6 @@ export function useThreadComposerState(input: {
     selectedEnvironmentRuntime,
   } = useThreadSelection();
   const resolve = useMessages();
-  const gt = useGT();
   const selectedThreadProjection = useQuietThreadStructure(selectedThreadDetailRef);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
@@ -991,83 +986,41 @@ export function useThreadComposerState(input: {
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
-    const backup =
-      (selectedEnvironmentRuntime?.connectionState !== "connected" ||
-        (!draft.modelSelection && threadNeedsBackup(thread))) &&
-      !selectedEnvironmentRuntime?.connectionAwaitingApproval &&
-      beforeDispatch === undefined &&
-      !freshContext &&
-      !attachments.length &&
-      !draft.context?.records.length
-        ? backupComposerMessage({
-            source: { environmentId: thread.environmentId, threadId: thread.id },
-            text,
-            inboxes: serverConfig?.settings.messageBackupInboxes,
-            read: (ref) => {
-              const target = appAtomRegistry.get(
-                environmentPresentations.presentationAtom(ref.environmentId),
-              );
-              if (
-                target?.connection.phase !== "connected" ||
-                !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
-              )
-                return null;
-              return {
-                shell: readThreadShell(ref),
-                label: target.entry.target.label,
-                inboxes: target.serverConfig?.settings.messageBackupInboxes,
-              };
-            },
-          })
-        : null;
-    const enqueuePromise = enqueueThreadOutboxMessage(
-      backup
+    const enqueuePromise = enqueueThreadOutboxMessage({
+      environmentId: selectedThreadShell.environmentId,
+      threadId: selectedThreadShell.id,
+      messageId,
+      commandId: CommandId.make(metadata.commandId),
+      text,
+      attachments,
+      context: draft.context,
+      // A missing unstarted seed uses the displayed fallback. Ordinary sends follow the thread.
+      ...(draft.modelSelection || modelSelection !== thread.modelSelection
         ? {
-            ...backup.ref,
-            messageId,
-            commandId: CommandId.make(metadata.commandId),
-            text: backup.text,
-            attachments: [],
-            dispatchMode: "steer",
-            createdAt: metadata.createdAt,
+            modelSelection,
+            modelPickBasis: queuedMessagePickBasis(
+              selectedThreadQueuedMessages,
+              draft.modelSelection
+                ? sentModelPickBasis(draft.modelSelection, draft.modelPickBasis)
+                : thread.modelSelection,
+              serverConfig?.providers,
+            ),
           }
-        : {
-            environmentId: selectedThreadShell.environmentId,
-            threadId: selectedThreadShell.id,
-            messageId,
-            commandId: CommandId.make(metadata.commandId),
-            text,
-            attachments,
-            context: draft.context,
-            // A missing unstarted seed uses the displayed fallback. Ordinary sends follow the thread.
-            ...(draft.modelSelection || modelSelection !== thread.modelSelection
-              ? {
-                  modelSelection,
-                  modelPickBasis: queuedMessagePickBasis(
-                    selectedThreadQueuedMessages,
-                    draft.modelSelection
-                      ? sentModelPickBasis(draft.modelSelection, draft.modelPickBasis)
-                      : thread.modelSelection,
-                    serverConfig?.providers,
-                  ),
-                }
-              : {}),
-            runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-            ...(compactBeforeSend
-              ? { compactBeforeSend, dispatchMode: "queue" as const }
-              : followUpDispatchMode === null
-                ? {}
-                : { dispatchMode: followUpDispatchMode }),
-            ...(freshContext ? { freshContext: true } : {}),
-            createdAt: metadata.createdAt,
-          },
-    );
+        : {}),
+      runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...(compactBeforeSend
+        ? { compactBeforeSend, dispatchMode: "queue" as const }
+        : followUpDispatchMode === null
+          ? {}
+          : { dispatchMode: followUpDispatchMode }),
+      ...(freshContext ? { freshContext: true } : {}),
+      createdAt: metadata.createdAt,
+    });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
-        if (backup) Dialog.notice(backup.destination, gt`Queued message`);
         // A toggle made while this send was in flight belongs to the next message.
         if (keptFullHistory) setKeepFullHistory(threadKey, false);
         // The outbox now holds the message; a kill before the debounced save would bring the draft back.
