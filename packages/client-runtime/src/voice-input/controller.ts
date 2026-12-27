@@ -861,27 +861,24 @@ export class VoiceInputController {
       const capturedDraft = this.capturedDraft;
       let transcript: string;
       try {
+        let liveText: string | null = null;
         try {
           const live = this.liveTranscription ? await this.liveTranscription : null;
           if (live && "error" in live) throw live.error;
-          transcript =
-            live?.text ??
-            (await runTranscriptionOperation(() =>
-              transcription.streaming
-                ? transcription.streaming.finish({ signal })
-                : transcription.transcribe(recordingUri!, { signal }),
-            ));
+          liveText = live?.text ?? null;
+          const stream = transcription.streaming;
+          if (liveText === null && stream) {
+            liveText = await runTranscriptionOperation(() => stream.finish({ signal }));
+          }
         } catch (streamError) {
-          // A live stream rides its own socket; when it dies, the recording kept on this device
-          // is uploaded instead, so a dropped connection never costs the words.
-          const streamed = this.liveTranscription !== null || transcription.streaming !== undefined;
-          if (!streamed || !recordingUri || signal.aborted || !this.isCurrent(operationToken))
-            throw streamError;
+          if (!recordingUri || signal.aborted || !this.isCurrent(operationToken)) throw streamError;
           reportClientError({ kind: "voice-stream-lost", level: "warning", error: streamError });
-          transcript = await runTranscriptionOperation(() =>
-            transcription.transcribe(recordingUri, { signal }),
-          );
         }
+        transcript =
+          liveText ??
+          (await runTranscriptionOperation(() =>
+            transcription.transcribe(recordingUri!, { signal }),
+          ));
       } catch (error) {
         if (this.isCurrent(operationToken)) {
           reportClientError({
