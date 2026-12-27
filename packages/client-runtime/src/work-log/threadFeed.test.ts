@@ -3627,6 +3627,17 @@ it("keeps live streaming subscriptions when a reasoning or assistant preview sta
     streamingSource: { type: "assistant_message", itemId: formattingOnlyReply.id },
   });
 
+  // A reply shown as its own row during the run is not repeated on the working line.
+  const shownReply = present(
+    [userMessage(), { ...assistantMessage(at), delivery: "async", text: "Shown reply." }],
+    "zen",
+  );
+  expect(shownReply.some((row) => row.type === "message" && row.message.role === "assistant")).toBe(
+    true,
+  );
+  const shownThinking = shownReply.find((row) => row.type === "thinking");
+  expect(shownThinking?.type === "thinking" ? shownThinking.label : "missing").toBeUndefined();
+
   const groupAlone = present([userMessage(), formattingOnlyReasoning], "showAll").find(
     (row) => row.type === "work-toggle",
   );

@@ -2262,7 +2262,10 @@ function startsResponse(feed: ReadonlyArray<ThreadFeedEntry>, index: number): bo
   });
 }
 
-function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
+function liveAnswerPreview(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  rows: ReadonlyArray<ThreadFeedEntry>,
+): {
   readonly line: string | null;
   readonly streamingSource?: ThreadFeedStreamingTextSource;
 } | null {
@@ -2288,6 +2291,12 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
       if (line === "") {
         pendingStreamingSource ??= streamingSource;
         continue;
+      }
+      // A reply that already has its own row is not repeated on the working line.
+      if (rows.some((row) => row.type === "message" && row.message.id === entry.message.id)) {
+        return pendingStreamingSource === undefined
+          ? null
+          : { line: null, streamingSource: pendingStreamingSource };
       }
       const effectiveSource = pendingStreamingSource ?? streamingSource;
       return {
@@ -2837,7 +2846,7 @@ export function deriveThreadFeedPresentation(
         isLiveSubagentTurnItem(projectedItem.item),
       ).length === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
-      const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
+      const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed, result);
       result.push(
         thinkingRow(
           activeWorkStartedAt,
