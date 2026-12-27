@@ -1343,7 +1343,10 @@ it.effect(
         const quietPending = Option.getOrThrow(yield* outbox.get("effect:quiet"));
         assert.equal(quietPending.status, "pending");
         assert.equal(quietPending.attemptCount, 0);
-
+        // The room scenario below counts every drained effect and every start,
+        // so remove the still-held quiet start before it begins.
+        const deleteSql = yield* SqlClient.SqlClient;
+        yield* deleteSql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id = 'effect:quiet'`;
         running.clear();
         heldSince = undefined;
         healthSnapshot = classifyHostHealth(30, 20);
