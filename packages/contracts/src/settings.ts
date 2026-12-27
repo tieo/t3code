@@ -1744,6 +1744,10 @@ export const ServerSettings = Schema.Struct({
   balanceNeverMoveThreadIds: Schema.Array(ThreadId).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Threads whose starts bypass the provider-start pressure gates, like pinned threads. */
+  startPriorityThreadIds: Schema.Array(ThreadId).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   /** Declared cluster scheduling roles for this host (hub, desktop, worker, overflow). */
   hostRoles: Schema.Array(HostNodeRole).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /** Declared hardware/build capabilities for cluster placement admission. */
@@ -2614,6 +2618,7 @@ export const ServerSettingsPatch = Schema.Struct({
   balanceHeavyHostLabels: Schema.optionalKey(Schema.Array(Schema.String)),
   balanceOverflowHostLabels: Schema.optionalKey(Schema.Array(Schema.String)),
   balanceNeverMoveThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
+  startPriorityThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
   hostRoles: Schema.optionalKey(Schema.Array(HostNodeRole)),
   hostCapabilities: Schema.optionalKey(HostNodeCapabilities),
   hostSeatGroups: Schema.optionalKey(Schema.Array(HostSeatGroup)),

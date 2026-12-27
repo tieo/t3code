@@ -1010,6 +1010,26 @@ it.effect(
         createdBy: "agent",
         senderThreadId: orchestratorThreadId,
       });
+      const listedThreadId = ThreadId.make("thread:listed-priority");
+      const listedRunId = RunId.make("run:listed-priority");
+      messagesByRun.set(listedRunId, {
+        createdBy: "agent",
+        senderThreadId: orchestratorThreadId,
+      });
+      const recentHumanThreadId = ThreadId.make("thread:recent-human-two-hours");
+      const recentHumanRunId = RunId.make("run:recent-human-two-hours");
+      messagesByRun.set(recentHumanRunId, {
+        createdBy: "agent",
+        senderThreadId: orchestratorThreadId,
+      });
+      const quietThreadId = ThreadId.make("thread:quiet-thirteen-hours");
+      const quietRunId = RunId.make("run:quiet-thirteen-hours");
+      messagesByRun.set(quietRunId, {
+        createdBy: "agent",
+        senderThreadId: orchestratorThreadId,
+      });
+      // state:humanAge=2h,13h
+      const priorityTestNowMs = yield* Clock.currentTimeMillis;
       const deletedThreadId = ThreadId.make("thread:deleted");
       const deletedRunId = RunId.make("run:deleted");
       messagesByRun.set(deletedRunId, {
@@ -1040,15 +1060,31 @@ it.effect(
               Effect.succeed(messagesByRun.get(targetRunId) as never),
             getThreadShell: (targetThreadId) =>
               Effect.succeed(
-                targetThreadId === pinnedThreadId
-                  ? ({ pinnedAt: {}, latestUserAuthoredMessageAt: null } as never)
-                  : targetThreadId === deletedThreadId
+                targetThreadId === listedThreadId
+                  ? ({ pinnedAt: null, latestUserAuthoredMessageAt: null } as never)
+                  : targetThreadId === recentHumanThreadId
                     ? ({
-                        deletedAt: {},
                         pinnedAt: null,
-                        latestUserAuthoredMessageAt: null,
+                        latestUserAuthoredMessageAt: DateTime.makeUnsafe(
+                          priorityTestNowMs - 2 * 60 * 60_000,
+                        ),
                       } as never)
-                    : (null as never),
+                    : targetThreadId === quietThreadId
+                      ? ({
+                          pinnedAt: null,
+                          latestUserAuthoredMessageAt: DateTime.makeUnsafe(
+                            priorityTestNowMs - 13 * 60 * 60_000,
+                          ),
+                        } as never)
+                      : targetThreadId === pinnedThreadId
+                        ? ({ pinnedAt: {}, latestUserAuthoredMessageAt: null } as never)
+                        : targetThreadId === deletedThreadId
+                          ? ({
+                              deletedAt: {},
+                              pinnedAt: null,
+                              latestUserAuthoredMessageAt: null,
+                            } as never)
+                          : (null as never),
               ),
           });
         }),
@@ -1095,7 +1131,7 @@ it.effect(
                 execute: () => Effect.void,
               }),
             ),
-            ServerSettings.layerTest({}),
+            ServerSettings.layerTest({ startPriorityThreadIds: [listedThreadId] }),
             ProviderTurnControlService.layer.pipe(
               Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
               Layer.provide(baseRuntime),
@@ -1263,6 +1299,38 @@ it.effect(
         yield* TestClock.adjust(Duration.seconds(6));
         yield* worker.drain(10);
         assert.equal(running.size, 15);
+        // Back on the saturated host past the local turn limit: a thread whose
+        // last human message is 2h old and a listed thread with no human
+        // message start at once, while a 13h-old unlisted thread stays held.
+        healthSnapshot = classifyHostHealth(44, 12);
+        yield* outbox.enqueue([
+          {
+            id: "effect:recent-human",
+            threadId: recentHumanThreadId,
+            commandId: CommandId.make("command:recent-human"),
+            request: { type: "provider-turn.start", runId: recentHumanRunId },
+          },
+          {
+            id: "effect:listed",
+            threadId: listedThreadId,
+            commandId: CommandId.make("command:listed"),
+            request: { type: "provider-turn.start", runId: listedRunId },
+          },
+          {
+            id: "effect:quiet",
+            threadId: quietThreadId,
+            commandId: CommandId.make("command:quiet"),
+            request: { type: "provider-turn.start", runId: quietRunId },
+          },
+        ]);
+        yield* worker.drain(5);
+        assert.equal(running.size, 17);
+        assert.isTrue(running.has(recentHumanRunId));
+        assert.isTrue(running.has(listedRunId));
+        assert.isFalse(running.has(quietRunId));
+        const quietPending = Option.getOrThrow(yield* outbox.get("effect:quiet"));
+        assert.equal(quietPending.status, "pending");
+        assert.equal(quietPending.attemptCount, 0);
       }).pipe(Effect.provide(layerEnv));
     }),
 );

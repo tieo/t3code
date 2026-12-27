@@ -192,6 +192,7 @@ describe("wakeBurstLimiter", () => {
     }
   });
 
+  // state:listed=false,true
   it("counts pinned and recently human-driven threads as priority wake targets", () => {
     const nowMs = Date.parse("2026-12-26T00:30:00Z");
     NodeAssert.equal(
@@ -216,6 +217,33 @@ describe("wakeBurstLimiter", () => {
     );
     NodeAssert.equal(
       isPriorityWakeTarget({ pinned: false, latestUserAuthoredAtMs: null, nowMs }),
+      false,
+    );
+    NodeAssert.equal(
+      isPriorityWakeTarget({
+        pinned: false,
+        listed: true,
+        latestUserAuthoredAtMs: null,
+        nowMs,
+      }),
+      true,
+    );
+    NodeAssert.equal(
+      isPriorityWakeTarget({
+        pinned: false,
+        listed: false,
+        latestUserAuthoredAtMs: nowMs - 2 * 60 * 60_000,
+        nowMs,
+      }),
+      true,
+    );
+    NodeAssert.equal(
+      isPriorityWakeTarget({
+        pinned: false,
+        listed: false,
+        latestUserAuthoredAtMs: nowMs - 13 * 60 * 60_000,
+        nowMs,
+      }),
       false,
     );
     NodeAssert.equal(
