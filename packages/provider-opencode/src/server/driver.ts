@@ -48,6 +48,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
+import { readOpenRouterUsageLimits } from "./openRouterLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
@@ -606,13 +607,19 @@ export const OpenCodeDriver: ProviderDriver<
       }),
     );
 
-    // Reads OpenCode's auth.json and credential table for the Go key.
+    // Limits of the accounts behind this instance's own keys: OpenCode Go, or else OpenRouter.
     const legacyUsageLimits = withUsageAccess(
       usageAccess,
-      readOpenCodeGoUsageLimits({
-        enabled: effectiveConfig.enabled,
-        serverUrl: effectiveConfig.serverUrl,
-        environment: processEnv,
+      Effect.gen(function* () {
+        const account = {
+          enabled: effectiveConfig.enabled,
+          serverUrl: effectiveConfig.serverUrl,
+          environment: processEnv,
+        };
+        const go = yield* readOpenCodeGoUsageLimits(account);
+        return go.unavailable?.reason === "unsupported"
+          ? yield* readOpenRouterUsageLimits(account)
+          : go;
       }),
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
