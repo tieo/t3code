@@ -24484,6 +24484,15 @@
   "e530f384a0d19632": "Cancel dictation",
   "27462e1470f4846e": "Preparing voice input",
   "af3f008d527296eb": "Stop voice input",
+  "af4ba254574385f5": [
+    [
+      "picked"
+    ],
+    " no longer applies · ran on ",
+    [
+      "ranOn"
+    ]
+  ],
   "90a904efa41ed1d8": "Open microphone settings",
   "7b24d6356be51736": "Start dictation",
   "6cd19936ba9f9f89": "Retry dictation",

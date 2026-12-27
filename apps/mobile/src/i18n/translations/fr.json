@@ -24397,6 +24397,15 @@
   "e530f384a0d19632": "Annuler la dictée",
   "27462e1470f4846e": "Préparation de la saisie vocale",
   "af3f008d527296eb": "Arrêter la saisie vocale",
+  "af4ba254574385f5": [
+    [
+      "picked"
+    ],
+    " no longer applies · ran on ",
+    [
+      "ranOn"
+    ]
+  ],
   "90a904efa41ed1d8": "Ouvrir les paramètres du microphone",
   "7b24d6356be51736": "Démarrer la dictée",
   "6cd19936ba9f9f89": "Relancer la dictée",

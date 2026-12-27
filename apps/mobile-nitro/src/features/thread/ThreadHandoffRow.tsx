@@ -227,7 +227,9 @@ export function ThreadFullPickDivider(props: {
       label={
         props.fullPick.reason === "model_list"
           ? m(msg`Started on ${{ ranOn }} from the model list · recorded on ${{ picked }}`)
-          : m(msg`${{ picked }} was out of usage · ran on ${{ ranOn }}`)
+          : props.fullPick.reason === "stale_pick"
+            ? m(msg`${{ picked }} no longer applies · ran on ${{ ranOn }}`)
+            : m(msg`${{ picked }} was out of usage · ran on ${{ ranOn }}`)
       }
     />
   );

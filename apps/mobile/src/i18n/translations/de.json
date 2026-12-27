@@ -24432,6 +24432,15 @@
   "e530f384a0d19632": "Diktieren abbrechen",
   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
   "af3f008d527296eb": "Spracheingabe stoppen",
+  "af4ba254574385f5": [
+    [
+      "picked"
+    ],
+    " no longer applies · ran on ",
+    [
+      "ranOn"
+    ]
+  ],
   "90a904efa41ed1d8": "Mikrofoneinstellungen öffnen",
   "7b24d6356be51736": "Diktieren starten",
   "6cd19936ba9f9f89": "Diktieren wiederholen",

@@ -4692,9 +4692,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: now,
         updatedAt: now,
         ...(activeHandoff === null ? modelSwitchSince(projection, queuedRun.modelSelection) : {}),
-        ...(queuedRun.fullModelPick === undefined
-          ? {}
-          : {
+        ...(queuedRun.fullModelPick !== undefined
+          ? {
               fullPick: {
                 from: queuedRun.fullModelPick,
                 to: queuedRun.modelSelection,
@@ -4702,7 +4701,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ? {}
                   : { reason: queuedRun.fullModelPickReason }),
               },
-            }),
+            }
+          : queuedRun.ignoredModelPick !== undefined &&
+              !modelSelectionsEqual(queuedRun.ignoredModelPick, queuedRun.modelSelection)
+            ? {
+                fullPick: {
+                  from: queuedRun.ignoredModelPick,
+                  to: queuedRun.modelSelection,
+                  reason: "stale_pick" as const,
+                },
+              }
+            : {}),
       };
       const handoffTurnItem: OrchestrationV2TurnItem | null =
         activeHandoff === null
@@ -10814,7 +10823,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const ignoredModelPick = staleModelPick(command, projection);
     if (ignoredModelPick !== undefined) {
       const { modelSelection: _stale, modelPickBasis: _basis, ...followsThread } = command;
-      command = followsThread;
+      // The pick lapses, but the switch stays visible: the run and its user message carry the
+      // full pick, so the thread (and the sender, via the run) can see what ran instead.
+      command = {
+        ...followsThread,
+        fullModelPick: ignoredModelPick,
+        fullModelPickReason: "stale_pick",
+      };
     }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);

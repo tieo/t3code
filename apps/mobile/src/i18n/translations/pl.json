@@ -29740,6 +29740,15 @@
   "e530f384a0d19632": "Anuluj dyktowanie",
   "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
   "af3f008d527296eb": "Zatrzymaj wejście głosowe",
+  "af4ba254574385f5": [
+    [
+      "picked"
+    ],
+    " no longer applies · ran on ",
+    [
+      "ranOn"
+    ]
+  ],
   "90a904efa41ed1d8": "Otwórz ustawienia mikrofonu",
   "7b24d6356be51736": "Rozpocznij dyktowanie",
   "6cd19936ba9f9f89": "Ponów dyktowanie",

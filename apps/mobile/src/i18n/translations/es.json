@@ -24529,6 +24529,15 @@
   "e530f384a0d19632": "Cancelar dictado",
   "27462e1470f4846e": "Preparando la entrada de voz",
   "af3f008d527296eb": "Detener la entrada de voz",
+  "af4ba254574385f5": [
+    [
+      "picked"
+    ],
+    " no longer applies · ran on ",
+    [
+      "ranOn"
+    ]
+  ],
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
   "6cd19936ba9f9f89": "Reintentar dictado",
