@@ -236,6 +236,7 @@ describe("Pi MCP tool exposure", () => {
   it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
+      attentionTool: true,
       toolSearchAvailable: true,
       activatesOnRegistration: true,
     });
@@ -245,17 +246,19 @@ describe("Pi MCP tool exposure", () => {
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
     assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
     assert.equal(bridge.servers.length, 0);
-    assert.equal(bridge.tools.length, 8);
+    assert.equal(bridge.tools.length, 10);
     const aliases = [
       "mcp__t3_code__orchestrator_capabilities",
       "mcp__t3_code__delegate_task",
       "mcp__t3_code__task_status",
+      "mcp__t3_code__t3_thread_attention",
       "mcp__t3_code__preview_snapshot",
     ];
     const publicDirect = [
       "mcp__t3-code__orchestrator_capabilities",
       "mcp__t3-code__delegate_task",
       "mcp__t3-code__task_status",
+      "mcp__t3-code__t3_thread_attention",
     ];
     assert.sameMembers(bridge.getActiveTools(), [
       "read",
@@ -272,6 +275,7 @@ describe("Pi MCP tool exposure", () => {
         ["mcp__t3-code__orchestrator_capabilities", "direct"],
         ["mcp__t3-code__delegate_task", "direct"],
         ["mcp__t3-code__task_status", "direct"],
+        ["mcp__t3-code__t3_thread_attention", "direct"],
         ["mcp__t3-code__preview_snapshot", "deferred"],
       ],
     );
