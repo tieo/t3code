@@ -84,6 +84,15 @@ export const MuseDriver: ProviderDriver<
   Path.Path | MuseUsageHome.MuseUsageHome
 > = {
   driverKind: DRIVER_KIND,
+  localStorage: {
+    defaults: [".local/share/muse", ".config/muse"],
+    locations: [
+      { variable: "MUSE_HOME" },
+      { variable: "XDG_DATA_HOME", child: "muse" },
+      { variable: "XDG_STATE_HOME", child: "muse" },
+      { variable: "XDG_CONFIG_HOME", child: "muse" },
+    ],
+  },
   metadata: { displayName: "Muse Code", supportsMultipleInstances: true },
   usage: museUsageReader,
   configSchema: MuseSettings,

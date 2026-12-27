@@ -1,3 +1,4 @@
+import type { ProviderLocalStorage } from "./localStorage.ts";
 // Context tags are runtime singletons; drivers need multiple instances.
 import type {
   AcpRegistryListSessionsResult,
@@ -169,6 +170,7 @@ export interface ProviderDriver<Config, R = never, UsageR = never> {
   readonly create: (
     input: ProviderDriverCreateInput<Config>,
   ) => Effect.Effect<ProviderInstance, ProviderDriverError, R | Scope.Scope>;
+  readonly localStorage?: ProviderLocalStorage;
   readonly usage?: ProviderUsageReader<Config, UsageR>;
 }
 

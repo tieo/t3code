@@ -203,6 +203,7 @@ export const CodexDriver: ProviderDriver<
   Path.Path | CodexUsageHistory.CodexUsageHistory | ServerConfig.ServerConfig
 > = {
   driverKind: DRIVER_KIND,
+  localStorage: { defaults: [".codex"], locations: [{ variable: "CODEX_HOME" }] },
   metadata: {
     displayName: "Codex",
     supportsMultipleInstances: true,

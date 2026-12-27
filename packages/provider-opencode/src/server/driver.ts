@@ -281,6 +281,20 @@ export const OpenCodeDriver: ProviderDriver<
   OpenCodeUsageReaderEnv
 > = {
   driverKind: DRIVER_KIND,
+  localStorage: {
+    defaults: [".local/share/opencode", ".local/state/opencode", ".config/opencode"],
+    locations: [
+      { variable: "OPENCODE_DATA_DIR", list: true },
+      { variable: "XDG_DATA_HOME", child: "opencode" },
+      { variable: "XDG_STATE_HOME", child: "opencode" },
+      { variable: "XDG_CONFIG_HOME", child: "opencode" },
+      { variable: "OPENCODE_CONFIG_DIR" },
+      {
+        variable: "OPENCODE_DB",
+        relativeTo: { variable: "XDG_DATA_HOME", fallback: "~/.local/share", child: "opencode" },
+      },
+    ],
+  },
   metadata: {
     displayName: "OpenCode",
     supportsMultipleInstances: true,

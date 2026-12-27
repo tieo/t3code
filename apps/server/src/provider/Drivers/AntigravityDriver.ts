@@ -396,6 +396,14 @@ export const AntigravityDriver: ProviderDriver<
   AntigravityUsage.AntigravityUsage
 > = {
   driverKind: DRIVER,
+  localStorage: {
+    defaults: [".gemini", ".config/antigravity"],
+    locations: [
+      { variable: "GEMINI_HOME" },
+      { variable: "ANTIGRAVITY_DATA_DIR", list: true },
+      { variable: "XDG_CONFIG_HOME", child: "antigravity" },
+    ],
+  },
   metadata: {
     displayName: "Antigravity",
     supportsMultipleInstances: true,

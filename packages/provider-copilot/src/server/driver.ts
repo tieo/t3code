@@ -59,6 +59,7 @@ export type CopilotDriverEnv =
 export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Path.Path> = {
   usage: copilotUsageReader,
   driverKind: COPILOT_PROVIDER,
+  localStorage: { defaults: [".copilot"], locations: [{ variable: "COPILOT_HOME" }] },
   metadata: {
     displayName: "GitHub Copilot",
     supportsMultipleInstances: true,

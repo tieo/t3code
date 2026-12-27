@@ -71,6 +71,7 @@ export const CursorDriver: ProviderDriver<
   CursorUsageAccounts.CursorUsageAccounts
 > = {
   driverKind: DRIVER_KIND,
+  localStorage: { defaults: [".cursor"] },
   metadata: {
     displayName: "Grok Build",
     supportsMultipleInstances: true,

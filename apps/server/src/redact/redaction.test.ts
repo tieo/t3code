@@ -30,6 +30,61 @@ function copies(root: string): ReadonlyArray<string> {
 }
 
 it.layer(NodeServices.layer)("redaction", (it) => {
+  it.effect("sweeps provider-specific instance homes without scanning the XDG base", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-redact-"))),
+        (directory) =>
+          Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
+      );
+      const baseDir = NodePath.join(home, ".t3");
+      const paths = yield* deriveServerPaths(baseDir, undefined);
+      NodeFS.mkdirSync(NodePath.dirname(paths.settingsPath), { recursive: true });
+      const instance = (driver: string, name: string, value: string) => ({
+        driver,
+        environment: [{ name, value }],
+      });
+      NodeFS.writeFileSync(
+        paths.settingsPath,
+        JSON.stringify({
+          providerInstances: {
+            agy: instance("antigravity", "GEMINI_HOME", "~/agy"),
+            muse: instance("muse", "XDG_DATA_HOME", "~/data"),
+            oc: instance("opencode", "OPENCODE_DB", "~/db/opencode.db"),
+          },
+        }),
+      );
+      const antigravity = NodePath.join(home, "agy", "conversations", "session.db");
+      const opencode = NodePath.join(home, "db", "opencode.db");
+      const index = NodePath.join(home, "data", "muse", "session-index.db");
+      for (const file of [antigravity, opencode, index]) {
+        NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+        const db = new NodeSqlite.DatabaseSync(file);
+        db.exec("CREATE TABLE history (message BLOB)");
+        db.prepare("INSERT INTO history VALUES (?)").run(Buffer.from(SECRET));
+        db.close();
+      }
+      const muse = NodePath.join(home, "data", "muse", "sessions", "example", "session.jsonl");
+      NodeFS.mkdirSync(NodePath.dirname(muse), { recursive: true });
+      NodeFS.writeFileSync(muse, JSON.stringify({ text: SECRET }));
+      const neighbor = NodePath.join(home, "data", "unrelated.txt");
+      NodeFS.writeFileSync(neighbor, SECRET);
+
+      const scope = yield* redactionRoots({
+        baseDir,
+        paths,
+        also: [],
+        userHome: home,
+        environment: {},
+      });
+      const report = yield* redactHome({ paths, ...scope, values: [SECRET] });
+      assert.deepEqual(report.remaining, []);
+      assert.includeMembers([...report.databases.keys()], [antigravity, opencode, index]);
+      assert.include(report.files, muse);
+      assert.deepEqual(copies(home), [neighbor]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves no copy of a planted secret in any store", () =>
     Effect.gen(function* () {
       const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-redact-"));
