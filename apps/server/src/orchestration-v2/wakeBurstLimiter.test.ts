@@ -415,3 +415,99 @@ describe("wakeBurstLimiter", () => {
     NodeAssert.equal(firstMinute.length, 3);
   });
 });
+
+it("bounds simultaneous starts with fresh room even on a calm host", () => {
+  for (const health of [calm12Core, elevated12Core, classifyHostHealth(40, 12)]) {
+    const cap = health.saturated ? 2 : 3;
+    const target = {
+      targetThreadId: orchestratorThreadId,
+      senderKey: "scheduler",
+      isOtherThread: false,
+      hostHasRoom: true,
+    };
+    const result = evaluateWakeBurstAdmission(
+      { ...initialWakeBurstLimiterState, inFlight: cap },
+      health,
+      0,
+      target,
+    );
+    NodeAssert.equal(result.allowed ? "allowed" : result.reason, "concurrency_cap");
+  }
+});
+
+it("replays recorded arrivals with and without a fresh room signal", () => {
+  // Relative request time and provider duration in ms for one recorded burst.
+  const arrivals = [
+    [0, 21986],
+    [1787, 16515],
+    [3219, 20833],
+    [5000, 92740],
+    [6334, 77865],
+    [7680, 13318],
+    [8950, 26483],
+    [10521, 40602],
+    [12096, 28847],
+    [14228, 54369],
+    [15609, 22213],
+    [17027, 49026],
+    [18373, 40372],
+    [21684, 32015],
+    [23100, 73267],
+    [24793, 63123],
+    [27280, 71428],
+    [29420, 21661],
+    [31562, 20349],
+    [33851, 23523],
+    [36410, 23847],
+    [38289, 26738],
+    [40108, 12506],
+    [42638, 22933],
+    [45208, 8167],
+  ] as const;
+  const replay = (hostHasRoom: boolean) => {
+    let state = initialWakeBurstLimiterState;
+    const queue = arrivals.map(([arrival, duration], index) => ({
+      arrival,
+      duration,
+      index,
+      at: Number(arrival),
+      refusals: 0,
+    }));
+    let running: number[] = [];
+    let wait = 0;
+    while (queue.length) {
+      queue.sort((a, b) => a.at - b.at || a.index - b.index);
+      const item = queue.shift()!;
+      const now = item.at;
+      running = running.filter((end) => end > now);
+      if (running.length >= 10) {
+        const retry = now + Math.min(240_000, 3000 * 2 ** item.refusals++);
+        item.at = hostHasRoom
+          ? Math.min(retry, Math.ceil(Math.min(...running) / 2000) * 2000)
+          : retry;
+        queue.push(item);
+        continue;
+      }
+      const result = evaluateWakeBurstAdmission(state, elevated12Core, now, {
+        targetThreadId: ThreadId.make(`thread:arrival-${item.index}`),
+        senderKey: "sender",
+        isOtherThread: true,
+        aged: now - item.arrival >= AGED_WAKE_PRIORITY_MS,
+        hostHasRoom,
+      });
+      state = result.nextState;
+      if (!result.allowed) {
+        item.at = now + result.retryDelayMs;
+        queue.push(item);
+        continue;
+      }
+      state = releaseWakeBurstSlot(state);
+      running.push(now + item.duration);
+      wait += now - item.arrival;
+    }
+    return wait;
+  };
+  const oldWait = replay(false);
+  const newWait = replay(true);
+  NodeAssert.deepEqual({ oldWait, newWait }, { oldWait: 5_112_519, newWait: 281_633 });
+});
