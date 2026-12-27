@@ -1,3 +1,4 @@
+import { canDisableOpenCodeMcpServer } from "../settings.ts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { isLowReasoning } from "@t3tools/shared/reasoningDefault";
@@ -73,9 +74,6 @@ function resolveOpenCodeConfigContent(
 }
 
 const decodeMcpInlineConfig = Schema.decodeOption(fromLenientJson(Schema.Unknown));
-
-// OpenCode 2 policies interpret wildcard patterns, so advertise only exact literal server names.
-export const canDisableOpenCodeMcpServer = (name: string) => /^[\w.-]+$/.test(name);
 
 /** Overlay the process environment without modifying OpenCode's user or workspace files. */
 export function withDisabledOpenCodeMcpServers(

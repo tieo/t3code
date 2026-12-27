@@ -17,7 +17,7 @@ import {
   CodexSettings,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
-import { canDisableOpenCodeMcpServer } from "@t3tools/provider-opencode/server/OpenCodeRuntime";
+import { canDisableOpenCodeMcpServer } from "@t3tools/provider-opencode/settings";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -169,7 +169,10 @@ export function parseOpenCodeJson(text: string, project?: string): ReadonlyArray
   const file: unknown = parseJsonc(text);
   if (!isRecord(file) || !isRecord(file.mcp)) return [];
   const nested = file.mcp.servers;
-  const servers = isRecord(nested) && typeof nested.type !== "string" ? nested : file.mcp;
+  const servers =
+    isRecord(nested) && typeof nested.type !== "string" && typeof nested.enabled !== "boolean"
+      ? nested
+      : file.mcp;
   const references = (entries: unknown) =>
     isRecord(entries)
       ? Object.fromEntries(
