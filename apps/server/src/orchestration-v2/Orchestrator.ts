@@ -3169,32 +3169,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
           return;
       }
-      const batch = message === undefined && delayMs === undefined && delivery.taskIds.length === 1;
-      const projection = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["providerThreads", "subagents"],
-        {
-          providerThreadIds:
-            parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
-          subagentRunIds: batch ? [parentRunId] : [],
-        },
-      );
-      // Hold only the first success while siblings are running. The continuation queue
-      // deduplicates by generation and reads the durable task list again at dispatch.
+      const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"], {
+        providerThreadIds: parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
+      });
+      // Hold only the first success while siblings are running. Dispatch rechecks the durable task list.
       const collectSiblings =
-        batch &&
-        projection.subagents.some(
-          (task) =>
-            task.id === delivery.taskIds[0] &&
-            task.status === "completed" &&
-            task.completionWake === "always",
-        ) &&
-        projection.subagents.some(
-          (task) =>
-            task.origin === "app_owned" &&
-            task.runId === parentRunId &&
-            !isTerminalDelegatedTaskStatus(task.status),
-        );
+        message === undefined &&
+        delayMs === undefined &&
+        delivery.taskIds.length === 1 &&
+        (yield* projectionStore.shouldBatchDelegatedCompletion(
+          threadId,
+          parentRunId,
+          delivery.taskIds[0]!,
+        ));
       const providerThread =
         parentRun.providerThreadId === null
           ? undefined

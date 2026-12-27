@@ -1088,6 +1088,11 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
     ProjectionStoreV2Error
   >;
+  readonly shouldBatchDelegatedCompletion: (
+    threadId: ThreadId,
+    runId: RunId,
+    taskId: NodeId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -11402,6 +11407,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
         Effect.mapError(controlReadError(threadId)),
       );
+    const shouldBatchDelegatedCompletion: ProjectionStoreV2Shape["shouldBatchDelegatedCompletion"] =
+      Effect.fn("ProjectionStore.shouldBatchDelegatedCompletion")((threadId, runId, taskId) =>
+        sql`SELECT 1
+        WHERE EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+          WHERE subagent_id = ${taskId} AND thread_id = ${threadId} AND run_id = ${runId}
+            AND status = 'completed' AND json_extract(payload_json, '$.completionWake') = 'always'
+        ) AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+            INDEXED BY orchestration_v2_projection_subagents_settled_idx
+          WHERE thread_id = ${threadId} AND run_id = ${runId} AND origin = 'app_owned'
+            AND status IN ('idle', 'pending', 'running', 'waiting')
+        )`.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(controlReadError(threadId)),
+        ),
+      );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -16772,6 +16794,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listIdleAppOwnedChildThreadIds: readOnReader(listIdleAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
+      shouldBatchDelegatedCompletion: readOnReader(shouldBatchDelegatedCompletion),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getThreadJobHolds: readOnReader(getThreadJobHolds),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
