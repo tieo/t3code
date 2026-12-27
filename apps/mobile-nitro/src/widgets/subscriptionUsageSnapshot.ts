@@ -70,6 +70,12 @@ export const WIDGET_REFRESH_INTERVAL = 5 * 60_000;
 const PROVIDER_WIDGET_COLORS = {
   claude: { light: "#d97757", dark: "#d97757" },
   codex: { light: "#3c3c43", dark: "#e6e6e6" },
+  grok: { light: "#52525b", dark: "#a1a1aa" },
+  cursor: { light: "#8b8b8b", dark: "#8b8b8b" },
+  opencode: { light: "#5b9bbd", dark: "#5b9bbd" },
+  antigravity: { light: "#8c7bd1", dark: "#8c7bd1" },
+  pi: { light: "#4d9f8a", dark: "#4d9f8a" },
+  muse: { light: "#0866ff", dark: "#0866ff" },
 } as const;
 
 export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
@@ -252,11 +258,13 @@ function subscriptionUsageProps(
       .map((driver) => {
         const pool = pools.find((candidate) => candidate.driver === driver);
         const name = PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(driver)] ?? driver;
+        const kind = usageProviderKind(driver);
+        const accent = normalizeProviderAccentColor(pool?.accounts[0]?.accentColor);
         const colors =
-          driver === "codex"
-            ? PROVIDER_WIDGET_COLORS.codex
-            : driver === "claudeAgent"
-              ? PROVIDER_WIDGET_COLORS.claude
+          kind !== null && kind in PROVIDER_WIDGET_COLORS
+            ? PROVIDER_WIDGET_COLORS[kind as keyof typeof PROVIDER_WIDGET_COLORS]
+            : accent !== undefined
+              ? { light: accent, dark: accent }
               : undefined;
         if (!pool) {
           return {
