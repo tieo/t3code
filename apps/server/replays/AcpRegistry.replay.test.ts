@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +17,7 @@ import {
   layerAcpRegistryProviderAdapterRegistryReplay,
 } from "../src/orchestration-v2/Adapters/AcpRegistryAdapter.testkit.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
+import * as HostHealth from "../src/orchestration-v2/hostHealth.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime.ts";
 import { materializeFixtureInput, SIMPLE_PROMPT } from "../testkit/fixtures/shared.ts";
@@ -32,6 +33,10 @@ import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/Repla
 describe("ACP registry replay fixtures", () => {
   it.effect("preserves the ACP model-write open failure through orchestration", () =>
     Effect.gen(function* () {
+      // A degraded worker would reject the start before the replay can reject the model.
+      using _health = vi
+        .spyOn(HostHealth, "readHostHealth")
+        .mockReturnValue(HostHealth.classifyHostHealth(1, 4));
       const name = "acp_model_write_open";
       const sessionId = "grok-replay-session-1";
       const rejectedModel = "replay-model-b";
