@@ -1218,52 +1218,47 @@ it.layer(
     }),
   );
 
-  it.effect(
-    "closes idle shells and opted-in actions on settlement without stopping other commands",
-    () =>
-      Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager(5, {
-          processTable: Effect.succeed([
-            { pid: 9000, ppid: 1, name: "zsh" },
-            { pid: 100, ppid: 9000, name: "zsh" },
-            { pid: 9001, ppid: 1, name: "zsh" },
-            { pid: 200, ppid: 9001, name: "node" },
-            { pid: 9002, ppid: 1, name: "zsh" },
-            { pid: 300, ppid: 9002, name: "zsh" },
-            { pid: 301, ppid: 300, name: "sleep" },
-            { pid: 9003, ppid: 1, name: "zsh" },
-            { pid: 9004, ppid: 1, name: "zsh" },
-            { pid: 400, ppid: 9004, name: "node" },
-          ]),
-        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
-        yield* manager.open(openInput({ terminalId: "idle" }));
-        yield* manager.open(openInput({ terminalId: "dev-server" }));
-        yield* manager.open(openInput({ terminalId: "subshell" }));
-        yield* manager.open(openInput({ threadId: "thread-2", stopOnSettle: true }));
-        yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: true }));
+  it.effect("closes every terminal on settlement but preserves other threads", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        processTable: Effect.succeed([
+          { pid: 9000, ppid: 1, name: "zsh" },
+          { pid: 100, ppid: 9000, name: "zsh" },
+          { pid: 9001, ppid: 1, name: "zsh" },
+          { pid: 200, ppid: 9001, name: "node" },
+          { pid: 9002, ppid: 1, name: "zsh" },
+          { pid: 300, ppid: 9002, name: "zsh" },
+          { pid: 301, ppid: 300, name: "sleep" },
+          { pid: 9003, ppid: 1, name: "zsh" },
+          { pid: 9004, ppid: 1, name: "zsh" },
+          { pid: 400, ppid: 9004, name: "node" },
+        ]),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      yield* manager.open(openInput({ terminalId: "idle" }));
+      yield* manager.open(openInput({ terminalId: "dev-server" }));
+      yield* manager.open(openInput({ terminalId: "subshell" }));
+      yield* manager.open(openInput({ threadId: "thread-2", stopOnSettle: true }));
+      yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: true }));
 
-        yield* manager.closeIdle({ threadId: "thread-1" });
+      yield* manager.closeIdle({ threadId: "thread-1" });
 
-        expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
-          true,
-          false,
-          false,
-          false,
-          false,
-        ]);
-        yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: false }));
-        yield* manager.closeOnSettle({ threadId: "thread-1" });
-        expect(ptyAdapter.processes[4]?.killed).toBe(false);
-        yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: true }));
-        yield* manager.closeOnSettle({ threadId: "thread-1" });
-        expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
-          true,
-          false,
-          false,
-          false,
-          true,
-        ]);
-      }),
+      expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
+        true,
+        false,
+        false,
+        false,
+        false,
+      ]);
+      yield* manager.open(openInput({ terminalId: "managed-dev", stopOnSettle: false }));
+      yield* manager.closeOnSettle({ threadId: "thread-1" });
+      expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
+        true,
+        true,
+        true,
+        false,
+        true,
+      ]);
+    }),
   );
 
   it.effect("reports whether any terminal session for a thread has an active subprocess", () =>
@@ -1314,7 +1309,7 @@ it.layer(
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("keeps a shell with a childless shell-named foreground job running on settle", () =>
+  it.effect("closes a foreground job on settle", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
         shellResolver: () => "/bin/bash",
@@ -1328,13 +1323,13 @@ it.layer(
 
       yield* manager.closeOnSettle({ threadId: "thread-1" });
 
-      expect(ptyAdapter.processes[0]?.killed).toBe(false);
+      expect(ptyAdapter.processes[0]?.killed).toBe(true);
     }),
   );
 
-  it.effect("keeps a nested PowerShell running when its thread settles", () =>
+  it.effect("closes nested PowerShell when its thread settles", () =>
     Effect.gen(function* () {
-      const { manager } = yield* createManager(5, {
+      const { manager, ptyAdapter } = yield* createManager(5, {
         shellResolver: () => "powershell.exe",
         processTable: Effect.succeed([
           { pid: 9000, ppid: 1, name: "powershell.exe" },
@@ -1346,7 +1341,7 @@ it.layer(
 
       yield* manager.closeOnSettle({ threadId: input.threadId });
 
-      expect((yield* manager.listMetadata).map((terminal) => terminal.status)).toEqual(["running"]);
+      expect(ptyAdapter.processes[0]?.killed).toBe(true);
     }),
   );
 
