@@ -200,6 +200,34 @@ describe("createErrorReporter", () => {
     ]);
   });
 
+  it("keeps generated thread IDs only in the access monitor's thread tag", async () => {
+    const { posted, reporter } = harness();
+    const id = "b36f72de-c8a3-4f54-8d61-e92cf740053b";
+    const ids = [
+      id,
+      `mcp:${id}`,
+      `mcp:launch:${"0123456789abcdef".repeat(4)}`,
+      `thread:mcp:${id}:${id}:0`,
+      `thread:delegated-task:command%3Amcp%3A${id}%3Adelegate-task%3A${id}`,
+    ];
+    for (const thread of [...ids, `mcp:launch:${id}/private`]) {
+      reporter.report({
+        kind: "thread-runtime-mode",
+        state: true,
+        message: "Restricted",
+        tags: { thread, other: id },
+      });
+    }
+    reporter.report({ kind: "logged", message: "Other", tags: { thread: id } });
+    await reporter.flush();
+    expect(posted.map(({ event }) => event.tags.thread)).toEqual([
+      ...ids,
+      "mcp:launch:[redacted]/private",
+      "[redacted]",
+    ]);
+    expect(posted[0]?.event.tags.other).toBe("[redacted]");
+  });
+
   it("scrubs sensitive values out of tags as well as messages", async () => {
     const { posted, reporter } = harness({ sensitive: ["testuser-home"] });
     reporter.report({
