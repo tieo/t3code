@@ -2825,6 +2825,26 @@ describe("orphan worktree reports", () => {
       ),
   );
 
+  it.live("keeps a worktree until a job in a nested directory finishes", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const fixture = yield* cleanupFixture(undefined, sql);
+        const cwd = `${fixture.worktree}/nested`;
+        yield* fixture.fs.makeDirectory(cwd);
+        yield* sql`CREATE TABLE t3_jobs (cwd TEXT, state TEXT)`;
+        yield* sql`INSERT INTO t3_jobs VALUES (${cwd}, 'running'), (${cwd + "-other"}, 'exited')`;
+        expect((yield* fixture.service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Running background job",
+        });
+        yield* sql`UPDATE t3_jobs SET state = 'exited'`;
+        yield* sql`INSERT INTO t3_jobs VALUES (${fixture.worktree + "-other"}, 'running')`;
+        expect((yield* fixture.service.runNow).entries[0]?.outcome).toBe("removed");
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("uses the worktree-path index and tolerates malformed payloads", () =>
     runCleanupTest(
       Effect.gen(function* () {
