@@ -4865,6 +4865,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           threadId,
           commandId: CommandId.make(`runtime-layer-${action}-after-run-request`),
           byOwnAgent: true,
+          ...(action === "settle" ? { escalationRef: "reviewer receipt 42" } : {}),
         });
         assert.deepEqual(
           result,
@@ -4877,6 +4878,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* eventSink.write({
           commandId: CommandId.make(`runtime-layer-${action}-after-run-completed`),
           events: [
+            {
+              id: EventId.make(`runtime-layer-after-run-reply:${run.id}`),
+              type: "message.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: MessageId.make(`runtime-layer-after-run-reply:${run.id}`),
+                threadId,
+                runId: run.id,
+                nodeId: null,
+                role: "assistant",
+                text: "Requested scope verified against the live server. An optional server detail remains unverified.",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
             {
               id: EventId.make(`runtime-layer-${action}-after-run-completed`),
               type: "run.updated",
