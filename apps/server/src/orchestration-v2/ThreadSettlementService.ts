@@ -41,6 +41,7 @@ import {
   decideThreadAttention,
   needsReview,
   protectsReview,
+  resultReadDueAt,
   routineReceipt,
 } from "./threadAttention.ts";
 import { isDecisionQuestion } from "./decisionQuestion.ts";
@@ -412,6 +413,37 @@ export function threadWaitSnoozeUntil(
   return null;
 }
 
+function threadResultReadDueAt(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  attention: ProjectionStore.ProjectionSettlementCandidate["attention"],
+  nowMs: number,
+) {
+  // An unapproved plan waits on the user without a runtime request.
+  if (thread.hasActionableProposedPlan) return null;
+  const snoozedUntilMs = toMillis(thread.snoozedUntil);
+  return resultReadDueAt({
+    attention,
+    runId: thread.latestRunId,
+    completedAt: thread.latestRunCompletedAt,
+    lastVisitedAt: thread.lastVisitedAt,
+    openedAt: thread.opens?.openedAt,
+    wokeAtMs: Math.max(
+      toMillis(thread.lastSnoozeWakeAt) ?? 0,
+      snoozedUntilMs !== null && snoozedUntilMs <= nowMs ? snoozedUntilMs : 0,
+    ),
+    text: thread.latestAssistantTextTail,
+  });
+}
+
+function threadResultWasRead(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  attention: ProjectionStore.ProjectionSettlementCandidate["attention"],
+  nowMs: number,
+) {
+  const dueAt = threadResultReadDueAt(thread, attention, nowMs);
+  return dueAt !== null && dueAt <= nowMs;
+}
+
 function routineCompletion(thread: ProjectionStore.ProjectionSettlementCandidate) {
   return (
     thread.hasHumanParticipation === false &&
@@ -518,6 +550,9 @@ export function resolveAutoSettlementAt(input: {
     thread.linkedPullRequest != null ||
     thread.branchPullRequest != null;
   if (input.autoSettleKeepPullRequests === true && hasPullRequest) return null;
+  if (!hasPullRequest && threadResultWasRead(thread, thread.attention, input.nowMs)) {
+    return DateTime.makeUnsafe(activityAtMs);
+  }
   if (input.autoSettleAfterDays === null) return null;
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   const timerWakeAtMs =
@@ -704,7 +739,7 @@ export const make = Effect.gen(function* () {
                 attention,
               });
             }
-            if (protectsReview(attention)) {
+            if (protectsReview(attention) && !threadResultWasRead(thread, attention, nowMs)) {
               // No deadline, job, or subsequent sweep may dispose of a disputed result.
               review.add(id);
               waitingSnoozedIds.add(id);
@@ -777,13 +812,15 @@ export const make = Effect.gen(function* () {
           }
           const days = resolveProjectSettings(settings, thread.projectId).settings
             .sidebarAutoSettleAfterDays;
-          if (days !== null) {
-            const due =
-              Math.max(threadActivityAtMs(thread), toMillis(thread.lastSnoozeWakeAt) ?? 0) +
-              days * DAY_MS +
-              1;
-            if (due > nowMs) yield* scheduleDeadline(id, due, nowMs);
-          }
+          const due = [
+            days === null
+              ? null
+              : Math.max(threadActivityAtMs(thread), toMillis(thread.lastSnoozeWakeAt) ?? 0) +
+                days * DAY_MS +
+                1,
+            threadResultReadDueAt(thread, thread.attention, nowMs),
+          ].filter((at) => at !== null && at > nowMs) as Array<number>;
+          if (due.length > 0) yield* scheduleDeadline(id, Math.min(...due), nowMs);
           if (settings.autoSnoozeWaitingThreads && routineCompletion(thread)) routine.add(id);
         }).pipe(
           Effect.catchCauseIf(
@@ -999,7 +1036,8 @@ export const make = Effect.gen(function* () {
         });
         if (settledAt === null) return Effect.succeed(thread);
         if (
-          projectSettings.sidebarAutoSettleKeepPullRequests &&
+          (projectSettings.sidebarAutoSettleKeepPullRequests ||
+            threadResultWasRead(thread, thread.attention, nowMs)) &&
           thread.branch !== null &&
           visibleThreadPullRequests(thread.pullRequests ?? []).length === 0
         ) {
@@ -1242,9 +1280,17 @@ export const make = Effect.gen(function* () {
               })),
           );
 
-    const settleDeferred = (group: ReadonlyArray<(typeof lookupCandidates)[number]>) =>
+    const settleDeferred = (
+      group: ReadonlyArray<(typeof lookupCandidates)[number]>,
+      lookupFailed = false,
+    ) =>
       Effect.forEach(
-        group.filter((thread) => deferred.has(thread.id)),
+        // A read result must not settle while an open pull request cannot be ruled out.
+        group.filter(
+          (thread) =>
+            deferred.has(thread.id) &&
+            !(lookupFailed && threadResultWasRead(thread, thread.attention, nowMs)),
+        ),
         (thread) => settleThread(thread, null),
         { discard: true },
       );
@@ -1282,7 +1328,7 @@ export const make = Effect.gen(function* () {
                     threadIds: group.map((thread) => thread.id),
                     cause: Cause.pretty(cause),
                   })
-              ).pipe(Effect.andThen(settleDeferred(group))),
+              ).pipe(Effect.andThen(settleDeferred(group, true))),
           ),
         ),
       { concurrency: 8, discard: true },
@@ -1622,6 +1668,9 @@ export const make = Effect.gen(function* () {
           : enqueueThread(event.threadId);
       case "provider-thread.updated":
         return enqueueThread(event.threadId);
+      // An open starts the read result's grace period, which needs a deadline.
+      case "thread.visit-recorded":
+        return event.payload.opens ? enqueueThread(event.threadId) : Effect.void;
       case "turn-item.updated": {
         const item = event.payload;
         if (

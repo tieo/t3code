@@ -302,7 +302,11 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { ATTENTION_TURN_CHANGED_MESSAGE, protectsReview } from "./threadAttention.ts";
+import {
+  ATTENTION_TURN_CHANGED_MESSAGE,
+  protectsReview,
+  resultReadDueAt,
+} from "./threadAttention.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -22096,7 +22100,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const latest = latestExecutedRun(runs);
-        if (latest && thread.attention?.runId === latest.id && protectsReview(thread.attention))
+        if (
+          latest &&
+          thread.attention?.runId === latest.id &&
+          protectsReview(thread.attention) &&
+          resultReadDueAt({
+            attention: thread.attention,
+            runId: latest.id,
+            completedAt: latest.completedAt,
+            lastVisitedAt: thread.lastVisitedAt,
+            openedAt: thread.opens?.openedAt,
+            wokeAtMs: thread.lastSnoozeWakeAt ? DateTime.toEpochMillis(thread.lastSnoozeWakeAt) : 0,
+          }) === null
+        )
           break;
         // latestExecutedRun skips a continuation cancelled by another restart before it started.
         const restartChain =

@@ -1588,6 +1588,46 @@ describe("delegated limit recovery sweep", () => {
       }),
   );
 
+  // state:agent.session=idle,resumed
+  it.effect("settles a result only once the user has read it and it asks nothing", () =>
+    Effect.gen(function* () {
+      const runId = RunId.make("read-result");
+      const settled = (overrides: Parameters<typeof shell>[0]) =>
+        runInitialSweep({
+          candidates: [
+            shell({
+              status: "completed",
+              latestRunId: runId,
+              latestRunCompletedAt: at(-180 * 60_000),
+              humanPrompt: true,
+              hasReviewOutput: true,
+              latestAssistantTextTail: "Fixed the header.",
+              attention: { runId, sourceRunId: runId, kind: "result" },
+              lastVisitedAt: at(-120 * 60_000),
+              opens: { openedAt: NOW_MS - 120 * 60_000, score: 1, picks: [] },
+              ...overrides,
+            }),
+          ],
+        }).pipe(
+          Effect.map(({ dispatched }) =>
+            dispatched.some((command) => command.type === "thread.auto-settle"),
+          ),
+        );
+      expect(yield* settled({})).toBe(true);
+      expect(yield* settled({ lastVisitedAt: null })).toBe(false);
+      expect(yield* settled({ lastVisitedAt: at(-181 * 60_000) })).toBe(false);
+      const openedAt = (minutes: number) => ({
+        opens: { openedAt: NOW_MS - minutes * 60_000, score: 1, picks: [] },
+      });
+      expect(yield* settled({ opens: null })).toBe(false);
+      expect(yield* settled(openedAt(200))).toBe(false);
+      expect(yield* settled(openedAt(5))).toBe(false);
+      expect(yield* settled({ lastSnoozeWakeAt: at(-60_000) })).toBe(false);
+      expect(yield* settled({ hasActionableProposedPlan: true })).toBe(false);
+      expect(yield* settled({ latestAssistantTextTail: "Should I ship it?" })).toBe(false);
+    }),
+  );
+
   it.effect("reconciles an unclassified receipt and an older result after a missed turn end", () =>
     Effect.gen(function* () {
       const completed = {
