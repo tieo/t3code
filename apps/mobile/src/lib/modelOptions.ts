@@ -1,5 +1,5 @@
 import {
-  getProviderSendBlockReason,
+  providerSendBlock,
   modelSelectionSendBlockReason,
 } from "@t3tools/client-runtime/provider-status";
 import {
@@ -213,10 +213,9 @@ export function isModelSelectionUnavailable(
     return true;
   }
   return (
-    getProviderSendBlockReason(
+    providerSendBlock(
       provider,
       selection.model,
-      undefined,
       config.settings?.providerInstances[selection.instanceId]?.seatGroup,
     ) !== null
   );

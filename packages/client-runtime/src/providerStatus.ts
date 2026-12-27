@@ -10,7 +10,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts/server";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
-import { mSource, msg, type M } from "gt-i18n";
+import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 import { isProviderCheckPending } from "./state/providerInstanceDisplay.ts";
 
@@ -157,7 +157,7 @@ export function getProviderVersionLabel(version: string | null | undefined) {
   return /^\d/.test(version) ? `v${version}` : version;
 }
 
-export function getProviderSendBlockReason(
+export function providerSendBlock(
   provider:
     | Pick<
         ServerProvider,
@@ -176,20 +176,19 @@ export function getProviderSendBlockReason(
     | null
     | undefined,
   model: string,
-  resolve: M = mSource,
   seatGroup?: string,
-): string | null {
+): Msg | string | null {
   if (!provider || provider.unknownSince || isProviderCheckPending(provider)) return null;
   const name = provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
   if (seatGroup || provider.auth.type === "customEndpoint" || provider.auth.endpoint) return null;
   if (!provider.installed && provider.status !== "disabled") {
-    return resolve(msg`Install ${{ name }} in provider settings before sending.`);
+    return msg`Install ${{ name }} in provider settings before sending.`;
   }
   if (provider.auth.status === "unauthenticated") {
-    return resolve(msg`Sign in to ${{ name }} in provider settings before sending.`);
+    return msg`Sign in to ${{ name }} in provider settings before sending.`;
   }
   if (provider.availability === "unavailable") {
-    return provider.unavailableReason ?? resolve(msg("Unavailable"));
+    return provider.unavailableReason ?? msg("Unavailable");
   }
   if (provider.auth.status === "unknown") return null;
   // Antigravity's account supplies the whole catalog. Other drivers can accept models
@@ -202,18 +201,28 @@ export function getProviderSendBlockReason(
     return null;
   }
   const slug = model.trim();
-  if (!slug) return resolve(msg`Choose a model for ${{ name }} before sending.`);
+  if (!slug) return msg`Choose a model for ${{ name }} before sending.`;
   if (provider.models.length === 0) {
-    return resolve(msg`Refresh models for ${{ name }} in provider settings before sending.`);
+    return msg`Refresh models for ${{ name }} in provider settings before sending.`;
   }
   if (
     provider.status === "ready" &&
     slug !== DEFAULT_MODEL_BY_PROVIDER[provider.driver] &&
     !provider.models.some((entry) => entry.slug === slug || entry.aliases?.includes(slug))
   ) {
-    return resolve(msg`That model is no longer available for ${{ name }}. Choose another model.`);
+    return msg`That model is no longer available for ${{ name }}. Choose another model.`;
   }
   return null;
+}
+
+export function getProviderSendBlockReason(
+  provider: Parameters<typeof providerSendBlock>[0],
+  model: string,
+  resolve: M = mSource,
+  seatGroup?: string,
+): string | null {
+  const block = providerSendBlock(provider, model, seatGroup);
+  return block === null || typeof block === "string" ? block : resolve(block);
 }
 
 export function modelSelectionSendBlockReason(

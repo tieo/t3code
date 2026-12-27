@@ -1,4 +1,4 @@
-import { getProviderSendBlockReason } from "@t3tools/client-runtime/provider-status";
+import { providerSendBlock } from "@t3tools/client-runtime/provider-status";
 import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -283,10 +283,9 @@ export function isModelSelectionUnavailable(
     return true;
   }
   return (
-    getProviderSendBlockReason(
+    providerSendBlock(
       provider,
       selection.model,
-      undefined,
       config.settings?.providerInstances[selection.instanceId]?.seatGroup,
     ) !== null
   );
