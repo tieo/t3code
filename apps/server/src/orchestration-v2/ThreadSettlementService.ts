@@ -676,7 +676,8 @@ export const make = Effect.gen(function* () {
               job.wake === "failed" &&
               (job.endedAtMs ?? Infinity) >= (toMillis(thread.latestRunCompletedAt) ?? 0),
           );
-          if (jobPending || wakeFailed) waitingSnoozedIds.add(id);
+          // A queued notification can sit behind the displayed run. Existing snoozes must still wake.
+          if (jobPending || wakeFailed || thread.hasQueuedRun) waitingSnoozedIds.add(id);
           const failure =
             settings.autoSnoozeWaitingThreads &&
             thread.status === "failed" &&
@@ -684,7 +685,7 @@ export const make = Effect.gen(function* () {
               ? yield* projections.getThreadShell(id)
               : null;
           const wait =
-            settings.autoSnoozeWaitingThreads && !wakeFailed
+            settings.autoSnoozeWaitingThreads && !wakeFailed && !thread.hasQueuedRun
               ? threadWaitSnoozeUntil(
                   failure?.latestRunId === thread.latestRunId && failure !== null
                     ? {

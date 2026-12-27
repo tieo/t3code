@@ -7699,7 +7699,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let snoozedUntil: DateTime.Utc | null = null;
     if (command.type === "thread.snooze") {
       const projection = yield* loadSnoozeRecords(command);
-      if (command.snapshotAt !== undefined && projection.runtimeRequests.length > 0) return;
+      if (command.snapshotAt !== undefined && threadHasUnfinishedWork(projection)) return;
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
       if (
         Option.isNone(parsedSnoozedUntil) ||

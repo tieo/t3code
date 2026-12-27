@@ -50,6 +50,7 @@ type SettlementShell = OrchestrationV2ThreadShell &
     | "latestRunQueueHoldReason"
     | "latestRunQueueRetryAt"
     | "latestAssistantTextTail"
+    | "hasQueuedRun"
     | "hasHumanParticipation"
     | "hasReviewOutput"
   >;
@@ -1144,9 +1145,21 @@ describe("delegated limit recovery sweep", () => {
             snoozedAt: at(-DAY_MS),
             snoozedUntil: at(-60_000),
           }),
+          shell({
+            id: ThreadId.make("queued-expired"),
+            hasQueuedRun: true,
+            snoozedAt: at(-DAY_MS),
+            snoozedUntil: at(-60_000),
+          }),
         ],
       });
-      expect(result.dispatched.map((command) => command.type)).toEqual(["thread.unsnooze"]);
+      expect(result.dispatched).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "thread.unsnooze", threadId: "thread-expired" }),
+          expect.objectContaining({ type: "thread.unsnooze", threadId: "queued-expired" }),
+        ]),
+      );
+      expect(result.dispatched).toHaveLength(2);
     }),
   );
 
@@ -1162,6 +1175,30 @@ describe("delegated limit recovery sweep", () => {
         ],
       });
       expect(result.dispatched).toEqual([]);
+    }),
+  );
+
+  it.effect("leaves queued notifications to the queue when a background task owes a wake", () =>
+    Effect.gen(function* () {
+      const completed = {
+        status: "completed" as const,
+        latestRunId: runId,
+        latestRunCompletedAt: at(-60_000),
+        pendingBackgroundTasks: [{ taskId: "task", kind: "command" as const, runId, awaited: true }],
+      };
+      const result = yield* runInitialSweep({
+        candidates: [
+          shell({ ...completed, id: ThreadId.make("background") }),
+          shell({ ...completed, id: ThreadId.make("queued"), hasQueuedRun: true }),
+        ],
+      });
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({
+          type: "thread.snooze",
+          threadId: "background",
+          snoozeReason: "signal:background-wake",
+        }),
+      ]);
     }),
   );
 
@@ -1259,6 +1296,7 @@ describe("delegated limit recovery sweep", () => {
         jobs: [{ jobId: "build", label: "Build", running: true, wake: "pending", endedAtMs: null }],
         candidates: [
           shell({ ...completed, id: ThreadId.make("build") }),
+          shell({ ...completed, id: ThreadId.make("queued-behind-build"), hasQueuedRun: true }),
           shell({ ...completed, id: ThreadId.make("report"), hasReviewOutput: true }),
           shell({
             ...completed,

@@ -5166,6 +5166,30 @@ it.effect("snoozes a thread without reading its finished runs or answered reques
     assert.equal(refused._tag, "OrchestratorDispatchError");
     assert.equal(refused.cause, `Thread ${threadId} has a running turn and cannot be snoozed.`);
     const now = yield* DateTime.now;
+    const snapshotAt = (yield* projections.getThread(threadId)).updatedAt;
+    yield* projections.apply({
+      id: EventId.make("snooze-queued"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "queued" },
+    });
+    yield* orchestrator.dispatch({
+      ...snooze,
+      commandId: CommandId.make("snooze-queued-snapshot"),
+      snapshotAt,
+    });
+    assert.isNull((yield* projections.getThread(threadId)).snoozedUntil);
+    const queued = yield* orchestrator
+      .dispatch({ ...snooze, commandId: CommandId.make("snooze-queued-manual") })
+      .pipe(Effect.flip);
+    assert.equal(queued._tag, "OrchestratorDispatchError");
+    assert.equal(queued.cause, `Thread ${threadId} has a queued run and cannot be snoozed.`);
+    const remaining = yield* projections.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    assert.equal(remaining.runs[0]?.userMessageId, run.userMessageId);
     yield* projections.apply({
       id: EventId.make("snooze-completed"),
       type: "run.updated",

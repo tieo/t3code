@@ -407,6 +407,7 @@ export type ProjectionSettlementCandidate = Pick<
      */
     readonly hasHumanParticipation?: boolean;
     readonly hasReviewOutput?: boolean;
+    readonly hasQueuedRun?: boolean;
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The latest run sits held in the queue (failure retry, restart, usage limit, or stop). */
@@ -2156,6 +2157,7 @@ type SettlementThreadRow = Pick<
   readonly latest_assistant_text_tail: string | null;
   readonly has_human_participation: number;
   readonly has_review_output: number;
+  readonly has_queued_run: number;
 };
 
 type ShellItemCountRow = {
@@ -14777,6 +14779,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ) THEN 1
                 ELSE 0
               END AS has_human_participation,
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs queued
+                WHERE queued.thread_id = t.thread_id AND queued.status = 'queued'
+              ) AS has_queued_run,
               CASE WHEN r.status = 'completed' AND (
                 json_extract(r.payload_json, '$.output') IS NOT NULL
                 OR EXISTS (
@@ -14948,6 +14954,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ...(snoozeReason == null ? {} : { snoozeReason }),
                   ...(historyOrigin === undefined ? {} : { historyOrigin }),
                   hasReviewOutput: row.has_review_output === 1,
+                  hasQueuedRun: row.has_queued_run === 1,
                   hasHumanParticipation: row.has_human_participation === 1,
                   ...(thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
                   status,
