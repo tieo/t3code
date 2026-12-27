@@ -959,6 +959,7 @@ describe("MuseAdapter", () => {
 
       yield* turn.steer("Focus on the parser");
       assert.strictEqual((yield* fake.takeCall("turn/steer")).params.expectedTurnId, nativeId);
+      yield* fake.emit("turn/foregroundCompleted", { turnId: nativeId });
       const interrupt = yield* turn.interrupt().pipe(Effect.forkScoped);
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
@@ -1112,6 +1113,26 @@ describe("MuseAdapter", () => {
       yield* turn.interrupt({ requestRuntimeRestart: true });
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect.each(["cancel", "disconnect"] as const)(
+    "preserves the foreground answer on reminder wait %s",
+    (end) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("turn/foregroundCompleted", { turnId: nativeId });
+        if (end === "disconnect") yield* fake.disconnect();
+        else yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+        const terminal = yield* turn.awaitTerminal();
+        assert.strictEqual(terminal.status, "completed");
+        assert.strictEqual(terminal.failure, null);
+        assert.strictEqual(
+          terminal.threadDisposition,
+          end === "disconnect" ? "broken" : "reusable",
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect("succeeds an interrupt after the host failure already ended the turn", () =>
