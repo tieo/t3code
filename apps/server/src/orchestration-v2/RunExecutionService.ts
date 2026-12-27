@@ -2700,8 +2700,8 @@ export const layer: Layer.Layer<
               Effect.gen(function* () {
                 const terminal = yield* Ref.get(terminalEvent);
                 if (terminal === null) {
-                  // A session release interrupts or fails the stream; a clean
-                  // end without a terminal means the run would never settle.
+                  // Stop can settle the attempt before its idle session drains.
+                  if (input.shouldFinalizeRun && !(yield* input.shouldFinalizeRun())) return;
                   return yield* new RunExecutionIngestError({
                     runId: input.run.id,
                     cause: new ProviderAdapter.ProviderAdapterEventStreamError({
