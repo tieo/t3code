@@ -168,6 +168,7 @@ interface ActiveTurn {
   nextOrdinal: number;
   flushScheduled: boolean;
   interruptRequested: boolean;
+  foregroundCompleted: boolean;
   compact: boolean;
 }
 
@@ -1121,8 +1122,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           : failure instanceof Error
             ? failure.message
             : "Muse transport failed.";
-        if (turn) yield* finish(turn, "failed", detail, "broken");
-        else {
+        if (turn) {
+          const delivered = turn.foregroundCompleted && !turn.interruptRequested;
+          yield* finish(turn, delivered ? "completed" : "failed", detail, "broken");
+        } else {
           yield* updateThread({ status: "error" });
           yield* updateSession("error", detail);
         }
@@ -1564,6 +1567,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             }
             break;
           }
+          case "turn/foregroundCompleted":
+            // Muse may cancel the reminder wait after delivering the main answer.
+            if (!turn.compact && params.turnId === turn.nativeId) turn.foregroundCompleted = true;
+            break;
           case "turn/completed": {
             if (turn.compact) return;
             const result = yield* decode(MuseTurnCompleted, params);
@@ -1593,7 +1600,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 : result.terminal === "cancelled"
                   ? turn.interruptRequested
                     ? "interrupted"
-                    : "cancelled"
+                    : turn.foregroundCompleted
+                      ? "completed"
+                      : "cancelled"
                   : "failed";
             yield* finish(
               turn,
@@ -2244,6 +2253,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           nextOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
           flushScheduled: false,
           interruptRequested: false,
+          foregroundCompleted: false,
           compact,
         };
         yield* Effect.gen(function* () {
