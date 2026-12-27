@@ -11665,6 +11665,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
       !isBufferedProviderNotification({ ...command, delegatedCompletion }) &&
       queuedHead !== undefined &&
+      // Only a new context can make progress past an oversized conversation.
+      !(
+        freshContext &&
+        dispatchMode.type === "start_immediately" &&
+        queuedHead.queueHeld === true &&
+        queuedHead.queueHoldReason === "failure" &&
+        latestRun?.status === "failed" &&
+        isOversizedProviderRequest(latestRootProviderFailure(latestRun, projection.turnItems))
+      ) &&
       !(
         command.modelSelection !== undefined &&
         !modelSelectionsEqual(command.modelSelection, queuedHead.modelSelection)
@@ -11936,16 +11945,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       // Card answers and fresh task occurrences must not inherit another message's hold.
       // Stop on the active turn still holds answers, scheduled runs and buffered wakes.
-      const skipsInheritedHold =
-        !worktreeSetupUnresolved &&
+      const cardAnswer = sentByUserFromClient && options?.preserveQueueHold === true;
+      const independentWake =
         activeRun !== undefined &&
-        queueIsHeld &&
-        ((sentByUserFromClient && options?.preserveQueueHold) ||
-          (command.createdBy === "agent" && command.creationSource === "provider") ||
+        ((command.createdBy === "agent" && command.creationSource === "provider") ||
           (freshContext &&
             command.scheduledTaskId !== undefined &&
-            command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
-        !(yield* stopReachedRun(command, command.threadId, activeRun.id));
+            command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems)));
+      const skipsInheritedHold =
+        !worktreeSetupUnresolved &&
+        queueIsHeld &&
+        (cardAnswer || independentWake) &&
+        (activeRun === undefined ||
+          !(yield* stopReachedRun(command, command.threadId, activeRun.id)));
       const existingItem =
         projection.turnItems.find(
           (item) => item.type === "user_message" && item.messageId === command.messageId,

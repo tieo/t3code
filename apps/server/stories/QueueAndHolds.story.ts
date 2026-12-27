@@ -59,8 +59,14 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnFailed(t1, { message: "transient 502" })),
       Story.runs(t1, ["failed", "queued:held", "queued:held"]),
 
-      // A new turn completing releases the held agent message while leaving the user's held.
-      Story.when(Thread.send(t1, "tick", { createdBy: "agent", creationSource: "server" })),
+      // A buffered wake can start ahead of a held queue. Ordinary sends wait behind it.
+      Story.when(
+        Thread.queue(t1, "tick", {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "tick" },
+        }),
+      ),
       Story.turnStarts(t1, "tick"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "agent-issue"),
