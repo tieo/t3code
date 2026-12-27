@@ -10671,7 +10671,11 @@ it.layer(layerTest)("composer pick basis", (it) => {
           item.type === "user_message" && item.messageId === MessageId.make(`${threadId}:stale`),
       );
       assert.isDefined(userMessage);
-      assert.deepEqual(userMessage?.fullPick, { from: pickA, to: seat, reason: "stale_pick" });
+      assert.deepEqual(userMessage?.type === "user_message" ? userMessage.fullPick : undefined, {
+        from: pickA,
+        to: seat,
+        reason: "stale_pick",
+      });
     }),
   );
 
