@@ -165,7 +165,7 @@ const OPENCODE_ENTRY_KEYS = new Set([
 ]);
 
 /** OpenCode 1 uses `mcp`; OpenCode 2 nests server definitions under `mcp.servers`. */
-export function parseOpenCodeJson(text: string, project?: string): ReadonlyArray<FoundMcpServer> {
+function parseOpenCodeJson(text: string, project?: string): ReadonlyArray<FoundMcpServer> {
   const file: unknown = parseJsonc(text);
   if (!isRecord(file) || !isRecord(file.mcp)) return [];
   const nested = file.mcp.servers;
