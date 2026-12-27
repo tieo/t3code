@@ -255,7 +255,11 @@ function run(
   options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): void {
   const result = NodeChildProcess.spawnSync(command, args, { stdio: "inherit", ...options });
-  if (result.error) throw result.error;
+  if (result.error) {
+    throw new Error(`${command} ${args.join(" ")} failed to start: ${result.error.message}`, {
+      cause: result.error,
+    });
+  }
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
   }
@@ -324,7 +328,9 @@ function runLogged(
       env: options.env,
       stdio: ["ignore", out, out],
     });
-    child.on("error", reject);
+    child.on("error", (error) =>
+      reject(new Error(`${command} failed to start: ${error.message}`, { cause: error })),
+    );
     child.on("exit", (code) => resolve(code ?? 1));
   }).finally(() => NodeFS.closeSync(out));
 }
@@ -2269,7 +2275,11 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           text += chunk.toString();
           process.stdout.write(chunk);
         });
-        child.on("error", reject);
+        child.on("error", (error) =>
+          reject(
+            new Error(`remote-run ${kind} failed to start: ${error.message}`, { cause: error }),
+          ),
+        );
         child.on("close", (code) =>
           code === 0
             ? resolve(text)
@@ -2278,7 +2288,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
                   new Error(
                     code === QUEUE_GAVE_UP
                       ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                      : `Build on ${workerHost} exited with ${code}`,
+                      : `remote-run ${kind} on ${workerHost} exited with ${code}`,
                   ),
                   // Keep the worker output: a failed checks phase may still
                   // carry the gate receipt the browser cross-check needs.
@@ -2489,11 +2499,13 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       result = readArchiveReceipt(await worker("archive"));
     }
     const archiveName: string = archiveFromReceipts(sha, gate, result);
+    log(`Downloading ${archiveName} with scp`);
     run("scp", [
       "-q",
       ...result.files.map((f) => `${archiveHost}:${result.outDir}/${f}`),
       `${local}/`,
     ]);
+    log(`Verifying ${archiveName} against SHA256SUMS`);
     const sums = NodeFS.readFileSync(NodePath.join(local, "SHA256SUMS"), "utf8")
       .trim()
       .split("\n")
@@ -2587,6 +2599,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         );
       } else {
         try {
+          log(`Publishing ${result.tag} with gh release create`);
           run("gh", [
             "release",
             "create",
@@ -2638,6 +2651,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         return;
       }
       const apks = await androidPromise;
+      log(`Downloading Android assets for ${result.tag} with scp`);
       run("scp", [
         "-q",
         ...apks.files.map(({ name }) => `${host}:${apks.outDir}/${name}`),
@@ -2711,6 +2725,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         },
         sumsDigest: sha256(NodePath.join(local, "SHA256SUMS")),
         uploadAssets: async (names: string[]) => {
+          log(`Publishing Android assets for ${result.tag} with gh release upload`);
           run("gh", [
             "release",
             "upload",
@@ -2723,6 +2738,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           ]);
         },
         uploadSums: async () => {
+          log(`Publishing SHA256SUMS for ${result.tag} with gh release upload`);
           run("gh", [
             "release",
             "upload",

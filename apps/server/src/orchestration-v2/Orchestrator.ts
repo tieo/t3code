@@ -14341,7 +14341,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       answeredRunId ?? command.usageLimitContinuationOfRunId ?? command.manualContinuationOfRunId;
     const readNotifiedFollowupId = Effect.fnUntraced(function* () {
       const records = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "providerThreads"])
+        .getThreadRecords(command.threadId, ["runs", "providerThreads"], {
+          delegatedTaskRunsOnly: true,
+        })
         .pipe(mapDispatchError(command));
       const workRunIds = new Set(
         records.providerThreads.flatMap((thread) =>

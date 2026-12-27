@@ -53,7 +53,10 @@ describe("runMigrations", () => {
       yield* runMigrations();
       yield* sql`INSERT INTO incoming VALUES (2)`;
       const rows = yield* sql<{ readonly id: number }>`SELECT id FROM agenda_history ORDER BY id`;
-      assert.deepStrictEqual(rows.map((row) => row.id), [-2, -1, 1]);
+      assert.deepStrictEqual(
+        rows.map((row) => row.id),
+        [-2, -1, 1],
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
