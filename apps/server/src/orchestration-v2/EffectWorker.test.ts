@@ -1066,11 +1066,13 @@ it.effect(
             ...projectionStore,
             getRunningRunIds: () => Effect.sync(() => [...running]),
             getRun: (_targetThreadId, targetRunId) =>
-              Effect.succeed(
-                targetRunId === agedRunId
-                  ? ({ requestedAt: agedRequestedAt, status: "starting" } as never)
-                  : undefined,
-              ),
+              Effect.sync(() => {
+                const requestedAt =
+                  targetRunId === agedRunId ? agedRequestedAt : requestedAtByRun.get(targetRunId);
+                return requestedAt === undefined
+                  ? undefined
+                  : ({ requestedAt, status: "starting" } as never);
+              }),
             getRunMessage: (_threadId, targetRunId) =>
               Effect.succeed(messagesByRun.get(targetRunId) as never),
             getThreadShell: (targetThreadId) =>
@@ -1109,6 +1111,9 @@ it.effect(
       const agedRunId = RunId.make("run:aged-start");
       messagesByRun.set(agedRunId, { createdBy: "agent" });
       let agedRequestedAt = DateTime.makeUnsafe(0);
+      // Starts that never answer keep their wake slots taken.
+      const hanging = new Map<RunId, Deferred.Deferred<void>>();
+      const requestedAtByRun = new Map<RunId, DateTime.Utc>();
       let healthSnapshot = classifyHostHealth(15, 12);
       const layerExecutor = Layer.fresh(
         EffectWorker.layerExecutorWithOptions({
@@ -1127,7 +1132,15 @@ it.effect(
                   Ref.update(started, (existing) => [
                     ...existing,
                     { threadId: startedThreadId, runId: startedRunId },
-                  ]).pipe(Effect.tap(() => Effect.sync(() => running.add(startedRunId)))),
+                  ]).pipe(
+                    Effect.tap(() => Effect.sync(() => running.add(startedRunId))),
+                    Effect.tap(() => {
+                      const taken = hanging.get(startedRunId);
+                      return taken === undefined
+                        ? Effect.void
+                        : Deferred.succeed(taken, undefined).pipe(Effect.andThen(Effect.never));
+                    }),
+                  ),
                 failStartingRun: () => Effect.void,
                 recordStartRetry: () => Effect.succeed({ attempt: 1 }),
               }),
@@ -1346,6 +1359,52 @@ it.effect(
         const quietPending = Option.getOrThrow(yield* outbox.get("effect:quiet"));
         assert.equal(quietPending.status, "pending");
         assert.equal(quietPending.attemptCount, 0);
+
+        // state:svc.capacity=room,cpu-loaded
+        // Both severe-load wake slots are held. A wake requested 11 minutes ago
+        // still waits for one; after 30 minutes it starts anyway.
+        healthSnapshot = classifyHostHealth(44, 12);
+        running.clear();
+        // Past the rate window of the starts above.
+        yield* TestClock.adjust(Duration.seconds(66));
+        const wake = Effect.fnUntraced(function* (name: string, ageMinutes: number) {
+          const runId = RunId.make(`run:${name}`);
+          messagesByRun.set(runId, { createdBy: "agent" });
+          requestedAtByRun.set(
+            runId,
+            DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - ageMinutes * 60_000),
+          );
+          yield* outbox.enqueue([
+            {
+              id: `effect:${name}`,
+              threadId: ThreadId.make(`thread:${name}`),
+              commandId: CommandId.make(`command:${name}`),
+              request: { type: "provider-turn.start", runId },
+            },
+          ]);
+          return runId;
+        });
+        // A single runOnce can claim an older pending effect first, so keep
+        // forking workers until each hanging start has taken its slot.
+        const awaitTaken = Effect.fnUntraced(function* (taken: Deferred.Deferred<void>) {
+          for (let attempts = 0; attempts < 50; attempts++) {
+            if (yield* Deferred.isDone(taken)) return;
+            yield* Effect.forkChild(worker.runOnce());
+            yield* TestClock.adjust(Duration.millis(1));
+          }
+        });
+        for (const name of ["slot-1", "slot-2"]) {
+          const taken = yield* Deferred.make<void>();
+          hanging.set(yield* wake(name, 0), taken);
+          yield* awaitTaken(taken);
+          assert.isTrue(yield* Deferred.isDone(taken));
+        }
+        const recent = yield* wake("waited-11-minutes", 11);
+        yield* worker.drain(5);
+        assert.isFalse(running.has(recent));
+        const overdue = yield* wake("waited-31-minutes", 31);
+        yield* worker.drain(5);
+        assert.isTrue(running.has(overdue));
       }).pipe(Effect.provide(layerEnv));
     }),
 );

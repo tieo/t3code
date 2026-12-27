@@ -569,7 +569,8 @@ export const layerExecutorWithOptions = (
             nowMs,
           });
         const target = wakeBurstTargetForMessage(effect.threadId, runMessage, {
-          ...(wakePriority ? { priority: true as const } : {}),
+          // The concurrency cap has no age exemption of its own; no start waits past this bound.
+          ...(wakePriority || agedPastLocalLimit ? { priority: true as const } : {}),
           ...(aged ? { aged: true as const } : {}),
         });
         const admission = yield* Ref.modify(wakeLimiter, (state) => {
