@@ -24,6 +24,7 @@ import {
 import {
   importedSessionStartSelection,
   limitedSendSelection,
+  pinnedFullModelPickRoute,
   modelUsageState,
   seatModelRoom,
   usageReadingsShowFull,
@@ -371,6 +372,106 @@ describe("new thread model fallback", () => {
       expect(send({ requested: { instanceId: current.instanceId, model: "other" } })).toBeNull();
       expect(send({ providers: [seat(null)] })).toBeNull();
       expect(send({ providers: [seat(40)] })).toBeNull();
+    });
+  });
+
+  describe("a pinned pick a cross-brand route left full", () => {
+    const claudeAgent = ProviderDriverKind.make("claudeAgent");
+    const codex = ProviderDriverKind.make("codex");
+    const pinned = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-medium" };
+    const routed = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-sol" };
+    const claudeSeat = (usedPercent: number | null) =>
+      provider({
+        instanceId: pinned.instanceId,
+        driver: claudeAgent,
+        models: [pinned.model].map((slug) => ({
+          slug,
+          name: slug,
+          isCustom: false,
+          capabilities: null,
+        })),
+        ...(usedPercent === null
+          ? {}
+          : {
+              usageLimits: {
+                checkedAt: "2026-09-03T11:55:00.000Z",
+                windows: [{ ...window, usedPercent }],
+              },
+            }),
+      });
+    const codexSeat = provider({
+      instanceId: routed.instanceId,
+      driver: codex,
+      models: [routed.model].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
+      usageLimits: {
+        checkedAt: "2026-09-03T11:55:00.000Z",
+        windows: [{ ...window, usedPercent: 10 }],
+      },
+    });
+    const route = (overrides: Partial<Parameters<typeof pinnedFullModelPickRoute>[0]> = {}) =>
+      pinnedFullModelPickRoute({
+        pick: pinned,
+        current: routed,
+        fullModelPick: pinned,
+        routedSelection: routed,
+        providers: [claudeSeat(100), codexSeat],
+        now,
+        ...overrides,
+      });
+
+    it("holds on the pinned seat while it reads full, on repeated dispatch too", () => {
+      expect(route()).toEqual({ _tag: "hold", pinned });
+      expect(route()).toEqual({ _tag: "hold", pinned });
+      expect(route({ current: pinned })).toEqual({ _tag: "hold", pinned });
+    });
+
+    it("restores the pinned pick when its exact seat has room again", () => {
+      expect(route({ providers: [claudeSeat(40), codexSeat] })).toEqual({
+        _tag: "restore",
+        pinned,
+      });
+      expect(route({ current: pinned, providers: [claudeSeat(40), codexSeat] })).toEqual({
+        _tag: "restore",
+        pinned,
+      });
+      expect(route({ providers: [claudeSeat(null), codexSeat] })).toEqual({
+        _tag: "restore",
+        pinned,
+      });
+      expect(
+        route({
+          providers: [claudeSeat(40), codexSeat],
+          limited: [
+            {
+              instanceId: pinned.instanceId,
+              model: pinned.model,
+              resetAt: "2026-09-03T18:00:00.000Z",
+            },
+          ],
+        }),
+      ).toEqual({ _tag: "hold", pinned });
+    });
+
+    it("leaves a normal fallback turn alone", () => {
+      expect(route({ pick: undefined })).toBeNull();
+      expect(route({ pick: routed })).toBeNull();
+      expect(route({ fullModelPick: undefined })).toBeNull();
+      const codexPinned = { instanceId: routed.instanceId, model: "gpt-5.4" };
+      expect(
+        route({
+          pick: codexPinned,
+          fullModelPick: codexPinned,
+          routedSelection: routed,
+          providers: [claudeSeat(100), codexSeat],
+        }),
+      ).toBeNull();
+      expect(route({ providers: [codexSeat] })).toBeNull();
+      expect(route({ providers: [claudeSeat(100)] })).toBeNull();
     });
   });
 
