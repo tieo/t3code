@@ -17,7 +17,10 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type {
+  ExecutionEnvironmentDescriptor,
+  HostNodeSnapshot,
+} from "@t3tools/contracts/environment";
 import { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -47,12 +50,14 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -98,6 +103,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -3824,6 +3830,169 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
         }).pipe(Effect.provide(layerTest));
       }),
+  );
+
+  // state:svc.host=same-host,other-host
+  it.effect.each([
+    { name: "loaded-clean-pushed", staysLocal: null },
+    { name: "idle", staysLocal: "stay_local_best" },
+    { name: "dirty", staysLocal: "uncommitted_changes" },
+    { name: "unpushed", staysLocal: "unpushed_commits" },
+    { name: "feature-branch", staysLocal: "branch_not_on_default_branch" },
+    { name: "local-path", staysLocal: "task_names_local_path" },
+    { name: "explicit-peer-dirty", staysLocal: null },
+  ])("places a delegation that names this environment: $name", ({ name, staysLocal }) =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const peerId = EnvironmentId.make("environment:mcp-providers-peer");
+      const logged: Array<unknown> = [];
+      let delegatedTo: EnvironmentId | undefined;
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: `mcp-placement-${name}`,
+        adapters: [makeStubAdapter(codexInstanceId, driver)],
+        settings: {
+          handoffAutoAccept: true,
+          providerInstances: {
+            [codexInstanceId]: { driver: "codex", enabled: true, seatGroup: "personal" },
+          },
+        },
+        providers: [providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" })],
+        // Records the task as the real delegation does once the linked environment launched it.
+        wrapRemoteDelegation: (real, orchestrator) =>
+          RemoteDelegation.RemoteDelegation.of({
+            ...real,
+            delegate: (_scope, input) =>
+              Effect.gen(function* () {
+                delegatedTo = input.target.environmentId;
+                const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+                yield* orchestrator.dispatch({
+                  type: "delegated_task.remote.request",
+                  commandId: CommandId.make("command:remote-delegate:placement"),
+                  parentThreadId,
+                  parentRunId: run.id,
+                  parentNodeId: run.rootNodeId!,
+                  task: input.task,
+                  driver: ProviderDriverKind.make("remote"),
+                  modelSelection: run.modelSelection,
+                  remoteChild: {
+                    environmentId: peerId,
+                    threadId: ThreadId.make("thread:mcp-placement-child"),
+                    label: "Peer",
+                    title: "Child",
+                  },
+                  completionWake: "settled_only",
+                });
+                const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+                return { taskId: parent.subagents[0]!.id };
+              }).pipe(Effect.orDie),
+            runStatus: () => Effect.succeed(null),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.makeTempDirectoryScoped();
+        const remote = `${root}/origin.git`;
+        const checkout = `${root}/checkout`;
+        const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+          git.execute({
+            operation: "test",
+            cwd,
+            args: ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args],
+          });
+        yield* run(root, "init", "--bare", "--initial-branch=main", remote);
+        yield* run(root, "clone", remote, checkout);
+        yield* run(checkout, "commit", "--allow-empty", "-m", "first");
+        yield* run(checkout, "push", "origin", "HEAD:main");
+        if (name === "unpushed" || name === "feature-branch") {
+          yield* run(checkout, "commit", "--allow-empty", "-m", "second");
+          if (name === "feature-branch") yield* run(checkout, "push", "origin", "HEAD:feature");
+        }
+        if (name.endsWith("dirty")) {
+          yield* fileSystem.writeFileString(`${checkout}/notes.txt`, "local");
+        }
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "MCP parent",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: checkout,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("parent:message"),
+          text: "Delegate a review.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const busy = name === "idle" ? 0 : 100;
+        const sampledAtMs = yield* Clock.currentTimeMillis;
+        const node = (environmentId: EnvironmentId, load: number): HostNodeSnapshot => ({
+          environmentId,
+          roles: ["worker"],
+          capabilities: { gpu: "none", emulator: false, nixBuilder: false },
+          seatGroups: ["personal"],
+          usableProviders: ["codex"],
+          usableProviderInstances: ["codex"],
+          maxConcurrentRuns: 32,
+          sampledAtMs,
+          cores: 8,
+          cpuUsedPercent: load,
+          memTotalGiB: 32,
+          memAvailableGiB: 16,
+          psi: {
+            cpu: { some10: 0, full10: 0 },
+            memory: { some10: 0, full10: 0 },
+            io: { some10: 0, full10: 0 },
+          },
+          activeRuns: load === 100 ? 24 : 0,
+          uiActive: false,
+          draining: false,
+        });
+        yield* service
+          .delegateTask(scope, {
+            task: name === "local-path" ? "Review /srv/notes/review/a.md" : "Review the change.",
+            target: {
+              environmentId: name.startsWith("explicit") ? peerId : scope.environmentId,
+            },
+            mode: "async",
+            clientRequestId: `placement-${name}`,
+          })
+          .pipe(
+            Effect.provideService(ClusterScheduler.ClusterScheduler, {
+              clusterSnapshots: () =>
+                Effect.succeed([node(scope.environmentId, busy), node(peerId, 0)]),
+            } as unknown as ClusterScheduler.ClusterScheduler["Service"]),
+          );
+        assert.equal(
+          delegatedTo,
+          staysLocal === null ? peerId : undefined,
+          JSON.stringify(logged.filter((entry) => JSON.stringify(entry).includes("Delegation"))),
+        );
+        if (staysLocal !== null) assert.include(JSON.stringify(logged), staysLocal);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.merge(
+            layerTest,
+            Logger.layer([Logger.make(({ message }) => void logged.push(message))]),
+          ),
+        ),
+      );
+    }),
   );
 
   it.effect(

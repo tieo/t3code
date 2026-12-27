@@ -135,6 +135,7 @@ import { selectApprovedReader } from "./approvedReader.ts";
 import { modelUsageState, seatRunsRuntimeMode } from "@t3tools/shared/usageLimits";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Semaphore from "effect/Semaphore";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -218,6 +219,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { delegationBlocker } from "../peer/delegationBlocker.ts";
 import { placementSeatGroup } from "../scheduling/ClusterPlacement.ts";
 import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 
@@ -1815,6 +1817,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
+  const fileSystem = yield* FileSystem.FileSystem;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
@@ -2220,6 +2223,24 @@ const make = Effect.gen(function* () {
           ),
           Effect.orElseSucceed(() => undefined),
         );
+
+  /** Why this delegation's files keep it on this machine; undefined when a peer can take it. */
+  const localOnlyReason = Effect.fn("OrchestratorMcpService.localOnlyReason")(function* (
+    callerScope: McpInvocationScope,
+    task: OrchestratorMcpDelegateTaskInput,
+  ) {
+    const { parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+    const project = yield* projects.getById(parent.thread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return yield* delegationBlocker({
+      task,
+      cwd: parent.thread.worktreePath ?? project?.workspaceRoot,
+      trackedFolders: (project?.trackedFolders?.length ?? 0) > 0,
+      git: gitDriver,
+    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+  });
 
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],
@@ -3830,7 +3851,8 @@ const make = Effect.gen(function* () {
         );
       if (requested !== undefined)
         return yield* resultFor((yield* delegateThere(requested)).taskId);
-      if (input.target?.environmentId === undefined && input.target?.projectId === undefined) {
+      // Naming this environment picks no machine, so placement still applies.
+      if (input.target?.projectId === undefined) {
         // A retry after a load or authentication change still owns its first task.
         const existingKey = input.clientRequestId;
         if (existingKey !== undefined) {
@@ -3858,7 +3880,16 @@ const make = Effect.gen(function* () {
             seatId === undefined ? undefined : settings.providerInstances[seatId]?.seatGroup,
             seatId,
           );
-          if (seatGroup !== undefined) {
+          const blocker =
+            seatGroup === undefined
+              ? "seat_group_unknown"
+              : yield* localOnlyReason(callerScope, input);
+          if (blocker !== undefined) {
+            yield* Effect.logInfo("Delegation stays local", {
+              reason: blocker,
+              threadId: caller.thread.threadId,
+            });
+          } else if (seatGroup !== undefined) {
             const workload = {
               kind: "subagent",
               weight: input.role === "implementation" || input.role === "test" ? "heavy" : "light",
@@ -3875,6 +3906,11 @@ const make = Effect.gen(function* () {
             );
             if (remote !== undefined) return yield* resultFor(remote.taskId);
           }
+        } else {
+          yield* Effect.logInfo("Delegation stays local", {
+            reason: Option.isNone(scheduler) ? "no_scheduler" : "handoff_not_auto_accepted",
+            threadId: caller.thread.threadId,
+          });
         }
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
@@ -5425,6 +5461,7 @@ export const layer: Layer.Layer<
   | Digest.Digest
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
+  | FileSystem.FileSystem
   | GitVcsDriver.GitVcsDriver
   | ProviderRegistry.ProviderRegistry
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
