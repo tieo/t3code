@@ -204,6 +204,56 @@ describe("ProviderContinuationService", () => {
     }).pipe(Effect.provide(harnessLayer("continuation-over-limit")), Effect.scoped),
   );
 
+  it.effect("an empty message_text wake releases the latch without starting a turn", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const cleared = yield* Deferred.make<void>();
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: null,
+        delivery: "message_text",
+        clearIfCurrent: () => Deferred.succeed(cleared, undefined),
+      });
+      yield* Deferred.await(cleared);
+
+      const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      assert.equal(projection.messages.length, 0);
+      assert.equal(projection.runs.length, 0);
+    }).pipe(Effect.provide(harnessLayer("continuation-empty-wake")), Effect.scoped),
+  );
+
+  it.effect("a wake with a report but no detail names the finished work in its text", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const notification: OrchestrationV2Notification = {
+        source: { kind: "background_task" },
+        outcome: "completed",
+        summary: 'Background task "build" finished',
+      };
+      const messageCommitted = yield* awaitEvent(
+        (event) => event.type === "message.updated" && event.threadId === threadId,
+      );
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: null,
+        notification,
+      });
+      yield* Fiber.join(messageCommitted);
+
+      const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      const message = projection.messages[0];
+      assert.isDefined(message);
+      assert.equal(message.text, 'Background task "build" finished');
+      assert.deepEqual(message.notification, notification);
+    }).pipe(Effect.provide(harnessLayer("continuation-named-wake")), Effect.scoped),
+  );
+
   it.effect(
     "a project-disabled instance refuses a delegated-completion wake exactly once, disposes it, and never retries",
     () =>

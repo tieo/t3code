@@ -279,6 +279,13 @@ export const layer = Layer.effectDiscard(
           retryAttempts.delete(retryKey);
           return;
         }
+        // A buffered adapter may already have started the turn and still be collecting output.
+        const text = request.detail?.trim()
+          ? request.detail
+          : request.notification?.detail?.trim() || request.notification?.summary;
+        if (request.delivery === "message_text" && !text) {
+          return yield* clearWake(request);
+        }
         const messageId =
           request.messageId ??
           (yield* ids.allocate.message({
@@ -286,7 +293,7 @@ export const layer = Layer.effectDiscard(
             ordinal: projection.messages.length + 1,
           }));
         const commandId = CommandId.make(`provider-continuation:${messageId}`);
-        const detail = request.detail ?? CONTINUATION_MESSAGE_TEXT;
+        const detail = text ?? CONTINUATION_MESSAGE_TEXT;
         const dispatch = threads
           .dispatch({
             type: "message.dispatch",
