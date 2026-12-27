@@ -237,10 +237,12 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
 
 interface ProviderDefinition {
   readonly label: string;
+  /** Default probe endpoint for drivers with a dedicated service. */
   readonly apiHost?: string;
   readonly process?: { readonly group: string; readonly pattern: RegExp };
   readonly metricFamily?: { readonly label: string; readonly pattern: RegExp };
   readonly runtimeModelCatalog?: boolean;
+  readonly runtimeDefaultAlias?: boolean;
   readonly completeModelCatalog?: boolean;
 }
 
@@ -252,6 +254,7 @@ export const PROVIDER_DEFINITIONS: Partial<Record<ProviderDriverKind, ProviderDe
     metricFamily: { label: "gemini", pattern: /gemini|^antigravity-default$/i },
     runtimeModelCatalog: true,
     completeModelCatalog: true,
+    runtimeDefaultAlias: true,
   },
   [CODEX_DRIVER_KIND]: {
     label: "Codex",
@@ -295,8 +298,13 @@ export const PROVIDER_DEFINITIONS: Partial<Record<ProviderDriverKind, ProviderDe
     process: { group: "muse", pattern: /\bmuse\b/i },
     metricFamily: { label: "muse", pattern: /\bmuse\b/i },
     runtimeModelCatalog: true,
+    runtimeDefaultAlias: true,
   },
-  [ACP_REGISTRY_DRIVER_KIND]: { label: "ACP Registry", runtimeModelCatalog: true },
+  [ACP_REGISTRY_DRIVER_KIND]: {
+    label: "ACP Registry",
+    runtimeModelCatalog: true,
+    runtimeDefaultAlias: true,
+  },
   [PI_DRIVER_KIND]: {
     label: "Pi",
     process: { group: "pi", pattern: /\bpi\b/i },

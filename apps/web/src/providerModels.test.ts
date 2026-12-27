@@ -93,5 +93,6 @@ describe("getProviderModelCapabilities", () => {
 
 it("keeps a Muse selection when its runtime catalog omits it", () => {
   expect(keepsUnavailableModelOptions(ProviderDriverKind.make("muse"), "muse-spark")).toBe(true);
+  expect(keepsUnavailableModelOptions(ProviderDriverKind.make("muse"), "default")).toBe(false);
   expect(keepsUnavailableModelOptions(PROVIDER, "claude-sonnet")).toBe(false);
 });

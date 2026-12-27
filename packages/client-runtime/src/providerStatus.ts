@@ -165,6 +165,8 @@ export function getProviderSendBlockReason(
         | "displayName"
         | "installed"
         | "auth"
+        | "availability"
+        | "unavailableReason"
         | "models"
         | "status"
         | "unknownSince"
@@ -183,10 +185,13 @@ export function getProviderSendBlockReason(
   if (!provider.installed && provider.status !== "disabled") {
     return resolve(msg`Install ${{ name }} in provider settings before sending.`);
   }
-  if (provider.auth.status === "unknown") return null;
   if (provider.auth.status === "unauthenticated") {
     return resolve(msg`Sign in to ${{ name }} in provider settings before sending.`);
   }
+  if (provider.availability === "unavailable") {
+    return provider.unavailableReason ?? resolve(msg("Unavailable"));
+  }
+  if (provider.auth.status === "unknown") return null;
   // Antigravity's account supplies the whole catalog. Other drivers can accept models
   // outside their reported catalogs, including custom models and gateway models.
   if (

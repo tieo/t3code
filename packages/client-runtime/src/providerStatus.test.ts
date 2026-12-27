@@ -70,6 +70,19 @@ describe("getProviderSendBlockReason", () => {
     ).toBeNull();
   });
 
+  it("preserves a confirmed refusal independently of sign-in state", () => {
+    const snapshot: ServerProvider = {
+      ...provider,
+      availability: "unavailable",
+      unavailableReason: "Verify your account.",
+      auth: { status: "unknown" },
+    };
+    expect(getProviderSendBlockReason(snapshot, "model")).toBe("Verify your account.");
+    expect(
+      getProviderSendBlockReason({ ...snapshot, unknownSince: provider.checkedAt }, "model"),
+    ).toBeNull();
+  });
+
   it("only rejects a missing model from a complete account catalog", () => {
     const snapshot: ServerProvider = {
       ...provider,

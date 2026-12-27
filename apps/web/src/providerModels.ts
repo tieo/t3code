@@ -28,7 +28,7 @@ export function isRuntimeModelDefaultAlias(
   model: string | null | undefined,
 ): boolean {
   return (
-    (provider === "antigravity" || provider === "acpRegistry") &&
+    PROVIDER_DEFINITIONS[provider]?.runtimeDefaultAlias === true &&
     model === DEFAULT_MODEL_BY_PROVIDER[provider]
   );
 }
@@ -39,7 +39,7 @@ export function keepsUnavailableModelOptions(
   model: string | null | undefined,
 ): boolean {
   return (
-    provider !== "antigravity" &&
+    !PROVIDER_DEFINITIONS[provider]?.completeModelCatalog &&
     !isRuntimeModelDefaultAlias(provider, model) &&
     hasRuntimeModelCatalog(provider)
   );

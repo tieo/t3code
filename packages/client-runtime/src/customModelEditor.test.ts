@@ -90,7 +90,7 @@ describe("custom model editor", () => {
 
 it("offers the Muse reasoning preset and a real model slug", () => {
   const muse = ProviderDriverKind.make("muse");
-  expect(customModelPlaceholder(muse)).toBe("muse-spark-1.3-contributor");
+  expect(customModelPlaceholder(muse)).toBe("muse-ember-1.1");
   expect(optionPresets(muse, mSource)[0]).toMatchObject({
     id: "reasoningEffort",
     choices: expect.arrayContaining([{ id: "high", label: "High", isDefault: true }]),
