@@ -18,20 +18,19 @@ export const PressureRoomTime = Context.Reference<Effect.Effect<number | undefin
   { defaultValue: () => Effect.undefined },
 );
 
-const signalTime = (path: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    return fs.stat(path).pipe(
-      Effect.map((file) => (file.mtime._tag === "Some" ? file.mtime.value.getTime() : null)),
-      Effect.catch((error) =>
-        error.reason._tag === "NotFound"
-          ? Effect.undefined
-          : Effect.logWarning("Cannot read the host pressure signal", { error }).pipe(
-              Effect.as(null),
-            ),
-      ),
-    );
-  });
+const signalTime = Effect.fn("RunPlacement.signalTime")(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return fs.stat(path).pipe(
+    Effect.map((file) => (file.mtime._tag === "Some" ? file.mtime.value.getTime() : null)),
+    Effect.catch((error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.undefined
+        : Effect.logWarning("Cannot read the host pressure signal", { error }).pipe(
+            Effect.as(null),
+          ),
+    ),
+  );
+});
 
 export const layerPressure = Layer.merge(
   Layer.effect(PressureHoldTime, signalTime("/run/agent-pressure/hold")),
@@ -50,18 +49,18 @@ export const underPressure = Effect.fn("RunPlacement.underPressure")(function* (
 
 // Only an absent hold and a live publisher establish room. A stale or unreadable
 // signal leaves admission to the load-based limiter.
-export const startPressure = (hold: SignalTime, room: SignalTime) =>
-  Effect.gen(function* () {
+export const startPressure = Effect.fn("RunPlacement.startPressure")(
+  function* (hold: SignalTime, room: SignalTime) {
     const held = yield* hold;
     if (held !== undefined) return fresh(held, yield* Clock.currentTimeMillis) ? "held" : "unknown";
     const published = yield* room;
     return published !== undefined && fresh(published, yield* Clock.currentTimeMillis)
       ? "open"
       : "unknown";
-  }).pipe(
-    Effect.timeoutOption("500 millis"),
-    Effect.map(Option.getOrElse(() => "unknown" as const)),
-  );
+  },
+  Effect.timeoutOption("500 millis"),
+  Effect.map(Option.getOrElse(() => "unknown" as const)),
+);
 
 // The peer services depend on orchestration. Bind their admission hook once the
 // routes exist, before activation lets the outbox claim starts.
