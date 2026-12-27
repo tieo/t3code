@@ -1,6 +1,7 @@
 import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
+  PROVIDER_DEFINITIONS,
   type ModelCapabilities,
 } from "@t3tools/contracts/model";
 import {
@@ -16,19 +17,9 @@ const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
 const DEFAULT_DRIVER_KIND = providerClients.definitions[0]!.driverKind;
-const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
-  "codex",
-  "opencode",
-  "antigravity",
-  "cursor",
-  "githubCopilot",
-  "pi",
-  "acpRegistry",
-]);
-
 // These drivers discover models at runtime, so a refresh can briefly omit a model the user chose.
 export function hasRuntimeModelCatalog(provider: ProviderDriverKind): boolean {
-  return RUNTIME_MODEL_CATALOG_DRIVERS.has(provider);
+  return PROVIDER_DEFINITIONS[provider]?.runtimeModelCatalog === true;
 }
 
 // These markers follow the session's current model rather than naming an unavailable model.

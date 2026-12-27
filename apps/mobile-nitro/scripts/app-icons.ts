@@ -114,16 +114,14 @@ const pierreScript = NodeFS.readFileSync(
 );
 const colors = scriptObject(pierreScript, "colors");
 const customIcons = scriptObject(pierreScript, "customIcons");
-const webIcons = NodeFS.readFileSync(NodePath.join(mobile, "../web/src/pierre-icons.ts"), "utf8");
-const customSprite = webIcons.match(/const T3_FILE_ICON_SPRITE = `([\s\S]*?)`;/)?.[1];
-if (customSprite === undefined) throw new Error("Could not read T3_FILE_ICON_SPRITE");
+const { T3_FILE_ICON_SPRITE: customSprite } =
+  await import("../../../packages/shared/src/fileTreeIcons.ts");
 const trees: { getBuiltInSpriteSheet: (set: string) => string } = await import(
   NodeURL.pathToFileURL(NodePath.join(mobile, "node_modules/@pierre/trees/dist/index.js")).href
 );
 const builtInSprite = trees.getBuiltInSpriteSheet("complete");
 
 const directory = NodePath.join(import.meta.dirname, "../src/ui/icons");
-NodeFS.rmSync(directory, { recursive: true, force: true });
 NodeFS.mkdirSync(NodePath.join(directory, "files"), { recursive: true });
 
 const glyphImports: string[] = [];

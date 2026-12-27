@@ -53,6 +53,17 @@ const EFFORT_CHOICES = [
 const DESCRIPTOR_PRESETS_BY_KIND: Partial<
   Record<ProviderDriverKind, ReadonlyArray<DescriptorPreset<string | Msg>>>
 > = {
+  [ProviderDriverKind.make("muse")]: [
+    {
+      id: "reasoningEffort",
+      label: msg({ context: "model option name" })`Reasoning`,
+      type: "select",
+      choices: [
+        ...EFFORT_CHOICES.map((choice) => ({ ...choice, isDefault: choice.id === "high" })),
+        { id: "max", label: msg({ context: "reasoning level" })`Max` },
+      ],
+    },
+  ],
   [ProviderDriverKind.make("codex")]: [
     {
       id: "reasoningEffort",
@@ -310,6 +321,7 @@ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, strin
   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
   [ProviderDriverKind.make("githubCopilot")]: "claude-sonnet-5.6",
   [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",
+  [ProviderDriverKind.make("muse")]: "muse-spark-1.3-contributor",
 };
 
 export const customModelPlaceholder = (driver: ProviderDriverKind | null): string =>
