@@ -5903,6 +5903,7 @@
   "8f12754030c723ca": "Trabalhando",
   "295506a7f56f39ef": "Pausada",
   "4e534d11043e22f2": "Dormindo",
+  "4e571becf9b8e775": "Colorir por",
   "02f1544098540869": "Na fila",
   "55023ba0bf45e03e": "Aguardando",
   "ec64197f38b8217c": "Concluída",
@@ -6007,6 +6008,26 @@
   "f2364cf2e915fb11": "Não foi possível criar a prova de autorização do websocket.",
   "fa218ed09d743bea": "Seu login na nuvem mudou. Entre novamente para autorizar o ambiente.",
   "b333695edbedd54d": "Aguardando o login do T3 Connect carregar.",
+  "b33918910369c1aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " outro projeto"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " outros projetos"
+        ]
+      }
+    ]
+  ],
   "84d2e00915e85ac4": "Não foi possível criar a prova de autorização do ambiente.",
   "bb92b468263bf828": "Não foi possível carregar a chave de autorização do ambiente.",
   "10a08bee0ec77b65": "Tempo esgotado ao renovar a credencial do ambiente.",
@@ -7835,6 +7856,7 @@
     ]
   ],
   "4ef14ea53a1ee0ae": "monitor",
+  "4f113bb0bc732b3d": "Limpar",
   "f333bc44746a3a7f": [
     [
       "count",
@@ -10859,6 +10881,12 @@
     ],
     "."
   ],
+  "3dde6ab01c1db8e1": [
+    [
+      "share"
+    ],
+    " do total"
+  ],
   "dd12e4956281f080": "Vincular um pull request",
   "ed7f90b692b42cde": "Vincular pull requests",
   "766eecc1c2a407e8": "Desvincular um pull request",
@@ -10892,6 +10920,12 @@
   "11cedd35683a1ec6": "Delegar uma tarefa filha",
   "0c5899baa4bdea45": "Obter o status da tarefa delegada",
   "0d9ec0d04adbe50c": "Cancelar uma tarefa delegada",
+  "0da9091cfcb2f351": [
+    "Sessão ",
+    [
+      "id"
+    ]
+  ],
   "60c9501df6c4b923": "Agendar uma tarefa",
   "d68199399de71451": "Listar as tarefas agendadas",
   "40c8e225eed10ca7": "Atualizar uma tarefa agendada",
@@ -11673,10 +11707,10 @@
     ],
     "\" não está instalado."
   ],
+  "bf6c88daeb8bb0b5": "Uso: Período: 5 h",
   "bae9cdecaafbce8c": "Uma coleção de temas não pode ficar vazia.",
   "394d2bba8dd9a14b": "Essa coleção de temas é inválida.",
   "f37e463f2a53cc01": "Seus temas instalados mudaram enquanto este pacote era baixado. Tente novamente.",
-  "f383322752d4d79b": "Hourly tokens by model",
   "d5dfb268e502f3b3": "As cores do tema precisam ser objetos.",
   "dd60a46ac888eaea": [
     "\"",
@@ -12590,6 +12624,7 @@
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
   "ee6c5844f9bfa854": "Compartilhar com convidado",
+  "ee7a5589f5c17c2e": "Nenhum preço de plano conhecido.",
   "2d3d7b18b952105e": "Reiniciar a sessão do agente",
   "9f8126ae246984b2": "A sessão do agente será reiniciada",
   "9f88a7e30b4450de": "Restaurar também o arquivo",
@@ -12994,6 +13029,7 @@
   "77db329b7ed9ed27": "Carregando commit...",
   "3f0383fb3807f7e0": "Carregando alterações...",
   "6a04fa75dce373d6": "O conteúdo dos arquivos do diff não está disponível para esta seleção.",
+  "6a0509a999daf84b": "Economizado com cache",
   "9f481f15058d36fd": [
     "Escopo do diff: ",
     [
@@ -13665,6 +13701,7 @@
   ],
   "d71a78d5a0b8045d": "Obter ajuda",
   "b9e49ec03efc8383": "Nenhuma thread ativa",
+  "b9e8e8362884a93d": "Custo a preços de API",
   "fc7b51a6f2a86236": "Escolha uma thread para continuar",
   "7543807a82fa9ccd": "Selecione uma thread existente ou crie uma nova para começar.",
   "bbf9419b8e6f5802": "Início",
@@ -15827,6 +15864,15 @@
   "b342eb56e62beedd": "Seguir as configurações",
   "8f769eaef1b7d7e8": "Nunca",
   "53f81ff92ff07943": "ID da thread",
+  "53fb3ac9bde1487e": [
+    [
+      "share"
+    ],
+    " de ",
+    [
+      "total"
+    ]
+  ],
   "875235e18aff9e7e": "Arquivar thread",
   "22cdd22bba830acc": "Excluir",
   "6ac6617c5cc58099": "Falha ao gerar o título.",
@@ -16926,6 +16972,7 @@
     ],
     " para configurar os provedores."
   ],
+  "96830474c061a1db": "Pago",
   "9684f670d6cded03": "Host de transcrição",
   "e005ab50ede7a5e6": "Conecte um ambiente para configurar os provedores.",
   "a960069362011d15": [
@@ -18193,6 +18240,7 @@
   "49e543f73bb88d18": "Reconecte-se a este ambiente e abra a mídia novamente.",
   "d6b607cda6d4b09c": "O ambiente retornou uma URL de mídia inválida.",
   "4e0710d19dfc2e7e": "Enviar este relatório para a equipe do T3?",
+  "4e0fa9acf22b531e": "Período completo",
   "87d0ae0723ba75d1": "Isto é tudo o que sai da sua máquina. Nada é enviado até você clicar em Enviar.",
   "bf19826f81484328": "Incluir a conversa",
   "ddb7e6f8ce99e657": "Somente quem pode executar agentes nesta máquina pode enviar ou recusar o relatório.",
@@ -18696,6 +18744,7 @@
   "be8f34b3eb795bd9": "Não foi possível carregar o trabalho. Clique para tentar novamente.",
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
   "015a485547489ae6": "Nenhuma mensagem ainda",
+  "01617ca8085bed1b": "Uso: Pago",
   "70267e0b78c1df51": "Envie uma mensagem para iniciar a conversa.",
   "34cd7ecdba15034c": "Contexto compactado",
   "6e66ea25a61c51a4": [
@@ -18835,7 +18884,6 @@
   "893bb44a7b9c9094": "Atualizar",
   "9c1ae7fa9c9b2d0d": "As etapas anteriores não são mostradas.",
   "19074843c7d134dc": "Nenhuma transcrição ainda.",
-  "191733cdbbea0571": "More",
   "fa0f26ad5ff3153c": "Abrir",
   "e305f798ec528d2f": [
     "Nenhuma rota SSH para ",
@@ -18967,6 +19015,7 @@
     },
     "."
   ],
+  "dcd56cb8b2a3dd75": "5 h",
   "fc3b6bf340ccc47b": "Caminho do workspace",
   "acd51e3666266cfb": "Escolher modelo",
   "0be86227fb4a7c00": [
@@ -20871,6 +20920,12 @@
       "model"
     ]
   ],
+  "4cd3baecd066fc9c": [
+    [
+      "provider"
+    ],
+    ": nem todos os preços de planos são conhecidos."
+  ],
   "0c2408352fbf45df": "Falha ao enviar a mensagem.",
   "bfc21e2e57c739c5": "Permitir nova tentativa",
   "63add4da61975ae9": "A solicitação anterior pode já estar em execução. Verifique a thread dela primeiro. Permitir outro envio que pode criar uma thread duplicada?",
@@ -20994,6 +21049,7 @@
     "."
   ],
   "d7cb45af5c78b157": "Checkout local ou worktree",
+  "d7d7259aebbac2d2": "Pago, pelos preços dos planos",
   "4a5b2fa42b4f00e5": "Branch e pull request",
   "aa3c0b142e86e0b7": "Alterações",
   "89b47ad6c14843e3": "Servidores",
@@ -21560,7 +21616,6 @@
     ],
     " está se reconectando"
   ],
-  "a65ad03dda72be9a": "All",
   "03f60bfa49fac05f": [
     [
       "environment"
@@ -26135,6 +26190,7 @@
   "baef74dfde58150f": "Ninguém mais tem acesso a este repositório.",
   "4b06ecc433d44388": "Ninguém com acesso corresponde.",
   "5b111d965d62ac52": "Não foi possível ler as pessoas com acesso.",
+  "5b1bfab58992edac": "Uso ao longo do tempo",
   "6f3a7b3922cc79e5": "Já solicitado",
   "3625557b4fc8ba68": "Encontrado na descrição",
   "ad822604a0059e71": "encontrado na descrição",
@@ -28420,7 +28476,6 @@
     " na sua configuração do Niri e salve. Mude as teclas se precisar."
   ],
   "c5c5c5ea46bb3f8d": "Adicione este binding à sua configuração do Hyprland e salve. Mude as teclas se precisar.",
-  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "d963b815412a7698": "Copiar atalho",
   "256a718904049152": "Atalho",
   "8e69f303e7e62311": "Pressione seu atalho. Esc cancela.",
@@ -28819,7 +28874,6 @@
     "s"
   ],
   "4187799b9263e070": "Não foi possível copiar o diagnóstico",
-  "418e2469982384ee": "Daily tokens by model",
   "9c298fe9d4700ca6": [
     "tentativa ",
     {
@@ -28871,7 +28925,6 @@
   "423bf0fb5c489b8d": "Confirmar",
   "b676c03278242d7b": "Falha ao configurar o Tailscale HTTPS.",
   "4a429c57c9be8024": "Não foi possível configurar o Tailscale HTTPS",
-  "4a448cdae19fcfc1": "Daily cost by model",
   "40c0719e5564bdfa": "Falha ao desativar o Tailscale HTTPS.",
   "79cca4d998390db3": "Não foi possível desativar o Tailscale HTTPS",
   "013949ad896e32ac": "Falha ao revogar o link de pareamento.",
@@ -28966,6 +29019,16 @@
   "95fdc73f6ac30759": "O acesso remoto já está configurado. Altere a exposição na rede onde o servidor é iniciado.",
   "a85d67300d52c648": "Só esta máquina pode se conectar. Reinicie com um host que não seja loopback para o pareamento remoto.",
   "4014c9f0505a6337": "As informações de exposição na rede não estão disponíveis.",
+  "401a3b8743c830da": [
+    [
+      "model"
+    ],
+    " não tem preço: ",
+    [
+      "tokens"
+    ],
+    " tokens não estão no custo."
+  ],
   "49811d498a77ce28": "Ambiente principal",
   "7174ec78d27b54d4": "Mais ações para esta máquina",
   "32f50e2de26da758": "Versão",
@@ -29503,6 +29566,7 @@
     " ou mais."
   ],
   "0d400baa378cfc9f": "Spans no limite configurado de span lento ou acima dele.",
+  "0d502d43aff24cc5": "O que falta",
   "05a88654eabf48e5": "Erros de análise",
   "42198a0954946492": [
     "Alguns arquivos de trace não puderam ser lidos, então o diagnóstico pode estar incompleto. ",
@@ -30781,6 +30845,12 @@
   "9cab5bd6475291cf": "Verifique este endereço",
   "03ce9bea5f88ddbd": "Este app não pode confirmar que esta é uma das suas máquinas. O código de pareamento que você colar será enviado para lá.",
   "30b696434167411f": "Vinculado",
+  "30c7350292265860": [
+    [
+      "environment"
+    ],
+    ": a versão ainda não distingue projetos."
+  ],
   "80bbda74ee500b82": "Máquina",
   "613383a88d730855": "Vincular vários ambientes",
   "5b94e4df777b5267": [
@@ -31432,6 +31502,26 @@
   "fc10b8da35c8560e": "Ou cole qualquer emoji",
   "4051af9bdf152942": "Salvar ícone",
   "b752d257b98e76e8": "Repositório Git",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " sessão menor"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " sessões menores"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Pasta",
   "e9e59cea46148bff": "Ausente",
   "880416cf8c4578ec": "Falha ao adicionar a pasta",
@@ -34370,6 +34460,7 @@
   "40ad1b4baf743921": "Verificar acesso à captura",
   "3f66bd24d7665636": "A extensão ainda não está pronta. Tente novamente em instantes.",
   "21a990c639be7186": "Vamos corrigir o acesso à captura",
+  "21bc21ed68bccc26": "Nenhuma sessão listada.",
   "0cc7fef8947a1735": "Tente reinstalar o assistente de captura e verifique novamente.",
   "09b4a36d585552d2": "Atualizar o assistente de captura",
   "b360e6afc4560223": "Permitir snapshots",
@@ -38925,7 +39016,6 @@
     ]
   ],
   "d818fe0e2e529c56": "Estimativa da API",
-  "5966626a3cd05f14": "Detalhes do uso sem preço",
   "a9f93d88f46da966": [
     [
       "share"
@@ -38953,10 +39043,6 @@
       "cost"
     ]
   ],
-  "68fe54fc4a6d82fb": "Tokens processados por hora",
-  "f1c45cccbcfd7a51": "Custo por hora",
-  "0c581a229e4b9f18": "Tokens processados por dia",
-  "49d64133cd934a93": "Custo por dia",
   "1970dd579f8318a4": "Tokens processados",
   "30337227be32fc13": "Entrada em cache",
   "75c9bfc379dc7215": "Entrada sem cache",
@@ -39019,14 +39105,6 @@
     ]
   ],
   "19ace67a44293eba": "Uso",
-  "735721dc1728e03f": [
-    "A estimativa da API exclui ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " registros sem preço."
-  ],
   "6753deea17e91bf5": "Uso compartilhado do ChatGPT",
   "b3481abb98960bd9": "Totais",
   "8a86175b5560c0b4": "Detalhamento",
@@ -41738,6 +41816,7 @@
     ],
     ". Adicione uma com o botão de chave."
   ],
+  "9eda62107551fc6d": "Todos os projetos",
   "effc8d20d853fff8": [
     "Este ambiente não tem uma chave de API da ",
     [

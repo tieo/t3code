@@ -1009,6 +1009,7 @@
   "ab72d114d0d156a9": "Spara",
   "23597fffacbcda41": "Kunde inte spara vyn",
   "d56ee365797fccd0": "Vyer",
+  "d57eef71f53204b9": "Kostnad",
   "615a9ee126070fb6": "Spara aktuell vy…",
   "42fe44dc8844d5bd": "Uppdatera sparad vy",
   "ed59284b7fcf8dbc": "Byt namn på vy…",
@@ -3521,6 +3522,7 @@
     " med de andra klienterna."
   ],
   "32f50e2de26da758": "Version",
+  "32fa23183d4e2717": "Inga sessioner i listan.",
   "3375e0b082bbf09f": "Rate T3 Code",
   "400a0f9306c4cf67": "Renderare",
   "f9ae912f12bead13": "JavaScript-motor",
@@ -4173,6 +4175,26 @@
   "c6b68b5251170cac": "Medan agenten körs",
   "d0d51de28c6c1199": "Långtryck på skicka, som använder det andra alternativet en gång, är inte tillgängligt än.",
   "b752d257b98e76e8": "Git-repo",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " mindre session"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " mindre sessioner"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Mapp",
   "e9e59cea46148bff": "Saknas",
   "f9cafe8af6198d6b": "Det gick inte att uppdatera repon",
@@ -5930,6 +5952,12 @@
   "f7ac5250636f5042": "Omnämnanden",
   "1dababaacd5f2de7": "Pull requests är inte tillgängliga för det här projektet.",
   "0da821c9ea7d44c7": "Inga matchande pull requests.",
+  "0da9091cfcb2f351": [
+    "Session ",
+    [
+      "id"
+    ]
+  ],
   "134dda79db45a126": "Kopiera ID",
   "3511278d5dd9baa7": "före takten",
   "0917c826a5fdee5a": "i takt",
@@ -6883,6 +6911,7 @@
     ],
     "-server för att använda sidochattar."
   ],
+  "dcd56cb8b2a3dd75": "5 tim",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
   "5763c826957910cf": "Sidochatten skapades, men den nådde inte den här enheten.",
@@ -7054,7 +7083,6 @@
       "host"
     ]
   ],
-  "b8e877bba55ea3a9": "Kostnad",
   "dab15818ceaf3daa": "Token",
   "61d53d6d3bf8a11b": "Gränser",
   "b5d9ada59fb5a6a6": "24 h",
@@ -8051,6 +8079,7 @@
     " på servern."
   ],
   "abf30d2b57772b3b": "Low",
+  "abf353ad9fc0ef97": "Okänt",
   "bba997742bff6876": "Medium",
   "822b2e379e3b5146": "High",
   "e2e8d16bb34d30c9": "Extra High",
@@ -14434,6 +14463,7 @@
     " kom inte tillbaka med en kompatibel version av T3 Code."
   ],
   "967e098b5f1cd486": "Tillgänglig",
+  "96830474c061a1db": "Betalt",
   "e5178e2feb17b236": "Ansluter...",
   "fc6c336587b4276a": "Väntar på godkännande på värden",
   "ad23f0f364e5ddc1": [
@@ -16060,6 +16090,7 @@
       }
     ]
   ],
+  "f22f04439026c7a9": "Token",
   "7df4770ed2f899a2": [
     [
       "count",
@@ -20859,6 +20890,7 @@
     ]
   ],
   "d7d246c541306dd2": "Prova en annan sökning.",
+  "d7d7259aebbac2d2": "Betalt, enligt abonnemangspriser",
   "542dfedb71a8bb8d": "Arbetsytan är tom.",
   "b8006d44bea13e81": "Fler sökresultat finns. Förfina sökningen för att se dem.",
   "d7cc941298fa5884": "Filerna är inte tillgängliga",
@@ -22864,6 +22896,7 @@
   "cd33167e7c49cac0": "Åtgärden kräver en sparad tråd.",
   "bd011a70a5d3a000": "Kunde inte pulla",
   "4e0710d19dfc2e7e": "Skicka den här rapporten till T3-teamet?",
+  "4e0fa9acf22b531e": "Hela perioden",
   "bddfc683c21e1362": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "bf19826f81484328": "Ta med konversationen",
   "ddb7e6f8ce99e657": "Bara den som kan köra agenter på den här datorn kan skicka eller avböja rapporten.",
@@ -24401,10 +24434,6 @@
   "ce252445ae0cc578": "Användningen är aktuell",
   "a271445be61b4592": "Filtrera användningsmiljöer",
   "f870e34a14ad3a3c": "Öppna Wrapped 2026",
-  "f1c45cccbcfd7a51": "Kostnad per timme",
-  "68fe54fc4a6d82fb": "Bearbetade token per timme",
-  "49d64133cd934a93": "Kostnad per dag",
-  "0c581a229e4b9f18": "Bearbetade token per dag",
   "0bc681fd24f62161": [
     [
       "n",
@@ -24436,7 +24465,6 @@
     }
   ],
   "d1c32e217a2344a5": "Genomsöker leverantörstranskript…",
-  "49c4cd88ca4d260a": "Ingen aktivitet i det här fönstret.",
   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
   "e530f384a0d19632": "Avbryt diktering",
   "27462e1470f4846e": "Förbereder röstinmatning",
@@ -27912,7 +27940,7 @@
     ],
     " gave an unexpected answer."
   ],
-  "506dde8d68833380": "Unknown",
+  "506dde8d68833380": "Okänt",
   "eedf94ac942ce298": [
     [
       "device"
@@ -28067,6 +28095,7 @@
     ],
     " is the same device, revoke that one too."
   ],
+  "b9e8e8362884a93d": "Kostnad till API-priser",
   "47418e1437520a03": [
     "It may keep its access to ",
     [

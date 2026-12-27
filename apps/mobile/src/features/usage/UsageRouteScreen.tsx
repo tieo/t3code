@@ -1,3 +1,15 @@
+import {
+  usageSessionsIn,
+  type UsageColorSlots,
+  type UsageGrouping,
+} from "@t3tools/client-runtime/state/usage-chart";
+import {
+  buildUsageOverview,
+  usageOverviewWindow,
+  usagePaidAmount,
+  type UsageChartMetric,
+} from "./usageChartData";
+import { Button } from "../../components/ui/Button";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -16,35 +28,23 @@ import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
   splitOutputTokens,
-  type DailyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 import {
-  enumerateDays,
-  enumerateHourStarts,
   formatCount,
   formatPercent,
   formatTokens,
   formatUsd,
-  makeWindow,
+  formatEur,
+  formatSlotShort,
 } from "@t3tools/shared/usageFormat";
 import {
   formatUsageContractMismatch,
   formatCacheSavings,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
-import {
-  msg,
-  T,
-  useGT,
-  useLocale,
-  useMessages,
-  Var,
-  plural,
-  part,
-  type Msg,
-} from "gt-react-native";
-import { use, useRef, useState, type ReactNode } from "react";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react-native";
+import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -70,22 +70,22 @@ import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
-import type { UsageChartMetric } from "./usageChartData";
-import {
-  PROVIDER_LABEL,
-  PROVIDER_ORDER,
-  useProviderColors,
-  useUsageMixColors,
-} from "./usageProviders";
+import { PROVIDER_ORDER } from "./providerKind";
+import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
-type UsageView = UsageChartMetric | "limits";
+type UsageView = UsageChartMetric | "paid" | "limits";
+type CostFormat = (value: number, providers: readonly UsageProviderKind[]) => string;
+type UsageWindow = ReturnType<typeof usageOverviewWindow>;
+
 const VIEW_OPTIONS = [
-  { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
-  { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
+  { value: "cost", label: msg("Cost") },
+  { value: "paid", label: msg("Paid") },
+  { value: "tokens", label: msg("Tokens") },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
+  { value: 0, label: msg("5h"), accessibilityLabel: msg("5h") },
   {
     value: 1,
     label: msg({ context: "short label for the past 24 hours" })`24h`,
@@ -164,21 +164,26 @@ function UsageScreen(props: {
   const wide = width >= WIDE_WIDTH;
   const [windowSelection, setWindowSelection] = useState(() => ({
     days: 30,
-    window: makeWindow(30),
+    window: usageOverviewWindow(30),
   }));
   const { days: windowDays, window } = windowSelection;
-  const isPast24Hours = windowDays === 1;
+  const isPast24Hours = windowDays <= 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
-  const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
+  const [project, setProject] = useState<string | null>(null);
+  const [groupBy, setGroupBy] = useState<UsageGrouping>("project");
+  const { merged, fees, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
     hiddenProviders,
     !headerOnly,
+    project,
+    view === "paid",
   );
+  const { projects } = merged;
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
@@ -199,24 +204,16 @@ function UsageScreen(props: {
     })),
   );
 
-  const days = enumerateDays(window.sinceDay, window.untilDay);
-  const chartDays =
-    isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
-      ? enumerateHourStarts(window.sinceTime, window.untilTime)
-      : days;
-  const chartTotals: readonly DailyTotals[] = isPast24Hours
-    ? merged.hourly.map((hour) => ({
-        day: hour.hourStart,
-        costUsd: hour.costUsd,
-        totalTokens: hour.totalTokens,
-        byProvider: hour.byProvider,
-      }))
-    : merged.daily;
-
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
+  const locale = useFormattingLocale();
+  const formatCost: CostFormat = (value, providers) => {
+    const known = usagePaidAmount(value, providers, fees);
+    if (known === null) return m(msg("Unknown"));
+    return view === "paid" ? formatEur(known, locale) : formatUsd(known, locale);
+  };
   const progress = usageProgress(
     selectedEnvironments,
     {
@@ -228,12 +225,12 @@ function UsageScreen(props: {
   const selectWindow = (days: number) => {
     setWindowSelection({
       days,
-      window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
+      window: usageOverviewWindow(days),
     });
   };
   const refreshWindow = () => {
     if (refreshingRef.current) return;
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const nextWindow = usageOverviewWindow(windowDays);
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
@@ -252,13 +249,14 @@ function UsageScreen(props: {
 
   const chart = {
     merged,
-    days: chartDays,
-    daily: chartTotals,
+    window,
+    groupBy,
+    setGroupBy,
+    project,
+    setProject,
+    formatCost,
+    paid: view === "paid",
     metric,
-    sinceDay: window.sinceDay,
-    untilDay: window.untilDay,
-    isPast24Hours,
-    timeZone: window.timeZone,
   };
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
@@ -439,7 +437,8 @@ function UsageScreen(props: {
                         </Text>
                       ))}
                     </View>
-                  ) : hiddenProviders.size > 0 &&
+                  ) : project === null &&
+                    hiddenProviders.size > 0 &&
                     merged.providers.length === 0 &&
                     sourceMessages.length === 0 &&
                     progress.label === null ? (
@@ -457,22 +456,29 @@ function UsageScreen(props: {
                         {wide ? (
                           <View className="flex-row gap-6">
                             <View className="w-72 gap-4 rounded-[24px] border-continuous bg-grouped-card p-4">
-                              <UsageSummary merged={merged} metric={metric} />
-                              <UsageRows entries={merged.providers} metric={metric} />
+                              <UsageSummary
+                                merged={merged}
+                                metric={metric}
+                                formatCost={formatCost}
+                                paid={view === "paid"}
+                              />
+                              <UsageRows
+                                entries={merged.providers}
+                                metric={metric}
+                                formatCost={formatCost}
+                                paid={view === "paid"}
+                              />
                             </View>
                             <View className="min-w-0 flex-1">
                               <ChartCard
                                 {...chart}
                                 height={WIDE_CHART_HEIGHT}
-                                fill
                                 title={
-                                  isPast24Hours
-                                    ? metric === "cost"
-                                      ? gt`Hourly cost`
-                                      : gt`Hourly processed tokens`
+                                  view === "paid"
+                                    ? gt`Paid, from plan prices`
                                     : metric === "cost"
-                                      ? gt`Daily cost`
-                                      : gt`Daily processed tokens`
+                                      ? gt`Cost at API prices`
+                                      : gt`Processed tokens`
                                 }
                               />
                             </View>
@@ -485,13 +491,29 @@ function UsageScreen(props: {
                           isPast24Hours={isPast24Hours}
                           columns={width >= 900 ? 6 : wide ? 3 : 2}
                         />
-                        <BreakdownSection merged={merged} metric={metric} wide={wide} />
+                        {view === "paid" ? null : (
+                          <BreakdownSection merged={merged} metric={metric} wide={wide} />
+                        )}
+                        {projects.length > 0 ? (
+                          <SettingsSection title={gt`Project`}>
+                            <View className="gap-2 p-4">
+                              <ProjectList
+                                projects={projects}
+                                project={project}
+                                setProject={setProject}
+                                formatCost={formatCost}
+                              />
+                            </View>
+                          </SettingsSection>
+                        ) : null}
                         {merged.models.length > 0 ? (
                           <SettingsSection title={gt`By model`}>
                             <View className="p-4">
                               <UsageRows
                                 entries={merged.models}
                                 metric={metric}
+                                formatCost={formatCost}
+                                paid={view === "paid"}
                                 columns={wide ? 2 : 1}
                               />
                             </View>
@@ -552,71 +574,269 @@ function UsageUpdating({
 
 function ChartCard(props: {
   readonly merged: MergedUsage;
-  readonly days: readonly string[];
-  readonly daily: readonly DailyTotals[];
+  readonly window: UsageWindow;
   readonly metric: UsageChartMetric;
-  readonly sinceDay: string;
-  readonly untilDay: string;
-  readonly isPast24Hours: boolean;
-  readonly timeZone: string;
+  readonly groupBy: UsageGrouping;
+  readonly setGroupBy: (group: UsageGrouping) => void;
+  readonly project: string | null;
+  readonly setProject: (project: string | null) => void;
+  readonly paid: boolean;
+  readonly formatCost: CostFormat;
   readonly height: number;
-  /** Replaces the summary when it sits beside the chart. */
   readonly title?: string;
-  /** Grows the chart past `height` to match a taller neighbouring column. */
-  readonly fill?: boolean;
 }) {
-  const { merged, metric } = props;
-  const locale = useLocale();
-  const hasActivity = props.daily.some((period) => period.totalTokens > 0);
-  const [fillHeight, setFillHeight] = useState(0);
-  const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
-  const chart = hasActivity ? (
-    <UsageDailyChart days={props.days} daily={props.daily} metric={metric} height={height} />
-  ) : (
-    <View style={{ height }} className="items-center justify-center">
-      <Text className="text-base text-foreground-muted">
-        <T>No activity in this window.</T>
-      </Text>
-    </View>
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const providerColors = useProviderColors();
+  const mixColors = useUsageMixColors();
+  const palette = [
+    providerColors.muse,
+    providerColors.claude,
+    providerColors.pi,
+    providerColors.antigravity,
+    providerColors.kiro,
+    providerColors.githubCopilot,
+    providerColors.opencode,
+    providerColors.codex,
+  ];
+  const color = (slot: number | null) =>
+    slot === null ? mixColors.other : (palette[slot] ?? mixColors.other);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [slots, setSlots] = useState<Partial<Record<UsageGrouping, UsageColorSlots>>>({});
+  const [showOther, setShowOther] = useState(false);
+  const { merged, metric, groupBy, window } = props;
+  const heldSlots = slots[groupBy];
+  const {
+    chart,
+    days,
+    sessions: allSessions,
+  } = useMemo(
+    () => buildUsageOverview({ merged, measure: metric, groupBy, window, slots: heldSlots }),
+    [merged, metric, groupBy, window, heldSlots],
   );
-
+  if (Object.entries(chart.slots).some(([key, slot]) => heldSlots?.[key] !== slot)) {
+    setSlots({ ...slots, [groupBy]: chart.slots });
+  }
+  const active = days.find(({ day }) => day === picked)?.day ?? null;
+  const sessions = useMemo(
+    () =>
+      active === null
+        ? allSessions
+        : usageSessionsIn(merged.sessionRows, metric, new Set([active])),
+    [active, allSessions, merged.sessionRows, metric],
+  );
+  const axisLabel = (day: string) =>
+    window.slotMinutes !== undefined
+      ? formatSlotShort(day, window.timeZone, false, locale)
+      : window.resolution === "hour"
+        ? usageAxisHourLabel(day, locale, window.timeZone)
+        : usageAxisDayLabel(day, locale);
+  const projectTitles = new Map(merged.projects.map(({ key, title }) => [key, title]));
+  const projectTitle = (key: string) => projectTitles.get(key) || m(msg("No project"));
+  const value = (tokens: number, cost: number, providers: readonly UsageProviderKind[]) =>
+    metric === "tokens" ? formatTokens(tokens, locale) : props.formatCost(cost, providers);
+  const selectProject = (key: string | null) => {
+    setPicked(null);
+    setShowOther(false);
+    props.setProject(props.project === key ? null : key);
+  };
+  const groupOptions = [
+    { value: "project", label: m(msg("Project")) },
+    { value: "model", label: m(msg("Model")) },
+  ] as const;
   return (
-    <View
-      className={`gap-4 rounded-[24px] border-continuous bg-grouped-card p-4${props.fill ? " flex-1" : ""}`}
-    >
+    <View className="gap-4 rounded-[24px] border-continuous bg-grouped-card p-4">
       {props.title ? (
         <Text className="text-sm font-t3-medium text-foreground">{props.title}</Text>
       ) : (
-        <UsageSummary merged={merged} metric={metric} />
+        <UsageSummary
+          merged={merged}
+          metric={metric}
+          formatCost={props.formatCost}
+          paid={props.paid}
+        />
       )}
-
-      {props.fill ? (
-        // Absolute so the measured slot can shrink again when the neighbour gets shorter.
-        <View
-          className="flex-1"
-          style={{ minHeight: props.height }}
-          onLayout={(event) => setFillHeight(event.nativeEvent.layout.height)}
-        >
-          <View className="absolute inset-0">{chart}</View>
-        </View>
-      ) : (
-        chart
-      )}
-
-      <View className="flex-row items-center justify-between">
-        <Text className="text-xs text-foreground-tertiary">
-          {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
-            : usageAxisDayLabel(props.sinceDay, locale)}
-        </Text>
-        <Text className="text-xs text-foreground-tertiary">
-          {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
-            : usageAxisDayLabel(props.untilDay, locale)}
-        </Text>
+      <SegmentedControl options={groupOptions} selected={groupBy} onSelect={props.setGroupBy} />
+      <View className="flex-row flex-wrap items-center gap-2">
+        {chart.series.flatMap(({ key, label, slot }) =>
+          key === null
+            ? []
+            : [
+                groupBy === "project" ? (
+                  <Button
+                    key={key}
+                    label={label}
+                    size="compact"
+                    tone={props.project === key ? "primary" : "secondary"}
+                    leading={
+                      <View
+                        className="size-2 rounded-full"
+                        style={{ backgroundColor: color(slot) }}
+                      />
+                    }
+                    onPress={() => selectProject(key)}
+                  />
+                ) : (
+                  <View key={key} className="flex-row items-center gap-2">
+                    <View
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: color(slot) }}
+                    />
+                    <Text className="text-sm text-foreground">{label}</Text>
+                  </View>
+                ),
+              ],
+        )}
+        {chart.rest.length > 0 ? (
+          <Button
+            label={m(msg("Other"))}
+            size="compact"
+            tone={showOther ? "primary" : "secondary"}
+            leading={
+              <View className="size-2 rounded-full" style={{ backgroundColor: color(null) }} />
+            }
+            onPress={() => setShowOther(!showOther)}
+          />
+        ) : null}
+        {props.project !== null ? (
+          <Button label={m(msg("Clear"))} size="compact" onPress={() => selectProject(null)} />
+        ) : null}
       </View>
-      {props.title ? null : <UsageRows entries={merged.providers} metric={metric} />}
+      {showOther
+        ? chart.rest.map((group) => {
+            const providers =
+              group.provider === undefined
+                ? (merged.projects.find(({ key }) => key === group.key)?.providers ?? [])
+                : [group.provider];
+            const label = group.label || m(msg("No project"));
+            return (
+              <UsageDetailRow
+                key={group.key}
+                label={label}
+                detail={value(group.total, group.total, providers)}
+                onPress={groupBy === "project" ? () => selectProject(group.key) : undefined}
+              />
+            );
+          })
+        : null}
+      {merged.totalTokens > 0 ? (
+        <>
+          <UsageDailyChart
+            days={days}
+            height={props.height}
+            color={color}
+            selected={active}
+            onSelect={(day) => setPicked(active === day ? null : day)}
+            label={axisLabel}
+          />
+          <View className="flex-row items-center justify-between">
+            {days.length > 0 ? (
+              <Text className="text-xs text-foreground-tertiary">{axisLabel(days[0]!.day)}</Text>
+            ) : null}
+            {days.length > 1 ? (
+              <Text className="text-xs text-foreground-tertiary">
+                {axisLabel(days[days.length - 1]!.day)}
+              </Text>
+            ) : null}
+          </View>
+        </>
+      ) : (
+        <Text className="text-sm text-foreground-muted">
+          {m(msg("No activity in this window."))}
+        </Text>
+      )}
+      <View className="gap-2">
+        <Text className="font-t3-medium text-foreground">
+          {active === null ? m(msg("Whole period")) : axisLabel(active)}
+        </Text>
+        {sessions.length === 0 ? (
+          <Text className="text-sm text-foreground-muted">{m(msg("No sessions listed."))}</Text>
+        ) : (
+          sessions
+            .slice(0, 8)
+            .map(({ session, tokens, costUsd }, index) => (
+              <UsageDetailRow
+                key={`${session.environmentId}:${session.sessionId ?? index}:${session.model}`}
+                label={
+                  session.title ??
+                  (session.sessionId === undefined
+                    ? m(
+                        msg`${plural({ count: session.sessions }, { one: part`${{ formatted: formatCount(session.sessions, locale) }} smaller session`, other: part`${{ formatted: formatCount(session.sessions, locale) }} smaller sessions` })}`,
+                      )
+                    : m(msg`Session ${{ id: session.sessionId.slice(-6) }}`))
+                }
+                subtitle={projectTitle(session.project)}
+                detail={value(tokens, costUsd, [session.provider])}
+              />
+            ))
+        )}
+      </View>
+      {props.title ? null : (
+        <UsageRows
+          entries={merged.providers}
+          metric={metric}
+          formatCost={props.formatCost}
+          paid={props.paid}
+        />
+      )}
     </View>
+  );
+}
+
+function ProjectList(props: {
+  readonly projects: MergedUsage["projects"];
+  readonly project: string | null;
+  readonly setProject: (project: string | null) => void;
+  readonly formatCost: CostFormat;
+}) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  return props.projects.map(({ key, title, totalTokens, costUsd, providers }) => (
+    <UsageDetailRow
+      key={key}
+      label={title || m(msg("No project"))}
+      detail={`${props.formatCost(costUsd, providers)} · ${formatTokens(totalTokens, locale)}`}
+      selected={key === props.project}
+      onPress={() => props.setProject(key === props.project ? null : key)}
+    />
+  ));
+}
+
+function UsageDetailRow(props: {
+  readonly label: string;
+  readonly subtitle?: string;
+  readonly detail: string;
+  readonly selected?: boolean;
+  readonly onPress?: (() => void) | undefined;
+}) {
+  const row = (
+    <View className="flex-row items-center gap-2 py-2">
+      <View className="min-w-0 flex-1">
+        <Text className="text-sm text-foreground" numberOfLines={1}>
+          {props.label}
+        </Text>
+        {props.subtitle === undefined ? null : (
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {props.subtitle}
+          </Text>
+        )}
+      </View>
+      <Text className="text-sm tabular-nums text-foreground-muted">{props.detail}</Text>
+    </View>
+  );
+  return props.onPress === undefined ? (
+    row
+  ) : (
+    <Pressable
+      onPress={props.onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: props.selected === true }}
+      className={
+        props.selected ? "rounded-lg bg-subtle-strong active:opacity-70" : "active:opacity-70"
+      }
+    >
+      {row}
+    </Pressable>
   );
 }
 
@@ -636,9 +856,13 @@ function tokenLabel(count: number, tokens: string, resolve: MessageResolver) {
 function UsageSummary({
   merged,
   metric,
+  formatCost,
+  paid,
 }: {
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
+  readonly formatCost: CostFormat;
+  readonly paid: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -660,12 +884,15 @@ function UsageSummary({
         numberOfLines={1}
       >
         {metric === "cost"
-          ? formatUsd(merged.costUsd, locale)
+          ? formatCost(
+              merged.costUsd,
+              merged.providers.map(({ provider }) => provider),
+            )
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text className="text-sm text-foreground-muted">
         {sessions}
-        {metric === "cost" ? ` · ${gt`API estimate`}` : null}
+        {metric === "cost" ? ` · ${paid ? gt`Paid, from plan prices` : gt`API estimate`}` : null}
       </Text>
     </View>
   );
@@ -674,10 +901,14 @@ function UsageSummary({
 function UsageRows({
   entries,
   metric,
+  formatCost,
+  paid,
   columns = 1,
 }: {
   readonly entries: MergedUsage["providers"] | MergedUsage["models"];
   readonly metric: UsageChartMetric;
+  readonly formatCost: CostFormat;
+  readonly paid: boolean;
   readonly columns?: 1 | 2;
 }) {
   const colors = useProviderColors();
@@ -697,10 +928,10 @@ function UsageRows({
       {ordered.map((entry, index) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
+        const unpriced = !paid && model && isModelCostUnknown(entry);
         const amount = unpriced
           ? gt({ context: "model with no known price" })`Unpriced`
-          : formatUsd(entry.costUsd, locale);
+          : formatCost(entry.costUsd, [provider]);
         const tokens = formatTokens(entry.totalTokens, locale);
         const share =
           cost && unpriced

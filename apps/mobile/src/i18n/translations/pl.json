@@ -1171,6 +1171,7 @@
   "ab72d114d0d156a9": "Zapisz",
   "23597fffacbcda41": "Nie udało się zapisać widoku",
   "d56ee365797fccd0": "Widoki",
+  "d57eef71f53204b9": "Koszt",
   "615a9ee126070fb6": "Zapisz bieżący widok…",
   "42fe44dc8844d5bd": "Zaktualizuj zapisany widok",
   "ed59284b7fcf8dbc": "Zmień nazwę widoku…",
@@ -4065,6 +4066,7 @@
     " z innymi klientami."
   ],
   "32f50e2de26da758": "Wersja",
+  "32fa23183d4e2717": "Brak sesji na liście.",
   "3375e0b082bbf09f": "Rate T3 Code",
   "400a0f9306c4cf67": "Renderer",
   "f9ae912f12bead13": "Silnik JavaScript",
@@ -4717,6 +4719,38 @@
   "c6b68b5251170cac": "Gdy agent działa",
   "d0d51de28c6c1199": "Długie przytrzymanie przycisku wysyłania, które jednorazowo używa drugiej opcji, nie jest jeszcze dostępne.",
   "b752d257b98e76e8": "Repozytorium Git",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          [
+            "formatted"
+          ],
+          " mniejsze sesje"
+        ],
+        "many": [
+          [
+            "formatted"
+          ],
+          " mniejszych sesji"
+        ],
+        "one": [
+          [
+            "formatted"
+          ],
+          " mniejsza sesja"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " mniejszych sesji"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Folder",
   "e9e59cea46148bff": "Brak",
   "f9cafe8af6198d6b": "Nie udało się zaktualizować repozytoriów",
@@ -6587,6 +6621,12 @@
   "f7ac5250636f5042": "Wzmianki",
   "1dababaacd5f2de7": "Pull requesty są niedostępne dla tego projektu.",
   "0da821c9ea7d44c7": "Brak pasujących pull requestów.",
+  "0da9091cfcb2f351": [
+    "Sesja ",
+    [
+      "id"
+    ]
+  ],
   "134dda79db45a126": "Kopiuj ID",
   "3511278d5dd9baa7": "powyżej tempa",
   "0917c826a5fdee5a": "w tempie",
@@ -7576,6 +7616,7 @@
     ],
     " tego środowiska, aby korzystać z czatów bocznych."
   ],
+  "dcd56cb8b2a3dd75": "5 godz.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "d55b31cfbd775004": "Nie udało się rozpocząć czatu bocznego.",
   "5763c826957910cf": "Czat boczny został utworzony, ale nie dotarł do tego urządzenia.",
@@ -7786,7 +7827,6 @@
       "host"
     ]
   ],
-  "b8e877bba55ea3a9": "Koszt",
   "dab15818ceaf3daa": "Tokeny",
   "61d53d6d3bf8a11b": "Limity",
   "b5d9ada59fb5a6a6": "24h",
@@ -8846,6 +8886,7 @@
     " na serwerze."
   ],
   "abf30d2b57772b3b": "Low",
+  "abf353ad9fc0ef97": "Nieznane",
   "bba997742bff6876": "Medium",
   "822b2e379e3b5146": "High",
   "e2e8d16bb34d30c9": "Extra High",
@@ -18545,6 +18586,7 @@
     " nie wrócił na zgodnej wersji T3 Code."
   ],
   "967e098b5f1cd486": "Dostępny",
+  "96830474c061a1db": "Zapłacono",
   "e5178e2feb17b236": "Łączenie...",
   "fc6c336587b4276a": "Oczekiwanie na zatwierdzenie na hoście",
   "ad23f0f364e5ddc1": [
@@ -20403,6 +20445,7 @@
       }
     ]
   ],
+  "f22f04439026c7a9": "Tokeny",
   "7df4770ed2f899a2": [
     [
       "count",
@@ -25717,6 +25760,7 @@
     ]
   ],
   "d7d246c541306dd2": "Spróbuj innego wyszukiwania.",
+  "d7d7259aebbac2d2": "Zapłacono, według cen planów",
   "542dfedb71a8bb8d": "Obszar roboczy jest pusty.",
   "b8006d44bea13e81": "Więcej wyników wyszukiwania jest dostępnych. Doprecyzuj wyszukiwanie, aby je zobaczyć.",
   "d7cc941298fa5884": "Pliki niedostępne",
@@ -27973,6 +28017,7 @@
   "cd33167e7c49cac0": "To działanie wymaga zapisanego wątku.",
   "bd011a70a5d3a000": "Nie udało się wykonać pull",
   "4e0710d19dfc2e7e": "Wysłać ten raport do zespołu T3?",
+  "4e0fa9acf22b531e": "Cały okres",
   "bddfc683c21e1362": "To wszystko, co opuszcza Twoją maszynę. Nic nie zostanie wysłane, dopóki nie dotkniesz Wyślij.",
   "bf19826f81484328": "Dołącz rozmowę",
   "ddb7e6f8ce99e657": "Tylko ktoś, kto może uruchamiać agentów na tej maszynie, może go wysłać lub odrzucić.",
@@ -29674,10 +29719,6 @@
   "ce252445ae0cc578": "Użycie aktualne",
   "a271445be61b4592": "Filtruj środowiska użycia",
   "f870e34a14ad3a3c": "Otwórz Wrapped 2026",
-  "f1c45cccbcfd7a51": "Koszt godzinny",
-  "68fe54fc4a6d82fb": "Przetworzone tokeny godzinne",
-  "49d64133cd934a93": "Koszt dzienny",
-  "0c581a229e4b9f18": "Przetworzone tokeny dzienne",
   "0bc681fd24f62161": [
     "Tokeny zapisane w cache: ",
     [
@@ -29695,7 +29736,6 @@
     }
   ],
   "d1c32e217a2344a5": "Skanowanie transkrypcji dostawców…",
-  "49c4cd88ca4d260a": "Brak aktywności w tym oknie.",
   "a3edb5a4f8bb2dce": "Odrzuć błąd wejścia głosowego",
   "e530f384a0d19632": "Anuluj dyktowanie",
   "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
@@ -33640,7 +33680,7 @@
     ],
     " gave an unexpected answer."
   ],
-  "506dde8d68833380": "Unknown",
+  "506dde8d68833380": "Nieznane",
   "eedf94ac942ce298": [
     [
       "device"
@@ -33795,6 +33835,7 @@
     ],
     " is the same device, revoke that one too."
   ],
+  "b9e8e8362884a93d": "Koszt według cen API",
   "47418e1437520a03": [
     "It may keep its access to ",
     [

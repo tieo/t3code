@@ -111,9 +111,27 @@ export const HttpQuotaAccount = Schema.Struct({
   ),
 });
 
+/** What a paid account cost. `from` counts, `until` does not; the running period has no `until`. */
+export const AccountFees = Schema.Struct({
+  /** The same on every server that reports this account, so its fee counts once. */
+  account: TrimmedNonEmptyString,
+  driver: ProviderDriverKind,
+  /** Empty when the account is paid but its fee is not known. */
+  periods: Schema.Array(
+    Schema.Struct({
+      amount: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+      currency: TrimmedNonEmptyString,
+      from: TrimmedNonEmptyString,
+      until: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
+});
+export type AccountFees = typeof AccountFees.Type;
+
 export const HttpQuotaResponse = Schema.Struct({
   version: Schema.Literal(1),
   accounts: Schema.Array(HttpQuotaAccount),
+  fees: Schema.optional(ForwardCompatibleArray(AccountFees)),
 });
 
 export const UsageLimitSourceSnapshot = Schema.Struct({
@@ -127,6 +145,7 @@ export const UsageLimitSourceSnapshot = Schema.Struct({
   checkedAt: IsoDateTime,
   accounts: ForwardCompatibleArray(UsageLimitSourceAccount),
   quotaAccounts: Schema.optional(ForwardCompatibleArray(HttpQuotaAccount)),
+  fees: Schema.optional(ForwardCompatibleArray(AccountFees)),
   /** Hub provider names of enabled accounts that T3 Code cannot read. */
   unreadProviders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   error: Schema.optional(TrimmedNonEmptyString),

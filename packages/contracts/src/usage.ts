@@ -4,6 +4,7 @@ import {
   ForwardCompatibleArray,
   NonBlankString,
   NonNegativeInt,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -59,12 +60,21 @@ export const UsageCategoryCost = Schema.Struct({
 });
 export type UsageCategoryCost = typeof UsageCategoryCost.Type;
 
+/** A project usage is counted under. `key` is only unique within one environment's summary. */
+export const UsageProject = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+});
+export type UsageProject = typeof UsageProject.Type;
+
 export const UsageBucket = Schema.Struct({
   day: UsageDay,
   hourStart: Schema.optional(TrimmedNonEmptyString),
   provider: UsageProviderKind,
   model: TrimmedNonEmptyString,
   sourcePath: Schema.optional(NonBlankString),
+  /** Key into the summary's `projects`; absent for usage outside a project. */
+  project: Schema.optional(TrimmedNonEmptyString),
   totals: UsageTokenTotals,
   costUsd: Schema.Number,
   /** The part of `costUsd` from sessions T3 Code is known to have run. Absent when there is none. */
@@ -84,6 +94,21 @@ export const UsageBucket = Schema.Struct({
   sessions: NonNegativeInt,
 });
 export type UsageBucket = typeof UsageBucket.Type;
+
+/** A provider session in the window, or with no `sessionId` the rest of its project and model. */
+export const UsageSession = Schema.Struct({
+  provider: UsageProviderKind,
+  model: TrimmedNonEmptyString,
+  sourcePath: Schema.optional(NonBlankString),
+  project: Schema.optional(TrimmedNonEmptyString),
+  sessionId: Schema.optional(TrimmedNonEmptyString),
+  threadId: Schema.optional(ThreadId),
+  title: Schema.optional(TrimmedNonEmptyString),
+  sessions: NonNegativeInt,
+  /** `[period, tokens, costUsd]`, where period is the bucket's `hourStart`, or `day` without one. */
+  periods: Schema.Array(Schema.Tuple([TrimmedNonEmptyString, NonNegativeInt, Schema.Number])),
+});
+export type UsageSession = typeof UsageSession.Type;
 
 export const UsageSourceFingerprint = Schema.Struct({
   hostId: TrimmedNonEmptyString,
@@ -159,6 +184,10 @@ export const UsageSummaryInput = Schema.Struct({
   provisional: Schema.optional(Schema.Boolean),
   /** Reuse a completed scan covering this window when it finished within this many milliseconds. */
   maxStaleMs: Schema.optional(NonNegativeInt),
+  /** Bucket width for hourly reads. Servers that predate it answer with whole hours. */
+  slotMinutes: Schema.optional(Schema.Literals([10, 60])),
+  /** Also list the window's sessions. */
+  includeSessions: Schema.optional(Schema.Boolean),
   modelFilter: Schema.optional(UsageModelFilter),
   /** Revision from a previous summary; when matched, the server omits `buckets` and sets `notModified`. */
   ifRevision: Schema.optional(TrimmedNonEmptyString),
@@ -183,6 +212,9 @@ export const UsageSummary = Schema.Struct({
   untilDay: UsageDay,
   buckets: ForwardCompatibleArray(UsageBucket),
   sources: ForwardCompatibleArray(UsageSource),
+  /** Absent when the server cannot tell projects apart: an older one, or a failed lookup. */
+  projects: Schema.optional(ForwardCompatibleArray(UsageProject)),
+  sessions: Schema.optional(ForwardCompatibleArray(UsageSession)),
   pricing: UsagePricing,
   scanDurationMs: NonNegativeInt,
   /** The filter the server applied; absent means unfiltered, including servers that predate filters. */

@@ -8,6 +8,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import { TextGenerationSession } from "@t3tools/provider-core/server/textGenerationSession";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -32,6 +33,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import { TextGenerationSessions } from "./TextGenerationSessions.ts";
 
 const makeStaticSnapshot = (snapshot: ServerProvider): ManagedServerProvider => ({
   resolveMaintenance: () =>
@@ -58,7 +60,11 @@ const makeRecordingTextGeneration = (
   const runner: TextGenerationOperations.Runner = (request) =>
     Effect.sync(() => {
       calls.push(request.modelSelection);
-    }).pipe(Effect.andThen(TextGenerationOperations.decodeJsonReply(request, "Test", replyJson)));
+    }).pipe(
+      Effect.andThen(TextGenerationSession),
+      Effect.flatMap((report) => report(`native-${request.modelSelection.instanceId}`)),
+      Effect.andThen(TextGenerationOperations.decodeJsonReply(request, "Test", replyJson)),
+    );
   return TextGenerationOperations.fromRunner(
     "Test",
     options.investigatesCheckout === false
@@ -120,6 +126,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
+    const recorded: unknown[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
@@ -197,6 +204,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         : {}),
     });
     const service = yield* TextGeneration.make.pipe(
+      Effect.provideService(TextGenerationSessions, {
+        record: (session) =>
+          Effect.sync(() => {
+            recorded.push(session);
+          }),
+      }),
       Effect.provide(
         Layer.mergeAll(
           layerProviderInstanceRegistry(instances),
@@ -232,7 +245,15 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       expect(calls).toEqual([]);
       return;
     }
-    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    expect(generated).toEqual(Exit.succeed({ title: "Generated title", verdict: "unfit" }));
+    const answered = calls[0]?.instanceId;
+    expect(recorded).toEqual([
+      {
+        driver: ProviderDriverKind.make(answered === primary ? "codex" : "claudeAgent"),
+        nativeId: `native-${answered}`,
+        projectId,
+      },
+    ]);
     expect(calls).toEqual([
       primaryState === "ready" || primaryState === "pending"
         ? selection

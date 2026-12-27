@@ -24,6 +24,7 @@ import {
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import { TextGenerationSession } from "@t3tools/provider-core/server/textGenerationSession";
 import {
   generatedThreadTitle,
   investigationUnsupported,
@@ -118,6 +119,7 @@ async function generateMuseText(
   modelId: string | undefined,
   reasoningEffort: string | undefined,
   signal: AbortSignal,
+  onSession: (sessionId: string) => void,
 ) {
   let sessionId: string | undefined;
   const turnId = host.connection.mintCommandId();
@@ -223,6 +225,7 @@ async function generateMuseText(
       }),
     );
     sessionId = started.session.sessionId;
+    onSession(sessionId);
     const acknowledged = host.connection.command(
       "turn/start",
       {
@@ -301,6 +304,8 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         (host: MuseSdkHost) => Effect.promise(() => host.close()),
         { interruptible: true },
       );
+      const reportSession = yield* TextGenerationSession;
+      let sessionId: string | undefined;
       return yield* Effect.tryPromise({
         try: (signal) =>
           generateMuseText(
@@ -310,9 +315,17 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
             modelId,
             reasoningEffort,
             signal,
+            (started) => {
+              sessionId = started;
+            },
           ),
         catch: (cause) => new MuseSdkError({ operation: "generate text", cause }),
-      });
+      }).pipe(
+        // A failed or cancelled call has used tokens as well.
+        Effect.ensuring(
+          Effect.suspend(() => (sessionId === undefined ? Effect.void : reportSession(sessionId))),
+        ),
+      );
     }).pipe(
       Effect.scoped,
       Effect.mapError(

@@ -1015,6 +1015,7 @@
   "ab72d114d0d156a9": "Speichern",
   "23597fffacbcda41": "Ansicht konnte nicht gespeichert werden",
   "d56ee365797fccd0": "Ansichten",
+  "d57eef71f53204b9": "Kosten",
   "615a9ee126070fb6": "Aktuelle Ansicht speichern…",
   "42fe44dc8844d5bd": "Gespeicherte Ansicht aktualisieren",
   "ed59284b7fcf8dbc": "Ansicht umbenennen…",
@@ -3492,6 +3493,7 @@
     " mit den anderen Clients."
   ],
   "32f50e2de26da758": "Version",
+  "32fa23183d4e2717": "Keine Sessions aufgeführt.",
   "3375e0b082bbf09f": "Rate T3 Code",
   "400a0f9306c4cf67": "Renderer",
   "f9ae912f12bead13": "JavaScript-Engine",
@@ -4145,6 +4147,26 @@
   "c6b68b5251170cac": "Während der Agent läuft",
   "d0d51de28c6c1199": "Langes Drücken auf Senden, das einmalig die andere Option verwendet, ist noch nicht verfügbar.",
   "b752d257b98e76e8": "Git-Repository",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " kleinere Session"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " kleinere Sessions"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Ordner",
   "e9e59cea46148bff": "Fehlt",
   "f9cafe8af6198d6b": "Repositorys konnten nicht aktualisiert werden",
@@ -5902,6 +5924,12 @@
   "f7ac5250636f5042": "Erwähnungen",
   "1dababaacd5f2de7": "Pull Requests sind für dieses Projekt nicht verfügbar.",
   "0da821c9ea7d44c7": "Keine passenden Pull Requests.",
+  "0da9091cfcb2f351": [
+    "Session ",
+    [
+      "id"
+    ]
+  ],
   "134dda79db45a126": "ID kopieren",
   "3511278d5dd9baa7": "über dem Tempo",
   "0917c826a5fdee5a": "im Tempo",
@@ -6841,6 +6869,7 @@
     ],
     "-Server dieser Umgebung, um Nebenchats zu nutzen."
   ],
+  "dcd56cb8b2a3dd75": "5 Std.",
   "48b6684ebd5e0190": "Verfügbar, sobald der Worktree des Threads eingerichtet ist.",
   "d55b31cfbd775004": "Nebenchat konnte nicht gestartet werden.",
   "5763c826957910cf": "Der Nebenchat wurde erstellt, hat dieses Gerät aber nicht erreicht.",
@@ -7027,7 +7056,6 @@
     ],
     " verwalten"
   ],
-  "b8e877bba55ea3a9": "Kosten",
   "dab15818ceaf3daa": "Tokens",
   "61d53d6d3bf8a11b": "Limits",
   "b5d9ada59fb5a6a6": "24 Std.",
@@ -8026,6 +8054,7 @@
     " auf dem Server."
   ],
   "abf30d2b57772b3b": "Low",
+  "abf353ad9fc0ef97": "Unbekannt",
   "bba997742bff6876": "Medium",
   "822b2e379e3b5146": "High",
   "e2e8d16bb34d30c9": "Extra High",
@@ -14319,6 +14348,7 @@
     " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."
   ],
   "967e098b5f1cd486": "Verfügbar",
+  "96830474c061a1db": "Bezahlt",
   "e5178e2feb17b236": "Verbinde...",
   "fc6c336587b4276a": "Wartet auf Genehmigung durch den Host",
   "ad23f0f364e5ddc1": [
@@ -15945,6 +15975,7 @@
       }
     ]
   ],
+  "f22f04439026c7a9": "Tokens",
   "7df4770ed2f899a2": [
     [
       "count",
@@ -20736,6 +20767,7 @@
     " wird geladen"
   ],
   "d7d246c541306dd2": "Versuch eine andere Suche.",
+  "d7d7259aebbac2d2": "Bezahlt, nach Abopreisen",
   "542dfedb71a8bb8d": "Der Arbeitsbereich ist leer.",
   "b8006d44bea13e81": "Weitere Suchergebnisse verfügbar. Verfeinere deine Suche, um sie zu sehen.",
   "d7cc941298fa5884": "Dateien nicht verfügbar",
@@ -22803,6 +22835,7 @@
   "cd33167e7c49cac0": "Diese Aktion braucht einen gespeicherten Thread.",
   "bd011a70a5d3a000": "Pullen fehlgeschlagen",
   "4e0710d19dfc2e7e": "Diesen Bericht an das T3-Team senden?",
+  "4e0fa9acf22b531e": "Gesamter Zeitraum",
   "bddfc683c21e1362": "Das ist alles, was deinen Rechner verlässt. Erst wenn du auf Senden tippst, wird etwas gesendet.",
   "bf19826f81484328": "Unterhaltung mitsenden",
   "ddb7e6f8ce99e657": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Bericht senden oder ablehnen.",
@@ -24364,10 +24397,6 @@
   "ce252445ae0cc578": "Nutzung ist aktuell",
   "a271445be61b4592": "Nutzungsumgebungen filtern",
   "f870e34a14ad3a3c": "Wrapped 2026 öffnen",
-  "f1c45cccbcfd7a51": "Kosten pro Stunde",
-  "68fe54fc4a6d82fb": "Verarbeitete Tokens pro Stunde",
-  "49d64133cd934a93": "Kosten pro Tag",
-  "0c581a229e4b9f18": "Verarbeitete Tokens pro Tag",
   "0bc681fd24f62161": [
     [
       "n",
@@ -24399,7 +24428,6 @@
     }
   ],
   "d1c32e217a2344a5": "Anbieter-Transkripte werden gescannt…",
-  "49c4cd88ca4d260a": "Keine Aktivität in diesem Zeitraum.",
   "a3edb5a4f8bb2dce": "Fehler der Spracheingabe schließen",
   "e530f384a0d19632": "Diktieren abbrechen",
   "27462e1470f4846e": "Spracheingabe wird vorbereitet",
@@ -27844,7 +27872,7 @@
     ],
     " gave an unexpected answer."
   ],
-  "506dde8d68833380": "Unknown",
+  "506dde8d68833380": "Unbekannt",
   "eedf94ac942ce298": [
     [
       "device"
@@ -27999,6 +28027,7 @@
     ],
     " is the same device, revoke that one too."
   ],
+  "b9e8e8362884a93d": "Kosten zu API-Preisen",
   "47418e1437520a03": [
     "It may keep its access to ",
     [

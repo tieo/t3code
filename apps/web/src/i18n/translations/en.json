@@ -5902,6 +5902,7 @@
   "8f12754030c723ca": "Working",
   "295506a7f56f39ef": "Paused",
   "4e534d11043e22f2": "Sleeping",
+  "4e571becf9b8e775": "Color by",
   "02f1544098540869": "Queued",
   "55023ba0bf45e03e": "Waiting",
   "ec64197f38b8217c": "Done",
@@ -6007,6 +6008,26 @@
   "f2364cf2e915fb11": "Could not create the websocket authorization proof.",
   "fa218ed09d743bea": "Your cloud sign-in changed. Sign in again to authorize the environment.",
   "b333695edbedd54d": "Waiting for the T3 Connect sign-in to load.",
+  "b33918910369c1aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " more project"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " more projects"
+        ]
+      }
+    ]
+  ],
   "84d2e00915e85ac4": "Could not create the environment authorization proof.",
   "bb92b468263bf828": "Could not load the environment authorization key.",
   "10a08bee0ec77b65": "Timed out renewing the environment credential.",
@@ -7841,6 +7862,7 @@
     ]
   ],
   "4ef14ea53a1ee0ae": "monitor",
+  "4f113bb0bc732b3d": "Clear",
   "f333bc44746a3a7f": [
     [
       "count",
@@ -10868,6 +10890,12 @@
     ],
     "."
   ],
+  "3dde6ab01c1db8e1": [
+    [
+      "share"
+    ],
+    " of everything"
+  ],
   "dd12e4956281f080": "Link a pull request",
   "ed7f90b692b42cde": "Link pull requests",
   "766eecc1c2a407e8": "Unlink a pull request",
@@ -10901,6 +10929,12 @@
   "11cedd35683a1ec6": "Delegate a child task",
   "0c5899baa4bdea45": "Get delegated task status",
   "0d9ec0d04adbe50c": "Cancel a delegated task",
+  "0da9091cfcb2f351": [
+    "Session ",
+    [
+      "id"
+    ]
+  ],
   "60c9501df6c4b923": "Schedule a task",
   "d68199399de71451": "List scheduled tasks",
   "40c8e225eed10ca7": "Update a scheduled task",
@@ -11684,10 +11718,10 @@
     ],
     "\" is not installed."
   ],
+  "bf6c88daeb8bb0b5": "Usage: Period: 5h",
   "bae9cdecaafbce8c": "A theme collection cannot be empty.",
   "394d2bba8dd9a14b": "That theme collection is invalid.",
   "f37e463f2a53cc01": "Your installed themes changed while this package was downloading. Try again.",
-  "f383322752d4d79b": "Hourly tokens by model",
   "d5dfb268e502f3b3": "Theme colors must be objects.",
   "dd60a46ac888eaea": [
     "\"",
@@ -12610,6 +12644,7 @@
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
   "ee6c5844f9bfa854": "Share with guest",
+  "ee7a5589f5c17c2e": "No plan prices known.",
   "2d3d7b18b952105e": "Restart agent session",
   "9f8126ae246984b2": "Agent session will restart",
   "9f88a7e30b4450de": "Restore file too",
@@ -13014,6 +13049,7 @@
   "77db329b7ed9ed27": "Loading commit...",
   "3f0383fb3807f7e0": "Loading changes...",
   "6a04fa75dce373d6": "Diff file contents are unavailable for this selection.",
+  "6a0509a999daf84b": "Saved by caching",
   "9f481f15058d36fd": [
     "Diff scope: ",
     [
@@ -13695,6 +13731,7 @@
   ],
   "d71a78d5a0b8045d": "Get help",
   "b9e49ec03efc8383": "No active thread",
+  "b9e8e8362884a93d": "Cost at API prices",
   "fc7b51a6f2a86236": "Pick a thread to continue",
   "7543807a82fa9ccd": "Select an existing thread or create a new one to get started.",
   "bbf9419b8e6f5802": "Home",
@@ -15823,6 +15860,15 @@
   "b342eb56e62beedd": "Follow settings",
   "8f769eaef1b7d7e8": "Never",
   "53f81ff92ff07943": "Thread ID",
+  "53fb3ac9bde1487e": [
+    [
+      "share"
+    ],
+    " of ",
+    [
+      "total"
+    ]
+  ],
   "875235e18aff9e7e": "Archive thread",
   "22cdd22bba830acc": "Delete",
   "6ac6617c5cc58099": "Title generation failed.",
@@ -16931,6 +16977,7 @@
     ],
     " to set up its providers."
   ],
+  "96830474c061a1db": "Paid",
   "9684f670d6cded03": "Transcription host",
   "e005ab50ede7a5e6": "Connect an environment to set up its providers.",
   "a960069362011d15": [
@@ -18198,6 +18245,7 @@
   "49e543f73bb88d18": "Reconnect to this environment and open the media again.",
   "d6b607cda6d4b09c": "The environment returned an invalid media URL.",
   "4e0710d19dfc2e7e": "Send this report to the T3 team?",
+  "4e0fa9acf22b531e": "Whole period",
   "87d0ae0723ba75d1": "This is everything that leaves your machine. Nothing is sent unless you press Send.",
   "bf19826f81484328": "Include the conversation",
   "ddb7e6f8ce99e657": "Only someone who can run agents on this machine can send or decline it.",
@@ -18706,6 +18754,7 @@
   "be8f34b3eb795bd9": "Couldn't load work. Click to retry.",
   "af6bc7ae73374c91": "Loading work history",
   "015a485547489ae6": "No messages yet",
+  "01617ca8085bed1b": "Usage: Paid",
   "70267e0b78c1df51": "Send a message to start the conversation.",
   "34cd7ecdba15034c": "Context compacted",
   "6e66ea25a61c51a4": [
@@ -18845,7 +18894,6 @@
   "893bb44a7b9c9094": "Refresh",
   "9c1ae7fa9c9b2d0d": "Earlier steps are not shown.",
   "19074843c7d134dc": "No transcript yet.",
-  "191733cdbbea0571": "More",
   "fa0f26ad5ff3153c": "Open",
   "e305f798ec528d2f": [
     "No SSH route to ",
@@ -18977,6 +19025,7 @@
     },
     "."
   ],
+  "dcd56cb8b2a3dd75": "5h",
   "fc3b6bf340ccc47b": "Workspace path",
   "acd51e3666266cfb": "Choose model",
   "0be86227fb4a7c00": [
@@ -20895,6 +20944,12 @@
       "model"
     ]
   ],
+  "4cd3baecd066fc9c": [
+    [
+      "provider"
+    ],
+    ": not every plan price is known."
+  ],
   "0c2408352fbf45df": "Failed to send message.",
   "bfc21e2e57c739c5": "Allow retry",
   "63add4da61975ae9": "The previous request may already be running. Check its thread first. Allow another send that could create a duplicate thread?",
@@ -21018,6 +21073,7 @@
     "."
   ],
   "d7cb45af5c78b157": "Local checkout or worktree",
+  "d7d7259aebbac2d2": "Paid, from plan prices",
   "4a5b2fa42b4f00e5": "Branch and pull request",
   "aa3c0b142e86e0b7": "Changes",
   "89b47ad6c14843e3": "Servers",
@@ -21583,7 +21639,6 @@
     ],
     " is reconnecting"
   ],
-  "a65ad03dda72be9a": "All",
   "03f60bfa49fac05f": [
     [
       "environment"
@@ -26171,6 +26226,7 @@
   "baef74dfde58150f": "Nobody else has access to this repository.",
   "4b06ecc433d44388": "Nobody with access matches that.",
   "5b111d965d62ac52": "The people with access could not be read.",
+  "5b1bfab58992edac": "Usage over time",
   "6f3a7b3922cc79e5": "Already asked",
   "3625557b4fc8ba68": "Matched in the description",
   "ad822604a0059e71": "matched in the description",
@@ -28472,7 +28528,6 @@
     " in your Niri config, then save. Change the keys if needed."
   ],
   "c5c5c5ea46bb3f8d": "Add this binding to your Hyprland config, then save. Change the keys if needed.",
-  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "d963b815412a7698": "Copy shortcut",
   "256a718904049152": "Shortcut",
   "8e69f303e7e62311": "Press your shortcut. Esc cancels.",
@@ -28872,7 +28927,6 @@
     "s"
   ],
   "4187799b9263e070": "Could not copy diagnostics",
-  "418e2469982384ee": "Daily tokens by model",
   "9c298fe9d4700ca6": [
     "attempt ",
     {
@@ -28924,7 +28978,6 @@
   "423bf0fb5c489b8d": "Confirm",
   "b676c03278242d7b": "Failed to configure Tailscale HTTPS.",
   "4a429c57c9be8024": "Could not set up Tailscale HTTPS",
-  "4a448cdae19fcfc1": "Daily cost by model",
   "40c0719e5564bdfa": "Failed to disable Tailscale HTTPS.",
   "79cca4d998390db3": "Could not disable Tailscale HTTPS",
   "013949ad896e32ac": "Failed to revoke pairing link.",
@@ -29014,6 +29067,16 @@
   "95fdc73f6ac30759": "Remote access is already configured. Change network exposure where the server starts.",
   "a85d67300d52c648": "Only this machine can connect. Restart with a non-loopback host for remote pairing.",
   "4014c9f0505a6337": "Network exposure information is unavailable.",
+  "401a3b8743c830da": [
+    [
+      "model"
+    ],
+    " has no price: ",
+    [
+      "tokens"
+    ],
+    " tokens are not in the cost."
+  ],
   "49811d498a77ce28": "Primary environment",
   "7174ec78d27b54d4": "More actions for this machine",
   "32f50e2de26da758": "Version",
@@ -29544,6 +29607,7 @@
     " or longer."
   ],
   "0d400baa378cfc9f": "Spans at or above the configured slow-span threshold.",
+  "0d502d43aff24cc5": "What is missing",
   "05a88654eabf48e5": "Parse Errors",
   "42198a0954946492": [
     "Some trace files could not be read, so diagnostics may be incomplete. ",
@@ -30825,6 +30889,12 @@
   "9cab5bd6475291cf": "Check this address",
   "03ce9bea5f88ddbd": "This app cannot confirm it is one of your machines. The pairing code you paste is sent there.",
   "30b696434167411f": "Linked",
+  "30c7350292265860": [
+    [
+      "environment"
+    ],
+    ": its version cannot tell projects apart yet."
+  ],
   "80bbda74ee500b82": "Machine",
   "613383a88d730855": "Link several environments",
   "5b94e4df777b5267": [
@@ -31480,6 +31550,26 @@
   "fc10b8da35c8560e": "Or paste any emoji",
   "4051af9bdf152942": "Save icon",
   "b752d257b98e76e8": "Git repository",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " smaller session"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " smaller sessions"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Folder",
   "e9e59cea46148bff": "Missing",
   "880416cf8c4578ec": "Failed to add folder",
@@ -34419,6 +34509,7 @@
   "40ad1b4baf743921": "Check capture access",
   "3f66bd24d7665636": "The extension isn't ready yet. Try again in a moment.",
   "21a990c639be7186": "Let's fix capture access",
+  "21bc21ed68bccc26": "No sessions listed.",
   "0cc7fef8947a1735": "Try reinstalling the capture helper, then check again.",
   "09b4a36d585552d2": "Update the capture helper",
   "b360e6afc4560223": "Allow snapshots",
@@ -38987,7 +39078,6 @@
     ]
   ],
   "d818fe0e2e529c56": "API estimate",
-  "5966626a3cd05f14": "Unpriced usage details",
   "a9f93d88f46da966": [
     [
       "share"
@@ -39015,10 +39105,6 @@
       "cost"
     ]
   ],
-  "68fe54fc4a6d82fb": "Hourly processed tokens",
-  "f1c45cccbcfd7a51": "Hourly cost",
-  "0c581a229e4b9f18": "Daily processed tokens",
-  "49d64133cd934a93": "Daily cost",
   "1970dd579f8318a4": "Processed tokens",
   "30337227be32fc13": "Cached input",
   "75c9bfc379dc7215": "Uncached input",
@@ -39081,14 +39167,6 @@
     ]
   ],
   "19ace67a44293eba": "Usage",
-  "735721dc1728e03f": [
-    "API estimate excludes ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " unpriced records."
-  ],
   "6753deea17e91bf5": "ChatGPT shared usage",
   "b3481abb98960bd9": "Totals",
   "8a86175b5560c0b4": "Breakdown",
@@ -41863,6 +41941,7 @@
     ],
     " API key. Add one with the key button."
   ],
+  "9eda62107551fc6d": "All projects",
   "effc8d20d853fff8": [
     "This environment has no ",
     [

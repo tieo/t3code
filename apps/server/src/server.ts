@@ -108,6 +108,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitions.ts";
 import * as TextGenerationLive from "./textGeneration/TextGenerationLive.ts";
+import * as TextGenerationSessions from "./textGeneration/TextGenerationSessions.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
@@ -348,6 +349,7 @@ const layerUsage = UsageService.layer.pipe(
       AntigravityUsage.layer,
       MuseUsageHome.layer,
       CodexUsageHistory.layer,
+      ProjectStore.layer,
       CursorUsageAccounts.layer.pipe(Layer.provide(CursorAccountReader.layer)),
     ).pipe(Layer.provide(ProviderHostLive.layer.pipe(Layer.provide(ServerSecretStore.layer)))),
   ),
@@ -513,7 +515,10 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(
-    TextGenerationLive.layer.pipe(Layer.provide(layerSourceControlProviderRegistry)),
+    TextGenerationLive.layer.pipe(
+      Layer.provide(layerSourceControlProviderRegistry),
+      Layer.provide(TextGenerationSessions.layer),
+    ),
   ),
 );
 

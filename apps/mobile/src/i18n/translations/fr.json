@@ -1009,6 +1009,7 @@
   "ab72d114d0d156a9": "Enregistrer",
   "23597fffacbcda41": "Impossible d’enregistrer la vue",
   "d56ee365797fccd0": "Vues",
+  "d57eef71f53204b9": "Coût",
   "615a9ee126070fb6": "Enregistrer la vue actuelle…",
   "42fe44dc8844d5bd": "Mettre à jour la vue enregistrée",
   "ed59284b7fcf8dbc": "Renommer la vue…",
@@ -3520,6 +3521,7 @@
     " avec les autres clients."
   ],
   "32f50e2de26da758": "Version",
+  "32fa23183d4e2717": "Aucune session répertoriée.",
   "3375e0b082bbf09f": "Rate T3 Code",
   "400a0f9306c4cf67": "Moteur de rendu",
   "f9ae912f12bead13": "Moteur JavaScript",
@@ -4171,6 +4173,26 @@
   "c6b68b5251170cac": "Pendant que l’agent travaille",
   "d0d51de28c6c1199": "L’appui long sur Envoyer, qui utilise l’autre option une seule fois, n’est pas encore disponible.",
   "b752d257b98e76e8": "Dépôt Git",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " session plus petite"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " sessions plus petites"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Dossier",
   "e9e59cea46148bff": "Introuvable",
   "f9cafe8af6198d6b": "Échec de la mise à jour des dépôts",
@@ -5921,6 +5943,12 @@
   "f7ac5250636f5042": "Mentions",
   "1dababaacd5f2de7": "Les pull requests ne sont pas disponibles pour ce projet.",
   "0da821c9ea7d44c7": "Aucune pull request correspondante.",
+  "0da9091cfcb2f351": [
+    "Session ",
+    [
+      "id"
+    ]
+  ],
   "134dda79db45a126": "Copier l’ID",
   "3511278d5dd9baa7": "en avance",
   "0917c826a5fdee5a": "au rythme",
@@ -6874,6 +6902,7 @@
     ],
     " de cet environnement pour utiliser les discussions annexes."
   ],
+  "dcd56cb8b2a3dd75": "5 h",
   "48b6684ebd5e0190": "Disponible une fois le worktree du fil configuré.",
   "d55b31cfbd775004": "Impossible de démarrer une discussion annexe.",
   "5763c826957910cf": "La discussion annexe a été créée, mais elle n’est pas parvenue sur cet appareil.",
@@ -7059,7 +7088,6 @@
       "host"
     ]
   ],
-  "b8e877bba55ea3a9": "Coût",
   "dab15818ceaf3daa": "Tokens",
   "61d53d6d3bf8a11b": "Limites",
   "b5d9ada59fb5a6a6": "24 h",
@@ -8057,6 +8085,7 @@
     " sur le serveur."
   ],
   "abf30d2b57772b3b": "Low",
+  "abf353ad9fc0ef97": "Inconnu",
   "bba997742bff6876": "Medium",
   "822b2e379e3b5146": "High",
   "e2e8d16bb34d30c9": "Extra High",
@@ -14342,6 +14371,7 @@
     " n’est pas revenu sur une version compatible de T3 Code."
   ],
   "967e098b5f1cd486": "Disponible",
+  "96830474c061a1db": "Payé",
   "e5178e2feb17b236": "Connexion...",
   "fc6c336587b4276a": "En attente d’approbation sur l’hôte",
   "ad23f0f364e5ddc1": [
@@ -15964,6 +15994,7 @@
       }
     ]
   ],
+  "f22f04439026c7a9": "Tokens",
   "7df4770ed2f899a2": [
     [
       "count",
@@ -20751,6 +20782,7 @@
     ]
   ],
   "d7d246c541306dd2": "Essayez une autre recherche.",
+  "d7d7259aebbac2d2": "Payé, selon le prix des forfaits",
   "542dfedb71a8bb8d": "L’espace de travail est vide.",
   "b8006d44bea13e81": "D’autres résultats sont disponibles. Affinez votre recherche pour les voir.",
   "d7cc941298fa5884": "Fichiers indisponibles",
@@ -22794,6 +22826,7 @@
   "cd33167e7c49cac0": "Cette action nécessite un fil enregistré.",
   "bd011a70a5d3a000": "Pull impossible",
   "4e0710d19dfc2e7e": "Envoyer ce rapport à l'équipe T3 ?",
+  "4e0fa9acf22b531e": "Toute la période",
   "bddfc683c21e1362": "Voici tout ce qui quitte votre machine. Rien n'est envoyé tant que vous n'appuyez pas sur Envoyer.",
   "bf19826f81484328": "Inclure la conversation",
   "ddb7e6f8ce99e657": "Seule une personne autorisée à exécuter des agents sur cette machine peut l'envoyer ou le refuser.",
@@ -24329,10 +24362,6 @@
   "ce252445ae0cc578": "Utilisation à jour",
   "a271445be61b4592": "Filtrer les environnements d’utilisation",
   "f870e34a14ad3a3c": "Ouvrir Wrapped 2026",
-  "f1c45cccbcfd7a51": "Coût par heure",
-  "68fe54fc4a6d82fb": "Tokens traités par heure",
-  "49d64133cd934a93": "Coût par jour",
-  "0c581a229e4b9f18": "Tokens traités par jour",
   "0bc681fd24f62161": [
     [
       "n",
@@ -24364,7 +24393,6 @@
     }
   ],
   "d1c32e217a2344a5": "Analyse des transcriptions des fournisseurs…",
-  "49c4cd88ca4d260a": "Aucune activité dans cette fenêtre.",
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
   "e530f384a0d19632": "Annuler la dictée",
   "27462e1470f4846e": "Préparation de la saisie vocale",
@@ -27828,7 +27856,7 @@
     ],
     " gave an unexpected answer."
   ],
-  "506dde8d68833380": "Unknown",
+  "506dde8d68833380": "Inconnu",
   "eedf94ac942ce298": [
     [
       "device"
@@ -27983,6 +28011,7 @@
     ],
     " is the same device, revoke that one too."
   ],
+  "b9e8e8362884a93d": "Coût aux prix de l’API",
   "47418e1437520a03": [
     "It may keep its access to ",
     [

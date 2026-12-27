@@ -5808,6 +5808,7 @@
   "8f12754030c723ca": "Arbeitet",
   "295506a7f56f39ef": "Pausiert",
   "4e534d11043e22f2": "Schläft",
+  "4e571becf9b8e775": "Einfärben nach",
   "02f1544098540869": "In der Warteschlange",
   "55023ba0bf45e03e": "Wartet",
   "ec64197f38b8217c": "Fertig",
@@ -5913,6 +5914,26 @@
   "f2364cf2e915fb11": "Der Autorisierungsnachweis für die WebSocket-Verbindung konnte nicht erstellt werden.",
   "fa218ed09d743bea": "Deine Cloud-Anmeldung hat sich geändert. Melde dich erneut an, um die Umgebung zu autorisieren.",
   "b333695edbedd54d": "Warte, bis die Anmeldung bei T3 Connect geladen ist.",
+  "b33918910369c1aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " weiteres Projekt"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " weitere Projekte"
+        ]
+      }
+    ]
+  ],
   "84d2e00915e85ac4": "Der Autorisierungsnachweis für die Umgebung konnte nicht erstellt werden.",
   "bb92b468263bf828": "Der Autorisierungsschlüssel der Umgebung konnte nicht geladen werden.",
   "10a08bee0ec77b65": "Zeitüberschreitung beim Erneuern der Zugangsdaten der Umgebung.",
@@ -7747,6 +7768,7 @@
     ]
   ],
   "4ef14ea53a1ee0ae": "Monitor",
+  "4f113bb0bc732b3d": "Zurücksetzen",
   "f333bc44746a3a7f": [
     [
       "count",
@@ -10772,6 +10794,12 @@
     ],
     "."
   ],
+  "3dde6ab01c1db8e1": [
+    [
+      "share"
+    ],
+    " von allem"
+  ],
   "dd12e4956281f080": "Pull Request verknüpfen",
   "ed7f90b692b42cde": "Pull Requests verknüpfen",
   "766eecc1c2a407e8": "Verknüpfung eines Pull Requests aufheben",
@@ -10805,6 +10833,12 @@
   "11cedd35683a1ec6": "Unteraufgabe delegieren",
   "0c5899baa4bdea45": "Status einer delegierten Aufgabe abrufen",
   "0d9ec0d04adbe50c": "Delegierte Aufgabe abbrechen",
+  "0da9091cfcb2f351": [
+    "Session ",
+    [
+      "id"
+    ]
+  ],
   "60c9501df6c4b923": "Aufgabe planen",
   "d68199399de71451": "Geplante Aufgaben auflisten",
   "40c8e225eed10ca7": "Geplante Aufgabe aktualisieren",
@@ -11591,10 +11625,10 @@
     ],
     "“ ist nicht installiert."
   ],
+  "bf6c88daeb8bb0b5": "Nutzung: Zeitraum: 5 Std.",
   "bae9cdecaafbce8c": "Eine Design-Sammlung darf nicht leer sein.",
   "394d2bba8dd9a14b": "Diese Design-Sammlung ist ungültig.",
   "f37e463f2a53cc01": "Deine installierten Designs haben sich während des Downloads dieses Pakets geändert. Versuche es erneut.",
-  "f383322752d4d79b": "Hourly tokens by model",
   "d5dfb268e502f3b3": "Design-Farben müssen Objekte sein.",
   "dd60a46ac888eaea": [
     "„",
@@ -12502,6 +12536,7 @@
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
   "ee6c5844f9bfa854": "Mit Gast teilen",
+  "ee7a5589f5c17c2e": "Keine Abopreise bekannt.",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
   "9f88a7e30b4450de": "Datei ebenfalls wiederherstellen",
@@ -12914,6 +12949,7 @@
   "77db329b7ed9ed27": "Commit wird geladen...",
   "3f0383fb3807f7e0": "Änderungen werden geladen...",
   "6a04fa75dce373d6": "Für diese Auswahl sind keine Diff-Dateiinhalte verfügbar.",
+  "6a0509a999daf84b": "Durch Caching gespart",
   "9f481f15058d36fd": [
     "Diff-Umfang: ",
     [
@@ -13587,6 +13623,7 @@
   ],
   "d71a78d5a0b8045d": "Hilfe erhalten",
   "b9e49ec03efc8383": "Kein aktiver Thread",
+  "b9e8e8362884a93d": "Kosten zu API-Preisen",
   "fc7b51a6f2a86236": "Wähle einen Thread, um weiterzumachen",
   "7543807a82fa9ccd": "Wähle einen vorhandenen Thread oder erstelle einen neuen, um loszulegen.",
   "bbf9419b8e6f5802": "Start",
@@ -15809,6 +15846,15 @@
   "b342eb56e62beedd": "Einstellungen folgen",
   "8f769eaef1b7d7e8": "Nie",
   "53f81ff92ff07943": "Thread-ID",
+  "53fb3ac9bde1487e": [
+    [
+      "share"
+    ],
+    " von ",
+    [
+      "total"
+    ]
+  ],
   "875235e18aff9e7e": "Thread archivieren",
   "22cdd22bba830acc": "Löschen",
   "6ac6617c5cc58099": "Titelerzeugung fehlgeschlagen.",
@@ -16912,6 +16958,7 @@
     ],
     " neu, um die Anbieter einzurichten."
   ],
+  "96830474c061a1db": "Bezahlt",
   "9684f670d6cded03": "Transkriptionsrechner",
   "e005ab50ede7a5e6": "Verbinde eine Umgebung, um ihre Anbieter einzurichten.",
   "a960069362011d15": [
@@ -18175,6 +18222,7 @@
   "49e543f73bb88d18": "Verbinde dich erneut mit dieser Umgebung und öffne das Medium noch einmal.",
   "d6b607cda6d4b09c": "Die Umgebung hat eine ungültige Medien-URL zurückgegeben.",
   "4e0710d19dfc2e7e": "Diesen Bericht an das T3-Team senden?",
+  "4e0fa9acf22b531e": "Gesamter Zeitraum",
   "87d0ae0723ba75d1": "Das ist alles, was deinen Rechner verlässt. Erst wenn du auf Senden klickst, wird etwas gesendet.",
   "bf19826f81484328": "Unterhaltung mitsenden",
   "ddb7e6f8ce99e657": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Bericht senden oder ablehnen.",
@@ -18684,6 +18732,7 @@
   "be8f34b3eb795bd9": "Arbeit konnte nicht geladen werden. Klicke zum Wiederholen.",
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "015a485547489ae6": "Noch keine Nachrichten",
+  "01617ca8085bed1b": "Nutzung: Bezahlt",
   "70267e0b78c1df51": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
   "34cd7ecdba15034c": "Kontext komprimiert",
   "6e66ea25a61c51a4": [
@@ -18823,7 +18872,6 @@
   "893bb44a7b9c9094": "Aktualisieren",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
-  "191733cdbbea0571": "More",
   "fa0f26ad5ff3153c": "Öffnen",
   "e305f798ec528d2f": [
     "Keine SSH-Route zu ",
@@ -18957,6 +19005,7 @@
     },
     " ein."
   ],
+  "dcd56cb8b2a3dd75": "5 Std.",
   "fc3b6bf340ccc47b": "Arbeitsbereichspfad",
   "acd51e3666266cfb": "Modell wählen",
   "0be86227fb4a7c00": [
@@ -20920,6 +20969,12 @@
     ],
     " konnte nicht gestartet werden"
   ],
+  "4cd3baecd066fc9c": [
+    [
+      "provider"
+    ],
+    ": Nicht jeder Abopreis ist bekannt."
+  ],
   "0c2408352fbf45df": "Nachricht konnte nicht gesendet werden.",
   "bfc21e2e57c739c5": "Erneuten Versuch erlauben",
   "63add4da61975ae9": "Die vorherige Anfrage läuft möglicherweise bereits. Prüfe zuerst ihren Thread. Ein weiteres Senden erlauben, das einen doppelten Thread erzeugen könnte?",
@@ -21043,6 +21098,7 @@
     "."
   ],
   "d7cb45af5c78b157": "Lokaler Checkout oder Worktree",
+  "d7d7259aebbac2d2": "Bezahlt, nach Abopreisen",
   "4a5b2fa42b4f00e5": "Branch und Pull Request",
   "aa3c0b142e86e0b7": "Änderungen",
   "89b47ad6c14843e3": "Server",
@@ -21600,7 +21656,6 @@
     ],
     " verbindet sich neu"
   ],
-  "a65ad03dda72be9a": "All",
   "03f60bfa49fac05f": [
     [
       "environment"
@@ -26163,6 +26218,7 @@
   "baef74dfde58150f": "Niemand sonst hat Zugriff auf dieses Repository.",
   "4b06ecc433d44388": "Niemand mit Zugriff passt dazu.",
   "5b111d965d62ac52": "Die Personen mit Zugriff konnten nicht gelesen werden.",
+  "5b1bfab58992edac": "Nutzung im Zeitverlauf",
   "6f3a7b3922cc79e5": "Bereits angefragt",
   "3625557b4fc8ba68": "In der Beschreibung gefunden",
   "ad822604a0059e71": "in der Beschreibung gefunden",
@@ -28481,7 +28537,6 @@
     " ein und speichere. Ändere die Tasten bei Bedarf."
   ],
   "c5c5c5ea46bb3f8d": "Füge diese Belegung zu deiner Hyprland-Konfiguration hinzu und speichere. Ändere die Tasten bei Bedarf.",
-  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "d963b815412a7698": "Tastenkürzel kopieren",
   "256a718904049152": "Tastenkürzel",
   "8e69f303e7e62311": "Drücke dein Tastenkürzel. Esc bricht ab.",
@@ -28879,7 +28934,6 @@
     " s"
   ],
   "4187799b9263e070": "Diagnosedaten konnten nicht kopiert werden",
-  "418e2469982384ee": "Daily tokens by model",
   "9c298fe9d4700ca6": [
     "Versuch ",
     {
@@ -28932,7 +28986,6 @@
   "423bf0fb5c489b8d": "Bestätigen",
   "b676c03278242d7b": "Tailscale HTTPS konnte nicht konfiguriert werden.",
   "4a429c57c9be8024": "Tailscale HTTPS konnte nicht eingerichtet werden",
-  "4a448cdae19fcfc1": "Daily cost by model",
   "40c0719e5564bdfa": "Tailscale HTTPS konnte nicht deaktiviert werden.",
   "79cca4d998390db3": "Tailscale HTTPS konnte nicht deaktiviert werden",
   "013949ad896e32ac": "Der Kopplungslink konnte nicht widerrufen werden.",
@@ -29026,6 +29079,16 @@
   "95fdc73f6ac30759": "Der Remote-Zugriff ist bereits konfiguriert. Ändere die Netzwerkfreigabe dort, wo der Server gestartet wird.",
   "a85d67300d52c648": "Nur dieser Rechner kann sich verbinden. Starte mit einem Nicht-Loopback-Host neu, um Remote-Kopplung zu ermöglichen.",
   "4014c9f0505a6337": "Informationen zur Netzwerkfreigabe sind nicht verfügbar.",
+  "401a3b8743c830da": [
+    [
+      "model"
+    ],
+    " hat keinen Preis: ",
+    [
+      "tokens"
+    ],
+    " Tokens fehlen in den Kosten."
+  ],
   "49811d498a77ce28": "Primäre Umgebung",
   "7174ec78d27b54d4": "Weitere Aktionen für diesen Rechner",
   "32f50e2de26da758": "Version",
@@ -29565,6 +29628,7 @@
     " oder länger."
   ],
   "0d400baa378cfc9f": "Spans ab dem eingestellten Schwellenwert für langsame Spans.",
+  "0d502d43aff24cc5": "Was fehlt",
   "05a88654eabf48e5": "Parse-Fehler",
   "42198a0954946492": [
     "Einige Trace-Dateien konnten nicht gelesen werden, daher ist die Diagnose möglicherweise unvollständig. ",
@@ -30846,6 +30910,12 @@
   "9cab5bd6475291cf": "Diese Adresse prüfen",
   "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
   "30b696434167411f": "Verknüpft",
+  "30c7350292265860": [
+    [
+      "environment"
+    ],
+    ": Die Version dort kann Projekte noch nicht unterscheiden."
+  ],
   "80bbda74ee500b82": "Rechner",
   "613383a88d730855": "Mehrere Umgebungen verknüpfen",
   "5b94e4df777b5267": [
@@ -31497,6 +31567,26 @@
   "fc10b8da35c8560e": "Oder füge ein beliebiges Emoji ein",
   "4051af9bdf152942": "Symbol speichern",
   "b752d257b98e76e8": "Git-Repository",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " kleinere Session"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " kleinere Sessions"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Ordner",
   "e9e59cea46148bff": "Fehlt",
   "880416cf8c4578ec": "Ordner konnte nicht hinzugefügt werden",
@@ -34408,6 +34498,7 @@
   "40ad1b4baf743921": "Aufnahmezugriff prüfen",
   "3f66bd24d7665636": "Die Erweiterung ist noch nicht bereit. Versuch es gleich noch einmal.",
   "21a990c639be7186": "Beheben wir den Aufnahmezugriff",
+  "21bc21ed68bccc26": "Keine Sessions aufgeführt.",
   "0cc7fef8947a1735": "Installiere das Aufnahme-Hilfsprogramm neu und prüfe dann erneut.",
   "09b4a36d585552d2": "Aufnahme-Hilfsprogramm aktualisieren",
   "b360e6afc4560223": "Snapshots erlauben",
@@ -38970,7 +39061,6 @@
     ]
   ],
   "d818fe0e2e529c56": "API-Schätzung",
-  "5966626a3cd05f14": "Details zur Nutzung ohne Preis",
   "a9f93d88f46da966": [
     [
       "share"
@@ -38998,10 +39088,6 @@
       "cost"
     ]
   ],
-  "68fe54fc4a6d82fb": "Verarbeitete Tokens pro Stunde",
-  "f1c45cccbcfd7a51": "Kosten pro Stunde",
-  "0c581a229e4b9f18": "Verarbeitete Tokens pro Tag",
-  "49d64133cd934a93": "Kosten pro Tag",
   "1970dd579f8318a4": "Verarbeitete Tokens",
   "30337227be32fc13": "Gecachte Eingabe",
   "75c9bfc379dc7215": "Nicht gecachte Eingabe",
@@ -39064,14 +39150,6 @@
     ]
   ],
   "19ace67a44293eba": "Nutzung",
-  "735721dc1728e03f": [
-    "Die API-Schätzung schließt ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " Einträge ohne Preis aus."
-  ],
   "6753deea17e91bf5": "Geteilte ChatGPT-Nutzung",
   "b3481abb98960bd9": "Summen",
   "8a86175b5560c0b4": "Aufschlüsselung",
@@ -41765,6 +41843,7 @@
     ],
     "-API-Schlüssel. Fügen Sie über die Schlüssel-Schaltfläche einen hinzu."
   ],
+  "9eda62107551fc6d": "Alle Projekte",
   "effc8d20d853fff8": [
     "Diese Umgebung hat keinen ",
     [

@@ -1011,6 +1011,7 @@
   "ab72d114d0d156a9": "Save",
   "23597fffacbcda41": "Could not save view",
   "d56ee365797fccd0": "Views",
+  "d57eef71f53204b9": "Cost",
   "615a9ee126070fb6": "Save current view…",
   "42fe44dc8844d5bd": "Update saved view",
   "ed59284b7fcf8dbc": "Rename view…",
@@ -3512,6 +3513,7 @@
     " with the other clients."
   ],
   "32f50e2de26da758": "Version",
+  "32fa23183d4e2717": "No sessions listed.",
   "3375e0b082bbf09f": "Rate T3 Code",
   "400a0f9306c4cf67": "Renderer",
   "f9ae912f12bead13": "JavaScript engine",
@@ -4164,6 +4166,26 @@
   "c6b68b5251170cac": "While the agent is running",
   "d0d51de28c6c1199": "Long-press on send, which uses the other option once, is not available yet.",
   "b752d257b98e76e8": "Git repository",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " smaller session"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " smaller sessions"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Folder",
   "e9e59cea46148bff": "Missing",
   "f9cafe8af6198d6b": "Failed to update repositories",
@@ -5921,6 +5943,12 @@
   "f7ac5250636f5042": "Mentions",
   "1dababaacd5f2de7": "Pull requests are unavailable for this project.",
   "0da821c9ea7d44c7": "No matching pull requests.",
+  "0da9091cfcb2f351": [
+    "Session ",
+    [
+      "id"
+    ]
+  ],
   "134dda79db45a126": "Copy ID",
   "3511278d5dd9baa7": "ahead of pace",
   "0917c826a5fdee5a": "on pace",
@@ -6855,6 +6883,7 @@
     ],
     " server to use side chats."
   ],
+  "dcd56cb8b2a3dd75": "5h",
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
   "d55b31cfbd775004": "Could not start a side chat.",
   "5763c826957910cf": "The side chat was created, but it did not reach this device.",
@@ -7040,7 +7069,6 @@
       "host"
     ]
   ],
-  "b8e877bba55ea3a9": "Cost",
   "dab15818ceaf3daa": "Tokens",
   "61d53d6d3bf8a11b": "Limits",
   "b5d9ada59fb5a6a6": "24h",
@@ -8032,6 +8060,7 @@
     " on the server."
   ],
   "abf30d2b57772b3b": "Low",
+  "abf353ad9fc0ef97": "Unknown",
   "bba997742bff6876": "Medium",
   "822b2e379e3b5146": "High",
   "e2e8d16bb34d30c9": "Extra High",
@@ -14417,6 +14446,7 @@
     " did not come back on a compatible T3 Code version."
   ],
   "967e098b5f1cd486": "Available",
+  "96830474c061a1db": "Paid",
   "e5178e2feb17b236": "Connecting...",
   "fc6c336587b4276a": "Waiting for approval on the host",
   "ad23f0f364e5ddc1": [
@@ -16047,6 +16077,7 @@
       }
     ]
   ],
+  "f22f04439026c7a9": "Tokens",
   "7df4770ed2f899a2": [
     [
       "count",
@@ -20838,6 +20869,7 @@
     ]
   ],
   "d7d246c541306dd2": "Try a different search.",
+  "d7d7259aebbac2d2": "Paid, from plan prices",
   "542dfedb71a8bb8d": "The workspace is empty.",
   "b8006d44bea13e81": "More search results available. Refine your search to see them.",
   "d7cc941298fa5884": "Files unavailable",
@@ -22885,6 +22917,7 @@
   "cd33167e7c49cac0": "This action needs a saved thread.",
   "bd011a70a5d3a000": "Could not pull",
   "4e0710d19dfc2e7e": "Send this report to the T3 team?",
+  "4e0fa9acf22b531e": "Whole period",
   "bddfc683c21e1362": "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
   "bf19826f81484328": "Include the conversation",
   "ddb7e6f8ce99e657": "Only someone who can run agents on this machine can send or decline it.",
@@ -24416,10 +24449,6 @@
   "ce252445ae0cc578": "Usage up to date",
   "a271445be61b4592": "Filter usage environments",
   "f870e34a14ad3a3c": "Open Wrapped 2026",
-  "f1c45cccbcfd7a51": "Hourly cost",
-  "68fe54fc4a6d82fb": "Hourly processed tokens",
-  "49d64133cd934a93": "Daily cost",
-  "0c581a229e4b9f18": "Daily processed tokens",
   "0bc681fd24f62161": [
     [
       "n",
@@ -24451,7 +24480,6 @@
     }
   ],
   "d1c32e217a2344a5": "Scanning provider transcripts…",
-  "49c4cd88ca4d260a": "No activity in this window.",
   "a3edb5a4f8bb2dce": "Dismiss voice input error",
   "e530f384a0d19632": "Cancel dictation",
   "27462e1470f4846e": "Preparing voice input",
@@ -28056,6 +28084,7 @@
     ],
     " is the same device, revoke that one too."
   ],
+  "b9e8e8362884a93d": "Cost at API prices",
   "47418e1437520a03": [
     "It may keep its access to ",
     [

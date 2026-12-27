@@ -3,6 +3,7 @@ import {
   USAGE_MERGE_COMPATIBLE_SINCE,
   type UsageBucket,
   type UsageProviderKind,
+  type UsageSession,
   type UsageSource,
   type UsageSourceFingerprint,
   type UsageSummary,
@@ -56,6 +57,36 @@ export interface ModelPeriodTotals {
   readonly uncachedInputTokens: number;
 }
 
+export const modelKey = (provider: UsageProviderKind, model: string) => `${provider} ${model}`;
+
+/** Usage outside any project, and all usage from a server that cannot tell projects apart. */
+export const NO_PROJECT_KEY = "";
+
+/** One project over every environment: hosts name a repository's project alike, but key it apart. */
+export interface ProjectTotals {
+  readonly key: string;
+  /** Empty for `NO_PROJECT_KEY`. */
+  readonly title: string;
+  readonly providers: readonly UsageProviderKind[];
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly records: number;
+  readonly unpricedRecords: number;
+  readonly unpricedTokens: number;
+  readonly costShare: number;
+  readonly tokenShare: number;
+}
+
+export interface MergedSession extends Omit<UsageSession, "sourcePath" | "project"> {
+  readonly environmentId: EnvironmentId;
+  readonly project: string;
+}
+
+export interface UsageSelection {
+  /** Project keys to count; all when absent. */
+  readonly projects?: ReadonlySet<string>;
+}
+
 export interface DailyTotals {
   readonly day: string;
   readonly costUsd: number;
@@ -63,6 +94,7 @@ export interface DailyTotals {
   readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
   /** Per-model totals for the period, keyed `${provider} ${model}`; absent where an older merge predates it. */
   readonly byModel?: ReadonlyMap<string, ModelPeriodTotals>;
+  readonly byProject: ReadonlyMap<string, { costUsd: number; totalTokens: number }>;
 }
 
 export interface HourlyTotals {
@@ -73,6 +105,7 @@ export interface HourlyTotals {
   readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
   /** Per-model totals for the hour, keyed `${provider} ${model}`; absent where an older merge predates it. */
   readonly byModel?: ReadonlyMap<string, ModelPeriodTotals>;
+  readonly byProject: ReadonlyMap<string, { costUsd: number; totalTokens: number }>;
 }
 
 export interface CostQuality {
@@ -153,6 +186,13 @@ export interface MergedUsage {
   readonly sessions: number;
   readonly providers: readonly ProviderTotals[];
   readonly models: readonly ModelTotals[];
+  /** Every project in the window, also those outside the selection. */
+  readonly projects: readonly ProjectTotals[];
+  readonly sessionRows: readonly MergedSession[];
+  /** Environments whose server cannot tell projects apart. */
+  readonly withoutProjects: readonly EnvironmentId[];
+  /** Cost and tokens before the selection, for the selection's share. */
+  readonly unselected: { readonly costUsd: number; readonly totalTokens: number };
   readonly daily: readonly DailyTotals[];
   readonly hourly: readonly HourlyTotals[];
   readonly costQuality: CostQuality;
@@ -273,15 +313,16 @@ function claimSources(
       }
       const supplemental =
         supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
-      let added = false;
+      const added = new Set<string>();
       for (const bucket of bucketsForSource(environment.summary, source)) {
         const cell = bucketKey(bucket);
         if (seen.has(cell)) continue;
-        seen.add(cell);
+        // One cell can hold several projects' buckets; only other scans' cells are duplicates.
+        added.add(cell);
         supplemental.add(bucket);
-        added = true;
       }
-      if (!added) continue;
+      if (added.size === 0) continue;
+      for (const cell of added) seen.add(cell);
       supplementalBucketsByEnvironment.set(environment.environmentId, supplemental);
       sessionsByFingerprint.set(
         key,
@@ -306,6 +347,7 @@ function ownedContribution(
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
   readonly buckets: readonly UsageBucket[];
+  readonly sessions: readonly UsageSession[];
   readonly sessionsByProvider: ReadonlyMap<UsageProviderKind, number>;
 } {
   const ownedProviders = new Set<UsageProviderKind>();
@@ -336,8 +378,37 @@ function ownedContribution(
           ? ownedProviders.has(bucket.provider)
           : ownedSources.has(`${bucket.provider}\u0000${bucket.sourcePath}`)),
     ),
+    sessions: (environment.summary.sessions ?? []).filter((session) =>
+      session.sourcePath === undefined
+        ? ownedProviders.has(session.provider)
+        : ownedSources.has(`${session.provider}\u0000${session.sourcePath}`),
+    ),
     sessionsByProvider,
   };
+}
+
+/** Maps one summary's project keys to the keys shared by all environments. */
+function projectKeys(summary: UsageSummary, titles: Map<string, string>) {
+  const keys = new Map<string, string>();
+  for (const { key, title } of summary.projects ?? []) {
+    const shared = title.toLowerCase();
+    keys.set(key, shared);
+    if (!titles.has(shared)) titles.set(shared, title);
+  }
+  return (project: string | undefined) =>
+    (project === undefined ? undefined : keys.get(project)) ?? NO_PROJECT_KEY;
+}
+
+function addTo(
+  totals: Map<string, { costUsd: number; totalTokens: number }>,
+  key: string,
+  costUsd: number,
+  tokens: number,
+): void {
+  const entry = totals.get(key) ?? { costUsd: 0, totalTokens: 0 };
+  entry.costUsd += costUsd;
+  entry.totalTokens += tokens;
+  totals.set(key, entry);
 }
 
 function bucketTokens(bucket: UsageBucket): number {
@@ -442,6 +513,10 @@ const EMPTY_MERGED: MergedUsage = {
   sessions: 0,
   providers: [],
   models: [],
+  projects: [],
+  sessionRows: [],
+  withoutProjects: [],
+  unselected: { costUsd: 0, totalTokens: 0 },
   daily: [],
   hourly: [],
   costQuality: {
@@ -461,6 +536,7 @@ const EMPTY_MERGED: MergedUsage = {
 export function mergeUsage(
   environments: readonly EnvironmentUsage[],
   expectedContractVersion: number,
+  selection: UsageSelection = {},
 ): MergedUsage {
   if (environments.length === 0) return EMPTY_MERGED;
 
@@ -531,6 +607,7 @@ export function mergeUsage(
       costUsd: number;
       totalTokens: number;
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+      byProject: Map<string, { costUsd: number; totalTokens: number }>;
       byModel: Map<
         string,
         ModelPeriodTotals & { costUsd: number; totalTokens: number; uncachedInputTokens: number }
@@ -545,25 +622,81 @@ export function mergeUsage(
       costUsd: number;
       totalTokens: number;
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+      byProject: Map<string, { costUsd: number; totalTokens: number }>;
       byModel: Map<
         string,
         ModelPeriodTotals & { costUsd: number; totalTokens: number; uncachedInputTokens: number }
       >;
     }
   >();
+  const projectTitles = new Map<string, string>();
+  const projectAccumulator = new Map<
+    string,
+    {
+      providers: Set<UsageProviderKind>;
+      costUsd: number;
+      totalTokens: number;
+      records: number;
+      unpricedRecords: number;
+      unpricedTokens: number;
+    }
+  >();
+  const sessionRows: MergedSession[] = [];
+  const withoutProjects: EnvironmentId[] = [];
+  const unselected = { costUsd: 0, totalTokens: 0 };
+  const isSelected = (project: string) => selection.projects?.has(project) ?? true;
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
+    const {
+      buckets,
+      sessions: ownedSessions,
+      sessionsByProvider,
+    } = ownedContribution(
       environment,
       ownerScanByFingerprint,
       supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
       sessionsByFingerprint,
       sourceKey,
     );
-    if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
+    if (buckets.length > 0) {
+      contributingEnvironments.push(environment.environmentId);
+      if (environment.summary.projects === undefined) {
+        withoutProjects.push(environment.environmentId);
+      }
+    }
+    const projectOf = projectKeys(environment.summary, projectTitles);
 
-    for (const [providerKind, providerSessions] of sessionsByProvider) {
+    // A source counts its sessions once but not per project; only the listed rows can be narrowed.
+    const selectedSessions = new Map<UsageProviderKind, Set<string>>();
+    const foldedSessions = new Map<UsageProviderKind, number>();
+    for (const session of ownedSessions) {
+      const project = projectOf(session.project);
+      if (!isSelected(project)) continue;
+      const { sourcePath: _sourcePath, project: _project, ...row } = session;
+      sessionRows.push({ ...row, environmentId: environment.environmentId, project });
+      if (session.sessionId === undefined) {
+        foldedSessions.set(
+          session.provider,
+          (foldedSessions.get(session.provider) ?? 0) + session.sessions,
+        );
+      } else {
+        const ids = selectedSessions.get(session.provider) ?? new Set<string>();
+        ids.add(session.sessionId);
+        selectedSessions.set(session.provider, ids);
+      }
+    }
+    const countedSessions =
+      selection.projects === undefined
+        ? sessionsByProvider
+        : new Map(
+            [...sessionsByProvider.keys()].map((provider) => [
+              provider,
+              (selectedSessions.get(provider)?.size ?? 0) + (foldedSessions.get(provider) ?? 0),
+            ]),
+          );
+
+    for (const [providerKind, providerSessions] of countedSessions) {
       sessions += providerSessions;
       if (providerSessions === 0) continue;
       const provider = providerAccumulator.get(providerKind) ?? {
@@ -578,6 +711,28 @@ export function mergeUsage(
 
     for (const bucket of buckets) {
       const tokens = bucketTokens(bucket);
+      const unpricedTokens =
+        bucket.unpricedTokens ??
+        (bucket.records > 0 ? (tokens * bucket.unpricedRecords) / bucket.records : 0);
+      const projectKey = projectOf(bucket.project);
+      const project = projectAccumulator.get(projectKey) ?? {
+        providers: new Set<UsageProviderKind>(),
+        costUsd: 0,
+        totalTokens: 0,
+        records: 0,
+        unpricedRecords: 0,
+        unpricedTokens: 0,
+      };
+      project.providers.add(bucket.provider);
+      project.costUsd += bucket.costUsd;
+      project.totalTokens += tokens;
+      project.records += bucket.records;
+      project.unpricedRecords += bucket.unpricedRecords;
+      project.unpricedTokens += unpricedTokens;
+      projectAccumulator.set(projectKey, project);
+      unselected.costUsd += bucket.costUsd;
+      unselected.totalTokens += tokens;
+      if (!isSelected(projectKey)) continue;
 
       costUsd += bucket.costUsd;
       savings.add(bucket);
@@ -610,8 +765,8 @@ export function mergeUsage(
       provider.records += bucket.records;
       providerAccumulator.set(bucket.provider, provider);
 
-      const modelKey = `${bucket.provider} ${bucket.model}`;
-      const model = modelAccumulator.get(modelKey) ?? {
+      const bucketModelKey = modelKey(bucket.provider, bucket.model);
+      const model = modelAccumulator.get(bucketModelKey) ?? {
         provider: bucket.provider,
         costUsd: 0,
         totalTokens: 0,
@@ -637,17 +792,14 @@ export function mergeUsage(
       };
       model.records += bucket.records;
       model.unpricedRecords += bucket.unpricedRecords;
-      if (bucket.unpricedTokens !== undefined) {
-        model.unpricedTokens += bucket.unpricedTokens;
-      } else if (bucket.records > 0) {
-        model.unpricedTokens += (tokens * bucket.unpricedRecords) / bucket.records;
-      }
-      modelAccumulator.set(modelKey, model);
+      model.unpricedTokens += unpricedTokens;
+      modelAccumulator.set(bucketModelKey, model);
 
       const day = dailyAccumulator.get(bucket.day) ?? {
         costUsd: 0,
         totalTokens: 0,
         byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+        byProject: new Map<string, { costUsd: number; totalTokens: number }>(),
         byModel: new Map<
           string,
           ModelPeriodTotals & { costUsd: number; totalTokens: number; uncachedInputTokens: number }
@@ -659,8 +811,8 @@ export function mergeUsage(
       dayProvider.costUsd += bucket.costUsd;
       dayProvider.totalTokens += tokens;
       day.byProvider.set(bucket.provider, dayProvider);
-      const dayModelKey = `${bucket.provider} ${bucket.model}`;
-      const dayModel = day.byModel.get(dayModelKey) ?? {
+      addTo(day.byProject, projectKey, bucket.costUsd, tokens);
+      const dayModel = day.byModel.get(bucketModelKey) ?? {
         provider: bucket.provider,
         model: bucket.model,
         costUsd: 0,
@@ -670,7 +822,7 @@ export function mergeUsage(
       dayModel.costUsd += bucket.costUsd;
       dayModel.totalTokens += tokens;
       dayModel.uncachedInputTokens += bucket.totals.uncachedInputTokens;
-      day.byModel.set(dayModelKey, dayModel);
+      day.byModel.set(bucketModelKey, dayModel);
       dailyAccumulator.set(bucket.day, day);
 
       if (bucket.hourStart !== undefined) {
@@ -680,6 +832,7 @@ export function mergeUsage(
           costUsd: 0,
           totalTokens: 0,
           byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+          byProject: new Map<string, { costUsd: number; totalTokens: number }>(),
           byModel: new Map<
             string,
             ModelPeriodTotals & {
@@ -698,8 +851,8 @@ export function mergeUsage(
         hourProvider.costUsd += bucket.costUsd;
         hourProvider.totalTokens += tokens;
         hour.byProvider.set(bucket.provider, hourProvider);
-        const hourModelKey = `${bucket.provider} ${bucket.model}`;
-        const hourModel = hour.byModel.get(hourModelKey) ?? {
+        addTo(hour.byProject, projectKey, bucket.costUsd, tokens);
+        const hourModel = hour.byModel.get(bucketModelKey) ?? {
           provider: bucket.provider,
           model: bucket.model,
           costUsd: 0,
@@ -709,7 +862,7 @@ export function mergeUsage(
         hourModel.costUsd += bucket.costUsd;
         hourModel.totalTokens += tokens;
         hourModel.uncachedInputTokens += bucket.totals.uncachedInputTokens;
-        hour.byModel.set(hourModelKey, hourModel);
+        hour.byModel.set(bucketModelKey, hourModel);
         hourlyAccumulator.set(bucket.hourStart, hour);
       }
     }
@@ -744,6 +897,21 @@ export function mergeUsage(
     }))
     .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 
+  const projects: ProjectTotals[] = [...projectAccumulator.entries()]
+    .map(([key, totals]) => ({
+      key,
+      title: projectTitles.get(key) ?? "",
+      providers: [...totals.providers].sort(),
+      costUsd: totals.costUsd,
+      totalTokens: totals.totalTokens,
+      records: totals.records,
+      unpricedRecords: totals.unpricedRecords,
+      unpricedTokens: totals.unpricedTokens,
+      costShare: unselected.costUsd === 0 ? 0 : totals.costUsd / unselected.costUsd,
+      tokenShare: unselected.totalTokens === 0 ? 0 : totals.totalTokens / unselected.totalTokens,
+    }))
+    .sort((a, b) => b.totalTokens - a.totalTokens || b.costUsd - a.costUsd);
+
   const daily: DailyTotals[] = [...dailyAccumulator.entries()]
     .map(([day, totals]) => ({
       day,
@@ -751,6 +919,7 @@ export function mergeUsage(
       totalTokens: totals.totalTokens,
       byProvider: totals.byProvider,
       byModel: totals.byModel,
+      byProject: totals.byProject,
     }))
     .sort((a, b) => a.day.localeCompare(b.day));
 
@@ -770,6 +939,10 @@ export function mergeUsage(
     sessions,
     providers,
     models,
+    projects,
+    sessionRows,
+    withoutProjects,
+    unselected,
     daily,
     hourly,
     costQuality: {

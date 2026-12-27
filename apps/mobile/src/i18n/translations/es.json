@@ -1011,6 +1011,7 @@
   "ab72d114d0d156a9": "Guardar",
   "23597fffacbcda41": "No se pudo guardar la vista",
   "d56ee365797fccd0": "Vistas",
+  "d57eef71f53204b9": "Coste",
   "615a9ee126070fb6": "Guardar vista actual…",
   "42fe44dc8844d5bd": "Actualizar vista guardada",
   "ed59284b7fcf8dbc": "Cambiar nombre de la vista…",
@@ -3523,6 +3524,7 @@
     " con los demás clientes."
   ],
   "32f50e2de26da758": "Versión",
+  "32fa23183d4e2717": "No hay sesiones en la lista.",
   "3375e0b082bbf09f": "Rate T3 Code",
   "400a0f9306c4cf67": "Renderizador",
   "f9ae912f12bead13": "Motor de JavaScript",
@@ -4173,6 +4175,26 @@
   "c6b68b5251170cac": "Mientras el agente trabaja",
   "d0d51de28c6c1199": "Mantener pulsado Enviar, que usa la otra opción una vez, aún no está disponible.",
   "b752d257b98e76e8": "Repositorio Git",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " sesión más pequeña"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " sesiones más pequeñas"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Carpeta",
   "e9e59cea46148bff": "No encontrada",
   "f9cafe8af6198d6b": "No se pudieron actualizar los repositorios",
@@ -5929,6 +5951,12 @@
   "f7ac5250636f5042": "Menciones",
   "1dababaacd5f2de7": "Las pull requests no están disponibles para este proyecto.",
   "0da821c9ea7d44c7": "No hay pull requests coincidentes.",
+  "0da9091cfcb2f351": [
+    "Sesión ",
+    [
+      "id"
+    ]
+  ],
   "134dda79db45a126": "Copiar ID",
   "3511278d5dd9baa7": "por encima del ritmo",
   "0917c826a5fdee5a": "al ritmo",
@@ -6880,6 +6908,7 @@
     ],
     " de este entorno para usar chats laterales."
   ],
+  "dcd56cb8b2a3dd75": "5 h",
   "48b6684ebd5e0190": "Disponible cuando el worktree del hilo esté configurado.",
   "d55b31cfbd775004": "No se pudo iniciar un chat lateral.",
   "5763c826957910cf": "Se creó el chat lateral, pero no llegó a este dispositivo.",
@@ -7066,7 +7095,6 @@
       "host"
     ]
   ],
-  "b8e877bba55ea3a9": "Coste",
   "dab15818ceaf3daa": "Tokens",
   "61d53d6d3bf8a11b": "Límites",
   "b5d9ada59fb5a6a6": "24 h",
@@ -8065,6 +8093,7 @@
     " en el servidor."
   ],
   "abf30d2b57772b3b": "Low",
+  "abf353ad9fc0ef97": "Desconocido",
   "bba997742bff6876": "Medium",
   "822b2e379e3b5146": "High",
   "e2e8d16bb34d30c9": "Extra High",
@@ -14452,6 +14481,7 @@
     " no volvió con una versión compatible de T3 Code."
   ],
   "967e098b5f1cd486": "Disponible",
+  "96830474c061a1db": "Pagado",
   "e5178e2feb17b236": "Conectando...",
   "fc6c336587b4276a": "Esperando aprobación en el host",
   "ad23f0f364e5ddc1": [
@@ -16078,6 +16108,7 @@
       }
     ]
   ],
+  "f22f04439026c7a9": "Tokens",
   "7df4770ed2f899a2": [
     [
       "count",
@@ -20880,6 +20911,7 @@
     ]
   ],
   "d7d246c541306dd2": "Prueba otra búsqueda.",
+  "d7d7259aebbac2d2": "Pagado, según los precios de los planes",
   "542dfedb71a8bb8d": "El espacio de trabajo está vacío.",
   "b8006d44bea13e81": "Hay más resultados de búsqueda. Afina la búsqueda para verlos.",
   "d7cc941298fa5884": "Archivos no disponibles",
@@ -22923,6 +22955,7 @@
   "cd33167e7c49cac0": "Esta acción necesita un hilo guardado.",
   "bd011a70a5d3a000": "No se pudo hacer pull",
   "4e0710d19dfc2e7e": "¿Enviar este informe al equipo de T3?",
+  "4e0fa9acf22b531e": "Todo el período",
   "bddfc683c21e1362": "Esto es todo lo que sale de tu máquina. No se envía nada hasta que toques Enviar.",
   "bf19826f81484328": "Incluir la conversación",
   "ddb7e6f8ce99e657": "Solo quien pueda ejecutar agentes en esta máquina puede enviarlo o rechazarlo.",
@@ -24461,10 +24494,6 @@
   "ce252445ae0cc578": "Uso actualizado",
   "a271445be61b4592": "Filtrar entornos de uso",
   "f870e34a14ad3a3c": "Abrir Wrapped 2026",
-  "f1c45cccbcfd7a51": "Coste por hora",
-  "68fe54fc4a6d82fb": "Tokens procesados por hora",
-  "49d64133cd934a93": "Coste por día",
-  "0c581a229e4b9f18": "Tokens procesados por día",
   "0bc681fd24f62161": [
     [
       "n",
@@ -24496,7 +24525,6 @@
     }
   ],
   "d1c32e217a2344a5": "Escaneando las transcripciones de los proveedores…",
-  "49c4cd88ca4d260a": "No hay actividad en esta ventana.",
   "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
   "e530f384a0d19632": "Cancelar dictado",
   "27462e1470f4846e": "Preparando la entrada de voz",
@@ -27969,7 +27997,7 @@
     ],
     " gave an unexpected answer."
   ],
-  "506dde8d68833380": "Unknown",
+  "506dde8d68833380": "Desconocido",
   "eedf94ac942ce298": [
     [
       "device"
@@ -28124,6 +28152,7 @@
     ],
     " is the same device, revoke that one too."
   ],
+  "b9e8e8362884a93d": "Coste a precios de API",
   "47418e1437520a03": [
     "It may keep its access to ",
     [

@@ -19,6 +19,7 @@ import {
   USAGE_CONTRACT_VERSION,
   UsageSummary,
   UsageReadError,
+  type UsageProject,
 } from "@t3tools/contracts/usage";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -54,6 +55,9 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { makeUsageOrigins, type UsageOrigin } from "./UsageProjectAttribution.ts";
+import { withoutUsageDetails } from "./usagePrivacy.ts";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
@@ -95,6 +99,9 @@ import {
   type ScanCache,
 } from "./usageScanCache.ts";
 
+/** Threads change projects rarely, and reading every session's thread costs a table scan. */
+const ORIGINS_TTL_MS = 60_000;
+
 const LITELLM_RATES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
 const LITELLM_RATES_API_URL =
@@ -129,6 +136,20 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
     usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
+  ),
+);
+
+// Threads name sessions by driver (claudeAgent), usage records by provider (claude).
+const driverKinds = new Map<UsageProviderKind, string>(
+  BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
+    driver.usage === undefined ? [] : [[driver.usage.provider, driver.driverKind] as const],
+  ),
+);
+driverKinds.set("grok", "grok");
+
+const encodedFolders = new Map(
+  transcriptReaders.flatMap(({ reader }) =>
+    reader.encodedFolder === undefined ? [] : [[reader.provider, reader.encodedFolder] as const],
   ),
 );
 
@@ -241,6 +262,7 @@ interface FileMeta {
   readonly hasUnresolvedTier: boolean;
   readonly models: readonly { readonly model: string; readonly rateModel?: string }[];
   readonly sessionIds: readonly string[];
+  readonly hasMixedProvider: boolean;
   isolatedAtCollisionVersion: number;
   isolated: boolean;
 }
@@ -257,6 +279,7 @@ function getFileMeta(entry: CachedFile): FileMeta {
   let hasInternalDuplicateKey = false;
   const dedupeKeys = new Set<string>();
   const sessionIds = new Set<string>();
+  let hasMixedProvider = false;
   const modelSeen = new Set<string>();
   const models: Array<{ readonly model: string; readonly rateModel?: string }> = [];
   const visit = (records: readonly UsageRecord[]) => {
@@ -272,6 +295,7 @@ function getFileMeta(entry: CachedFile): FileMeta {
       if (record.unresolvedServiceTierTurnId !== undefined) hasUnresolvedTier = true;
       const sessionId = entry.sessionId ?? record.sessionId;
       if (sessionId.length > 0) sessionIds.add(sessionId);
+      if (record.provider !== entry.provider) hasMixedProvider = true;
       const modelKey =
         record.rateModel === undefined ? record.model : `${record.model}\0${record.rateModel}`;
       if (!modelSeen.has(modelKey)) {
@@ -297,6 +321,7 @@ function getFileMeta(entry: CachedFile): FileMeta {
     hasUnresolvedTier,
     models,
     sessionIds: [...sessionIds],
+    hasMixedProvider,
     isolatedAtCollisionVersion: -1,
     isolated: false,
   };
@@ -410,6 +435,34 @@ export const make = Effect.gen(function* () {
     });
   const hostname = yield* HostProcess.Hostname;
   const readerContext = yield* Effect.context<BuiltInUsageReadersEnv>();
+
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+
+  type ResolveOrigin = ReturnType<typeof makeUsageOrigins>;
+  let heldOrigins: { readonly resolve: ResolveOrigin; readonly readAtMs: number } | null = null;
+  // Without them the summary leaves projects out, and totals never depend on them.
+  const readOrigins = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (heldOrigins !== null && now - heldOrigins.readAtMs < ORIGINS_TTL_MS) return heldOrigins;
+    const [sessions, folders] = yield* Effect.all([
+      projectStore.listProviderSessionProjects(),
+      projectStore.listProjectFolders(),
+    ]);
+    heldOrigins = {
+      resolve: makeUsageOrigins({
+        sessions,
+        folders,
+        driverOf: (provider) => driverKinds.get(provider),
+        scratchRoot: path.join(config.baseDir, "scratch"),
+      }),
+      readAtMs: now,
+    };
+    return heldOrigins;
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.logError("usage could not be assigned to projects", { error }).pipe(Effect.as(null)),
+    ),
+  );
 
   const fileCache: ScanCache = new Map();
   let fileCacheVersion = 0;
@@ -781,7 +834,12 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  // Only enabled instances, and only those the user allowed; the rest are never read.
+  const usageSignsIn = <Config>(driver: ProviderDriver<Config, unknown, unknown>) =>
+    driver.usage?.kind === "scan" && driver.usage.signsIn === true;
+
+  // Only instances the user allowed; the rest are never read. A disabled one keeps the usage it left
+  // on this machine, since switching a used-up account off must not lower the totals, but its
+  // sign-in is never used. New access is asked for enabled ones.
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
@@ -799,12 +857,11 @@ export const make = Effect.gen(function* () {
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
-      entries.filter(
-        ([, instance]) =>
-          usageInstanceEnabled(instance) &&
-          (access === "allowed"
-            ? instance.usageAccess === "allowed"
-            : instance.usageAccess === undefined),
+      entries.filter(([, instance]) =>
+        access === "allowed"
+          ? instance.usageAccess === "allowed" &&
+            (!usageSignsIn(driver) || usageInstanceEnabled(instance))
+          : instance.usageAccess === undefined && usageInstanceEnabled(instance),
       ),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
@@ -885,10 +942,7 @@ export const make = Effect.gen(function* () {
     // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
     const grokDirectories = yield* Effect.forEach(
       Object.values(settings.providerInstances).filter(
-        (instance) =>
-          instance.driver === "grok" &&
-          instance.usageAccess === "allowed" &&
-          usageInstanceEnabled(instance),
+        (instance) => instance.driver === "grok" && instance.usageAccess === "allowed",
       ),
       (instance) =>
         Effect.gen(function* () {
@@ -1219,6 +1273,8 @@ export const make = Effect.gen(function* () {
       input.untilDay,
       input.resolution ?? "day",
       input.modelFilter ?? null,
+      input.slotMinutes ?? null,
+      input.includeSessions === true,
       persistedSummarySettings(settings),
     ]);
 
@@ -1895,6 +1951,8 @@ export const make = Effect.gen(function* () {
       input.sinceTime ?? null,
       input.untilTime ?? null,
       input.modelFilter ?? null,
+      input.slotMinutes ?? null,
+      input.includeSessions === true,
       settings,
       ratesVer,
       cacheVer,
@@ -1961,7 +2019,8 @@ export const make = Effect.gen(function* () {
     if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
       yield* ensurePersistedSummariesLoaded;
       const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
-      if (saved !== undefined && persistedFingerprint !== undefined) {
+      // A summary saved by a build without projects would show everything as having none.
+      if (saved?.projects !== undefined && persistedFingerprint !== undefined) {
         if (persistedFingerprint === (yield* summaryFingerprint)) {
           const countedSources = new Set<string>();
           for (const bucket of saved.buckets) {
@@ -2035,6 +2094,9 @@ export const make = Effect.gen(function* () {
         : Date.parse(`${input.untilDay}T00:00:00Z`) + 86400000 - strictTzMarginMs;
 
     const awaitRefresh = input.awaitRefresh === true;
+    // Read before the scan: a wait between scanning and adding up would let another scan replace files.
+    const origins = yield* readOrigins;
+
     const collect = Effect.gen(function* () {
       const resolved = yield* resolveTranscriptDirs(settings, retentionCutoffMs, awaitRefresh).pipe(
         Effect.provideContext(readerContext),
@@ -2052,7 +2114,7 @@ export const make = Effect.gen(function* () {
       // With no enabled usage grant, no reader can return history, so a cold provisional answer
       // skips the remote pricing fetch while still loading saved rates and their background refresh.
       const hasAllowedUsageInstance = Object.values(settings.providerInstances).some(
-        (instance) => instance.usageAccess === "allowed" && usageInstanceEnabled(instance),
+        (instance) => instance.usageAccess === "allowed",
       );
       const skipsPricing = provisional && !fromMemory && !hasAllowedUsageInstance;
       const [, collected] = yield* Effect.all(
@@ -2093,6 +2155,20 @@ export const make = Effect.gen(function* () {
       [collect, provisional ? Effect.void : ensureRates(false)],
       { concurrency: 2 },
     );
+    const originOf = (
+      provider: UsageProviderKind,
+      sessionId: string,
+      transcriptPath: string,
+    ): UsageOrigin => {
+      const encodedFolder = encodedFolders.get(provider)?.(transcriptPath);
+      const origin = origins?.resolve({
+        provider,
+        sessionId,
+        transcriptPath,
+        ...(encodedFolder === undefined ? {} : { encodedFolder }),
+      });
+      return origin ?? {};
+    };
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
@@ -2284,6 +2360,10 @@ export const make = Effect.gen(function* () {
       priceOverrides,
       modelAliases,
       rateModel: rateModelResolver,
+      ...(input.slotMinutes === undefined ? {} : { slotMs: input.slotMinutes * 60_000 }),
+      ...(input.includeSessions === true
+        ? { includeSessions: true, nameSessions: settings.usageDetails }
+        : {}),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
       t3Sessions,
     });
@@ -2419,6 +2499,18 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
+    // One origin for a whole file, or null when its sessions belong to different ones.
+    const rollupOrigin = (cached: CachedFile, filePath: string): UsageOrigin | null => {
+      const { sessionIds, hasMixedProvider } = getFileMeta(cached);
+      if (hasMixedProvider) return null;
+      if (sessionIds.length <= 1) return originOf(cached.provider, sessionIds[0] ?? "", filePath);
+      if (input.includeSessions === true) return null;
+      const all = sessionIds.map((id) => originOf(cached.provider, id, filePath));
+      return all.every((origin) => origin.project?.key === all[0]?.project?.key)
+        ? (all[0] ?? {})
+        : null;
+    };
+
     for (const [
       index,
       {
@@ -2444,7 +2536,7 @@ export const make = Effect.gen(function* () {
 
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
-        const canUseRollup =
+        const wholeFileOrigin =
           isDaily &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
@@ -2454,9 +2546,11 @@ export const make = Effect.gen(function* () {
           !(
             sharedSessionProviders.has(provider) &&
             getFileMeta(cached).sessionIds.some((id) => crossFileSessions.has(id))
-          );
+          )
+            ? rollupOrigin(cached, file.path)
+            : null;
 
-        if (canUseRollup) {
+        if (wholeFileOrigin !== null && cached !== undefined) {
           const rollup = getOrBuildRollup(cached);
           const malformedInWindow = file.preFiltered
             ? file.malformedRecords.length
@@ -2474,7 +2568,7 @@ export const make = Effect.gen(function* () {
           }
           scannedFiles += 1;
           for (const bucket of rollup.buckets) {
-            if (aggregator.addPreAggregated(bucket, dir)) {
+            if (aggregator.addPreAggregated(bucket, dir, wholeFileOrigin)) {
               counted = true;
               for (const sessionId of bucket.sessionIds) sessionIds.add(sessionId);
             }
@@ -2528,7 +2622,8 @@ export const make = Effect.gen(function* () {
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
           const sessionId = file.cached?.sessionId ?? record.sessionId;
-          if (aggregator.add(usageRecord, dir, sessionId)) {
+          const origin = originOf(record.provider, sessionId, file.path);
+          if (aggregator.add(usageRecord, dir, origin, sessionId)) {
             counted = true;
             if (sessionId.length > 0) sessionIds.add(sessionId);
           }
@@ -2619,7 +2714,15 @@ export const make = Effect.gen(function* () {
     const pendingAccessRequests = yield* accessRequests(settings).pipe(
       Effect.provideContext(readerContext),
     );
-    const revision = computeUsageSummaryRevision(input, aggregated.buckets);
+    const projects = new Map<string, UsageProject>();
+    if (origins !== null) {
+      for (const project of aggregator.projects()) projects.set(project.key, project);
+    }
+    const revision = computeUsageSummaryRevision(input, [
+      aggregated.buckets,
+      [...projects.values()],
+      aggregated.sessions ?? null,
+    ]);
 
     const summary = {
       contractVersion: USAGE_CONTRACT_VERSION,
@@ -2629,6 +2732,8 @@ export const make = Effect.gen(function* () {
       untilDay: input.untilDay,
       buckets: aggregated.buckets,
       sources,
+      ...(origins === null ? {} : { projects: [...projects.values()] }),
+      ...(aggregated.sessions === undefined ? {} : { sessions: aggregated.sessions }),
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
@@ -2639,6 +2744,7 @@ export const make = Effect.gen(function* () {
     const isSettledSummary =
       !fromMemory &&
       !pricingSkipped &&
+      origins !== null &&
       !staleFileSnapshot &&
       scanFileCacheVersion === fileCacheVersion &&
       pendingAccessRequests.length === 0 &&
@@ -2652,7 +2758,7 @@ export const make = Effect.gen(function* () {
         summary,
         effectiveScannedAtMs,
       );
-      if (isDaily) {
+      if (isDaily && input.includeSessions !== true) {
         rememberPersistedSummary(
           persistedSummaryKey(input, settings),
           summary,
@@ -2696,6 +2802,8 @@ export const make = Effect.gen(function* () {
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,
+      input.slotMinutes ?? null,
+      input.includeSessions === true,
       !provisional ? (input.maxStaleMs ?? 0) : 0,
     ]);
 
@@ -2730,7 +2838,8 @@ export const make = Effect.gen(function* () {
         return created;
       }),
     );
-    const summary = yield* Deferred.await(deferred);
+    const answer = yield* Deferred.await(deferred);
+    const summary = settings.usageDetails ? answer : withoutUsageDetails(answer);
     if (
       ifRevision !== undefined &&
       summary.revision !== undefined &&
@@ -2746,7 +2855,7 @@ export const make = Effect.gen(function* () {
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-function computeUsageSummaryRevision(input: UsageSummaryInput, buckets: unknown): string {
+function computeUsageSummaryRevision(input: UsageSummaryInput, content: unknown): string {
   return NodeCrypto.createHash("sha256")
     .update(
       encodeRevisionPayload([
@@ -2758,7 +2867,9 @@ function computeUsageSummaryRevision(input: UsageSummaryInput, buckets: unknown)
         input.sinceTime ?? null,
         input.untilTime ?? null,
         input.modelFilter ?? null,
-        buckets,
+        input.slotMinutes ?? null,
+        input.includeSessions === true,
+        content,
       ]),
     )
     .digest("base64url");

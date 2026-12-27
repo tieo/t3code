@@ -5804,6 +5804,7 @@
   "8f12754030c723ca": "En cours",
   "295506a7f56f39ef": "En pause",
   "4e534d11043e22f2": "En veille",
+  "4e571becf9b8e775": "Colorer par",
   "02f1544098540869": "En file d’attente",
   "55023ba0bf45e03e": "En attente",
   "ec64197f38b8217c": "Terminée",
@@ -5909,6 +5910,26 @@
   "f2364cf2e915fb11": "Impossible de créer la preuve d’autorisation WebSocket.",
   "fa218ed09d743bea": "Votre connexion cloud a changé. Reconnectez-vous pour autoriser l’environnement.",
   "b333695edbedd54d": "En attente du chargement de la connexion T3 Connect.",
+  "b33918910369c1aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " autre projet"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " autres projets"
+        ]
+      }
+    ]
+  ],
   "84d2e00915e85ac4": "Impossible de créer la preuve d’autorisation de l’environnement.",
   "bb92b468263bf828": "Impossible de charger la clé d’autorisation de l’environnement.",
   "10a08bee0ec77b65": "Délai dépassé lors du renouvellement des identifiants de l’environnement.",
@@ -7737,6 +7758,7 @@
     ]
   ],
   "4ef14ea53a1ee0ae": "moniteur",
+  "4f113bb0bc732b3d": "Effacer",
   "f333bc44746a3a7f": [
     [
       "count",
@@ -10753,6 +10775,12 @@
     ],
     "."
   ],
+  "3dde6ab01c1db8e1": [
+    [
+      "share"
+    ],
+    " du total"
+  ],
   "dd12e4956281f080": "Associer une pull request",
   "ed7f90b692b42cde": "Associer des pull requests",
   "766eecc1c2a407e8": "Dissocier une pull request",
@@ -10786,6 +10814,12 @@
   "11cedd35683a1ec6": "Déléguer une tâche enfant",
   "0c5899baa4bdea45": "Récupérer le statut d’une tâche déléguée",
   "0d9ec0d04adbe50c": "Annuler une tâche déléguée",
+  "0da9091cfcb2f351": [
+    "Session ",
+    [
+      "id"
+    ]
+  ],
   "60c9501df6c4b923": "Planifier une tâche",
   "d68199399de71451": "Lister les tâches planifiées",
   "40c8e225eed10ca7": "Mettre à jour une tâche planifiée",
@@ -11570,10 +11604,10 @@
     ],
     " » n’est pas installé."
   ],
+  "bf6c88daeb8bb0b5": "Utilisation : Période : 5 h",
   "bae9cdecaafbce8c": "Une collection de thèmes ne peut pas être vide.",
   "394d2bba8dd9a14b": "Cette collection de thèmes n’est pas valide.",
   "f37e463f2a53cc01": "Vos thèmes installés ont changé pendant le téléchargement de ce paquet. Réessayez.",
-  "f383322752d4d79b": "Hourly tokens by model",
   "d5dfb268e502f3b3": "Les couleurs du thème doivent être des objets.",
   "dd60a46ac888eaea": [
     "« ",
@@ -12483,6 +12517,7 @@
   "a9d175e987c826db": "Associer une pull request au fil",
   "521642b9445bb6f1": "Afficher les éléments associés",
   "ee6c5844f9bfa854": "Partager avec un invité",
+  "ee7a5589f5c17c2e": "Aucun prix de forfait connu.",
   "2d3d7b18b952105e": "Redémarrer la session de l’agent",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
   "9f88a7e30b4450de": "Restaurer aussi le fichier",
@@ -12887,6 +12922,7 @@
   "77db329b7ed9ed27": "Chargement du commit...",
   "3f0383fb3807f7e0": "Chargement des modifications...",
   "6a04fa75dce373d6": "Le contenu des fichiers du diff n’est pas disponible pour cette sélection.",
+  "6a0509a999daf84b": "Économisé grâce au cache",
   "9f481f15058d36fd": [
     "Portée du diff : ",
     [
@@ -13559,6 +13595,7 @@
   ],
   "d71a78d5a0b8045d": "Obtenir de l’aide",
   "b9e49ec03efc8383": "Aucun fil actif",
+  "b9e8e8362884a93d": "Coût aux prix de l’API",
   "fc7b51a6f2a86236": "Choisissez un fil pour continuer",
   "7543807a82fa9ccd": "Sélectionnez un fil existant ou créez-en un pour commencer.",
   "bbf9419b8e6f5802": "Accueil",
@@ -15693,6 +15730,15 @@
   "b342eb56e62beedd": "Suivre les paramètres",
   "8f769eaef1b7d7e8": "Jamais",
   "53f81ff92ff07943": "ID du fil",
+  "53fb3ac9bde1487e": [
+    [
+      "share"
+    ],
+    " de ",
+    [
+      "total"
+    ]
+  ],
   "875235e18aff9e7e": "Archiver le fil",
   "22cdd22bba830acc": "Supprimer",
   "6ac6617c5cc58099": "Échec de la génération du titre.",
@@ -16786,6 +16832,7 @@
     ],
     " pour configurer ses fournisseurs."
   ],
+  "96830474c061a1db": "Payé",
   "9684f670d6cded03": "Hôte de transcription",
   "e005ab50ede7a5e6": "Connectez un environnement pour configurer ses fournisseurs.",
   "a960069362011d15": [
@@ -18052,6 +18099,7 @@
   "49e543f73bb88d18": "Reconnectez-vous à cet environnement et ouvrez à nouveau le média.",
   "d6b607cda6d4b09c": "L’environnement a renvoyé une URL de média non valide.",
   "4e0710d19dfc2e7e": "Envoyer ce rapport à l'équipe T3 ?",
+  "4e0fa9acf22b531e": "Toute la période",
   "87d0ae0723ba75d1": "Voici tout ce qui quitte votre machine. Rien n'est envoyé tant que vous ne cliquez pas sur Envoyer.",
   "bf19826f81484328": "Inclure la conversation",
   "ddb7e6f8ce99e657": "Seule une personne autorisée à exécuter des agents sur cette machine peut l'envoyer ou le refuser.",
@@ -18557,6 +18605,7 @@
   "be8f34b3eb795bd9": "Impossible de charger le travail. Cliquez pour réessayer.",
   "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "015a485547489ae6": "Pas encore de messages",
+  "01617ca8085bed1b": "Utilisation : Payé",
   "70267e0b78c1df51": "Envoyez un message pour démarrer la conversation.",
   "34cd7ecdba15034c": "Contexte compacté",
   "6e66ea25a61c51a4": [
@@ -18696,7 +18745,6 @@
   "893bb44a7b9c9094": "Actualiser",
   "9c1ae7fa9c9b2d0d": "Les étapes précédentes ne sont pas affichées.",
   "19074843c7d134dc": "Pas encore de transcription.",
-  "191733cdbbea0571": "More",
   "fa0f26ad5ff3153c": "Ouvrir",
   "e305f798ec528d2f": [
     "Aucune route SSH vers ",
@@ -18828,6 +18876,7 @@
     },
     "."
   ],
+  "dcd56cb8b2a3dd75": "5 h",
   "fc3b6bf340ccc47b": "Chemin de l’espace de travail",
   "acd51e3666266cfb": "Choisir un modèle",
   "0be86227fb4a7c00": [
@@ -20736,6 +20785,12 @@
       "model"
     ]
   ],
+  "4cd3baecd066fc9c": [
+    [
+      "provider"
+    ],
+    " : le prix de certains forfaits est inconnu."
+  ],
   "0c2408352fbf45df": "Échec de l’envoi du message.",
   "bfc21e2e57c739c5": "Autoriser une nouvelle tentative",
   "63add4da61975ae9": "La demande précédente est peut-être déjà en cours. Vérifiez d’abord son fil. Autoriser un nouvel envoi qui pourrait créer un fil en double ?",
@@ -20859,6 +20914,7 @@
     "."
   ],
   "d7cb45af5c78b157": "Checkout local ou worktree",
+  "d7d7259aebbac2d2": "Payé, selon le prix des forfaits",
   "4a5b2fa42b4f00e5": "Branche et pull request",
   "aa3c0b142e86e0b7": "Modifications",
   "89b47ad6c14843e3": "Serveurs",
@@ -21422,7 +21478,6 @@
     ],
     " se reconnecte"
   ],
-  "a65ad03dda72be9a": "All",
   "03f60bfa49fac05f": [
     [
       "environment"
@@ -25982,6 +26037,7 @@
   "baef74dfde58150f": "Personne d’autre n’a accès à ce dépôt.",
   "4b06ecc433d44388": "Aucune personne ayant accès ne correspond.",
   "5b111d965d62ac52": "Impossible de lire la liste des personnes ayant accès.",
+  "5b1bfab58992edac": "Utilisation dans le temps",
   "6f3a7b3922cc79e5": "Déjà sollicité",
   "3625557b4fc8ba68": "Trouvé dans la description",
   "ad822604a0059e71": "trouvé dans la description",
@@ -28265,7 +28321,6 @@
     " de votre configuration Niri, puis enregistrez. Changez les touches si nécessaire."
   ],
   "c5c5c5ea46bb3f8d": "Ajoutez ce raccourci à votre configuration Hyprland, puis enregistrez. Changez les touches si nécessaire.",
-  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "d963b815412a7698": "Copier le raccourci",
   "256a718904049152": "Raccourci",
   "8e69f303e7e62311": "Appuyez sur votre raccourci. Esc pour annuler.",
@@ -28664,7 +28719,6 @@
     " s"
   ],
   "4187799b9263e070": "Impossible de copier les diagnostics",
-  "418e2469982384ee": "Daily tokens by model",
   "9c298fe9d4700ca6": [
     "tentative ",
     {
@@ -28716,7 +28770,6 @@
   "423bf0fb5c489b8d": "Confirmer",
   "b676c03278242d7b": "Échec de la configuration de Tailscale HTTPS.",
   "4a429c57c9be8024": "Impossible de configurer Tailscale HTTPS",
-  "4a448cdae19fcfc1": "Daily cost by model",
   "40c0719e5564bdfa": "Échec de la désactivation de Tailscale HTTPS.",
   "79cca4d998390db3": "Impossible de désactiver Tailscale HTTPS",
   "013949ad896e32ac": "Échec de la révocation du lien d’appairage.",
@@ -28811,6 +28864,16 @@
   "95fdc73f6ac30759": "L’accès à distance est déjà configuré. Modifiez l’exposition réseau là où le serveur démarre.",
   "a85d67300d52c648": "Seule cette machine peut se connecter. Redémarrez avec un hôte autre que loopback pour l’appairage à distance.",
   "4014c9f0505a6337": "Les informations sur l’exposition réseau ne sont pas disponibles.",
+  "401a3b8743c830da": [
+    [
+      "model"
+    ],
+    " n’a pas de prix : ",
+    [
+      "tokens"
+    ],
+    " tokens ne sont pas dans le coût."
+  ],
   "49811d498a77ce28": "Environnement principal",
   "7174ec78d27b54d4": "Plus d’actions pour cette machine",
   "32f50e2de26da758": "Version",
@@ -29348,6 +29411,7 @@
     " ou plus."
   ],
   "0d400baa378cfc9f": "Spans au-dessus du seuil de lenteur configuré, ou égaux.",
+  "0d502d43aff24cc5": "Ce qui manque",
   "05a88654eabf48e5": "Erreurs d’analyse",
   "42198a0954946492": [
     "Certains fichiers de trace n’ont pas pu être lus, les diagnostics sont peut-être incomplets. ",
@@ -30627,6 +30691,12 @@
   "9cab5bd6475291cf": "Vérifier cette adresse",
   "03ce9bea5f88ddbd": "Cette app ne peut pas confirmer qu’il s’agit de l’une de vos machines. Le code d’appairage que vous collez y est envoyé.",
   "30b696434167411f": "Associé",
+  "30c7350292265860": [
+    [
+      "environment"
+    ],
+    " : sa version ne distingue pas encore les projets."
+  ],
   "80bbda74ee500b82": "Machine",
   "613383a88d730855": "Associer plusieurs environnements",
   "5b94e4df777b5267": [
@@ -31276,6 +31346,26 @@
   "fc10b8da35c8560e": "Ou collez n’importe quel emoji",
   "4051af9bdf152942": "Enregistrer l’icône",
   "b752d257b98e76e8": "Dépôt Git",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " session plus petite"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " sessions plus petites"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Dossier",
   "e9e59cea46148bff": "Introuvable",
   "880416cf8c4578ec": "Échec de l’ajout du dossier",
@@ -34214,6 +34304,7 @@
   "40ad1b4baf743921": "Vérifier l’accès à la capture",
   "3f66bd24d7665636": "L’extension n’est pas encore prête. Réessayez dans un instant.",
   "21a990c639be7186": "Réparons l’accès à la capture",
+  "21bc21ed68bccc26": "Aucune session répertoriée.",
   "0cc7fef8947a1735": "Essayez de réinstaller l’assistant de capture, puis vérifiez à nouveau.",
   "09b4a36d585552d2": "Mettre à jour l’assistant de capture",
   "b360e6afc4560223": "Autoriser les captures",
@@ -38770,7 +38861,6 @@
     ]
   ],
   "d818fe0e2e529c56": "Estimation API",
-  "5966626a3cd05f14": "Détails de l’utilisation sans prix",
   "a9f93d88f46da966": [
     [
       "share"
@@ -38798,10 +38888,6 @@
       "cost"
     ]
   ],
-  "68fe54fc4a6d82fb": "Tokens traités par heure",
-  "f1c45cccbcfd7a51": "Coût par heure",
-  "0c581a229e4b9f18": "Tokens traités par jour",
-  "49d64133cd934a93": "Coût par jour",
   "1970dd579f8318a4": "Tokens traités",
   "30337227be32fc13": "Entrée en cache",
   "75c9bfc379dc7215": "Entrée hors cache",
@@ -38864,14 +38950,6 @@
     ]
   ],
   "19ace67a44293eba": "Utilisation",
-  "735721dc1728e03f": [
-    "L’estimation API exclut ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " enregistrements sans prix."
-  ],
   "6753deea17e91bf5": "Utilisation partagée ChatGPT",
   "b3481abb98960bd9": "Totaux",
   "8a86175b5560c0b4": "Répartition",
@@ -41573,6 +41651,7 @@
     ],
     ". Ajoutez-en une avec le bouton de clé."
   ],
+  "9eda62107551fc6d": "Tous les projets",
   "effc8d20d853fff8": [
     "Cet environnement n’a pas de clé d’API ",
     [

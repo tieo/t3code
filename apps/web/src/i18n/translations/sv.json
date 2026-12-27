@@ -5901,6 +5901,7 @@
   "8f12754030c723ca": "Arbetar",
   "295506a7f56f39ef": "Pausad",
   "4e534d11043e22f2": "Sover",
+  "4e571becf9b8e775": "Färglägg efter",
   "02f1544098540869": "I kö",
   "55023ba0bf45e03e": "Väntar",
   "ec64197f38b8217c": "Klar",
@@ -6006,6 +6007,26 @@
   "f2364cf2e915fb11": "Kunde inte skapa auktoriseringsbeviset för websocket.",
   "fa218ed09d743bea": "Din molninloggning har ändrats. Logga in igen för att auktorisera miljön.",
   "b333695edbedd54d": "Väntar på att inloggningen till T3 Connect ska laddas.",
+  "b33918910369c1aa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " projekt till"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " projekt till"
+        ]
+      }
+    ]
+  ],
   "84d2e00915e85ac4": "Kunde inte skapa miljöns auktoriseringsbevis.",
   "bb92b468263bf828": "Kunde inte läsa in miljöns auktoriseringsnyckel.",
   "10a08bee0ec77b65": "Tidsgränsen nåddes när miljöns autentiseringsuppgift skulle förnyas.",
@@ -7838,6 +7859,7 @@
     ]
   ],
   "4ef14ea53a1ee0ae": "övervakare",
+  "4f113bb0bc732b3d": "Rensa",
   "f333bc44746a3a7f": [
     [
       "count",
@@ -10863,6 +10885,12 @@
     ],
     "."
   ],
+  "3dde6ab01c1db8e1": [
+    [
+      "share"
+    ],
+    " av allt"
+  ],
   "dd12e4956281f080": "Länka en pull request",
   "ed7f90b692b42cde": "Länka pull requests",
   "766eecc1c2a407e8": "Ta bort länk till en pull request",
@@ -10896,6 +10924,12 @@
   "11cedd35683a1ec6": "Delegera en underuppgift",
   "0c5899baa4bdea45": "Hämta status för delegerad uppgift",
   "0d9ec0d04adbe50c": "Avbryt en delegerad uppgift",
+  "0da9091cfcb2f351": [
+    "Session ",
+    [
+      "id"
+    ]
+  ],
   "60c9501df6c4b923": "Schemalägg en uppgift",
   "d68199399de71451": "Lista schemalagda uppgifter",
   "40c8e225eed10ca7": "Uppdatera en schemalagd uppgift",
@@ -11679,10 +11713,10 @@
     ],
     "” är inte installerat."
   ],
+  "bf6c88daeb8bb0b5": "Användning: Period: 5 tim",
   "bae9cdecaafbce8c": "En temasamling kan inte vara tom.",
   "394d2bba8dd9a14b": "Temasamlingen är ogiltig.",
   "f37e463f2a53cc01": "Dina installerade teman ändrades medan paketet laddades ned. Försök igen.",
-  "f383322752d4d79b": "Hourly tokens by model",
   "d5dfb268e502f3b3": "Temafärger måste vara objekt.",
   "dd60a46ac888eaea": [
     "”",
@@ -12593,6 +12627,7 @@
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
   "ee6c5844f9bfa854": "Dela med gäst",
+  "ee7a5589f5c17c2e": "Inga kända abonnemangspriser.",
   "2d3d7b18b952105e": "Starta om agentsessionen",
   "9f8126ae246984b2": "Agentsessionen startas om",
   "9f88a7e30b4450de": "Återställ även filen",
@@ -12998,6 +13033,7 @@
   "77db329b7ed9ed27": "Läser in commit...",
   "3f0383fb3807f7e0": "Läser in ändringar...",
   "6a04fa75dce373d6": "Diffens filinnehåll är inte tillgängligt för den här markeringen.",
+  "6a0509a999daf84b": "Sparat genom cachning",
   "9f481f15058d36fd": [
     "Diff-omfång: ",
     [
@@ -13673,6 +13709,7 @@
   ],
   "d71a78d5a0b8045d": "Få hjälp",
   "b9e49ec03efc8383": "Ingen aktiv tråd",
+  "b9e8e8362884a93d": "Kostnad till API-priser",
   "fc7b51a6f2a86236": "Välj en tråd att fortsätta i",
   "7543807a82fa9ccd": "Välj en befintlig tråd eller skapa en ny för att komma igång.",
   "bbf9419b8e6f5802": "Hem",
@@ -15807,6 +15844,15 @@
   "b342eb56e62beedd": "Följ inställningarna",
   "8f769eaef1b7d7e8": "Aldrig",
   "53f81ff92ff07943": "Tråd-ID",
+  "53fb3ac9bde1487e": [
+    [
+      "share"
+    ],
+    " av ",
+    [
+      "total"
+    ]
+  ],
   "875235e18aff9e7e": "Arkivera tråd",
   "22cdd22bba830acc": "Ta bort",
   "6ac6617c5cc58099": "Titelgenereringen misslyckades.",
@@ -16914,6 +16960,7 @@
     ],
     " för att konfigurera dess leverantörer."
   ],
+  "96830474c061a1db": "Betalt",
   "9684f670d6cded03": "Transkriberingsvärd",
   "e005ab50ede7a5e6": "Anslut en miljö för att konfigurera dess leverantörer.",
   "a960069362011d15": [
@@ -18181,6 +18228,7 @@
   "49e543f73bb88d18": "Återanslut till den här miljön och öppna mediet igen.",
   "d6b607cda6d4b09c": "Miljön returnerade en ogiltig media-URL.",
   "4e0710d19dfc2e7e": "Skicka den här rapporten till T3-teamet?",
+  "4e0fa9acf22b531e": "Hela perioden",
   "87d0ae0723ba75d1": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "bf19826f81484328": "Ta med konversationen",
   "ddb7e6f8ce99e657": "Bara den som kan köra agenter på den här datorn kan skicka eller avböja rapporten.",
@@ -18686,6 +18734,7 @@
   "be8f34b3eb795bd9": "Kunde inte läsa in arbetet. Klicka för att försöka igen.",
   "af6bc7ae73374c91": "Läser in arbetshistorik",
   "015a485547489ae6": "Inga meddelanden än",
+  "01617ca8085bed1b": "Användning: Betalt",
   "70267e0b78c1df51": "Skicka ett meddelande för att starta konversationen.",
   "34cd7ecdba15034c": "Kontexten komprimerades",
   "6e66ea25a61c51a4": [
@@ -18825,7 +18874,6 @@
   "893bb44a7b9c9094": "Uppdatera",
   "9c1ae7fa9c9b2d0d": "Tidigare steg visas inte.",
   "19074843c7d134dc": "Ingen transkription än.",
-  "191733cdbbea0571": "More",
   "fa0f26ad5ff3153c": "Öppna",
   "e305f798ec528d2f": [
     "Ingen SSH-rutt till ",
@@ -18957,6 +19005,7 @@
     },
     "."
   ],
+  "dcd56cb8b2a3dd75": "5 tim",
   "fc3b6bf340ccc47b": "Arbetsytans sökväg",
   "acd51e3666266cfb": "Välj modell",
   "0be86227fb4a7c00": [
@@ -20868,6 +20917,12 @@
       "model"
     ]
   ],
+  "4cd3baecd066fc9c": [
+    [
+      "provider"
+    ],
+    ": alla abonnemangspriser är inte kända."
+  ],
   "0c2408352fbf45df": "Det gick inte att skicka meddelandet.",
   "bfc21e2e57c739c5": "Tillåt nytt försök",
   "63add4da61975ae9": "Den tidigare begäran kan redan köras. Kontrollera dess tråd först. Tillåta en ny sändning som kan skapa en dubblettråd?",
@@ -20991,6 +21046,7 @@
     "."
   ],
   "d7cb45af5c78b157": "Lokal utcheckning eller worktree",
+  "d7d7259aebbac2d2": "Betalt, enligt abonnemangspriser",
   "4a5b2fa42b4f00e5": "Gren och pull request",
   "aa3c0b142e86e0b7": "Ändringar",
   "89b47ad6c14843e3": "Servrar",
@@ -21556,7 +21612,6 @@
     ],
     " återansluter"
   ],
-  "a65ad03dda72be9a": "All",
   "03f60bfa49fac05f": [
     [
       "environment"
@@ -26131,6 +26186,7 @@
   "baef74dfde58150f": "Ingen annan har åtkomst till det här repot.",
   "4b06ecc433d44388": "Ingen med åtkomst matchar det.",
   "5b111d965d62ac52": "Personerna med åtkomst kunde inte läsas.",
+  "5b1bfab58992edac": "Användning över tid",
   "6f3a7b3922cc79e5": "Redan tillfrågad",
   "3625557b4fc8ba68": "Matchad i beskrivningen",
   "ad822604a0059e71": "matchad i beskrivningen",
@@ -28416,7 +28472,6 @@
     " i din Niri-konfiguration och spara. Ändra tangenterna vid behov."
   ],
   "c5c5c5ea46bb3f8d": "Lägg till den här bindningen i din Hyprland-konfiguration och spara. Ändra tangenterna vid behov.",
-  "c5cd3f34d5f7acb7": "Hourly cost by model",
   "d963b815412a7698": "Kopiera kortkommando",
   "256a718904049152": "Kortkommando",
   "8e69f303e7e62311": "Tryck på ditt kortkommando. Esc avbryter.",
@@ -28815,7 +28870,6 @@
     " s"
   ],
   "4187799b9263e070": "Kunde inte kopiera diagnostiken",
-  "418e2469982384ee": "Daily tokens by model",
   "9c298fe9d4700ca6": [
     "försök ",
     {
@@ -28867,7 +28921,6 @@
   "423bf0fb5c489b8d": "Bekräfta",
   "b676c03278242d7b": "Det gick inte att konfigurera Tailscale HTTPS.",
   "4a429c57c9be8024": "Kunde inte konfigurera Tailscale HTTPS",
-  "4a448cdae19fcfc1": "Daily cost by model",
   "40c0719e5564bdfa": "Det gick inte att inaktivera Tailscale HTTPS.",
   "79cca4d998390db3": "Kunde inte inaktivera Tailscale HTTPS",
   "013949ad896e32ac": "Det gick inte att återkalla parkopplingslänken.",
@@ -28964,6 +29017,16 @@
   "95fdc73f6ac30759": "Fjärråtkomst är redan konfigurerad. Ändra nätverksexponeringen där servern startas.",
   "a85d67300d52c648": "Bara den här datorn kan ansluta. Starta om med en värd som inte är loopback för fjärrparkoppling.",
   "4014c9f0505a6337": "Information om nätverksexponering är inte tillgänglig.",
+  "401a3b8743c830da": [
+    [
+      "model"
+    ],
+    " saknar pris: ",
+    [
+      "tokens"
+    ],
+    " token ingår inte i kostnaden."
+  ],
   "49811d498a77ce28": "Primär miljö",
   "7174ec78d27b54d4": "Fler åtgärder för den här datorn",
   "32f50e2de26da758": "Version",
@@ -29501,6 +29564,7 @@
     " eller längre."
   ],
   "0d400baa378cfc9f": "Spann på eller över den konfigurerade gränsen för långsamma spann.",
+  "0d502d43aff24cc5": "Vad som saknas",
   "05a88654eabf48e5": "Tolkningsfel",
   "42198a0954946492": [
     "Vissa spårningsfiler kunde inte läsas, så diagnostiken kan vara ofullständig. ",
@@ -30781,6 +30845,12 @@
   "9cab5bd6475291cf": "Kontrollera den här adressen",
   "03ce9bea5f88ddbd": "Appen kan inte bekräfta att det är en av dina datorer. Parkopplingskoden du klistrar in skickas dit.",
   "30b696434167411f": "Länkad",
+  "30c7350292265860": [
+    [
+      "environment"
+    ],
+    ": den versionen kan inte skilja på projekt än."
+  ],
   "80bbda74ee500b82": "Dator",
   "613383a88d730855": "Länka flera miljöer",
   "5b94e4df777b5267": [
@@ -31434,6 +31504,26 @@
   "fc10b8da35c8560e": "Eller klistra in valfri emoji",
   "4051af9bdf152942": "Spara ikon",
   "b752d257b98e76e8": "Git-repo",
+  "b758e4e4befed255": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "formatted"
+          ],
+          " mindre session"
+        ],
+        "other": [
+          [
+            "formatted"
+          ],
+          " mindre sessioner"
+        ]
+      }
+    ]
+  ],
   "bf3283f05a785a2d": "Mapp",
   "e9e59cea46148bff": "Saknas",
   "880416cf8c4578ec": "Det gick inte att lägga till mappen",
@@ -34366,6 +34456,7 @@
   "40ad1b4baf743921": "Kontrollera åtkomst för skärmfångst",
   "3f66bd24d7665636": "Tillägget är inte redo än. Försök igen om en stund.",
   "21a990c639be7186": "Vi fixar åtkomsten för skärmfångst",
+  "21bc21ed68bccc26": "Inga sessioner i listan.",
   "0cc7fef8947a1735": "Försök installera om fångsthjälpen och kontrollera sedan igen.",
   "09b4a36d585552d2": "Uppdatera fångsthjälpen",
   "b360e6afc4560223": "Tillåt ögonblicksbilder",
@@ -38905,7 +38996,6 @@
     ]
   ],
   "d818fe0e2e529c56": "API-uppskattning",
-  "5966626a3cd05f14": "Detaljer om användning utan pris",
   "a9f93d88f46da966": [
     [
       "share"
@@ -38925,10 +39015,6 @@
       "cost"
     ]
   ],
-  "68fe54fc4a6d82fb": "Bearbetade token per timme",
-  "f1c45cccbcfd7a51": "Kostnad per timme",
-  "0c581a229e4b9f18": "Bearbetade token per dag",
-  "49d64133cd934a93": "Kostnad per dag",
   "1970dd579f8318a4": "Bearbetade token",
   "30337227be32fc13": "Cachad indata",
   "75c9bfc379dc7215": "Ej cachad indata",
@@ -38991,14 +39077,6 @@
     ]
   ],
   "19ace67a44293eba": "Användning",
-  "735721dc1728e03f": [
-    "API-uppskattningen utesluter ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " poster utan pris."
-  ],
   "6753deea17e91bf5": "Delad användning i ChatGPT",
   "b3481abb98960bd9": "Totalt",
   "8a86175b5560c0b4": "Fördelning",
@@ -41695,6 +41773,7 @@
     ],
     ". Lägg till en med nyckelknappen."
   ],
+  "9eda62107551fc6d": "Alla projekt",
   "effc8d20d853fff8": [
     "Den här miljön har ingen API-nyckel för ",
     [

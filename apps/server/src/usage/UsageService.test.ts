@@ -13,7 +13,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -24,7 +24,7 @@ import {
   UsageDay,
   UsageReadError,
   type UsageSource,
-  type UsageSummary,
+  UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
 import * as Duration from "effect/Duration";
@@ -51,6 +51,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
@@ -65,6 +66,7 @@ import * as UsageService from "./UsageService.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
 
+const encodeUsageSummary = Schema.encodeEffect(UsageSummary);
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeUnknownJsonString = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -265,6 +267,9 @@ const layerService = (input: {
   readonly environment?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly museUsageHome?: MuseUsageHome.MuseUsageHome["Service"];
+  readonly sessionProjects?: ReturnType<
+    ProjectStore.ProjectStoreV2["Service"]["listProviderSessionProjects"]
+  >;
 }) =>
   layerCursorUsageAccounts(CursorAccountReader.layer).pipe(
     Layer.provideMerge(AntigravityUsage.layer),
@@ -279,6 +284,19 @@ const layerService = (input: {
     ),
     Layer.provideMerge(ProviderHostLive.layer),
     Layer.provideMerge(CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
+    Layer.provideMerge(
+      // Some tests read after their layer closed, when the real store's database is gone.
+      Layer.effect(
+        ProjectStore.ProjectStoreV2,
+        ProjectStore.make.pipe(
+          Effect.map((store) => ({
+            ...store,
+            listProviderSessionProjects: () => input.sessionProjects ?? Effect.succeed([]),
+            listProjectFolders: () => Effect.succeed([]),
+          })),
+        ),
+      ).pipe(Layer.provide(Sqlite.layerMemory)),
+    ),
     Layer.provideMerge(
       BackgroundPolicy.layer.pipe(
         Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
@@ -566,65 +584,66 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
-  it.effect(
-    "isolates sample receipts when another Codex instance is unasked, denied or disabled",
-    () =>
-      Effect.gen(function* () {
-        const { home, settings } = yield* setup;
-        yield* TestClock.setTime(Date.parse("2026-08-01T10:00:00Z"));
-        yield* Effect.gen(function* () {
-          const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
-            Effect.provide(CodexSampleUsage.layer),
+  it.effect("isolates sample receipts when another Codex instance is unasked or denied", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-01T10:00:00Z"));
+      yield* Effect.gen(function* () {
+        const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
+          Effect.provide(CodexSampleUsage.layer),
+        );
+        // Differs from the allowed "codex" only by case.
+        const hiddenId = ProviderInstanceId.make("Codex");
+        const hidden = {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: { homePath: NodePath.join(home, "codex-hidden") },
+        };
+        const config = yield* ServerSettings.ServerSettingsService;
+        const setHidden = (instance: ProviderInstanceConfig) =>
+          Effect.flatMap(config.getSettings, (current) =>
+            config.updateSettings({
+              providerInstances: { ...current.providerInstances, [hiddenId]: instance },
+            }),
           );
-          // Differs from the allowed "codex" only by case.
-          const hiddenId = ProviderInstanceId.make("Codex");
-          const hidden = {
-            driver: ProviderDriverKind.make("codex"),
-            enabled: true,
-            config: { homePath: NodePath.join(home, "codex-hidden") },
-          };
-          const config = yield* ServerSettings.ServerSettingsService;
-          const setHidden = (instance: ProviderInstanceConfig) =>
-            Effect.flatMap(config.getSettings, (current) =>
-              config.updateSettings({
-                providerInstances: { ...current.providerInstances, [hiddenId]: instance },
-              }),
-            );
-          for (const [instanceId, outputTokens] of [
-            [ProviderInstanceId.make("codex"), 5],
-            [hiddenId, 13],
-          ] as const) {
-            yield* receipts.record({
-              instanceId,
-              nativeThreadId: String(instanceId),
-              nativeTurnId: "turn",
-              model: "gpt-6-astra",
-              serviceTier: undefined,
-              response: {
-                responseId: String(instanceId),
-                inputTokens: 100,
-                cachedInputTokens: 80,
-                outputTokens,
-              },
-            });
-          }
-          const { stateDir } = yield* ServerConfig.ServerConfig;
-          const folded = (id: string) =>
-            CodexSampleUsage.instanceDirectory(NodePath, stateDir, id).toLowerCase();
-          assert.notStrictEqual(folded("codex"), folded(hiddenId));
-          const service = yield* UsageService.make;
-          yield* setHidden(hidden);
-          const unasked = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(unasked), 5);
-          assert.isTrue(unasked.accessRequests?.some((request) => request.instanceId === hiddenId));
-          yield* setHidden({ ...hidden, usageAccess: "allowed" });
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
-          yield* setHidden({ ...hidden, usageAccess: "denied" });
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
-          yield* setHidden({ ...hidden, enabled: false, usageAccess: "allowed" });
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
-        }).pipe(Effect.provide(layerService({ prefix: "sample-isolation", home, settings })));
-      }).pipe(Effect.scoped),
+        for (const [instanceId, outputTokens] of [
+          [ProviderInstanceId.make("codex"), 5],
+          [hiddenId, 13],
+        ] as const) {
+          yield* receipts.record({
+            instanceId,
+            nativeThreadId: String(instanceId),
+            nativeTurnId: "turn",
+            model: "gpt-6-astra",
+            serviceTier: undefined,
+            response: {
+              responseId: String(instanceId),
+              inputTokens: 100,
+              cachedInputTokens: 80,
+              outputTokens,
+            },
+          });
+        }
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const folded = (id: string) =>
+          CodexSampleUsage.instanceDirectory(NodePath, stateDir, id).toLowerCase();
+        assert.notStrictEqual(folded("codex"), folded(hiddenId));
+        const service = yield* UsageService.make;
+        yield* setHidden(hidden);
+        const unasked = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(unasked), 5);
+        assert.isTrue(unasked.accessRequests?.some((request) => request.instanceId === hiddenId));
+        yield* setHidden({ ...hidden, usageAccess: "allowed" });
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+        yield* setHidden({ ...hidden, usageAccess: "denied" });
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
+        // A disabled account keeps its past usage until its access is withdrawn.
+        yield* setHidden({ ...hidden, enabled: false, usageAccess: "allowed" });
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+        yield* setHidden({ ...hidden, enabled: false, usageAccess: "denied" });
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
+      }).pipe(Effect.provide(layerService({ prefix: "sample-isolation", home, settings })));
+    }).pipe(Effect.scoped),
   );
 
   it.effect("counts Codex samples once across refreshes, native copies, and cache restarts", () =>
@@ -1954,9 +1973,9 @@ describe("UsageService", () => {
         ),
       );
       const summary = yield* service.readSummary(WINDOW);
-      // claude-work is disabled, so its 7 tokens are neither read nor offered for access.
-      assert.strictEqual(totalOutputTokens(summary), 52);
-      assert.isFalse(
+      // claude-work is disabled, and the 7 tokens it used before still count.
+      assert.strictEqual(totalOutputTokens(summary), 59);
+      assert.isTrue(
         summary.sources.some(
           (source) => source.fingerprint.resolvedHomePath === NodePath.join(claudeHome, "projects"),
         ),
@@ -1977,10 +1996,10 @@ describe("UsageService", () => {
       assert.deepStrictEqual(removed.buckets, summary.buckets);
 
       const sources = summary.sources.filter((source) => source.status === "ok");
-      assert.strictEqual(sources.length, 3);
+      assert.strictEqual(sources.length, 4);
       assert.strictEqual(
         sources.reduce((sum, source) => sum + source.scannedFiles, 0),
-        3,
+        4,
       );
       assert.strictEqual(
         sources.filter((source) => source.fingerprint.provider === "codex").length,
@@ -2057,10 +2076,10 @@ describe("UsageService", () => {
           config: { homePath: NodePath.join(home, "claude") },
           enabled: true,
         };
-        const disabledAllowed = {
+        const denied = {
           driver: ProviderDriverKind.make("codex"),
-          enabled: false,
-          usageAccess: "allowed" as const,
+          enabled: true,
+          usageAccess: "denied" as const,
         };
         const provisional = { ...WINDOW, provisional: true };
         const ratePayload = () =>
@@ -2075,7 +2094,7 @@ describe("UsageService", () => {
             settingsService.updateSettings({ providerInstances });
           yield* setInstances({
             [ProviderInstanceId.make("claudeAgent")]: claude,
-            [ProviderInstanceId.make("codex")]: disabledAllowed,
+            [ProviderInstanceId.make("codex")]: denied,
           });
           const service = yield* UsageService.make;
           const asked = yield* service.readSummary(provisional);
@@ -2088,7 +2107,7 @@ describe("UsageService", () => {
 
           yield* setInstances({
             [ProviderInstanceId.make("claudeAgent")]: { ...claude, usageAccess: "allowed" },
-            [ProviderInstanceId.make("codex")]: disabledAllowed,
+            [ProviderInstanceId.make("codex")]: denied,
           });
           const priced = yield* service.readSummary(provisional);
           assert.strictEqual(coldFetches, 1);
@@ -4185,6 +4204,112 @@ describe("UsageService", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-codex-partial", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("counts usage under the project its thread belongs to", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+      const { transcript, home, settings } = yield* setup;
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          transcript,
+          claudeLine(1, 5) + claudeLine(2, 7, "claude-fable-5", "session-2"),
+        ),
+      );
+      const projectsOf = (summary: UsageSummary) =>
+        summary.buckets.map((bucket) => [bucket.project, bucket.totals.outputTokens]);
+      const row = {
+        driver: "claudeAgent",
+        nativeId: "session-2",
+        projectId: ProjectId.make("p1"),
+        title: "App",
+        workspaceRoot: "/work/app",
+        threadId: ThreadId.make("t1"),
+        threadTitle: "Fix the build",
+      };
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const daily = yield* service.readSummary({ ...WINDOW, includeSessions: true });
+        assert.deepStrictEqual(projectsOf(daily), [
+          [undefined, 5],
+          ["p1", 7],
+        ]);
+        assert.deepStrictEqual(daily.projects, [{ key: "p1", title: "App" }]);
+        assert.deepStrictEqual(
+          daily.sessions?.map((session) => [session.sessionId, session.threadId, session.title]),
+          [
+            ["session-1", undefined, undefined],
+            ["session-2", "t1", "Fix the build"],
+          ],
+        );
+        const plain = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+        assert.isUndefined(plain.sessions);
+        assert.deepStrictEqual(projectsOf(plain), projectsOf(daily));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-projects",
+            home,
+            settings,
+            sessionProjects: Effect.succeed([row]),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const bare = yield* service.readSummary({ ...WINDOW, includeSessions: true });
+        const sent = JSON.stringify(yield* encodeUsageSummary(bare));
+        for (const detail of [home, "usage-test-host", "session-1", "session-2", "t1", "/work"]) {
+          assert.notInclude(sent, detail);
+        }
+        assert.notInclude(sent, row.threadTitle);
+        assert.include(sent, row.title);
+        const merged = mergeUsage(
+          [{ environmentId: EnvironmentId.make("work"), label: "work", summary: bare }],
+          bare.contractVersion,
+        );
+        assert.strictEqual(merged.outputTokens, 12);
+        assert.deepStrictEqual(
+          merged.projects.map(({ title, records }) => [title, records]),
+          [
+            ["App", 1],
+            ["", 1],
+          ],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-projects-bare",
+            home,
+            settings: { ...settings, usageDetails: false },
+            sessionProjects: Effect.succeed([row]),
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const unknown = yield* service.readSummary(WINDOW);
+        assert.isUndefined(unknown.projects);
+        assert.strictEqual(totalOutputTokens(unknown), 12);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-projects-unreadable",
+            home,
+            settings,
+            sessionProjects: Effect.fail(
+              new ProjectStore.ProjectStoreV2Error({
+                operation: "listProviderSessionProjects",
+                cause: new Error("locked"),
+              }),
+            ),
+          }),
+        ),
       );
     }),
   );
