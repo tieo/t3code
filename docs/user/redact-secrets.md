@@ -3,6 +3,10 @@
 A password or token that ends up in a prompt or in command output is kept in thread history,
 search and the agent's own session files. `t3 redact` replaces it with `[redacted]` in all of them.
 
+T3 already hides strings shaped like common tokens, keys and passwords in commands and tool output,
+before showing or saving them. It goes by shape, so a secret that looks like ordinary text is not
+recognised, and the agent's own session files keep it. Use `t3 redact` for those.
+
 Rotate the secret first. It has already been sent to the model provider.
 
 1. Quit T3 Code, or stop the server (`t3 service stop`). Close agent CLIs running in terminals.
