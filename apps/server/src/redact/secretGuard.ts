@@ -4,7 +4,7 @@
  */
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 
-export const REDACTED = "[redacted]";
+const REDACTED = "[redacted]";
 
 /** Cheap test for "could any pattern match"; most output fails it. */
 const ANCHOR =
@@ -147,7 +147,7 @@ function scrubValue(value: unknown): unknown {
 export const scrubDeep = <A>(value: A): A => scrubValue(value) as A;
 
 /** What the user and the agent wrote stays as written; tool records are scrubbed. */
-export function scrubEvent(event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent {
+function scrubEvent(event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent {
   switch (event.type) {
     case "turn-item.updated":
       switch (event.payload.type) {
