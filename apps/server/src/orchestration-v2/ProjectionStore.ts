@@ -11447,7 +11447,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         json_each(item.payload_json, '$.questions') AS question
       WHERE item.thread_id = ${threadId}
         AND item.type = 'user_input_request'
-        AND ${isRenderInRuns}
+        AND ${runOrdinalBetween("item.run_id", from, through)}
         AND json_type(question.value, '$.decision.htmlRender.attachmentId') = 'text'
     `,
       ]);
