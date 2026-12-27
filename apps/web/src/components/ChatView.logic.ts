@@ -1,3 +1,4 @@
+// provider-specific: all selection logic is generic over provider entries, with antigravity exact-instance locking and codex artifact templates as the only driver-specific features
 import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";

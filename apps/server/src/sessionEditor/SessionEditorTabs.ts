@@ -1,3 +1,4 @@
+// provider-specific: every non-claude driver gets its rules through the injected globalRules dispatch, and only claude has memory directories here
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type { InstructionFileChoice } from "@t3tools/provider-core/server/userInstructions";
 import * as Effect from "effect/Effect";

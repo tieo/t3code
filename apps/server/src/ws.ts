@@ -1,3 +1,4 @@
+// provider-specific: claudeHomes supplies only Claude's transcript layout; all other drivers resolve rules through the generic BUILT_IN_DRIVERS globalRules lookup
 import { BUILT_IN_DRIVERS } from "./provider/builtInDrivers.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as ThreadPull from "./peer/handoff/ThreadPull.ts";

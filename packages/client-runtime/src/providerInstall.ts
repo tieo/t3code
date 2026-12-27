@@ -1,3 +1,4 @@
+// provider-specific: only codex and antigravity have T3-managed downloads, and only the claude and codex vendor scripts stop at an installed CLI; muse and opencode use the generic paths
 import { vendorCliInstaller } from "@t3tools/shared/vendorCliInstall";
 import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";

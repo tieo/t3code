@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Codex and Pi transcripts are rewritten by the same Promise-based file pipeline as Claude ones.
+// provider-specific: claude rewrites through SessionEditor, antigravity muse and opencode use the fallback route, so only codex and pi have writers here
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

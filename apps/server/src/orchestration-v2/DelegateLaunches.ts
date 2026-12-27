@@ -1,3 +1,4 @@
+// provider-specific: the named branches work around evidence only codex, claude and opencode emit; antigravity and muse reconcile through the generic usage-report paths
 import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";

@@ -1,3 +1,4 @@
+// provider-specific: antigravity, muse and opencode are handled by the fallback route, which leaves their native stores untouched
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffByteCap,

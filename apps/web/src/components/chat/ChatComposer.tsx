@@ -1,3 +1,4 @@
+// provider-specific: composer is generic over the selected provider snapshot; /feedback uploads exist only in the codex adapter, no other driver implements feedback upload
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";

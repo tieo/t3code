@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- hands the user's terminal to a spawned agent CLI and prompts through readline
+// provider-specific: every triage agent comes from the shared vendor table; only opencode needs a version probe for its mini model command
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

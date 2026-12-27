@@ -1,3 +1,4 @@
+// provider-specific: only the codex and pi writers implement this interface; claude edits through SessionEditor and the other providers use the fallback route
 /**
  * Provider-neutral shape of a transcript writer. A writer reads one provider's history file as
  * lines of bytes into editor rows, applies changes to the untouched original, and checks that the

@@ -1,3 +1,4 @@
+// provider-specific: codex and antigravity are the only drivers with a T3-managed runtime; claude, muse and opencode install through the generic vendor-script route below
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type ProviderInstallCancelInput,

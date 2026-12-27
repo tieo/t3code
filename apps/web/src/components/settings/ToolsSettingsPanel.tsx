@@ -1,3 +1,4 @@
+// provider-specific: remembered MCP tool approvals in settings exist only for codex (codexMcpToolApprovals); MCP server rows above are generic over all agents
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   mcpServerTransportSummary,
