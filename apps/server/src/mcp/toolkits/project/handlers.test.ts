@@ -63,6 +63,9 @@ const clientLaunchHarness = (input: {
   };
   const projectDefaultModel = input.overrideModel === undefined ? modelSelection : null;
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
+  // Only tests supplying a real folder can probe Git for the default worktree base.
+  const defaultThreadEnvMode =
+    input.defaultThreadEnvMode ?? (input.workspaceRoot === undefined ? "local" : undefined);
 
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-client-launch-",
@@ -89,9 +92,7 @@ const clientLaunchHarness = (input: {
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
-      ...(input.defaultThreadEnvMode === undefined
-        ? {}
-        : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+      ...(defaultThreadEnvMode === undefined ? {} : { defaultThreadEnvMode }),
       ...(input.overrideModel === undefined
         ? {}
         : {
