@@ -385,6 +385,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunRequestedAt"
   | "latestRunStartedAt"
   | "latestRunCompletedAt"
+  | "attention"
   | "latestRunQuiet"
   | "latestUserMessageAt"
   | "status"
@@ -399,7 +400,11 @@ export type ProjectionSettlementCandidate = Pick<
   | "historyOrigin"
   | "delegatedFrom"
 > &
-  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
+  Pick<
+    OrchestrationV2AppThread,
+    "lastSnoozeWakeAt" | "attentionDeclaration" | "attentionFeedback"
+  > & {
+    readonly humanPrompt?: boolean;
     /**
      * Whether a human participated: the thread was created by a user, a user-authored message
      * exists, or a user_input request was resolved. Missing or unknown creator counts as human,
@@ -2157,6 +2162,7 @@ type SettlementThreadRow = Pick<
   readonly latest_assistant_text_tail: string | null;
   readonly has_human_participation: number;
   readonly has_review_output: number;
+  readonly human_prompt: number;
   readonly has_queued_run: number;
 };
 
@@ -2320,6 +2326,9 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   delegatedFrom: fields.delegatedFrom,
   guestShare: fields.guestShare,
   pinnedAt: fields.pinnedAt,
+  attention: fields.attention,
+  attentionDeclaration: fields.attentionDeclaration,
+  attentionFeedback: fields.attentionFeedback,
   autoSettleDisabledAt: fields.autoSettleDisabledAt,
   snoozedUntil: fields.snoozedUntil,
   snoozedAt: fields.snoozedAt,
@@ -2836,6 +2845,29 @@ const runlessWorkActivityStatus = (
 ): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
   status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
 
+// Terminal events reach subscribers before the settlement worker writes its decision.
+// An acknowledgement must not briefly announce Done during that interval.
+function shellAttention(
+  thread: OrchestrationV2AppThread,
+  runId: RunId | null,
+  status: string | undefined,
+): OrchestrationV2ThreadShell["attention"] {
+  const declaration = thread.attentionDeclaration;
+  if (
+    !runId ||
+    status !== "completed" ||
+    thread.attention?.runId === runId ||
+    declaration?.runId !== runId ||
+    declaration.vote === "result"
+  )
+    return thread.attention;
+  return {
+    runId,
+    sourceRunId: runId,
+    kind: declaration.vote === "input" ? "input" : "unclassified",
+  };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -3069,6 +3101,7 @@ export function threadShellFromProjection(
     ...(projection.thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     pinnedAt: projection.thread.pinnedAt ?? null,
 
+    attention: shellAttention(projection.thread, latestRun?.id ?? null, latestRun?.status),
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
@@ -3358,6 +3391,11 @@ function shellFromState(input: {
     ...(input.state.thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
+    attention: shellAttention(
+      input.state.thread,
+      input.state.latestRunId,
+      input.state.latestRunStatus,
+    ),
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
@@ -14786,11 +14824,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               CASE WHEN r.status = 'completed' AND (
                 json_extract(r.payload_json, '$.output') IS NOT NULL
                 OR EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_messages prompt
-                  WHERE prompt.message_id = json_extract(r.payload_json, '$.userMessageId')
-                    AND json_extract(prompt.payload_json, '$.scheduledTaskId') IS NOT NULL
-                )
-                OR EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_messages reply
                   WHERE reply.run_id = r.run_id AND reply.role = 'assistant'
                     AND json_array_length(reply.payload_json, '$.attachments') > 0
@@ -14801,7 +14834,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND shown.type = 'dynamic_tool' AND shown.status = 'completed'
                     AND (shown.payload_json LIKE '%htmlRender%' OR shown.payload_json LIKE '%sentMessage%')
                 )
-              ) THEN 1 ELSE 0 END AS has_review_output
+              ) THEN 1 ELSE 0 END AS has_review_output,
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_messages prompt
+                WHERE prompt.message_id = json_extract(r.payload_json, '$.userMessageId')
+                  AND prompt.thread_id = t.thread_id AND prompt.role = 'user'
+                  AND json_extract(prompt.payload_json, '$.scheduledTaskId') IS NULL
+                  AND json_extract(prompt.payload_json, '$.createdBy') = 'user'
+              ) AS human_prompt
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -14953,6 +14993,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   snoozedAt: thread.snoozedAt ?? null,
                   ...(snoozeReason == null ? {} : { snoozeReason }),
                   ...(historyOrigin === undefined ? {} : { historyOrigin }),
+                  humanPrompt: row.human_prompt === 1,
                   hasReviewOutput: row.has_review_output === 1,
                   hasQueuedRun: row.has_queued_run === 1,
                   hasHumanParticipation: row.has_human_participation === 1,
@@ -15710,6 +15751,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
+              attention: shellAttention(state.thread, state.latestRunId, state.latestRunStatus),
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,

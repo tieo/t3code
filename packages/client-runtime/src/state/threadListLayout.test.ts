@@ -1,10 +1,11 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
+import { hasUnseenCompletion } from "./threadStatus.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
@@ -31,6 +32,85 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   now: Date.parse(NOW),
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
+
+it("collapses uncertain turns without losing search, selection, a new run or open requests", () => {
+  const runId = RunId.make("disputed");
+  const thread = {
+    ...active!,
+    title: "Disputed",
+    group: null,
+    runtime: null,
+    remoteWorking: false,
+    hasPendingUserInput: false,
+    hasPendingApprovals: false,
+    hasActionableProposedPlan: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    source: {
+      ...active!.source,
+      pendingRuntimeRequest: null,
+      attention: { kind: "maybe" as const, runId, sourceRunId: runId },
+    },
+    latestRun: {
+      runId,
+      status: "completed" as const,
+      requestedAt: NOW,
+      startedAt: NOW,
+      completedAt: NOW,
+      assistantMessageId: null,
+    },
+  };
+  const input = {
+    threads: [thread],
+    environmentId: null,
+    now: NOW,
+    searchQuery: "",
+    isWorking: () => false,
+  };
+  expect(hasUnseenCompletion(thread)).toBe(false);
+  const attention = { ...thread.source.attention, kind: "result" as const };
+  const result = { ...thread, source: { ...thread.source, attention }, lastVisitedAt: null };
+  expect(hasUnseenCompletion(result)).toBe(true);
+  const later = {
+    ...result,
+    source: {
+      ...result.source,
+      latestRunQuiet: true,
+      attention: {
+        ...attention,
+        sourceRunId: RunId.make("earlier"),
+        sourceCompletedAtMs: Date.parse(NOW) - 2000,
+      },
+    },
+  };
+  expect(hasUnseenCompletion(later)).toBe(true);
+  expect(
+    hasUnseenCompletion({
+      ...later,
+      lastVisitedAt: new Date(Date.parse(NOW) - 1000).toISOString(),
+    }),
+  ).toBe(false);
+  const layout = buildThreadListItems(input);
+  expect(layout.items).toHaveLength(0);
+  expect(buildThreadListRowItems({ ...layout, pendingTasks: [] })).toMatchObject([
+    { type: "list-maybe-shelf", count: 1, expanded: false },
+  ]);
+  expect(buildThreadListItems({ ...input, maybeShelfExpanded: true }).items).toHaveLength(1);
+  expect(
+    buildThreadListItems({ ...input, selectedThreadKey: `${thread.environmentId}:${thread.id}` })
+      .items,
+  ).toHaveLength(1);
+  expect(buildThreadListItems({ ...input, searchQuery: "Disputed" }).items).toHaveLength(1);
+  for (const changed of [
+    { hasPendingUserInput: true },
+    { hasPendingApprovals: true },
+    { latestRun: { ...thread.latestRun, runId: RunId.make("next") } },
+  ]) {
+    const visible = buildThreadListItems({ ...input, threads: [{ ...thread, ...changed }] });
+    expect(visible.items).toHaveLength(1);
+    expect(visible.maybeCount ?? 0).toBe(0);
+  }
+});
 
 it("offers the matching pin action in the title menu only for eligible threads", () => {
   const thread = active!;

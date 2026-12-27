@@ -2,7 +2,10 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  getThreadListOrderedSection,
+  threadAttentionMove,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -718,6 +721,15 @@ export async function renameThread(input: Thread) {
       failureText(result.cause, m(msg("The thread could not be renamed."))),
     );
   }
+}
+
+export function moveThreadAttention(thread: Thread) {
+  const attentionMove = threadAttentionMove(thread);
+  if (!attentionMove) return;
+  void runAtomCommand(appAtomRegistry, threadEnvironment.updateMetadata, {
+    environmentId: thread.environmentId,
+    input: { threadId: thread.id, attentionMove },
+  });
 }
 
 export function markThreadUnread(thread: Thread) {

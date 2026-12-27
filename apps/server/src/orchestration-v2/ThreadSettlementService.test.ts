@@ -13,6 +13,7 @@ import type {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
+import { decideThreadAttention } from "./threadAttention.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -53,6 +54,8 @@ type SettlementShell = OrchestrationV2ThreadShell &
     | "hasQueuedRun"
     | "hasHumanParticipation"
     | "hasReviewOutput"
+    | "attentionDeclaration"
+    | "humanPrompt"
   >;
 
 function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
@@ -1184,7 +1187,9 @@ describe("delegated limit recovery sweep", () => {
         status: "completed" as const,
         latestRunId: runId,
         latestRunCompletedAt: at(-60_000),
-        pendingBackgroundTasks: [{ taskId: "task", kind: "command" as const, runId, awaited: true }],
+        pendingBackgroundTasks: [
+          { taskId: "task", kind: "command" as const, runId, awaited: true },
+        ],
       };
       const result = yield* runInitialSweep({
         candidates: [
@@ -1432,6 +1437,124 @@ describe("delegated limit recovery sweep", () => {
         ],
       });
       expect(result.dispatched).toEqual([]);
+    }),
+  );
+
+  it("preserves earlier results through automated receipts and ignores an old declaration", () => {
+    const runId = RunId.make("current");
+    const previousId = RunId.make("previous");
+    const receipt = { runId, human: false, text: "No changes.", hasOutput: false };
+    const previous = { runId: previousId, sourceRunId: previousId, kind: "result" as const };
+    expect(
+      decideThreadAttention({ ...receipt, previous, declaration: { runId, vote: "nothing" } }),
+    ).toEqual({ ...previous, runId });
+    expect(
+      decideThreadAttention({
+        ...receipt,
+        previous,
+        text: "The second build is live.",
+        declaration: { runId, vote: "result" },
+      }),
+    ).toMatchObject({ runId, sourceRunId: runId, kind: "result" });
+    expect(
+      decideThreadAttention({ ...receipt, declaration: { runId: previousId, vote: "nothing" } })
+        .kind,
+    ).toBe("unclassified");
+    expect(
+      decideThreadAttention({ ...receipt, text: "A report is available. ".repeat(30) }).kind,
+    ).toBe("unclassified");
+    expect(decideThreadAttention({ ...receipt, declaration: { runId, vote: "input" } }).kind).toBe(
+      "input",
+    );
+    const disputed = decideThreadAttention({ ...receipt, declaration: { runId, vote: "result" } });
+    expect(disputed.kind).toBe("maybe");
+    const feedback = {
+      move: { runId, from: "maybe" as const, to: "result" as const },
+      pattern: disputed.pattern!,
+    };
+    const repeated = {
+      ...receipt,
+      runId: previousId,
+      declaration: { runId: previousId, vote: "result" as const },
+      feedback,
+    };
+    expect(decideThreadAttention(repeated).kind).toBe("result");
+    expect(decideThreadAttention({ ...repeated, text: "Checks passed." }).kind).toBe("maybe");
+    expect(
+      decideThreadAttention({ ...repeated, text: "No changes. The new tab is live." }).kind,
+    ).toBe("result");
+    expect(decideThreadAttention({ ...repeated, text: "Fixed." }).kind).toBe("result");
+    expect(
+      decideThreadAttention({ ...receipt, declaration: { runId, vote: "nothing" } }).kind,
+    ).toBe("routine");
+    expect(decideThreadAttention({ ...receipt, hasOutput: true }).kind).toBe("result");
+    expect(decideThreadAttention({ ...receipt, text: "Which version should I keep?" }).kind).toBe(
+      "input",
+    );
+  });
+
+  it.effect(
+    "keeps a disputed result out of automatic settlement and replays its decision once",
+    () =>
+      Effect.gen(function* () {
+        const runId = RunId.make("disputed");
+        const candidate = shell({
+          status: "completed",
+          latestRunId: runId,
+          latestRunCompletedAt: at(-55),
+          hasHumanParticipation: false,
+          humanPrompt: false,
+          latestAssistantTextTail: "No changes.",
+          attentionDeclaration: { runId, vote: "result" },
+        });
+        const attention = { runId, sourceRunId: runId, kind: "maybe" as const };
+        const first = yield* runInitialSweep({ candidates: [candidate] });
+        expect(first.dispatched).toMatchObject([{ type: "thread.metadata.update", attention }]);
+        const again = yield* runInitialSweep({ candidates: [{ ...candidate, attention }] });
+        expect(again.dispatched).toEqual([]);
+      }),
+  );
+
+  it.effect("reconciles an unclassified receipt and an older result after a missed turn end", () =>
+    Effect.gen(function* () {
+      const completed = {
+        status: "completed" as const,
+        latestRunId: RunId.make("receipt"),
+        latestRunCompletedAt: at(-DAY_MS),
+        humanPrompt: false,
+        latestAssistantTextTail: "Worker finished.",
+      };
+      const previousId = RunId.make("open-result");
+      const previous = { runId: previousId, sourceRunId: previousId, kind: "result" as const };
+      const result = yield* runInitialSweep({
+        candidates: [
+          shell(completed),
+          {
+            ...shell({
+              ...completed,
+              id: ThreadId.make("with-result"),
+              latestRunId: RunId.make("later"),
+            }),
+            attention: previous,
+          },
+        ],
+      });
+      expect(result.dispatched).toHaveLength(2);
+      expect(result.dispatched).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            attention: expect.objectContaining({
+              kind: "unclassified",
+              runId: completed.latestRunId,
+            }),
+          }),
+          expect.objectContaining({
+            type: "thread.metadata.update",
+            attention: { ...previous, runId: RunId.make("later") },
+          }),
+        ]),
+      );
     }),
   );
 

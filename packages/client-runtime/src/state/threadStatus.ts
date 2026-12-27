@@ -37,7 +37,9 @@ export type ThreadListStatusInput = Pick<
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
-  readonly source?: Pick<EnvironmentThreadShell["source"], "latestRunQuiet"> | undefined;
+  readonly source?:
+    | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "attention">
+    | undefined;
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
@@ -48,11 +50,15 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
     return false;
   }
-  // A scheduled check that said nothing has no result to mark Done.
-  if (thread.source?.latestRunQuiet === true) return false;
-  const completedAtMs = Date.parse(completedAt);
-  if (Number.isNaN(completedAtMs)) return false;
-  if (!thread.lastVisitedAt) return false;
+  const attention = thread.source?.attention;
+  const current = attention && attention.runId === thread.latestRun?.runId ? attention : null;
+  if (current && current.kind !== "result") return false;
+  // A later automated receipt must neither acknowledge an unread result nor announce it twice.
+  const carried = current && current.sourceRunId !== current.runId;
+  if (!carried && thread.source?.latestRunQuiet === true) return false;
+  const completedAtMs = carried ? current.sourceCompletedAtMs : Date.parse(completedAt);
+  if (completedAtMs == null || !Number.isFinite(completedAtMs)) return false;
+  if (!thread.lastVisitedAt) return current !== null;
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;
   return completedAtMs > lastVisitedAtMs;

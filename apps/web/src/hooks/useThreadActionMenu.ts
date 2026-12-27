@@ -1,3 +1,4 @@
+import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -25,7 +26,6 @@ import { type M, useMessages, msg } from "gt-react";
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
   buildThreadActionMenuItems,
-  canMarkLatestRunUnread,
   isThreadTriageAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
@@ -41,6 +41,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { threadAttentionMove } from "@t3tools/client-runtime/state/thread-list";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -105,6 +106,7 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const moveAttention = useOrchestrationCommand(threadEnvironment.updateMetadata);
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -165,7 +167,8 @@ export function useThreadActionMenu(input: {
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
-        hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+        hasCompletedRun: canMarkThreadUnread(thread),
+        attentionTarget: threadAttentionMove(thread)?.to,
         supports,
         snoozePresets,
         canShareWithGuest,
@@ -326,6 +329,15 @@ export function useThreadActionMenu(input: {
             m,
           );
           if (toast) toastManager.add(toast);
+          return;
+        }
+        case "move-attention": {
+          const attentionMove = threadAttentionMove(thread);
+          if (attentionMove)
+            void moveAttention({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, attentionMove },
+            });
           return;
         }
         case "mark-unread":

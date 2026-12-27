@@ -4285,6 +4285,53 @@ const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
     return { run, sessionId, providerThreadId };
   });
 
+it.effect("keeps a sidebar correction through replay and rejects a late declaration", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:attention");
+    const runId = RunId.make("run:attention");
+    const { run } = yield* seedActiveThread(threadId, runId);
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const command = (id: string) => ({
+      type: "thread.metadata.update" as const,
+      commandId: CommandId.make(id),
+      threadId,
+    });
+    const attentionDeclaration = { runId, vote: "nothing" as const };
+    yield* orchestrator.dispatch({ ...command("declare"), attentionDeclaration });
+    const completedAt = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("attention:completed"),
+      type: "run.updated",
+      threadId,
+      runId,
+      occurredAt: completedAt,
+      payload: { ...run, status: "completed", completedAt },
+    });
+    const [candidate] = yield* projections.getSettlementCandidates(threadId);
+    assert.deepEqual(candidate?.attentionDeclaration, attentionDeclaration);
+    assert.equal((yield* projections.getThreadShell(threadId))?.attention?.kind, "unclassified");
+    const attention = { runId, sourceRunId: runId, kind: "maybe" as const, pattern: "match" };
+    yield* orchestrator.dispatch({ ...command("decision"), attention });
+    const attentionMove = { runId, from: "maybe" as const, to: "result" as const };
+    yield* orchestrator.dispatch({ ...command("correct"), attentionMove });
+    yield* orchestrator.dispatch({ ...command("repeat"), attention });
+    assert.isTrue(
+      Exit.isFailure(
+        yield* Effect.exit(
+          orchestrator.dispatch({
+            ...command("late"),
+            attentionDeclaration,
+          }),
+        ),
+      ),
+    );
+    const [corrected] = yield* projections.getSettlementCandidates(threadId);
+    assert.deepEqual(corrected?.attentionFeedback, { move: attentionMove, pattern: "match" });
+    assert.equal((yield* projections.getThreadShell(threadId))?.attention?.kind, "result");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const jobReceiptCommand = (threadId: ThreadId, index: number) => {
   const jobId = "t3job-" + String(index).padStart(12, "0");
   const text = "T3 job " + jobId + " Full output: /logs/" + index;
