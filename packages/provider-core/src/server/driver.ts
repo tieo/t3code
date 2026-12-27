@@ -1,3 +1,4 @@
+import type { NativeSessionScanner } from "./sessionImport.ts";
 import type { InstructionFileChoice } from "./userInstructions.ts";
 import type { ProviderLocalStorage } from "./localStorage.ts";
 // Context tags are runtime singletons; drivers need multiple instances.
@@ -175,6 +176,7 @@ export interface ProviderDriver<Config, R = never, UsageR = never> {
     config: Config | undefined,
     environment: NodeJS.ProcessEnv,
   ) => ReadonlyArray<InstructionFileChoice>;
+  readonly sessionScanner?: NativeSessionScanner;
   readonly localStorage?: ProviderLocalStorage;
   readonly usage?: ProviderUsageReader<Config, UsageR>;
 }

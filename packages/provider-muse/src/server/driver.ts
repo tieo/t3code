@@ -1,3 +1,4 @@
+import { museSessionScanner } from "./sessionImport.ts";
 import {
   relocateGlobalRules,
   MUSE_INSTRUCTION_SOURCES,
@@ -94,6 +95,7 @@ export const MuseDriver: ProviderDriver<
       "~/.config/muse",
       environment.XDG_CONFIG_HOME ? `${environment.XDG_CONFIG_HOME}/muse` : undefined,
     ),
+  sessionScanner: museSessionScanner,
   localStorage: {
     defaults: [".local/share/muse", ".config/muse"],
     locations: [

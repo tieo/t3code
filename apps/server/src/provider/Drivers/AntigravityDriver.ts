@@ -1,3 +1,4 @@
+import { antigravitySessionScanner } from "./antigravitySessionImport.ts";
 import {
   relocateGlobalRules,
   ANTIGRAVITY_INSTRUCTION_SOURCES,
@@ -402,6 +403,7 @@ export const AntigravityDriver: ProviderDriver<
   driverKind: DRIVER,
   globalRules: (_, environment) =>
     relocateGlobalRules(ANTIGRAVITY_INSTRUCTION_SOURCES, "~/.gemini", environment.GEMINI_HOME),
+  sessionScanner: antigravitySessionScanner,
   localStorage: {
     defaults: [".gemini", ".config/antigravity"],
     locations: [

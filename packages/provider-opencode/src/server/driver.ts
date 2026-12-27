@@ -1,3 +1,4 @@
+import { openCodeSessionScanner } from "./sessionImport.ts";
 import {
   relocateGlobalRules,
   OPENCODE_INSTRUCTION_SOURCES,
@@ -292,6 +293,7 @@ export const OpenCodeDriver: ProviderDriver<
       environment.OPENCODE_CONFIG_DIR ||
         (environment.XDG_CONFIG_HOME ? `${environment.XDG_CONFIG_HOME}/opencode` : undefined),
     ),
+  sessionScanner: openCodeSessionScanner,
   localStorage: {
     defaults: [".local/share/opencode", ".local/state/opencode", ".config/opencode"],
     locations: [

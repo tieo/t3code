@@ -356,6 +356,129 @@ const awaitGateReader = (gatePath: string) =>
 
 it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
   describe("scan", () => {
+    it.effect("discovers and imports external sessions from registered provider stores", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* makeTempDir("t3-native-import-");
+        const cwd = path.join(root, "project");
+        const muse = path.join(root, "muse");
+        const museLog = path.join(muse, "sessions", "example", "session.jsonl");
+        const antigravity = path.join(root, "agy");
+        const opencode = path.join(root, "opencode.db");
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.makeDirectory(cwd);
+        yield* fileSystem.makeDirectory(antigravity);
+        const now = Date.parse("2026-08-24T12:00:00.000Z");
+        const at = now - 60_000;
+        yield* TestClock.setTime(now);
+        const event = (id: string, value: unknown) => ({
+          id,
+          payload: { event: value },
+          recorded_at: at * 1000,
+        });
+        yield* writeTranscript({
+          filePath: museLog,
+          mtimeMs: at,
+          contents: JSON.stringify({
+            children: [
+              event("m1", { kind: "user_prompt_display", prompt: "Muse request" }),
+              event("m2", { kind: "assistant_message_committed", text: "Muse reply" }),
+            ],
+          }),
+        });
+        const seed = (file: string, write: (db: NodeSqlite.DatabaseSync) => void) => {
+          const db = new NodeSqlite.DatabaseSync(file);
+          try {
+            write(db);
+          } finally {
+            db.close();
+          }
+        };
+        seed(path.join(muse, "session-index.db"), (db) => {
+          db.exec(`CREATE TABLE sessions (session_id TEXT, session_log_path TEXT,
+            workspace_root TEXT, model_id TEXT, session_name TEXT, title TEXT,
+            created_at_us INTEGER, updated_at_us INTEGER, msp_kind TEXT, prompt_count INTEGER)`);
+          db.prepare(
+            "INSERT INTO sessions VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, 'root', 1)",
+          ).run("muse-root", museLog, cwd, at * 1000, at * 1000);
+        });
+        seed(path.join(antigravity, "conversation_summaries.db"), (db) => {
+          db.exec(`CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT,
+            workspace_uris TEXT, last_modified_time TEXT, parent_conversation_id TEXT, step_count INTEGER);
+            CREATE VIRTUAL TABLE conversations_fts USING fts5(conversation_id, chunk_index,
+              user_body, agent_body, user_step_byte_offsets, agent_step_byte_offsets)`);
+          const insert = db.prepare(
+            "INSERT INTO conversation_summaries VALUES (?, NULL, ?, ?, ?, 2)",
+          );
+          const workspace = JSON.stringify([new URL(`file://${cwd}`).href]);
+          insert.run("agy-root", workspace, DateTime.formatIso(DateTime.makeUnsafe(at)), null);
+          insert.run(
+            "agy-child",
+            workspace,
+            DateTime.formatIso(DateTime.makeUnsafe(at)),
+            "agy-root",
+          );
+          db.exec(`INSERT INTO conversations_fts VALUES
+            ('agy-root', 0, 'Antigravity request', 'Antigravity reply', '[[0,0]]', '[[1,0]]'),
+            ('agy-root', 1, '', '', '', '')`);
+        });
+        seed(opencode, (db) => {
+          db.exec(`CREATE TABLE session_v2 (id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, parent_id TEXT);
+            CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, seq INTEGER);
+            CREATE TABLE session_part (message_id TEXT, session_id TEXT, type TEXT, ordinal INTEGER, data TEXT)`);
+          db.prepare("INSERT INTO session_v2 VALUES ('oc-root', ?, NULL, ?, ?, NULL)").run(
+            cwd,
+            at,
+            at,
+          );
+          db.prepare(
+            "INSERT INTO session_message VALUES ('u', 'oc-root', 'user', ?, 1), ('a','oc-root','assistant', ?, 2)",
+          ).run(at, at);
+          db.prepare(
+            "INSERT INTO session_part VALUES ('u','oc-root','text',0,?), ('a','oc-root','text',0,?)",
+          ).run(
+            JSON.stringify({ text: "OpenCode request" }),
+            JSON.stringify({ text: "OpenCode reply" }),
+          );
+        });
+        const provider = (driver: string, name: string, value: string) => ({
+          driver: ProviderDriverKind.make(driver),
+          enabled: true,
+          environment: [{ name, value, sensitive: false }],
+        });
+        const input = {
+          claudeHomePath: path.join(root, "claude"),
+          codexHomePath: path.join(root, "codex"),
+          workspaceRoot: cwd,
+          providerInstances: {
+            [ProviderInstanceId.make("muse")]: provider("muse", "MUSE_HOME", muse),
+            [ProviderInstanceId.make("antigravity")]: provider(
+              "antigravity",
+              "ANTIGRAVITY_DATA_DIR",
+              antigravity,
+            ),
+            [ProviderInstanceId.make("opencode")]: provider("opencode", "OPENCODE_DB", opencode),
+          },
+        };
+        const scan = yield* runScan(input);
+        expect(scan.candidates.find((candidate) => candidate.path === cwd)?.threadCount).toBe(3);
+        const threads = yield* runRecentThreads(input);
+        expect(
+          threads
+            .map((thread) => [
+              thread.source,
+              thread.providerSessionId,
+              thread.messages.map(({ text }) => text),
+            ])
+            .sort(),
+        ).toEqual([
+          ["antigravity", "agy-root", ["Antigravity request", "Antigravity reply"]],
+          ["muse", "muse-root", ["Muse request", "Muse reply"]],
+          ["opencode", "oc-root", ["OpenCode request", "OpenCode reply"]],
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("reads Claude project cwds from transcripts, newest first", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
