@@ -31,6 +31,9 @@ export function needsReview(thread: {
   );
 }
 
+export const ATTENTION_TURN_CHANGED_MESSAGE =
+  "The turn changed before its attention status could be recorded.";
+
 export function decideThreadAttention(input: {
   readonly runId: RunId;
   readonly completedAtMs?: number;

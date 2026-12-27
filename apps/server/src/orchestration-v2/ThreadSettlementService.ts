@@ -31,11 +31,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as FiberMap from "effect/FiberMap";
 import * as Semaphore from "effect/Semaphore";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
 import {
+  ATTENTION_TURN_CHANGED_MESSAGE,
   decideThreadAttention,
   needsReview,
   protectsReview,
@@ -216,6 +218,8 @@ function needsPullRequestLookup(thread: ProjectionStore.ProjectionSettlementCand
     (link) => link.snapshot !== null && link.snapshot.state !== "open" && !owns(link),
   );
 }
+
+const isDispatchError = Schema.is(Orchestrator.OrchestratorDispatchError);
 
 /** Absolute age bounds clock skew in both directions and expires stale pre-adoption data. */
 export function threadHasQueuedTurnStart(
@@ -784,6 +788,10 @@ export const make = Effect.gen(function* () {
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) => {
               waitingSnoozedIds.add(thread.id);
+              // A newer turn won the race; its own events sweep this thread again.
+              const error = Cause.squash(cause);
+              if (isDispatchError(error) && error.cause === ATTENTION_TURN_CHANGED_MESSAGE)
+                return Effect.void;
               return Effect.logWarning("thread attention decision failed", {
                 threadId: thread.id,
                 cause,
