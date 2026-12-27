@@ -262,8 +262,8 @@ export const layerExecutorWithOptions = (
     const connecting = new Set<RunId>();
     const localCapacity = Effect.fnUntraced(function* (health: HostHealth) {
       const limit =
-        (yield* settings.getSettings).hostMaxConcurrentRuns ??
-        defaultMaxConcurrentRuns(health.cpus);
+        (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)))
+          ?.hostMaxConcurrentRuns ?? defaultMaxConcurrentRuns(health.cpus);
       const occupied = new Set(connecting);
       for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
       return { limit, occupied };
@@ -292,11 +292,7 @@ export const layerExecutorWithOptions = (
             !priorityExempt &&
             (hostHasRoom || health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu)
           ) {
-            const limit =
-              (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)))
-                ?.hostMaxConcurrentRuns ?? defaultMaxConcurrentRuns(health.cpus);
-            const occupied = new Set(connecting);
-            for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
+            const { limit, occupied } = yield* localCapacity(health);
             if (!occupied.has(runId) && occupied.size >= limit) {
               return {
                 reason: "local_turn_limit" as const,
