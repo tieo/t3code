@@ -63,8 +63,8 @@ export const openCodeSessionScanner: NativeSessionScanner = {
       const messages = db
         .prepare(
           v2
-            ? "SELECT id, type AS role, time_created AS at FROM session_message WHERE session_id = ? ORDER BY seq DESC LIMIT ?"
-            : "SELECT id, json_extract(data, '$.role') AS role, time_created AS at FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?",
+            ? "SELECT id, type AS role, time_created AS at, data FROM session_message WHERE session_id = ? ORDER BY seq DESC LIMIT ?"
+            : "SELECT id, json_extract(data, '$.role') AS role, time_created AS at, NULL AS data FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT ?",
         )
         .all(entry.id, limit);
       const parts = db.prepare(
@@ -74,21 +74,23 @@ export const openCodeSessionScanner: NativeSessionScanner = {
       );
       const selected: Array<{ role: "user" | "assistant"; text: string; atMs: number }> = [];
       let characters = 0;
-      for (const { id, role, at } of messages) {
+      for (const { id, role, at, data: message } of messages) {
         if (
           (role !== "user" && role !== "assistant") ||
           typeof id !== "string" ||
           typeof at !== "number"
         )
           continue;
-        const text = parts
-          .all(entry.id, id)
-          .flatMap(({ data }) => {
-            if (typeof data !== "string" || data.length > 1024 * 1024) return [];
-            const part = jsonRecord(JSON.parse(data));
-            return typeof part?.text === "string" && !part.synthetic ? [part.text] : [];
-          })
-          .join("\n");
+        const textOf = (data: unknown) => {
+          if (typeof data !== "string" || data.length > 1024 * 1024) return [];
+          const record = jsonRecord(JSON.parse(data));
+          return typeof record?.text === "string" && !record.synthetic ? [record.text] : [];
+        };
+        // OpenCode 2 keeps a prompt in the message itself and an answer in its parts.
+        const text = [
+          ...textOf(message),
+          ...parts.all(entry.id, id).flatMap(({ data }) => textOf(data)),
+        ].join("\n");
         if (!text) continue;
         characters += text.length;
         if (characters > 8 * 1024 * 1024) break;

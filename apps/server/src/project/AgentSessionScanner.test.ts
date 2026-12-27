@@ -424,7 +424,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         });
         seed(opencode, (db) => {
           db.exec(`CREATE TABLE session_v2 (id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, parent_id TEXT);
-            CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, seq INTEGER);
+            CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, time_created INTEGER, seq INTEGER, data TEXT);
             CREATE TABLE session_part (message_id TEXT, session_id TEXT, type TEXT, ordinal INTEGER, data TEXT)`);
           db.prepare("INSERT INTO session_v2 VALUES ('oc-root', ?, NULL, ?, ?, NULL)").run(
             cwd,
@@ -432,12 +432,14 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             at,
           );
           db.prepare(
-            "INSERT INTO session_message VALUES ('u', 'oc-root', 'user', ?, 1), ('a','oc-root','assistant', ?, 2)",
-          ).run(at, at);
-          db.prepare(
-            "INSERT INTO session_part VALUES ('u','oc-root','text',0,?), ('a','oc-root','text',0,?)",
+            "INSERT INTO session_message VALUES ('u', 'oc-root', 'user', ?, 1, ?), ('a','oc-root','assistant', ?, 2, ?)",
           ).run(
+            at,
             JSON.stringify({ text: "OpenCode request" }),
+            at,
+            JSON.stringify({ content: [] }),
+          );
+          db.prepare("INSERT INTO session_part VALUES ('a','oc-root','text',0,?)").run(
             JSON.stringify({ text: "OpenCode reply" }),
           );
         });

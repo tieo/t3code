@@ -19,6 +19,9 @@ type SessionRow = {
   updated_at_us: number;
 };
 
+// A journal is mostly tool traffic; only the lines that hold a message are worth parsing.
+const MESSAGE_EVENT = /"(?:user_prompt_display|assistant_message_committed)"/;
+
 export const museSessionScanner: NativeSessionScanner = {
   storage: "journal",
   home: (env, home) =>
@@ -92,7 +95,7 @@ export const museSessionScanner: NativeSessionScanner = {
       });
     };
     for (const line of NodeFS.readFileSync(entry.filePath, "utf8").split("\n")) {
-      if (line.trim()) visit(JSON.parse(line));
+      if (MESSAGE_EVENT.test(line)) visit(JSON.parse(line));
     }
     return messages;
   },
