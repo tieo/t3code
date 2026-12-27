@@ -497,6 +497,15 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
+      // Nobody reviews an unattended message, so a restart hold would orphan it behind
+      // the queue forever; a person's own queued messages keep the hold for their resume.
+      const unattendedMessageIds = new Set(
+        queuedMessages
+          .filter(
+            (message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined,
+          )
+          .map((message) => message.id),
+      );
       const resendCandidates = continueAfterRestart
         ? unstartedRuns.filter((run) => {
             if (retryableMessageIds.has(run.userMessageId)) {
@@ -689,6 +698,28 @@ export const make = Effect.gen(function* () {
       for (const [index, run] of heldRuns.entries()) {
         if (bufferedMessageIds.has(run.userMessageId)) {
           runs.push(run);
+          continue;
+        }
+        if (unattendedMessageIds.has(run.userMessageId)) {
+          // No new restart hold, and a stale one from an earlier restart comes off;
+          // usage-limit and stop holds stay, their owners decide when they go.
+          if (run.queueHeld !== true || run.queueHoldReason !== "restart") continue;
+          const {
+            queueHoldReason: _reason,
+            queueHeldAt: _heldAt,
+            queueHeld: _held,
+            queueRetryAt: _retryAt,
+            ...rest
+          } = run;
+          events.push({
+            id: yield* allocateEventId(),
+            type: "run.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...rest, status: "queued" as const, queueHeld: false },
+          });
           continue;
         }
         if (run.queueHeld === true && retryableRuns.length === 0) continue;

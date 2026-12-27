@@ -150,8 +150,9 @@ const createRun = Effect.fn(function* (
   return runId;
 });
 
+// state:agent.session=queued,idle
 it.effect.each(["startup", "shutdown"] as const)(
-  "%s cancels queued buffered wakes and holds durable messages",
+  "%s cancels queued buffered wakes, holds a person's messages and leaves unattended ones unheld",
   (trigger) =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -159,10 +160,13 @@ it.effect.each(["startup", "shutdown"] as const)(
       const now = yield* DateTime.now;
       const bufferedThreads = [] as ThreadId[];
       const durableThreads = [] as ThreadId[];
+      const unattendedThreads = [] as ThreadId[];
       for (const kind of ["buffered", "user", "notification", "delegated"] as const) {
         const threadId = yield* createThread(`wake:${trigger}:${kind}`);
         const buffered = kind === "buffered";
-        (buffered ? bufferedThreads : durableThreads).push(threadId);
+        if (buffered) bufferedThreads.push(threadId);
+        else if (kind === "user") durableThreads.push(threadId);
+        else unattendedThreads.push(threadId);
         const messageId = MessageId.make(`message:${threadId}`);
         const runId = yield* createRun(threadId, "queued", {
           userMessageId: messageId,
@@ -206,7 +210,7 @@ it.effect.each(["startup", "shutdown"] as const)(
       }
       assert.deepEqual(
         new Set(yield* projections.getRecoveryThreadIds("runtime")),
-        new Set([...bufferedThreads, ...durableThreads]),
+        new Set([...bufferedThreads, ...durableThreads, ...unattendedThreads]),
       );
       const summary = yield* recovery.reconcile(trigger);
       assert.equal(summary.terminalizedRuns, 1);
@@ -221,8 +225,19 @@ it.effect.each(["startup", "shutdown"] as const)(
         const projection = yield* projections.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "queued");
         assert.isTrue(projection.runs[0]?.queueHeld);
+        assert.equal(projection.runs[0]?.queueHoldReason, "restart");
       }
-      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), []);
+      for (const threadId of unattendedThreads) {
+        const projection = yield* projections.getThreadProjection(threadId);
+        assert.equal(projection.runs[0]?.status, "queued");
+        assert.isNotTrue(projection.runs[0]?.queueHeld);
+        assert.isUndefined(projection.runs[0]?.queueHoldReason);
+      }
+      // Held runs are done with recovery; unheld unattended runs still await the queue sweep.
+      assert.deepEqual(
+        new Set(yield* projections.getRecoveryThreadIds("runtime")),
+        new Set(unattendedThreads),
+      );
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
