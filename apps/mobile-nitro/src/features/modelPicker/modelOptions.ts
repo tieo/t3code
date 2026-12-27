@@ -8,7 +8,7 @@ import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contra
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import { isProviderAvailable, type ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 import {
@@ -144,7 +144,7 @@ function computeModelOptions(
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
-    !(provider.driver === "antigravity" && provider.availability === "unavailable");
+    isProviderAvailable(provider);
 
   for (const provider of config?.providers ?? []) {
     if (!usable(provider)) continue;
