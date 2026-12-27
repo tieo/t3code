@@ -809,7 +809,8 @@ describe("ProviderContinuationService", () => {
           providerThreadId,
           driver,
           delivery,
-          detail: "Task finished",
+          detail: delivery === "adapter_buffered" ? null : "Task finished",
+          clearIfCurrent: () => Effect.void,
         });
         yield* Fiber.join(wakeQueued);
 
