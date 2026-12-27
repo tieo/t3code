@@ -1,4 +1,4 @@
-import { CommandId, EventId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EventId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { defaultMaxConcurrentRuns } from "@t3tools/contracts/environment";
 import type { OrchestrationV2StartDeferralReason } from "@t3tools/contracts/orchestrationV2";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
@@ -234,8 +234,8 @@ export const layerExecutorWithOptions = (
             (health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu)
           ) {
             const limit =
-              (yield* settings.getSettings).hostMaxConcurrentRuns ??
-              defaultMaxConcurrentRuns(health.cpus);
+              (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)))
+                ?.hostMaxConcurrentRuns ?? defaultMaxConcurrentRuns(health.cpus);
             const occupied = new Set(connecting);
             for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
             if (!occupied.has(runId) && occupied.size >= limit) {
@@ -376,8 +376,14 @@ export const layerExecutorWithOptions = (
         });
         return;
       }
+      // A failed settings read treats the thread as not listed; it must never fail the start.
+      const startPriorityThreadIds = yield* settings.getSettings.pipe(
+        Effect.map((current) => current.startPriorityThreadIds),
+        Effect.orElseSucceed(() => [] as ReadonlyArray<ThreadId>),
+      );
       const wakePriority = isPriorityWakeTarget({
         pinned: shell?.pinnedAt != null,
+        listed: startPriorityThreadIds.includes(effect.threadId),
         latestUserAuthoredAtMs:
           shell?.latestUserAuthoredMessageAt == null
             ? null

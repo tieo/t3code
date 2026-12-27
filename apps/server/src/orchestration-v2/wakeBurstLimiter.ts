@@ -81,14 +81,16 @@ export interface WakeBurstTarget {
 }
 
 /** How recent a human-authored message must be for its thread's wakes to count as priority. */
-export const HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS = 15 * 60_000;
+export const HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS = 12 * 60 * 60_000;
 
 export function isPriorityWakeTarget(input: {
   readonly pinned: boolean;
+  /** True when the thread is listed in the server's `startPriorityThreadIds` setting. */
+  readonly listed?: boolean;
   readonly latestUserAuthoredAtMs: number | null;
   readonly nowMs: number;
 }): boolean {
-  if (input.pinned) return true;
+  if (input.pinned || input.listed === true) return true;
   if (input.latestUserAuthoredAtMs === null) return false;
   const ageMs = input.nowMs - input.latestUserAuthoredAtMs;
   return ageMs >= 0 && ageMs < HUMAN_ACTIVE_WAKE_PRIORITY_WINDOW_MS;
