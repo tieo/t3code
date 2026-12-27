@@ -307,58 +307,55 @@ it.live("wakes once for a job that outlives the server that started it", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect(
-  "wakes once per completed job across restarts and retries",
-  () =>
-    Effect.gen(function* () {
-      const stateDir = tempDir();
-      const dispatched: Array<Dispatched> = [];
-      const layer = jobsLayer({ stateDir, dispatched, launches: false });
-      const [first, second] = yield* Effect.gen(function* () {
-        const jobs = yield* Jobs.Jobs;
-        const start = (label: string, receiptOnlyOnSuccess = false) =>
-          jobs.start({
-            threadId,
-            command: "echo private",
-            cwd: stateDir,
-            label,
-            receiptOnlyOnSuccess,
-          });
-        yield* start("Quiet check", true);
-        const one = yield* start("Build");
-        const two = yield* start("Test");
-        return [one, two] as const;
-      }).pipe(Effect.provide(layer));
-      const finish = (outputPath: string, exitCode: number, timedOut = false) =>
-        NodeFS.writeFileSync(
-          NodePath.join(NodePath.dirname(outputPath), JOB_FILES.status),
-          JSON.stringify({
-            endedAt: "1970-01-01T00:00:00.000Z",
-            exitCode,
-            stopped: false,
-            timedOut,
-          }),
-        );
-      finish(first.outputPath, 0);
-      yield* Effect.gen(function* () {
-        const jobs = yield* Jobs.Jobs;
-        yield* jobs.sweep;
-        yield* jobs.start({ threadId, command: "true", cwd: stateDir, label: "More work" });
-        finish(second.outputPath, 1);
-        yield* jobs.sweep;
-        yield* jobs.sweep;
-        assert.lengthOf(dispatched, 2);
-        const retry = () =>
-          jobs.start({ threadId, command: "true", cwd: stateDir, label: "Build" });
-        const expired = yield* retry();
-        finish(expired.outputPath, 124, true);
-        yield* jobs.sweep;
-        const fallback = yield* retry();
-        finish(fallback.outputPath, 0);
-        yield* jobs.sweep;
-        assert.lengthOf(dispatched, 4);
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+it.effect("wakes once per completed job across restarts and retries", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const layer = jobsLayer({ stateDir, dispatched, launches: false });
+    const [first, second] = yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const start = (label: string, receiptOnlyOnSuccess = false) =>
+        jobs.start({
+          threadId,
+          command: "echo private",
+          cwd: stateDir,
+          label,
+          receiptOnlyOnSuccess,
+        });
+      yield* start("Quiet check", true);
+      const one = yield* start("Build");
+      const two = yield* start("Test");
+      return [one, two] as const;
+    }).pipe(Effect.provide(layer));
+    const finish = (outputPath: string, exitCode: number, timedOut = false) =>
+      NodeFS.writeFileSync(
+        NodePath.join(NodePath.dirname(outputPath), JOB_FILES.status),
+        JSON.stringify({
+          endedAt: "1970-01-01T00:00:00.000Z",
+          exitCode,
+          stopped: false,
+          timedOut,
+        }),
+      );
+    finish(first.outputPath, 0);
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      yield* jobs.sweep;
+      yield* jobs.start({ threadId, command: "true", cwd: stateDir, label: "More work" });
+      finish(second.outputPath, 1);
+      yield* jobs.sweep;
+      yield* jobs.sweep;
+      assert.lengthOf(dispatched, 2);
+      const retry = () => jobs.start({ threadId, command: "true", cwd: stateDir, label: "Build" });
+      const expired = yield* retry();
+      finish(expired.outputPath, 124, true);
+      yield* jobs.sweep;
+      const fallback = yield* retry();
+      finish(fallback.outputPath, 0);
+      yield* jobs.sweep;
+      assert.lengthOf(dispatched, 4);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("defers a completed job's wake until server activation", () =>

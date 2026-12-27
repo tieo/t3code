@@ -33,7 +33,6 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as TextGeneration from "./TextGeneration.ts";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 /** Settings over the database the caller provides: read-write for the server, a copy for a CLI. */
 export const layerServerSettings = ServerSettings.layer.pipe(
