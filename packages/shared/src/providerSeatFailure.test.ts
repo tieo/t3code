@@ -85,6 +85,7 @@ describe("isSeatFailure", () => {
         "codex",
         "cursor",
         "fx",
+        "githubCopilot",
         "kiro",
         "muse",
         "opencode",

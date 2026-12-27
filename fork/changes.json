@@ -388,6 +388,25 @@
       "summary": "A dropped dictation socket interrupts the in-flight feed before the speech stream is released; upstream #39267 carries the same fix, tested there",
       "terms": ["speech socket disconnect inference released", "runSpeechSocket scoped"],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/39267"]
+    },
+    {
+      "id": "usage-by-project",
+      "summary": "Usage split and filtered by project for every provider, with sessions, a 5 hour view and paid plan prices, on web and both mobile apps",
+      "terms": [
+        "usage by project",
+        "usage project filter",
+        "project totals",
+        "usage session list",
+        "plan price usage",
+        "usageDetails"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/29931"]
+    },
+    {
+      "id": "openrouter-credits-limit",
+      "summary": "OpenRouter credits and key limits shown as usage limits of an OpenCode instance",
+      "terms": ["openrouter credits", "openrouter usage limits", "opencode openrouter limit"],
+      "upstream": []
     }
   ]
 }

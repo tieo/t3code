@@ -10,8 +10,15 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
-import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import {
+  CircleAlertIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  SlidersHorizontalIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
+import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -26,11 +33,25 @@ import {
 import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
+  NO_PROJECT_KEY,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
+  type ProjectTotals,
 } from "@t3tools/shared/usageMerge";
 
+import type { ProviderFee } from "@t3tools/client-runtime/state/usage-paid";
+import {
+  buildUsageChart,
+  USAGE_SERIES_LIMIT,
+  usageSessionsIn,
+  type UsageColorSlots,
+  type UsageGroup,
+  type UsageGrouping,
+  type UsageMeasure,
+  type UsageSeries,
+  type UsageSessionTotals,
+} from "@t3tools/client-runtime/state/usage-chart";
 import { cn } from "../../lib/utils";
 import {
   handleHighlightedPinKeyDown,
@@ -55,9 +76,13 @@ import {
   formatCount,
   formatDateTimeShort,
   formatDayShort,
+  formatEur,
+  formatSlotShort,
+  formatHourShort,
   formatPercent,
   formatTokens,
   formatUsd,
+  makeRecentWindow,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
 import {
@@ -67,7 +92,6 @@ import {
 } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
 import { ProjectPinButton } from "../ProjectPinButton";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
   Menu,
   MenuCheckboxItem,
@@ -93,7 +117,9 @@ import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-acce
 import { UsageAccessQuestion } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
-import { UsageProviderChart } from "./UsageProviderChart";
+import { ProviderMark } from "./ProviderMark";
+import { UsageChart, usageSeriesColor, type UsageChartColumn } from "./UsageChart";
+import { SessionTitle, UsageSessionList } from "./UsageSessions";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -106,6 +132,7 @@ import {
 } from "./usageBreakdown";
 import {
   METRIC_OPTIONS,
+  RECENT_WINDOW_DAYS,
   WINDOW_OPTIONS,
   resolveUsageShortcut,
   type UsageMetric,
@@ -129,6 +156,13 @@ function isUsageMetric(value: string | null | undefined): value is UsageMetric {
 function isUsageWindowDays(value: number): value is UsagePagePreferences["windowDays"] {
   return WINDOW_OPTIONS.some((option) => option.days === value);
 }
+
+const windowFor = (days: number): UsageSummaryInput => ({
+  ...(days === RECENT_WINDOW_DAYS
+    ? makeRecentWindow()
+    : makeWindow(days, undefined, days === 1 ? "hour" : "day")),
+  includeSessions: true,
+});
 
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
 
@@ -206,11 +240,7 @@ export function UsagePage() {
   };
   const [windowSelection, setWindowSelection] = useState(() => ({
     days: preferences.windowDays,
-    window: makeWindow(
-      preferences.windowDays,
-      undefined,
-      preferences.windowDays === 1 ? "hour" : "day",
-    ),
+    window: windowFor(preferences.windowDays),
   }));
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
@@ -223,7 +253,8 @@ export function UsagePage() {
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
-  const isPast24Hours = windowDays === 1;
+  const [selectedProjects, setSelectedProjects] = useState<ReadonlySet<string>>(new Set());
+  const paid = metric === "paid";
   const {
     merged: answeredUsage,
     environments,
@@ -231,7 +262,10 @@ export function UsagePage() {
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+    fees,
+  } = useUsage(window, selectedEnvironmentIds, hiddenProviders, selectedProjects, paid);
+  const formatCost = (value: number) =>
+    paid ? formatEur(value, locale) : formatUsd(value, locale);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
@@ -268,7 +302,7 @@ export function UsagePage() {
     updatePreferences({ windowDays: days });
     setWindowSelection({
       days,
-      window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
+      window: windowFor(days),
     });
   };
   const selectMetric = (nextMetric: UsageMetric) => {
@@ -343,7 +377,7 @@ export function UsagePage() {
       });
       return;
     }
-    const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
+    const nextWindow = windowFor(windowDays);
     if (
       nextWindow.sinceDay !== window.sinceDay ||
       nextWindow.untilDay !== window.untilDay ||
@@ -381,7 +415,22 @@ export function UsagePage() {
   const hours =
     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
       ? []
-      : enumerateHourStarts(shownWindow.sinceTime, shownWindow.untilTime);
+      : enumerateHourStarts(shownWindow.sinceTime, shownWindow.untilTime, shownWindow.slotMinutes);
+  const slotted = shownWindow.slotMinutes !== undefined && shownWindow.slotMinutes < 60;
+  const periodLabel = (period: string) =>
+    slotted
+      ? formatSlotShort(period, shownWindow.timeZone, hour12, locale)
+      : shownHourly
+        ? formatHourShort(period, shownWindow.timeZone, hour12, locale)
+        : formatDayShort(period, locale);
+  const columns: readonly UsageChartColumn[] = (shownHourly ? hours : days).map((period) => ({
+    key: period,
+    label: periodLabel(period),
+    title:
+      shownHourly && !slotted
+        ? formatDateTimeShort(period, shownWindow.timeZone, hour12, locale)
+        : periodLabel(period),
+  }));
   const showChatGptSharing =
     !hiddenProviders.has("codex") &&
     [...presentationsWithProviders].some(
@@ -397,14 +446,14 @@ export function UsagePage() {
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
+    <div className="grid w-full min-w-0 items-center gap-x-3 gap-y-1 py-2 @2xl/usage-header:grid-cols-[minmax(0,1fr)_auto] @6xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
-        <WorkspaceBreadcrumbItem>
+        <WorkspaceBreadcrumbItem className="@max-2xl/usage-header:sr-only">
           <h1>
             <T>Usage</T>
           </h1>
         </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
+        <WorkspaceBreadcrumbSeparator className="@max-2xl/usage-header:hidden" />
         <WorkspaceBreadcrumbItem className="min-w-10 shrink">
           <UsageEnvironmentFilter
             environments={environments}
@@ -420,19 +469,37 @@ export function UsagePage() {
           />
         </WorkspaceBreadcrumbItem>
         <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem current className="min-w-10">
+        <WorkspaceBreadcrumbItem
+          {...(showingLimits ? { current: true } : {})}
+          className="min-w-10 shrink"
+        >
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
         </WorkspaceBreadcrumbItem>
+        {showingLimits ? null : (
+          <>
+            <WorkspaceBreadcrumbSeparator />
+            <WorkspaceBreadcrumbItem current className="min-w-10 shrink">
+              <UsageProjectFilter
+                projects={merged.projects}
+                measure={metric === "tokens" ? "tokens" : "cost"}
+                format={metric === "tokens" ? (value) => formatTokens(value, locale) : formatCost}
+                slots={preferences.projectColors ?? {}}
+                selected={selectedProjects}
+                onChange={setSelectedProjects}
+              />
+            </WorkspaceBreadcrumbItem>
+          </>
+        )}
       </WorkspaceBreadcrumb>
       {!showingLimits ? (
         <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
           {windowLabel}
         </span>
       ) : null}
-      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
+      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @6xl/usage-header:flex">
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
         {showingLimits ? null : (
@@ -478,7 +545,7 @@ export function UsagePage() {
           <RefreshIcon size="sm" refreshing={isRefreshing} />
         </Button>
       </div>
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
+      <div className="flex shrink-0 items-center gap-1 @2xl/usage-header:ms-auto @6xl/usage-header:hidden">
         {showingLimits ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger
@@ -531,6 +598,7 @@ export function UsagePage() {
           disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
           size="icon-sm"
           variant="ghost"
+          className="ms-auto"
         >
           <RefreshIcon size="sm" refreshing={isRefreshing} />
         </Button>
@@ -580,11 +648,22 @@ export function UsagePage() {
               </div>
             ) : (
               <UsageOverview
+                key={`${shownWindow.resolution}:${windowDays}`}
                 merged={merged}
                 shownWindow={shownWindow}
                 hour12={hour12}
-                days={days}
                 hours={hours}
+                columns={columns}
+                formatCost={formatCost}
+                fees={fees}
+                selectedProjects={selectedProjects}
+                onSelectProjects={setSelectedProjects}
+                groupBy={preferences.groupBy ?? "project"}
+                colorSlots={{
+                  project: preferences.projectColors ?? {},
+                  model: preferences.modelColors ?? {},
+                }}
+                onPreferences={updatePreferences}
                 showingKept={showingKept}
                 metric={metric === "tokens" ? "tokens" : "cost"}
                 selectedEnvironments={selectedEnvironments}
@@ -602,14 +681,8 @@ export function UsagePage() {
           models={merged.models}
           environments={shown?.environments ?? selectedEnvironments}
           metric={metric === "tokens" ? "tokens" : "cost"}
-          chartWindow={{
-            days,
-            hours,
-            resolution: shownHourly ? "hour" : "day",
-            timeZone: shownWindow.timeZone,
-            referenceTime: shownWindow.untilTime,
-            hour12,
-          }}
+          chartWindow={{ columns, hourly: shownHourly }}
+          formatCost={formatCost}
           onSetPrice={(model) => setPriceDialog({ model })}
         />
       )}
@@ -631,8 +704,15 @@ function UsageOverview({
   merged,
   shownWindow,
   hour12,
-  days,
   hours,
+  columns,
+  formatCost,
+  fees,
+  selectedProjects,
+  onSelectProjects,
+  groupBy,
+  colorSlots,
+  onPreferences,
   showingKept,
   metric,
   selectedEnvironments,
@@ -644,10 +724,19 @@ function UsageOverview({
   readonly merged: MergedUsage;
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
-  readonly days: readonly string[];
   readonly hours: readonly string[];
+  readonly columns: readonly UsageChartColumn[];
+  readonly formatCost: (value: number) => string;
+  readonly fees: ReadonlyMap<UsageProviderKind, ProviderFee> | null;
+  readonly selectedProjects: ReadonlySet<string>;
+  readonly onSelectProjects: (projects: ReadonlySet<string>) => void;
+  readonly groupBy: UsageGrouping;
+  readonly colorSlots: Readonly<Record<UsageGrouping, UsageColorSlots>>;
+  readonly onPreferences: (
+    patch: Partial<Pick<UsagePagePreferences, "groupBy" | "projectColors" | "modelColors">>,
+  ) => void;
   readonly showingKept: boolean;
-  readonly metric: "tokens" | "cost";
+  readonly metric: UsageMeasure;
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly refreshingUsage: boolean;
@@ -657,13 +746,14 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [breakdown, setBreakdown] = useState<"project" | "model" | "time">("project");
+  const [hoveredColumn, setHoveredColumn] = useState<number | null>(null);
+  const [pickedColumn, setPickedColumn] = useState<number | null>(null);
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
   // scope.
   const loadingPartial = loading.partial === true;
-  const unpricedShare = formatPercent(merged.costQuality.unpricedShare, undefined, locale);
   const loadingProviders = new Set(
     PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
   );
@@ -676,15 +766,77 @@ function UsageOverview({
   const chartLoadingProviders = new Set(
     activeProviders.filter((provider) => loadingProviders.has(provider)),
   );
-  const sourceMessages = usageSourceMessages(
-    selectedEnvironments.flatMap(
-      (environment) =>
+  const gaps = [
+    ...selectedEnvironments.flatMap((environment) =>
+      usageSourceMessages(
         environment.summary?.sources.filter(
           (source) => !hiddenProviders.has(source.fingerprint.provider),
         ) ?? [],
+        m,
+      ).map((message) => `${environment.label}: ${message}`),
     ),
-    m,
+    ...selectedEnvironments
+      .filter(({ environmentId }) => merged.withoutProjects.includes(environmentId))
+      .map(
+        ({ label }) => gt`${{ environment: label }}: its version cannot tell projects apart yet.`,
+      ),
+    ...(fees === null
+      ? merged.models
+          .filter((model) => model.unpricedTokens > 0)
+          .map(
+            (model) =>
+              gt`${{ model: model.model }} has no price: ${{ tokens: formatTokens(model.unpricedTokens, locale) }} tokens are not in the cost.`,
+          )
+      : activeProviders
+          .filter((provider) => fees.get(provider)?.complete !== true)
+          .map(
+            (provider) =>
+              gt`${{ provider: providerLabel(provider) }}: not every plan price is known.`,
+          )),
+  ];
+  const formatValue = (value: number) =>
+    metric === "tokens" ? formatTokens(value, locale) : formatCost(value);
+  // What an agent without a known plan price cost is unknown, never zero.
+  const isPriced = (provider: UsageProviderKind) => fees === null || fees.has(provider);
+  const nothingPriced = activeProviders.length > 0 && !activeProviders.some(isPriced);
+  const measured = (totals: { readonly costUsd: number; readonly totalTokens: number }) =>
+    metric === "tokens" ? totals.totalTokens : totals.costUsd;
+  const slots = colorSlots[groupBy];
+  const chart = buildUsageChart({
+    merged,
+    periods: columns.map(({ key }) => key),
+    hourly: shownHourly,
+    groupBy,
+    measure: metric,
+    slots,
+  });
+  // Colours are remembered once drawn, so a later ranking cannot hand them to someone else.
+  const newSlots = Object.entries(chart.slots).some(([key, slot]) => slots[key] !== slot)
+    ? chart.slots
+    : null;
+  const rememberSlots = useEffectEvent((next: UsageColorSlots) =>
+    onPreferences(groupBy === "project" ? { projectColors: next } : { modelColors: next }),
   );
+  const newSlotsKey = newSlots === null ? null : JSON.stringify(newSlots);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores colours the chart just gave out in the page preferences
+  useEffect(() => {
+    if (newSlotsKey !== null) rememberSlots(JSON.parse(newSlotsKey) as UsageColorSlots);
+  }, [newSlotsKey]);
+  const slotByKey = new Map(chart.series.map(({ key, slot }) => [key ?? "", slot]));
+  const projectTitles = new Map(merged.projects.map(({ key, title }) => [key, title]));
+  const activeColumn = columns[hoveredColumn ?? pickedColumn ?? -1];
+  const isFiltered = selectedProjects.size > 0;
+  const periodSet = (column: UsageChartColumn | undefined) =>
+    column === undefined ? undefined : new Set([column.key]);
+  const pricedSessions = merged.sessionRows.filter(({ provider }) => isPriced(provider));
+  const sessions = usageSessionsIn(pricedSessions, metric, periodSet(activeColumn));
+  const pickedPeriod = columns[pickedColumn ?? -1];
+  const pickedSessions = usageSessionsIn(pricedSessions, metric, periodSet(pickedPeriod));
+  const toggleProject = (key: string) => {
+    const next = new Set(selectedProjects);
+    if (!next.delete(key)) next.add(key);
+    onSelectProjects(next);
+  };
   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
     shownHourly ? merged.hourly : merged.daily
   ).toReversed();
@@ -700,11 +852,6 @@ function UsageOverview({
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
-      {sourceMessages.map((message) => (
-        <p key={message} className="mb-4 text-sm text-muted-foreground">
-          {message}
-        </p>
-      ))}
       <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col gap-1">
@@ -714,9 +861,7 @@ function UsageOverview({
                 figureClass(loadingPartial),
               )}
             >
-              {metric === "cost"
-                ? formatUsd(merged.costUsd, locale)
-                : formatTokens(merged.totalTokens, locale)}
+              {nothingPriced ? gt`Unknown` : formatValue(measured(merged))}
             </p>
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <span>
@@ -729,24 +874,14 @@ function UsageOverview({
                     },
                   )}`}
                 </span>
-                {metric === "cost" && ` · ${gt`API estimate`}`}
+                {metric === "cost" && fees === null && ` · ${gt`API estimate`}`}
               </span>
-              {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
-                <Popover>
-                  <PopoverTrigger
-                    openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label={gt`Unpriced usage details`}
-                  >
-                    <InfoIcon className="size-3" aria-hidden />
-                  </PopoverTrigger>
-                  <PopoverPopup side="top" tooltipStyle>
-                    <T>
-                      API estimate excludes <Var>{unpricedShare}</Var> unpriced records.
-                    </T>
-                  </PopoverPopup>
-                </Popover>
-              )}
+              {isFiltered && measured(merged.unselected) > 0 ? (
+                <span className="rounded-sm bg-muted px-1.5 text-foreground">
+                  {gt`${{ share: formatPercent(measured(merged) / measured(merged.unselected), undefined, locale) }} of ${{ total: formatValue(measured(merged.unselected)) }}`}
+                </span>
+              ) : null}
+              {gaps.length > 0 ? <UsageGaps gaps={gaps} /> : null}
             </p>
           </div>
 
@@ -803,9 +938,9 @@ function UsageOverview({
                   >
                     {awaitingData
                       ? "-"
-                      : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0, locale)
-                        : formatTokens(totals?.totalTokens ?? 0, locale)}
+                      : !isPriced(provider)
+                        ? gt`Unknown`
+                        : formatValue(totals === undefined ? 0 : measured(totals))}
                   </dd>
                 </dl>
                 <p
@@ -815,15 +950,17 @@ function UsageOverview({
                     awaitingData && "invisible",
                   )}
                 >
-                  {metric === "cost"
-                    ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
-                        { n: Math.round(totals?.totalTokens ?? 0) },
-                        {
-                          one: "token",
-                          other: "tokens",
-                        },
-                      )}`
-                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
+                  {!isPriced(provider)
+                    ? gt`${{ used: formatTokens(totals?.totalTokens ?? 0, locale) }} tokens`
+                    : metric === "cost"
+                      ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
+                          { n: Math.round(totals?.totalTokens ?? 0) },
+                          {
+                            one: "token",
+                            other: "tokens",
+                          },
+                        )}`
+                      : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatCost(totals?.costUsd ?? 0) }}`}
                 </p>
               </div>
             );
@@ -831,28 +968,71 @@ function UsageOverview({
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">
-          <h2 className="text-sm font-medium text-foreground">
-            {shownHourly
-              ? metric === "tokens"
-                ? gt`Hourly processed tokens`
-                : gt`Hourly cost`
-              : metric === "tokens"
-                ? gt`Daily processed tokens`
-                : gt`Daily cost`}
-          </h2>
-          <UsageProviderChart
-            providers={activeProviders}
-            loadingProviders={chartLoadingProviders}
-            days={days}
-            daily={merged.daily}
-            hours={hours}
-            hourly={merged.hourly}
-            metric={metric}
-            referenceTime={shownWindow.untilTime}
-            resolution={shownHourly ? "hour" : "day"}
-            timeZone={shownWindow.timeZone}
-            hour12={hour12}
-          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-medium text-foreground">
+              {metric === "tokens"
+                ? gt`Processed tokens`
+                : fees === null
+                  ? gt`Cost at API prices`
+                  : gt`Paid, from plan prices`}
+            </h2>
+            <ToggleGroup
+              aria-label={gt`Color by`}
+              variant="segmented"
+              value={[groupBy]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "project" || value === "model") onPreferences({ groupBy: value });
+              }}
+            >
+              <Toggle value="project">{gt`Project`}</Toggle>
+              <Toggle value="model">{gt`Model`}</Toggle>
+            </ToggleGroup>
+          </div>
+          {nothingPriced ? (
+            <p className="text-sm text-muted-foreground">{gt`No plan prices known.`}</p>
+          ) : (
+            <>
+              <UsageLegend
+                series={chart.series}
+                rest={chart.rest}
+                groupBy={groupBy}
+                selected={selectedProjects}
+                format={formatValue}
+                onToggle={toggleProject}
+                onClear={() => onSelectProjects(new Set())}
+              />
+              <UsageChart
+                columns={columns}
+                series={chart.series}
+                format={formatValue}
+                minStep={metric === "tokens" ? 1 : 0.01}
+                isFaded={({ provider }) =>
+                  provider === undefined ? loadingPartial : chartLoadingProviders.has(provider)
+                }
+                picked={pickedColumn}
+                onPick={setPickedColumn}
+                onHover={setHoveredColumn}
+              />
+              <UsageSessionList
+                title={activeColumn?.title ?? gt`Whole period`}
+                sessions={sessions}
+                total={
+                  activeColumn === undefined
+                    ? measured(merged)
+                    : (chart.columnTotals[hoveredColumn ?? pickedColumn ?? 0] ?? 0)
+                }
+                overall={
+                  isFiltered && activeColumn === undefined ? measured(merged.unselected) : null
+                }
+                measure={metric}
+                groupBy={groupBy}
+                slots={slotByKey}
+                projectTitles={projectTitles}
+                format={formatValue}
+              />
+            </>
+          )}
         </div>
       </section>
 
@@ -860,7 +1040,7 @@ function UsageOverview({
         <h2 className="text-sm font-medium text-foreground">
           <T>Totals</T>
         </h2>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-6">
           <Metric
             loading={loadingPartial}
             label={gt`Processed tokens`}
@@ -873,6 +1053,11 @@ function UsageOverview({
           />
           <Metric
             loading={loadingPartial}
+            label={gt`Cache write`}
+            value={formatTokens(merged.cacheCreationTokens, locale)}
+          />
+          <Metric
+            loading={loadingPartial}
             label={gt`Uncached input`}
             value={formatTokens(merged.uncachedInputTokens, locale)}
           />
@@ -881,11 +1066,13 @@ function UsageOverview({
             label={gt({ context: "output tokens" })`Output`}
             value={formatTokens(merged.outputTokens, locale)}
           />
-          <Metric
-            loading={loadingPartial}
-            label={gt`Cache savings`}
-            value={formatCacheSavings(merged.costQuality, m, locale)}
-          />
+          {fees === null ? (
+            <Metric
+              loading={loadingPartial}
+              label={gt`Saved by caching`}
+              value={formatCacheSavings(merged.costQuality, m, locale)}
+            />
+          ) : null}
         </dl>
       </section>
 
@@ -899,18 +1086,18 @@ function UsageOverview({
               segments={tokenTypeSegments(merged)}
               format={(value) => formatTokens(value, locale)}
             />
-          ) : (
+          ) : fees !== null ? null : (
             <>
               <UsageShareBar
                 label={gt`Cost by type`}
                 segments={costTypeSegments(merged.categoryCost)}
-                format={(value: number) => formatUsd(value, locale)}
+                format={formatCost}
               />
               {merged.speedCost.fast + merged.speedCost.ultrafast > 0 ? (
                 <UsageShareBar
                   label={gt`Cost by speed`}
                   segments={speedCostSegments(merged.speedCost)}
-                  format={(value: number) => formatUsd(value, locale)}
+                  format={formatCost}
                   aside={<SpeedPremium premiumUsd={merged.speedCost.premium} />}
                 />
               ) : null}
@@ -930,11 +1117,14 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "project" || value === "model" || value === "time") {
+                setBreakdown(value);
+              }
             }}
           >
             {(
               [
+                { value: "project", label: gt`Project` },
                 { value: "model", label: gt`Model` },
                 { value: "time", label: shownHourly ? gt`Hour` : gt`Day` },
               ] as const
@@ -946,7 +1136,18 @@ function UsageOverview({
           </ToggleGroup>
         </div>
 
-        {breakdown === "model" ? (
+        {breakdown === "project" ? (
+          <UsageProjectTable
+            period={pickedPeriod?.title}
+            projects={merged.projects.filter(({ key }) => !isFiltered || selectedProjects.has(key))}
+            sessions={pickedSessions}
+            narrowed={pickedPeriod !== undefined}
+            measure={metric}
+            slots={groupBy === "project" ? slotByKey : new Map()}
+            projectTitles={projectTitles}
+            formatCost={formatCost}
+          />
+        ) : breakdown === "model" ? (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-right text-xs text-muted-foreground">
@@ -1015,7 +1216,7 @@ function UsageOverview({
                             <T>Unpriced</T>
                           </span>
                         ) : (
-                          formatUsd(model.costUsd, locale)
+                          formatCost(model.costUsd)
                         )}
                       </td>
                       <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
@@ -1092,7 +1293,7 @@ function UsageOverview({
                             figureClass(loadingProviders.has(provider)),
                           )}
                         >
-                          {formatUsd(period.byProvider.get(provider)?.costUsd ?? 0, locale)}
+                          {formatCost(period.byProvider.get(provider)?.costUsd ?? 0)}
                         </td>
                       ))}
                       <td
@@ -1101,7 +1302,7 @@ function UsageOverview({
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatUsd(period.costUsd, locale)}
+                        {formatCost(period.costUsd)}
                       </td>
                       <td
                         className={cn(
@@ -1120,23 +1321,6 @@ function UsageOverview({
         )}
       </section>
     </div>
-  );
-}
-
-function ProviderMark({
-  provider,
-  className,
-}: {
-  readonly provider: UsageProviderKind;
-  readonly className: string;
-}) {
-  const presentation = PROVIDER_PRESENTATION[provider];
-  return (
-    <ProviderInstanceIcon
-      driverKind={presentation.driverKind}
-      displayName={presentation.label}
-      iconClassName={className}
-    />
   );
 }
 
@@ -1388,6 +1572,439 @@ function UsageEnvironmentFilter({
           <SlidersHorizontalIcon aria-hidden />
           <T>Model prices</T>
         </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+const LISTED_PROJECTS = 12;
+
+function UsageProjectTable({
+  period,
+  projects,
+  sessions,
+  narrowed,
+  measure,
+  slots,
+  projectTitles,
+  formatCost,
+}: {
+  readonly period: string | undefined;
+  readonly projects: readonly ProjectTotals[];
+  readonly sessions: readonly UsageSessionTotals[];
+  /** Only one column's time is shown, whose totals are the sum of its sessions. */
+  readonly narrowed: boolean;
+  readonly measure: UsageMeasure;
+  readonly slots: ReadonlyMap<string, number | null>;
+  readonly projectTitles: ReadonlyMap<string, string>;
+  readonly formatCost: (value: number) => string;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [showAll, setShowAll] = useState(false);
+  const byProject = new Map<string, UsageSessionTotals[]>();
+  for (const entry of sessions) {
+    const held = byProject.get(entry.session.project);
+    if (held === undefined) byProject.set(entry.session.project, [entry]);
+    else held.push(entry);
+  }
+  const rows = projects
+    .map((project) => {
+      const own = byProject.get(project.key) ?? [];
+      return {
+        key: project.key,
+        providers: narrowed
+          ? [...new Set(own.map(({ session }) => session.provider))].sort()
+          : project.providers,
+        tokens: narrowed ? own.reduce((sum, { tokens }) => sum + tokens, 0) : project.totalTokens,
+        costUsd: narrowed ? own.reduce((sum, { costUsd }) => sum + costUsd, 0) : project.costUsd,
+        unpriced: project.records > 0 && project.unpricedRecords >= project.records,
+        sessions: own,
+      };
+    })
+    .filter(({ tokens, costUsd }) => tokens > 0 || costUsd > 0)
+    .sort((left, right) =>
+      measure === "tokens" ? right.tokens - left.tokens : right.costUsd - left.costUsd,
+    );
+  const value = (row: { readonly tokens: number; readonly costUsd: number }) =>
+    measure === "tokens" ? row.tokens : row.costUsd;
+  const total = rows.reduce((sum, row) => sum + value(row), 0);
+  const peak = Math.max(0, ...rows.map(value));
+  const shown = showAll || rows.length <= LISTED_PROJECTS ? rows : rows.slice(0, LISTED_PROJECTS);
+  const hidden = rows.slice(shown.length);
+  const toggle = (key: string) => {
+    const next = new Set(open);
+    if (!next.delete(key)) next.add(key);
+    setOpen(next);
+  };
+
+  return (
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="border-b border-border text-right text-xs text-muted-foreground">
+          <th className="w-full py-2 pl-2 text-left font-normal">{period ?? <T>Project</T>}</th>
+          <th className="py-2 pl-6 font-normal">
+            <T>Cost</T>
+          </th>
+          <th className="hidden py-2 pl-6 font-normal sm:table-cell">
+            <T context="column heading, percentage share">Share</T>
+          </th>
+          <th className="py-2 pr-2 pl-6 font-normal">
+            <T>Tokens</T>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.length === 0 ? (
+          <tr>
+            <td colSpan={4} className="py-6 text-center text-muted-foreground">
+              <T>No activity in this window.</T>
+            </td>
+          </tr>
+        ) : null}
+        {shown.map((row) => {
+          const expanded = open.has(row.key);
+          const color = usageSeriesColor(slots.get(row.key));
+          return (
+            <Fragment key={row.key}>
+              <tr className="border-b border-border/50 text-right whitespace-nowrap text-muted-foreground tabular-nums transition-colors hover:bg-muted/50">
+                <td className="w-full max-w-0 py-2 pl-2 text-left">
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    disabled={row.sessions.length === 0}
+                    onClick={() => toggle(row.key)}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-sm text-left text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  >
+                    <ChevronRightIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                        expanded && "rotate-90",
+                        row.sessions.length === 0 && "invisible",
+                      )}
+                    />
+                    <span
+                      aria-hidden
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: color }}
+                    />
+                    <span className="truncate">{projectTitles.get(row.key) || gt`No project`}</span>
+                    <span className="hidden shrink-0 items-center gap-1 sm:flex">
+                      {row.providers.map((provider) => (
+                        <ProviderMark key={provider} provider={provider} className="size-3.5" />
+                      ))}
+                    </span>
+                  </button>
+                  <div
+                    aria-hidden
+                    className="mt-1.5 h-0.5 rounded-full"
+                    style={{
+                      width: `${peak > 0 ? Math.max(0.5, (value(row) / peak) * 100) : 0}%`,
+                      backgroundColor: color,
+                    }}
+                  />
+                </td>
+                <td className="py-2 pl-6 text-foreground">
+                  {row.unpriced ? <T>Unpriced</T> : formatCost(row.costUsd)}
+                </td>
+                <td className="hidden py-2 pl-6 sm:table-cell">
+                  {total > 0 ? formatPercent(value(row) / total, undefined, locale) : ""}
+                </td>
+                <td className="py-2 pr-2 pl-6">{formatTokens(row.tokens, locale)}</td>
+              </tr>
+              {expanded
+                ? row.sessions.slice(0, LISTED_PROJECTS).map((entry, index) => (
+                    <tr
+                      key={`${entry.session.sessionId ?? index}:${entry.session.model}`}
+                      className="border-b border-border/50 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+                    >
+                      <td className="w-full max-w-0 py-1.5 pl-10 text-left">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <ProviderMark
+                            provider={entry.session.provider}
+                            className="size-3.5 shrink-0"
+                          />
+                          <span className="truncate text-foreground">
+                            <SessionTitle session={entry.session} />
+                          </span>
+                          <span className="hidden shrink-0 sm:inline">{entry.session.model}</span>
+                        </span>
+                      </td>
+                      <td className="py-1.5 pl-6">{formatCost(entry.costUsd)}</td>
+                      <td className="hidden py-1.5 pl-6 sm:table-cell">
+                        {value(row) > 0
+                          ? formatPercent(value(entry) / value(row), undefined, locale)
+                          : ""}
+                      </td>
+                      <td className="py-1.5 pr-2 pl-6">{formatTokens(entry.tokens, locale)}</td>
+                    </tr>
+                  ))
+                : null}
+            </Fragment>
+          );
+        })}
+        {hidden.length > 0 ? (
+          <tr className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
+            <td className="py-2 pl-2 text-left">
+              <button
+                type="button"
+                aria-expanded={false}
+                onClick={() => setShowAll(true)}
+                className="flex items-center gap-2 rounded-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                {gt`${plural(
+                  { count: hidden.length },
+                  {
+                    one: part`${{ count: hidden.length }} more project`,
+                    other: part`${{ count: hidden.length }} more projects`,
+                  },
+                )}`}
+              </button>
+            </td>
+            <td className="py-2 pl-6">
+              {formatCost(hidden.reduce((sum, row) => sum + row.costUsd, 0))}
+            </td>
+            <td className="hidden py-2 pl-6 sm:table-cell">
+              {total > 0
+                ? formatPercent(
+                    hidden.reduce((sum, row) => sum + value(row), 0) / total,
+                    undefined,
+                    locale,
+                  )
+                : ""}
+            </td>
+            <td className="py-2 pr-2 pl-6">
+              {formatTokens(
+                hidden.reduce((sum, row) => sum + row.tokens, 0),
+                locale,
+              )}
+            </td>
+          </tr>
+        ) : null}
+      </tbody>
+    </table>
+  );
+}
+
+/** What the figures leave out, one line per host, model or plan. */
+function UsageGaps({ gaps }: { readonly gaps: readonly string[] }) {
+  const gt = useGT();
+  return (
+    <Popover>
+      <PopoverTrigger render={<InlineButton tone="muted" />} aria-label={gt`What is missing`}>
+        <TriangleAlertIcon className="size-3.5 text-warning" aria-hidden />
+        <span className="tabular-nums">{gaps.length}</span>
+      </PopoverTrigger>
+      <PopoverPopup side="bottom" align="start" className="max-w-sm">
+        <ul className="flex max-h-80 flex-col gap-1.5 overflow-auto text-xs text-muted-foreground">
+          {gaps.map((gap) => (
+            <li key={gap}>{gap}</li>
+          ))}
+        </ul>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+const legendChip = (on: boolean) =>
+  cn(
+    "flex min-h-6 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+    on
+      ? "border-primary bg-primary/10 text-foreground"
+      : "border-border text-muted-foreground hover:text-foreground",
+  );
+
+/** The chart's colours. A project's chip filters by it, and Other opens into what it sums up. */
+function UsageLegend({
+  series,
+  rest,
+  groupBy,
+  selected,
+  format,
+  onToggle,
+  onClear,
+}: {
+  readonly series: readonly UsageSeries[];
+  readonly rest: readonly UsageGroup[];
+  readonly groupBy: UsageGrouping;
+  readonly selected: ReadonlySet<string>;
+  readonly format: (value: number) => string;
+  readonly onToggle: (project: string) => void;
+  readonly onClear: () => void;
+}) {
+  const gt = useGT();
+  const isOn = (key: string) => groupBy === "project" && selected.has(key);
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {series.map(({ key, label, slot }) => {
+        const dot = (
+          <span
+            aria-hidden
+            className="size-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: usageSeriesColor(slot) }}
+          />
+        );
+        if (key !== null) {
+          return groupBy === "project" ? (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={isOn(key)}
+              onClick={() => onToggle(key)}
+              className={legendChip(isOn(key))}
+            >
+              {dot}
+              {label}
+            </button>
+          ) : (
+            <span key={key} className={legendChip(false)}>
+              {dot}
+              {label}
+            </span>
+          );
+        }
+        return (
+          <Menu key="rest">
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  className={legendChip(rest.some((group) => isOn(group.key)))}
+                />
+              }
+            >
+              {dot}
+              {gt`Other`} · {rest.length}
+              <ChevronDownIcon aria-hidden className="size-3.5" />
+            </MenuTrigger>
+            <MenuPopup align="start" className="max-h-96">
+              {rest.map((group) =>
+                groupBy === "project" ? (
+                  <MenuCheckboxItem
+                    key={group.key}
+                    checked={isOn(group.key)}
+                    closeOnClick={false}
+                    onCheckedChange={() => onToggle(group.key)}
+                  >
+                    <GroupRow label={group.label || gt`No project`} value={format(group.total)} />
+                  </MenuCheckboxItem>
+                ) : (
+                  <MenuItem key={group.key} disabled>
+                    <GroupRow label={group.label} value={format(group.total)} />
+                  </MenuItem>
+                ),
+              )}
+            </MenuPopup>
+          </Menu>
+        );
+      })}
+      {selected.size > 0 ? (
+        <button type="button" onClick={onClear} className={legendChip(false)}>
+          <XIcon aria-hidden className="size-3.5" />
+          <T>Clear</T>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function GroupRow({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <span className="flex w-full min-w-52 items-center justify-between gap-6">
+      <span className="max-w-60 truncate">{label}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{value}</span>
+    </span>
+  );
+}
+
+function UsageProjectFilter({
+  projects,
+  measure,
+  format,
+  slots,
+  selected,
+  onChange,
+}: {
+  readonly projects: readonly ProjectTotals[];
+  readonly measure: UsageMeasure;
+  readonly format: (value: number) => string;
+  readonly slots: UsageColorSlots;
+  readonly selected: ReadonlySet<string>;
+  readonly onChange: (selected: ReadonlySet<string>) => void;
+}) {
+  const gt = useGT();
+  const titleOf = (project: ProjectTotals | undefined) =>
+    project === undefined || project.key === NO_PROJECT_KEY ? gt`No project` : project.title;
+  const chosen = projects.filter(({ key }) => selected.has(key));
+  const label =
+    chosen.length === 0
+      ? gt`All projects`
+      : chosen.length === 1
+        ? titleOf(chosen[0])
+        : gt`${plural(
+            { count: chosen.length },
+            {
+              one: part`${{ count: chosen.length }} project`,
+              other: part`${{ count: chosen.length }} projects`,
+            },
+          )}`;
+  const value = (project: ProjectTotals) =>
+    measure === "tokens" ? project.totalTokens : project.costUsd;
+  const ranked = projects.toSorted((left, right) => value(right) - value(left));
+  // Only projects the chart colours; an older colour may belong to another one by now.
+  const colored = new Set(
+    ranked
+      .filter(({ key }) => key !== NO_PROJECT_KEY)
+      .slice(0, USAGE_SERIES_LIMIT)
+      .map(({ key }) => key),
+  );
+  return (
+    <Menu>
+      <MenuTrigger render={<InlineButton />} className="group/usage-project min-w-0 max-w-full">
+        <span className="min-w-0 truncate">{label}</span>
+        <ChevronDownIcon
+          className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-project:opacity-100 group-focus-visible/usage-project:opacity-100 group-data-popup-open/usage-project:opacity-100"
+          aria-hidden
+        />
+      </MenuTrigger>
+      <MenuPopup align="start" className="max-h-96">
+        <MenuCheckboxItem
+          checked={chosen.length === 0}
+          closeOnClick={false}
+          onCheckedChange={() => onChange(new Set())}
+        >
+          <T>All projects</T>
+        </MenuCheckboxItem>
+        <MenuSeparator />
+        {ranked.map((project) => (
+          <MenuCheckboxItem
+            key={project.key}
+            checked={selected.has(project.key)}
+            closeOnClick={false}
+            onCheckedChange={(checked) => {
+              const next = new Set(selected);
+              if (checked) next.add(project.key);
+              else next.delete(project.key);
+              onChange(next);
+            }}
+          >
+            <span className="flex w-full min-w-0 items-center gap-2">
+              <span
+                aria-hidden
+                className="size-2 shrink-0 rounded-full"
+                style={{
+                  backgroundColor: usageSeriesColor(
+                    colored.has(project.key) ? slots[project.key] : null,
+                  ),
+                }}
+              />
+              <GroupRow label={titleOf(project)} value={format(value(project))} />
+            </span>
+          </MenuCheckboxItem>
+        ))}
       </MenuPopup>
     </Menu>
   );

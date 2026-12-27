@@ -6,6 +6,7 @@ import {
   mergeAnsweredUsage,
   type EnvironmentUsageStatus,
 } from "@t3tools/client-runtime/state/usage-selection";
+import { buildUsageChart, type UsageMeasure } from "@t3tools/client-runtime/state/usage-chart";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -19,7 +20,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { UsageProviderChart, type UsageChartMetric } from "./UsageProviderChart";
+import { UsageChart, type UsageChartColumn } from "./UsageChart";
 import { UsageShareBar } from "./UsageShareBar";
 import {
   cacheHitRate,
@@ -32,12 +33,8 @@ import { PROVIDER_PRESENTATION } from "./usageProviders";
 import type { RequestTimingStat } from "@t3tools/contracts/usage";
 
 export interface UsageChartWindow {
-  readonly days: readonly string[];
-  readonly hours: readonly string[];
-  readonly resolution: "day" | "hour";
-  readonly timeZone: string;
-  readonly referenceTime: string | undefined;
-  readonly hour12: boolean;
+  readonly columns: readonly UsageChartColumn[];
+  readonly hourly: boolean;
 }
 
 export function UsageModelDialog({
@@ -45,13 +42,16 @@ export function UsageModelDialog({
   environments,
   metric,
   chartWindow,
+  formatCost,
   onSetPrice,
   onClose,
 }: {
   readonly model: ModelTotals;
   readonly environments: readonly EnvironmentUsageStatus[];
-  readonly metric: UsageChartMetric;
+  readonly metric: UsageMeasure;
   readonly chartWindow: UsageChartWindow;
+  /** API prices in dollars, or the paid share in euros. */
+  readonly formatCost: (value: number) => string;
   readonly onSetPrice: () => void;
   readonly onClose: () => void;
 }) {
@@ -61,15 +61,23 @@ export function UsageModelDialog({
     environments,
     (bucket) => bucket.provider === model.provider && bucket.model === model.model,
   );
-  const providers = [model.provider];
   const presentation = PROVIDER_PRESENTATION[model.provider];
   const costUnknown = isModelCostUnknown(model);
+  const measure = costUnknown ? "tokens" : metric;
+  const chart = buildUsageChart({
+    merged: usage,
+    periods: chartWindow.columns.map(({ key }) => key),
+    hourly: chartWindow.hourly,
+    groupBy: "model",
+    measure,
+    slots: {},
+  });
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
   const stats = [
-    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatUsd(model.costUsd, locale) },
+    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatCost(model.costUsd) },
     { label: gt`Tokens`, value: formatTokens(model.totalTokens, locale) },
-    perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatUsd(perMillion, locale) },
+    perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatCost(perMillion) },
     hitRate === null
       ? null
       : { label: gt`Cache hit`, value: formatPercent(hitRate, undefined, locale) },
@@ -113,17 +121,13 @@ export function UsageModelDialog({
             <ModelRequestTimingStats model={model} environments={environments} />
 
             {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
-            <UsageProviderChart
-              providers={providers}
-              days={chartWindow.days}
-              daily={usage.daily}
-              hours={chartWindow.hours}
-              hourly={usage.hourly}
-              metric={costUnknown ? "tokens" : metric}
-              referenceTime={chartWindow.referenceTime}
-              resolution={chartWindow.resolution}
-              timeZone={chartWindow.timeZone}
-              hour12={chartWindow.hour12}
+            <UsageChart
+              columns={chartWindow.columns}
+              series={chart.series}
+              format={(value) =>
+                measure === "tokens" ? formatTokens(value, locale) : formatCost(value)
+              }
+              minStep={measure === "tokens" ? 1 : 0.01}
             />
 
             <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
@@ -131,7 +135,7 @@ export function UsageModelDialog({
                 <UsageShareBar
                   label={gt`Cost by type`}
                   segments={costTypeSegments(usage.categoryCost)}
-                  format={(value: number) => formatUsd(value, locale)}
+                  format={formatCost}
                 />
               )}
               <UsageShareBar
@@ -143,7 +147,7 @@ export function UsageModelDialog({
                 <UsageShareBar
                   label={gt`Cost by speed`}
                   segments={speedCostSegments(usage.speedCost)}
-                  format={(value: number) => formatUsd(value, locale)}
+                  format={formatCost}
                   aside={<SpeedPremium premiumUsd={usage.speedCost.premium} />}
                 />
               ) : null}

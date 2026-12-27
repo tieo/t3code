@@ -643,8 +643,10 @@ const USAGE_COMMAND_LABELS: Record<
   string
 > = {
   "usage.cost": msg("Usage: Cost"),
+  "usage.paid": msg("Usage: Paid"),
   "usage.tokens": msg("Usage: Tokens"),
   "usage.limits": msg("Usage: Limits"),
+  "usage.period.hours": msg("Usage: Period: 5h"),
   "usage.period.day": msg("Usage: Period: Past 24h"),
   "usage.period.week": msg("Usage: Period: 7 days"),
   "usage.period.month": msg("Usage: Period: 30 days"),

@@ -61,6 +61,7 @@ const SEAT_RULES: Readonly<Record<string, SeatRules>> = {
   opencode: {
     commonOnly: "OpenCode relays the upstream provider's text; the common API-key rules read it.",
   },
+  githubCopilot: { commonOnly: "No seat-specific failure text of GitHub Copilot is known." },
   pi: { commonOnly: "No seat-specific failure text of Pi is known." },
   kiro: { commonOnly: "No seat-specific failure text of Kiro is known beyond `not logged in`." },
   muse: { commonOnly: "No seat-specific failure text of Muse is known." },

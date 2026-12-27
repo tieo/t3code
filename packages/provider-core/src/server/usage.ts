@@ -126,6 +126,11 @@ export type ProviderUsageReader<Config, R> =
       readonly kind: "transcripts";
       readonly provider: UsageProviderKind;
       readonly format: TranscriptUsageFormat<unknown>;
+      /**
+       * The session's working directory as the transcript path spells it, every character outside
+       * letters and digits written as a dash. Absent where paths do not carry it.
+       */
+      readonly encodedFolder?: (transcriptPath: string) => string | undefined;
       readonly resolveServiceTiers?: (
         records: readonly UsageRecord[],
       ) => Effect.Effect<ReadonlyMap<UsageRecord, UsageSpeed>, never, R>;
@@ -148,6 +153,8 @@ export type ProviderUsageReader<Config, R> =
   | (ProviderUsageRateModel & {
       readonly kind: "scan";
       readonly provider: UsageProviderKind;
+      /** Reads through the provider's service with the instance's sign-in, not from this machine. */
+      readonly signsIn?: true;
       /** Fails only when the whole usage read cannot go on; an unreadable source is a status. */
       readonly scan: (
         input: ProviderUsageScanInput<Config>,

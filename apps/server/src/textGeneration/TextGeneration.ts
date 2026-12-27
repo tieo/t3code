@@ -23,6 +23,8 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import { TextGenerationSessions } from "./TextGenerationSessions.ts";
+import { TextGenerationSession } from "@t3tools/provider-core/server/textGenerationSession";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 export type {
@@ -77,6 +79,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  const sessions = yield* TextGenerationSessions;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -193,6 +196,12 @@ export const make = Effect.gen(function* () {
           ),
         )
         .pipe(
+          Effect.provideService(TextGenerationSession, (nativeId) => {
+            const driver = snapshots.find(({ instanceId }) => instanceId === on.instanceId)?.driver;
+            return driver === undefined || !projectId
+              ? Effect.void
+              : sessions.record({ driver, nativeId, projectId });
+          }),
           Effect.mapError((error) =>
             error._tag === "TextGenerationError" && error.ranOn === undefined
               ? new TextGenerationError({

@@ -248,7 +248,12 @@ export const make = Effect.gen(function* () {
           Effect.result,
         );
       return result._tag === "Success"
-        ? { ...base, accounts: [], quotaAccounts: result.success.accounts }
+        ? {
+            ...base,
+            accounts: [],
+            quotaAccounts: result.success.accounts,
+            ...(result.success.fees === undefined ? {} : { fees: result.success.fees }),
+          }
         : { ...base, accounts: [], error: "Could not read the HTTP quota source." };
     }
     if (managementKey.length === 0) {

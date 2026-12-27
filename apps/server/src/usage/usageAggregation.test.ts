@@ -249,3 +249,98 @@ describe("makeUsageDayFormatter", () => {
     expect(toDay(Date.parse("2010-11-07T02:30:30Z"))).toBe("2010-11-07");
   });
 });
+
+describe("projects and sessions", () => {
+  const harbor = { project: { key: "p1", title: "Harbor" }, title: "Buy flow" };
+  const ledger = { project: { key: "p2", title: "Ledger" } };
+  const fill = (options: { includeSessions?: boolean; nameSessions?: boolean }) => {
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+      ...options,
+    });
+    for (let index = 0; index < 400; index += 1) {
+      const day = String(1 + (index % 10)).padStart(2, "0");
+      aggregator.add(
+        record({
+          sessionId: `session-${index}`,
+          timestampMs: Date.parse(`2026-08-${day}T10:00:00Z`),
+          totals: { ...record().totals, outputTokens: 50 + index },
+        }),
+        "/transcripts",
+        index % 3 === 0 ? {} : index % 3 === 1 ? harbor : ledger,
+      );
+    }
+    return aggregator.finish();
+  };
+  const total = (buckets: readonly { readonly totals: { readonly outputTokens: number } }[]) =>
+    buckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0);
+
+  it("splits every bucket by project without changing the sum", () => {
+    const { buckets } = fill({});
+    expect(new Set(buckets.map((bucket) => bucket.project))).toEqual(
+      new Set([undefined, "p1", "p2"]),
+    );
+    expect(total(buckets)).toBe(400 * 50 + (399 * 400) / 2);
+  });
+
+  it("lists large sessions and folds the rest so sessions add up to the buckets", () => {
+    const plain = fill({});
+    const { buckets, sessions = [] } = fill({ includeSessions: true });
+    expect(buckets).toEqual(plain.buckets);
+    const tokens = (bucket: (typeof buckets)[number]) =>
+      bucket.totals.uncachedInputTokens +
+      bucket.totals.cachedInputTokens +
+      bucket.totals.cacheCreationTokens +
+      bucket.totals.outputTokens;
+    for (const project of [undefined, "p1", "p2"]) {
+      const listed = sessions
+        .filter((session) => session.project === project)
+        .flatMap((session) => session.periods.map(([, count]) => count));
+      const counted = buckets.filter((bucket) => bucket.project === project).map(tokens);
+      expect(listed.reduce((sum, count) => sum + count, 0)).toBe(
+        counted.reduce((sum, count) => sum + count, 0),
+      );
+    }
+    expect(sessions.reduce((sum, session) => sum + session.sessions, 0)).toBe(400);
+    expect(sessions.length).toBeLessThan(250);
+    expect(sessions.find((session) => session.sessionId === "session-397")?.title).toBe("Buy flow");
+  });
+
+  it("adds sessions up without naming them when details are off", () => {
+    const { buckets, sessions = [] } = fill({ includeSessions: true, nameSessions: false });
+    expect(sessions).toHaveLength(3);
+    for (const session of sessions) {
+      expect([session.sessionId, session.threadId, session.title]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
+    expect(sessions.reduce((sum, session) => sum + session.sessions, 0)).toBe(400);
+    expect(buckets).toEqual(fill({}).buckets);
+  });
+
+  it("cuts an hourly read into ten-minute slots", () => {
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-07",
+      untilDay: "2026-08-07",
+      rates,
+      resolution: "hour",
+      sinceTimeMs: Date.parse("2026-08-07T04:00:00Z"),
+      untilTimeMs: Date.parse("2026-08-07T09:00:00Z"),
+      slotMs: 600_000,
+    });
+    for (const time of ["04:09:59", "04:10:00", "08:59:59"]) {
+      aggregator.add(record({ timestampMs: Date.parse(`2026-08-07T${time}Z`) }));
+    }
+    expect(aggregator.finish().buckets.map((bucket) => bucket.hourStart)).toEqual([
+      "2026-08-07T04:00:00.000Z",
+      "2026-08-07T04:10:00.000Z",
+      "2026-08-07T08:50:00.000Z",
+    ]);
+  });
+});

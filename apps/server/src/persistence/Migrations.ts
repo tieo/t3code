@@ -535,6 +535,7 @@ const migrationEntries = [
   [192, "RefreshEscapeSearchText", () => import("./Migrations/192_RefreshEscapeSearchText.ts")],
   [193, "WorkflowStepMessage", () => import("./Migrations/193_WorkflowStepMessage.ts")],
   [194, "RetireAgendaTriggers", () => import("./Migrations/194_RetireAgendaTriggers.ts")],
+  [195, "TextGenerationSessions", () => import("./Migrations/195_TextGenerationSessions.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
