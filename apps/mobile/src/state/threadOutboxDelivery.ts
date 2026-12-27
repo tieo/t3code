@@ -84,7 +84,9 @@ import {
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
-import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import * as Option from "effect/Option";
+
+import { environmentThreadDetails, environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
 import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
@@ -748,6 +750,27 @@ const deliveryCommand = <W, A, E>(
     }),
   );
 
+/** Forwarding landed on the intended thread: cancel its held backup copy. */
+const cancelHeldBackupCopy = Effect.fn("ThreadOutbox.cancelHeldBackupCopy")(function* (
+  queuedMessage: QueuedThreadMessage,
+) {
+  const held = queuedMessage.heldBackup;
+  if (!held) return;
+  const projection = Option.getOrNull(
+    appAtomRegistry.get(
+      environmentThreadDetails.stateAtom({ environmentId: held.environmentId, threadId: held.threadId }),
+    ).data,
+  );
+  const heldRun = projection?.runs.find(
+    (run) => run.userMessageId === held.messageId && run.status === "queued",
+  );
+  if (!heldRun) return;
+  yield* deliveryCommand(threadEnvironment.cancelQueuedRun, {
+    environmentId: held.environmentId,
+    input: { threadId: held.threadId, runId: heldRun.runId },
+  });
+});
+
 function reportCommandFailure(
   queuedMessage: QueuedThreadMessage,
   commandResult: AtomCommandResult<unknown, unknown>,
@@ -1117,6 +1140,7 @@ export function createThreadOutboxDelivery(): {
       deliveredSequence(deliveryResult),
     );
     if (outcome !== "removed") return yield* retryDelivery;
+    yield* cancelHeldBackupCopy(queuedMessage);
     acknowledgedExistingThreadMessageIds.delete(persistedMessage.messageId);
   });
 
@@ -1315,6 +1339,7 @@ export function createThreadOutboxDelivery(): {
       return yield* recoverEditedCreationAfterDelivery(persistedMessage);
     }
     if (outcome !== "removed") return yield* retryDelivery;
+    yield* cancelHeldBackupCopy(queuedMessage);
   });
 
   /** The head of one thread's queue, as the inputs stand now. */

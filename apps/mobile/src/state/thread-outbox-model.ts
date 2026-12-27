@@ -80,6 +80,13 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
+  heldBackup: Schema.optional(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      messageId: MessageId,
+    }),
+  ),
   createdAt: IsoDateTime,
 });
 
@@ -122,6 +129,15 @@ export interface QueuedThreadMessage {
   /** Starts a new provider session (`/clear`). */
   readonly freshContext?: boolean;
   readonly creation?: QueuedThreadCreation;
+  /**
+   * A held copy in a backup inbox on another environment, deposited while this
+   * thread could not take the message. Delivery here cancels that copy.
+   */
+  readonly heldBackup?: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+  };
   readonly createdAt: string;
 }
 

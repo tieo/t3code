@@ -19,6 +19,10 @@ import {
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
+import {
+  backupComposerMessage,
+  threadNeedsBackup,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
@@ -147,11 +151,13 @@ import {
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
-import { queuedMessagePickBasis } from "./thread-outbox-model";
+import { queuedMessagePickBasis, type QueuedThreadMessage } from "./thread-outbox-model";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { readThreadShell } from "./entities";
+import { serverEnvironment } from "./server";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -305,6 +311,9 @@ export function useThreadComposerState(input: {
   });
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
     label: "edit queued message",
+    reportFailure: false,
+  });
+  const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
@@ -983,6 +992,67 @@ export function useThreadComposerState(input: {
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
+    // Held mail: while this thread cannot take the message (wedged runtime or
+    // seat/network block), a declared backup inbox on another environment
+    // holds a copy queued without starting a turn that could answer it. This
+    // outbox entry stays the forwarding source of truth; delivery cancels the
+    // held copy (see threadOutboxDelivery).
+    let heldBackup: QueuedThreadMessage["heldBackup"];
+    if (
+      !freshContext &&
+      attachments.length === 0 &&
+      threadNeedsBackup(selectedThreadShell) &&
+      readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      const backup = backupComposerMessage({
+        source: {
+          environmentId: selectedThreadShell.environmentId,
+          threadId: selectedThreadShell.id,
+        },
+        text,
+        inboxes: serverConfig?.settings.messageBackupInboxes,
+        read: (ref) => {
+          if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) {
+            return null;
+          }
+          const shell = readThreadShell(ref);
+          if (!shell) return null;
+          return {
+            shell,
+            label: String(ref.environmentId),
+            inboxes: appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
+              ?.settings.messageBackupInboxes,
+          };
+        },
+      });
+      if (backup) {
+        const heldMetadata = makeQueuedMessageMetadata();
+        const heldMessageId = MessageId.make(heldMetadata.messageId);
+        const heldResult = await startThreadTurn({
+          environmentId: backup.ref.environmentId,
+          input: {
+            commandId: CommandId.make(heldMetadata.commandId),
+            threadId: backup.ref.threadId,
+            message: {
+              messageId: heldMessageId,
+              role: "user",
+              text: backup.text,
+              attachments: [],
+            },
+            runtimeMode: backup.shell.runtimeMode,
+            interactionMode: backup.shell.interactionMode,
+            dispatchMode: "queue",
+          },
+        });
+        if (heldResult._tag !== "Failure") {
+          heldBackup = {
+            environmentId: backup.ref.environmentId,
+            threadId: backup.ref.threadId,
+            messageId: heldMessageId,
+          };
+        }
+      }
+    }
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({
@@ -1014,6 +1084,7 @@ export function useThreadComposerState(input: {
           ? {}
           : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
+      ...(heldBackup ? { heldBackup } : {}),
       createdAt: metadata.createdAt,
     });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });

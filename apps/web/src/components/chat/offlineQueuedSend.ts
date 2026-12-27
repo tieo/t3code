@@ -1,5 +1,5 @@
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { create } from "zustand";
 
 import type { ComposerSubmissionIntent } from "../../composer-logic";
@@ -15,6 +15,16 @@ export interface OfflineQueuedComposerSend {
   readonly prompt: string;
   readonly dispatchMode: ComposerDispatchMode;
   readonly submissionIntent: ComposerSubmissionIntent;
+  /**
+   * The held copy deposited in a backup inbox on another environment while this
+   * send waits. Forwarding this entry to its own thread cancels that copy, so
+   * the message lands exactly once, on the thread it was written for.
+   */
+  readonly heldBackup?: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+  };
 }
 
 const useOfflineQueuedSendStore = create<{
