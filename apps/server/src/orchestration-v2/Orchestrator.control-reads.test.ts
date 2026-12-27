@@ -4311,9 +4311,10 @@ it.effect("keeps a sidebar correction through replay and rejects a late declarat
     const [candidate] = yield* projections.getSettlementCandidates(threadId);
     assert.deepEqual(candidate?.attentionDeclaration, attentionDeclaration);
     assert.equal((yield* projections.getThreadShell(threadId))?.attention?.kind, "unclassified");
-    const attention = { runId, sourceRunId: runId, kind: "maybe" as const, pattern: "match" };
+    const attention = { runId, sourceRunId: runId, kind: "routine" as const, pattern: "match" };
     yield* orchestrator.dispatch({ ...command("decision"), attention });
-    const attentionMove = { runId, from: "maybe" as const, to: "result" as const };
+    const snapshotAt = (yield* projections.getThread(threadId)).updatedAt;
+    const attentionMove = { runId, from: "routine" as const, to: "result" as const };
     yield* orchestrator.dispatch({ ...command("correct"), attentionMove });
     yield* orchestrator.dispatch({ ...command("repeat"), attention });
     assert.isTrue(
@@ -4329,6 +4330,23 @@ it.effect("keeps a sidebar correction through replay and rejects a late declarat
     const [corrected] = yield* projections.getSettlementCandidates(threadId);
     assert.deepEqual(corrected?.attentionFeedback, { move: attentionMove, pattern: "match" });
     assert.equal((yield* projections.getThreadShell(threadId))?.attention?.kind, "result");
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("stale-snooze"),
+      threadId,
+      snapshotAt,
+      snoozedUntil: DateTime.formatIso(DateTime.add(completedAt, { hours: 1 })),
+      snoozeReason: "signal:job",
+    });
+    const afterSnooze = yield* projections.getThread(threadId);
+    yield* orchestrator.dispatch({
+      type: "thread.auto-settle",
+      commandId: CommandId.make("stale-settle"),
+      threadId,
+      snapshotAt,
+    });
+    const afterSettle = yield* projections.getThread(threadId);
+    assert.deepEqual([afterSnooze.snoozedUntil, afterSettle.settledOverride], [null, null]);
   }).pipe(Effect.provide(layerTest)),
 );
 

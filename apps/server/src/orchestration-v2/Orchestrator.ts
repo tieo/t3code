@@ -294,6 +294,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import { protectsReview } from "./threadAttention.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -7700,6 +7701,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.snooze") {
       const projection = yield* loadSnoozeRecords(command);
       if (command.snapshotAt !== undefined && threadHasUnfinishedWork(projection)) return;
+      // Sidebar corrections leave updatedAt unchanged, so the timestamp alone cannot invalidate a sweep.
+      if (command.snapshotAt !== undefined && protectsReview(thread.attention)) {
+        const shell = yield* projectionStore
+          .getThreadShell(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (shell?.latestRunId === thread.attention?.runId) return;
+      }
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
       if (
         Option.isNone(parsedSnoozedUntil) ||
@@ -21723,6 +21731,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const latest = latestExecutedRun(runs);
+        if (latest && thread.attention?.runId === latest.id && protectsReview(thread.attention))
+          break;
         // latestExecutedRun skips a continuation cancelled by another restart before it started.
         const restartChain =
           latest === null

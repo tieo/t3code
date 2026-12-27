@@ -35,7 +35,12 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
-import { decideThreadAttention, needsReview, routineReceipt } from "./threadAttention.ts";
+import {
+  decideThreadAttention,
+  needsReview,
+  protectsReview,
+  routineReceipt,
+} from "./threadAttention.ts";
 import { isDecisionQuestion } from "./decisionQuestion.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -694,11 +699,7 @@ export const make = Effect.gen(function* () {
                 attention,
               });
             }
-            if (
-              attention.kind === "input" ||
-              attention.kind === "result" ||
-              attention.kind === "maybe"
-            ) {
+            if (protectsReview(attention)) {
               // No deadline, job, or subsequent sweep may dispose of a disputed result.
               review.add(id);
               waitingSnoozedIds.add(id);

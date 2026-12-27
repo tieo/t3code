@@ -1478,6 +1478,22 @@ describe("delegated limit recovery sweep", () => {
       feedback,
     };
     expect(decideThreadAttention(repeated).kind).toBe("result");
+    const repeatedNotice = { ...repeated, text: "Report ready for review." };
+    const notice = decideThreadAttention(repeatedNotice);
+    const correctedNotice = {
+      ...repeatedNotice,
+      runId,
+      declaration: { runId, vote: "result" as const },
+      feedback: {
+        move: { runId: previousId, from: "result" as const, to: "maybe" as const },
+        pattern: notice.pattern!,
+      },
+    };
+    expect(decideThreadAttention(correctedNotice).kind).toBe("maybe");
+    expect(decideThreadAttention({ ...correctedNotice, hasOutput: true }).kind).toBe("result");
+    expect(decideThreadAttention({ ...correctedNotice, text: "What should I review?" }).kind).toBe(
+      "input",
+    );
     expect(decideThreadAttention({ ...repeated, text: "Checks passed." }).kind).toBe("maybe");
     expect(
       decideThreadAttention({ ...repeated, text: "No changes. The new tab is live." }).kind,

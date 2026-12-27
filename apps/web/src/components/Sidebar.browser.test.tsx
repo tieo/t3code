@@ -1617,6 +1617,14 @@ describe("sidebar thread card layout", () => {
   it("keeps Maybe collapsed until requested and keeps open decisions above it", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
+    const key = "t3code:sidebar:maybe-expanded";
+    const saved = window.localStorage.getItem(key);
+    stack.defer(() =>
+      saved === null
+        ? window.localStorage.removeItem(key)
+        : window.localStorage.setItem(key, saved),
+    );
+    window.localStorage.removeItem(key);
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
@@ -1667,7 +1675,7 @@ describe("sidebar thread card layout", () => {
 
     await using screen = await render(
       <SidebarProvider>
-        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+        <div className="flex h-[500px] w-64 min-w-0 flex-col overflow-hidden">
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </div>
       </SidebarProvider>,
@@ -1679,7 +1687,38 @@ describe("sidebar thread card layout", () => {
     await expect.element(screen.getByText("Duplicate report")).not.toBeInTheDocument();
     await userEvent.click(toggle);
     await expect.element(screen.getByText("Duplicate report").first()).toBeVisible();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    const rowBox = (title: string) =>
+      screen
+        .getByText(title)
+        .first()
+        .element()
+        .closest("[data-sidebar-row]")!
+        .getBoundingClientRect();
+    await expect
+      .poll(() => {
+        const button = toggle.element();
+        const viewport = button
+          .closest('[data-slot="scroll-area-viewport"]')!
+          .getBoundingClientRect();
+        const question = rowBox("Choose an account");
+        const header = button.getBoundingClientRect();
+        const report = rowBox("Duplicate report");
+        return (
+          [question, header, report].every(
+            (box) =>
+              box.width > 0 &&
+              box.height > 0 &&
+              box.top >= viewport.top - 1 &&
+              box.bottom <= viewport.bottom + 1,
+          ) &&
+          question.bottom <= header.top + 1 &&
+          header.bottom <= report.top + 1
+        );
+      })
+      .toBe(true);
     await userEvent.click(toggle);
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     await expect.element(screen.getByText("Duplicate report")).not.toBeInTheDocument();
   });
 

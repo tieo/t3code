@@ -12,6 +12,10 @@ import { isDecisionQuestion } from "./decisionQuestion.ts";
 export const routineReceipt =
   /^(?:ok|acknowledged|no (?:new )?(?:action (?:taken|needed|required)|changes?|findings?)|(?:health )?checks? passed|all checks passed)[.!]?$/iu;
 
+export function protectsReview(attention: ThreadAttention | undefined) {
+  return attention?.kind === "input" || attention?.kind === "result" || attention?.kind === "maybe";
+}
+
 export function needsReview(thread: {
   readonly latestAssistantTextTail?: string | undefined;
   readonly hasReviewOutput?: boolean | undefined;
@@ -58,10 +62,13 @@ export function decideThreadAttention(input: {
   if (isDecisionQuestion(text) || vote === "input") return current("input");
   // A later automated receipt cannot acknowledge the user's earlier request or result.
   if (!human && previous?.kind === "input") return { ...previous, runId };
-  if (input.hasOutput || needsReview({ latestAssistantTextTail: text })) return current("result");
+  const correction =
+    pattern && input.feedback?.pattern === pattern ? input.feedback.move : undefined;
+  if (input.hasOutput || (!correction && needsReview({ latestAssistantTextTail: text })))
+    return current("result");
   if (!human && previous?.kind === "result" && (vote !== "result" || receipt))
     return { ...previous, runId };
-  if (pattern && input.feedback?.pattern === pattern) return current(input.feedback.move.to);
+  if (correction) return current(correction.to);
   if (vote === "result") return current(receipt ? "maybe" : "result");
   // A pre-upgrade turn or a missing provider call expresses no disagreement. Preserve
   // its place without giving an automatic receipt a new Done badge.
