@@ -5,9 +5,16 @@ import {
   type ProviderSetupInput,
   ProviderSetupError,
 } from "@t3tools/contracts/providerSetup";
-import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import { AntigravitySettings, CodexSettings } from "@t3tools/contracts/settings";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
-import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+import {
+  isVendorCliInstallDriver,
+  vendorCliBinary,
+  vendorCliInstallCommand,
+  vendorCliInstallDrivers,
+  type VendorCliInstallDriver,
+} from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,11 +38,9 @@ import {
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
-const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
-const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
 const isTerminal = (state: ProviderInstallState) =>
   state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
 
@@ -85,6 +90,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
+  const platform = yield* HostProcess.Platform;
 
   const readEntries = Effect.fn("ProviderInstallation.readEntries")(function* (
     instanceId: ProviderInstanceId,
@@ -198,7 +204,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const driver = instance?.driverKind;
-    if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE) {
+    if (driver === undefined || !isVendorCliInstallDriver(driver)) {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
@@ -229,7 +235,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         Effect.mapError(invalidConfig),
       );
       const binaryPath = config.binaryPath.trim();
-      if (refuseCustomExecutable && binaryPath && binaryPath !== "codex") {
+      if (refuseCustomExecutable && binaryPath && binaryPath !== vendorCliBinary(driver)) {
         return yield* customExecutable();
       }
       // Managed setup keeps T3's private download; any other Codex uses OpenAI's script.
@@ -237,21 +243,31 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         ? { driver, route: managedRoute(codexInstallation) }
         : { driver, route: vendorRoute("codex", env) };
     }
-    if (driver === CLAUDE) {
-      const config = yield* decodeClaudeSettings(entry?.config ?? {}).pipe(
+    if (driver === ANTIGRAVITY) {
+      const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
         Effect.mapError(invalidConfig),
       );
-      const binaryPath = config.binaryPath.trim();
-      if (refuseCustomExecutable && binaryPath && binaryPath !== "claude") {
-        return yield* customExecutable();
-      }
-      return { driver, route: vendorRoute("claudeAgent", env) };
+      if (refuseCustomExecutable && config.binaryPath) return yield* customExecutable();
+      return { driver, route: antigravityRoute(env) };
     }
-    const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
-      Effect.mapError(invalidConfig),
-    );
-    if (refuseCustomExecutable && config.binaryPath) return yield* customExecutable();
-    return { driver, route: antigravityRoute(env) };
+    const config = entry?.config;
+    const binary = hasBinaryPath(config) ? config.binaryPath.trim() : "";
+    if (refuseCustomExecutable && binary && binary !== vendorCliBinary(driver)) {
+      return yield* customExecutable();
+    }
+    if (
+      refuseCustomExecutable &&
+      (vendorCliInstallCommand(driver, platform === "win32" ? "windows" : "linux") === null ||
+        (Schema.is(Schema.Struct({ serverUrl: Schema.String }))(config) &&
+          config.serverUrl.trim() !== ""))
+    ) {
+      return yield* new ProviderSetupError({
+        instanceId,
+        operation,
+        detail: "No local vendor installation is available for this instance.",
+      });
+    }
+    return { driver, route: vendorRoute(driver, env) };
   });
 
   const failure = (instanceId: ProviderInstanceId) => (error: InstallationError) =>
@@ -308,10 +324,9 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
     Effect.forkIn(scope),
   );
-  for (const [vendorDriver, driver] of [
-    ["claudeAgent", CLAUDE],
-    ["codex", CODEX],
-  ] as const) {
+  for (const vendorDriver of vendorCliInstallDrivers) {
+    if (vendorDriver === ANTIGRAVITY) continue;
+    const driver = ProviderDriverKind.make(vendorDriver);
     yield* vendorInstallation.changes(vendorDriver).pipe(
       succeededOnce,
       Stream.runForEach(() => refreshDriverInstances(driver).pipe(Effect.ignore({ log: true }))),

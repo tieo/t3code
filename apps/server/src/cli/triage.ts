@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadlinePromises from "node:readline/promises";
 
-import { vendorCliInstaller } from "@t3tools/shared/vendorCliInstall";
+import { vendorCliInstallDrivers, vendorCliInstaller } from "@t3tools/shared/vendorCliInstall";
 import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -35,45 +35,10 @@ interface TriageAgent {
   readonly promptArgs?: ReadonlyArray<string>;
 }
 
-const triageCli = (driver: string) => {
+const TRIAGE_AGENTS: ReadonlyArray<TriageAgent> = vendorCliInstallDrivers.map((driver) => {
   const definition = vendorCliInstaller(driver)!;
-  return { command: definition.binary, label: definition.label };
-};
-
-const TRIAGE_AGENTS = [
-  {
-    id: "claude",
-    ...triageCli("claudeAgent"),
-    stateDirEnv: "CLAUDE_CONFIG_DIR",
-    defaultStateDir: ".claude",
-  },
-  {
-    id: "codex",
-    ...triageCli("codex"),
-    stateDirEnv: "CODEX_HOME",
-    defaultStateDir: ".codex",
-  },
-  {
-    id: "antigravity",
-    ...triageCli("antigravity"),
-    stateDirEnv: "GEMINI_HOME",
-    defaultStateDir: ".gemini",
-    promptArgs: ["--prompt-interactive"],
-  },
-  {
-    id: "muse",
-    ...triageCli("muse"),
-    stateDirEnv: "XDG_STATE_HOME",
-    defaultStateDir: ".local/state",
-  },
-  {
-    id: "opencode",
-    ...triageCli("opencode"),
-    stateDirEnv: "XDG_DATA_HOME",
-    defaultStateDir: ".local/share",
-    promptArgs: ["--prompt"],
-  },
-] as const satisfies ReadonlyArray<TriageAgent>;
+  return { ...definition.triage, command: definition.binary, label: definition.label };
+});
 
 const resolveAgentStateDir = (agent: TriageAgent) =>
   process.env[agent.stateDirEnv]?.trim() || NodePath.join(NodeOS.homedir(), agent.defaultStateDir);

@@ -1,3 +1,4 @@
+import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL } from "@t3tools/contracts/settings";
@@ -47,7 +48,10 @@ import {
   type ProviderDriver,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -102,15 +106,22 @@ export const MuseDriver: ProviderDriver<
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const hostEnvironment = yield* HostProcess.Environment;
     // Drop an inherited META_API_KEY so Muse uses its login; an instance value still wins.
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(
-      environment,
-      makeMuseEnvironment(hostEnvironment),
+    const processEnvironment = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, makeMuseEnvironment(hostEnvironment)),
     );
     const effectiveConfig = {
       ...config,
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies MuseSettings;
+    const platform = yield* HostProcess.Platform;
+    const setup = {
+      canAuthenticate: false,
+      documentationUrl: "https://dev.meta.ai/docs/muse-code",
+      canInstall:
+        ["", "muse"].includes(effectiveConfig.binaryPath.trim()) &&
+        vendorCliInstallCommand(DRIVER_KIND, platform === "win32" ? "windows" : "linux") !== null,
+    };
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -170,6 +181,15 @@ export const MuseDriver: ProviderDriver<
           : undefined;
       return latestVersion !== undefined ? { ...capabilities, latestVersion } : capabilities;
     });
+    const signedOutMessage = "Muse Code is not signed in.";
+    const collectUsageOutput = <E>(stream: Stream.Stream<Uint8Array, E>) =>
+      stream.pipe(
+        Stream.decodeText(),
+        Stream.runFold(
+          () => "",
+          (text, chunk) => `${text}${chunk}`.slice(-65_536),
+        ),
+      );
     // An idle instance's limits come from `muse usage --json` under the
     // instance's own environment, so a seat nobody runs still reads.
     const checkUsageLimits = Effect.gen(function* () {
@@ -178,17 +198,8 @@ export const MuseDriver: ProviderDriver<
           env: processEnvironment,
         }),
       );
-      const [out, exitCode] = yield* Effect.all(
-        [
-          child.stdout.pipe(
-            Stream.decodeText(),
-            Stream.runFold(
-              () => "",
-              (text, chunk) => `${text}${chunk}`.slice(-65_536),
-            ),
-          ),
-          child.exitCode,
-        ],
+      const [out, stderr, exitCode] = yield* Effect.all(
+        [collectUsageOutput(child.stdout), collectUsageOutput(child.stderr), child.exitCode],
         { concurrency: "unbounded" },
       );
       yield* child.kill().pipe(Effect.ignore);
@@ -198,7 +209,12 @@ export const MuseDriver: ProviderDriver<
         makeUnavailableUsageLimits({
           checkedAt,
           reason: "probeFailed",
-          message: "Muse's usage answer held no session and weekly windows.",
+          message:
+            exitCode !== 0 &&
+            !processEnvironment.META_API_KEY &&
+            /^muse usage: not logged in: run `muse login` first$/m.test(stderr.trim())
+              ? signedOutMessage
+              : "Muse's usage answer held no session and weekly windows.",
         })
       );
     }).pipe(
@@ -221,7 +237,7 @@ export const MuseDriver: ProviderDriver<
     const verifyAccount = Effect.fn("MuseDriver.verifyAccount")(function* (
       provider: ServerProvider,
     ) {
-      if (!provider.enabled || provider.status !== "ready" || provider.auth.status !== "unknown")
+      if (!provider.enabled || !provider.installed || provider.auth.status !== "unknown")
         return provider;
       const limits = provider.usageLimits;
       const now = yield* Clock.currentTimeMillis;
@@ -230,7 +246,11 @@ export const MuseDriver: ProviderDriver<
         limits && age >= 0 && age < Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL)
           ? limits
           : yield* checkUsageLimits;
-      if (usage.unavailable || !usage.windows.length) return provider;
+      if (usage.unavailable?.message === signedOutMessage) {
+        return { ...provider, auth: { status: "unauthenticated" as const } };
+      }
+      if (usage.unavailable || !usage.windows.length || provider.status !== "ready")
+        return provider;
       return {
         ...provider,
         auth: { ...provider.auth, status: "authenticated" as const },
@@ -255,7 +275,7 @@ export const MuseDriver: ProviderDriver<
         makePendingMuseProvider(settings.provider).pipe(Effect.map(stampIdentity)),
       checkUsageLimits,
       checkProvider: checkMuseProviderStatus(effectiveConfig, processEnvironment, cwd).pipe(
-        Effect.map(stampIdentity),
+        Effect.map((snapshot) => stampIdentity({ ...snapshot, setup })),
         Effect.flatMap(withLatestUsage),
         Effect.flatMap(verifyAccount),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

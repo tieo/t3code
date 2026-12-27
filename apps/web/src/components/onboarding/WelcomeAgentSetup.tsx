@@ -35,7 +35,7 @@ import {
   type AgentSetupStep,
   type WelcomeSetupStep,
 } from "../../onboarding/welcomeSetup.logic";
-import { isFirstClassAgentDriver, welcomeAgentState } from "../../onboarding/welcomePage.logic";
+import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -961,9 +961,7 @@ function StepBody({
       const startError = setup.installErrors.get(instanceId) ?? null;
       const failed = startError !== null || install?.phase === "failed";
       const installerNote = vendorInstallerNote(provider, install);
-      const command = isFirstClassAgentDriver(provider.driver)
-        ? vendorCliInstallCommand(provider.driver, platform)
-        : null;
+      const command = vendorCliInstallCommand(provider.driver, platform);
       return (
         <>
           {title}

@@ -78,7 +78,6 @@ import { resolveOnboardingProviderLoginCommand } from "../../onboarding/provider
 import {
   groupWelcomeAgents,
   isBrokenVersion,
-  isFirstClassAgentDriver,
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
@@ -552,9 +551,7 @@ function terminalCommandFor(provider: ServerProvider, serverConfig: WelcomeServe
   if (provider.installed) {
     return resolveOnboardingProviderLoginCommand(provider, serverConfig.settings, os);
   }
-  return isFirstClassAgentDriver(provider.driver)
-    ? vendorCliInstallCommand(provider.driver, os)
-    : null;
+  return vendorCliInstallCommand(provider.driver, os);
 }
 
 // Shared by the page (to enable Start) and the agents section, so both agree on what is ready.

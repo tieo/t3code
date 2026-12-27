@@ -1,3 +1,4 @@
+import { vendorCliInstaller } from "@t3tools/shared/vendorCliInstall";
 import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { type M, mSource, msg, type Msg } from "gt-i18n";
@@ -51,12 +52,6 @@ export const providerNeedsInstall = (
   provider: Pick<ServerProvider, "enabled" | "installed" | "setup">,
 ): boolean => provider.enabled && !provider.installed && provider.setup?.canInstall === true;
 
-const VENDORS: Readonly<Record<string, string>> = {
-  antigravity: "Google",
-  claudeAgent: "Anthropic",
-  codex: "OpenAI",
-};
-
 /**
  * Said before an install that runs the vendor's own script, which works outside T3 Code's folder.
  * Null where T3 Code downloads a copy of its own: Codex for a ChatGPT account, and an Antigravity
@@ -66,7 +61,7 @@ export function vendorInstallerNote(
   provider: Pick<ServerProvider, "driver" | "installed" | "runtimePaths">,
   installation: Pick<ProviderInstallState, "canRemove"> | null,
 ): Msg | string | null {
-  const vendor = VENDORS[provider.driver];
+  const vendor = vendorCliInstaller(provider.driver)?.vendor;
   return vendor === undefined ||
     provider.installed ||
     // Only a Codex that T3 Code manages names its folders.

@@ -11,6 +11,8 @@ import {
   type VendorCliInstallDriver,
   vendorCliBinary,
   vendorCliInstallCommand,
+  vendorCliInstallDrivers,
+  vendorCliInstaller,
 } from "@t3tools/shared/vendorCliInstall";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -80,11 +82,6 @@ export class VendorCliInstallation extends Context.Service<
   }
 >()("t3/provider/VendorCliInstallation") {}
 
-const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
-  claudeAgent: "Claude Code",
-  codex: "Codex",
-  antigravity: "Antigravity",
-};
 const SCRIPT_TIMEOUT = "15 minutes";
 const VERSION_TIMEOUT = "30 seconds";
 const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u;
@@ -113,22 +110,17 @@ export interface VendorCliInstallationOptions {
 }
 
 function defaultScriptCommand(driver: VendorCliInstallDriver, platform: NodeJS.Platform) {
+  const script = vendorCliInstallCommand(driver, platform === "win32" ? "windows" : "linux");
+  if (script === null) return null;
   if (platform === "win32") {
     return {
       command: "powershell.exe",
-      args: [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        vendorCliInstallCommand(driver, "windows"),
-      ],
+      args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
     };
   }
   return {
     command: "/bin/sh",
-    args: ["-c", vendorCliInstallCommand(driver, platform === "darwin" ? "darwin" : "linux")],
+    args: ["-c", script],
   };
 }
 
@@ -156,11 +148,11 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     canRemove: false,
     message: null,
   });
-  const states = {
-    claudeAgent: yield* SubscriptionRef.make(idle("claudeAgent")),
-    codex: yield* SubscriptionRef.make(idle("codex")),
-    antigravity: yield* SubscriptionRef.make(idle("antigravity")),
-  } satisfies Record<VendorCliInstallDriver, SubscriptionRef.SubscriptionRef<ProviderInstallState>>;
+  const states = new Map(
+    yield* Effect.forEach(vendorCliInstallDrivers, (driver) =>
+      SubscriptionRef.make(idle(driver)).pipe(Effect.map((state) => [driver, state] as const)),
+    ),
+  );
   // The one install running per driver. While it runs, its operation is the driver's state.
   const running = new Map<
     VendorCliInstallDriver,
@@ -187,7 +179,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     driver: VendorCliInstallDriver,
     env: NodeJS.ProcessEnv,
   ) {
-    const name = DISPLAY_NAMES[driver];
+    const name = vendorCliInstaller(driver)!.label;
     const missing = () =>
       failure(driver, "verify", `The ${name} installer finished, but T3 Code cannot find the CLI.`);
     const executablePath = yield* resolveCommandPath(vendorCliBinary(driver), { env }).pipe(
@@ -236,6 +228,12 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     env: NodeJS.ProcessEnv,
   ) {
     const script = scriptCommand(driver, platform);
+    if (script === null)
+      return yield* failure(
+        driver,
+        "install",
+        "No vendor installer is available on this platform.",
+      );
     return yield* Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(script.command, script.args, {
@@ -259,7 +257,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
             failure(
               driver,
               "install",
-              `The ${DISPLAY_NAMES[driver]} installer took too long and was stopped.`,
+              `The ${vendorCliInstaller(driver)!.label} installer took too long and was stopped.`,
             ),
           ),
       }),
@@ -269,7 +267,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           : failure(
               driver,
               "install",
-              `Could not run the ${DISPLAY_NAMES[driver]} installer.`,
+              `Could not run the ${vendorCliInstaller(driver)!.label} installer.`,
               cause,
             ),
       ),
@@ -278,8 +276,8 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
 
   const start = Effect.fn("VendorCliInstallation.start")(function* (input: VendorCliInstallInput) {
     const { driver } = input;
-    const state = states[driver];
-    const name = DISPLAY_NAMES[driver];
+    const state = states.get(driver)!;
+    const name = vendorCliInstaller(driver)!.label;
     const verify = input.verify ?? probeBinary(driver, input.env);
     return yield* gate.withPermit(
       Effect.gen(function* () {
@@ -464,7 +462,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     driver: VendorCliInstallDriver,
     operationId: string,
   ) {
-    const state = states[driver];
+    const state = states.get(driver)!;
     // Only this driver's operations: another driver's id never cancels its install.
     const active = running.get(driver);
     if (active?.operationId === operationId) {
@@ -483,9 +481,9 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     start,
     cancel,
     state: Effect.fn("VendorCliInstallation.state")(function* (driver) {
-      return yield* SubscriptionRef.get(states[driver]);
+      return yield* SubscriptionRef.get(states.get(driver)!);
     }),
-    changes: (driver) => SubscriptionRef.changes(states[driver]),
+    changes: (driver) => SubscriptionRef.changes(states.get(driver)!),
   });
 });
 
