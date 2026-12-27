@@ -3736,7 +3736,8 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
 }
 
 interface MarkdownHost {
-  readonly markdownLinkRequest: { current: AbortController | null };
+  readonly beginMarkdownLinkRequest: () => AbortController;
+  readonly cancelMarkdownLinkRequest: () => void;
   readonly markdownLinkScope: string;
   readonly openPreview: (
     scope: string,
@@ -3807,7 +3808,8 @@ function useThreadMarkdown(
   storedMediaSizes: Record<string, { readonly width: number; readonly height: number }>,
 ) {
   const {
-    markdownLinkRequest,
+    beginMarkdownLinkRequest,
+    cancelMarkdownLinkRequest,
     markdownLinkScope,
     openPreview,
     onPressPreview,
@@ -4036,9 +4038,7 @@ function useThreadMarkdown(
     reply?: MarkdownLinkReply,
     withGallery?: (source: FilePreviewSource) => FilePreviewSource,
   ) => {
-    markdownLinkRequest.current?.abort();
-    const request = new AbortController();
-    markdownLinkRequest.current = request;
+    const request = beginMarkdownLinkRequest();
     const skill = enrichedSkillReference(href, props.skills);
     if (skill) {
       const instructionsPath = enrichedSkillInstructionsPath(skill);
@@ -4265,7 +4265,7 @@ function useThreadMarkdown(
       const deviceUrl = deviceLoopbackUrl(href);
       if (deviceUrl) {
         if (actionId === "open-on-device") {
-          markdownLinkRequest.current?.abort();
+          cancelMarkdownLinkRequest();
           openLocalPreview(
             { environmentId: String(props.environmentId), threadId: String(props.threadId) },
             deviceUrl,
@@ -4288,9 +4288,7 @@ function useThreadMarkdown(
               : null;
           if (presentation.kind !== "file" || path === null) return;
           cancelPendingWorkRowCopy();
-          markdownLinkRequest.current?.abort();
-          const request = new AbortController();
-          markdownLinkRequest.current = request;
+          const request = beginMarkdownLinkRequest();
           void findFileLinkTarget(presentation.path, path, request.signal, reply).then((found) => {
             if (request.signal.aborted) return;
             const fullPath =
@@ -4318,7 +4316,7 @@ function useThreadMarkdown(
           const ref = diffThreadRef(reply);
           const found = latestTurnChangingFile(target, ref);
           if (!found || !ref) return;
-          markdownLinkRequest.current?.abort();
+          cancelMarkdownLinkRequest();
           void Haptics.selectionAsync();
           setReviewSelectedSectionIdForThread(ref, getReviewSectionIdForCheckpoint(found.summary));
           navigation.navigate("ThreadReview", {
@@ -4517,6 +4515,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     interactionState;
   const expandedTurnIds = runFolds.expandedRunIds;
   const markdownLinkRequest = useRef<AbortController | null>(null);
+  const cancelMarkdownLinkRequest = useStableCallback(() => {
+    markdownLinkRequest.current?.abort();
+  });
+  const beginMarkdownLinkRequest = useStableCallback(() => {
+    cancelMarkdownLinkRequest();
+    const request = new AbortController();
+    markdownLinkRequest.current = request;
+    return request;
+  });
   const onInlinePlaybackStart = () => {
     markdownLinkRequest.current?.abort();
   };
@@ -4636,7 +4643,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [props.feed]);
   const markdownStyles = useMarkdownStyles();
   const markdownHost = {
-    markdownLinkRequest,
+    beginMarkdownLinkRequest,
+    cancelMarkdownLinkRequest,
     markdownLinkScope,
     openPreview,
     onPressPreview,
