@@ -749,22 +749,27 @@ const launchesThread = McpToolAccess.startsThreads(
           }
         }
       }
+      const launchedFrom = McpInvocationContext.callerThread(scope);
+      // A local or linked agent's tool argument is not a user permission choice.
+      const inheritMode =
+        launchedFrom !== undefined && context.limits.runtimeMode === "full-access";
+      const requestedMode = inheritMode ? undefined : input.runtimeMode;
+      const ceiling = inheritMode ? context.limits.runtimeMode : runtimeMode;
       let startedRuntimeMode =
-        projectDefaults !== undefined && input.runtimeMode === undefined
-          ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
-              Effect.orElseSucceed(() => runtimeMode),
+        projectSettings !== undefined && requestedMode === undefined && (inheritMode || !caller)
+          ? yield* resolveRuntimeMode(ceiling, projectSettings.defaultRuntimeMode).pipe(
+              Effect.orElseSucceed(() => ceiling),
             )
-          : runtimeMode;
+          : ceiling;
       if (!replaying) {
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-        startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
+        startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, requestedMode, {
           modelSelection,
           supportedRuntimeModes: providers.find(
             (provider) => provider.instanceId === modelSelection.instanceId,
           )?.supportedRuntimeModes,
         });
       }
-      const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,

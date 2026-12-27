@@ -117,7 +117,6 @@ import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { readThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
@@ -129,8 +128,6 @@ import {
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
-  backupComposerMessage,
-  threadNeedsBackup,
   FORK_UNAVAILABLE,
   type ComposerDispatchMode,
   type ForkLatest,
@@ -157,7 +154,6 @@ import {
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import {
-  cancelOfflineComposerSend,
   enqueueOfflineComposerSend,
   getOfflineQueuedComposerSend,
   takeOfflineComposerSend,
@@ -640,81 +636,6 @@ export function useComposerSend(input: ComposerSendInput) {
       !detachedOverride &&
       !queuedRunEdit.isEditing &&
       !sendCtx?.answeringPendingUserInput;
-    if (activeEnvironmentUnavailable || threadNeedsBackup(activeThread)) {
-      const source = readEnvironmentPresentation(environmentId);
-      const backup =
-        canQueueOffline &&
-        isServerThread &&
-        !readFreshSessionArm(routeThreadKey) &&
-        !source?.connection.awaitingApproval &&
-        pendingApprovals.length === 0 &&
-        !draftHasNonPromptContent(composerDraftTarget) &&
-        countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0
-          ? backupComposerMessage({
-              source: scopeThreadRef(environmentId, activeThread.id),
-              text: promptAtSend,
-              inboxes: source?.serverConfig?.settings.messageBackupInboxes,
-              read: (ref) => {
-                const target = readEnvironmentPresentation(ref.environmentId);
-                if (
-                  target?.connection.phase !== "connected" ||
-                  !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
-                )
-                  return null;
-                return {
-                  shell: readThreadShell(ref),
-                  label: target.entry.target.label,
-                  inboxes: target.serverConfig?.settings.messageBackupInboxes,
-                };
-              },
-            })
-          : null;
-      if (backup) {
-        sendInFlightRef.current = true;
-        cancelOfflineComposerSend(composerTargetKey(composerDraftTarget));
-        const result = await startThreadTurn({
-          environmentId: backup.ref.environmentId,
-          input: {
-            threadId: backup.ref.threadId,
-            message: {
-              messageId: newMessageId(),
-              role: "user",
-              text: backup.text,
-              attachments: [],
-            },
-            runtimeMode: backup.shell.runtimeMode,
-            interactionMode: backup.shell.interactionMode,
-            dispatchMode: "steer",
-          },
-        });
-        if (result._tag === "Failure") {
-          setThreadError(
-            activeThread.id,
-            thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-              m(msg("Failed to send message.")),
-          );
-          sendInFlightRef.current = false;
-          return;
-        }
-        if (
-          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ===
-          promptAtSend
-        ) {
-          setComposerDraftPrompt(composerDraftTarget, "");
-          if (isCurrentRouteThread()) {
-            promptRef.current = "";
-            composerRef.current?.resetCursorState();
-          }
-        }
-        toastManager.add({
-          type: "success",
-          title: backup.destination,
-          description: promptAtSend.slice(0, 100),
-        });
-        sendInFlightRef.current = false;
-        return;
-      }
-    }
     if (activeEnvironmentUnavailable) {
       if (canQueueOffline) {
         enqueueOfflineComposerSend({
