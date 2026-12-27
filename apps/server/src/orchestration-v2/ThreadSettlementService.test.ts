@@ -768,6 +768,28 @@ describe("resolveAutoSettlementAt", () => {
 describe("isSnoozed", () => {
   const snoozed = { snoozedAt: at(-2 * DAY_MS), snoozedUntil: at(DAY_MS) };
   it("defers existing input while new questions and approvals wake the thread", () => {
+    const runId = RunId.make("carried");
+    const carried = shell({
+      ...snoozed,
+      latestRunId: runId,
+      latestRunCompletedAt: at(-DAY_MS),
+      status: "completed",
+      attention: {
+        kind: "input",
+        runId,
+        sourceRunId: RunId.make("question"),
+        sourceCompletedAtMs: DateTime.toEpochMillis(snoozed.snoozedAt),
+      },
+    });
+    expect(ThreadSettlementService.isSnoozed(carried, NOW_MS)).toBe(true);
+    const fresh = { ...carried, snoozedAt: at(-2 * DAY_MS - 1) };
+    expect(ThreadSettlementService.isSnoozed(fresh, NOW_MS)).toBe(false);
+    expect(
+      ThreadSettlementService.isSnoozed({ ...fresh, snoozeWakesOnRequest: false }, NOW_MS),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isSnoozed({ ...fresh, latestRunId: RunId.make("next") }, NOW_MS),
+    ).toBe(true);
     const request = {
       id: RuntimeRequestId.make("question"),
       kind: "user_input" as const,
@@ -1494,6 +1516,15 @@ describe("delegated limit recovery sweep", () => {
     expect(decideThreadAttention({ ...correctedNotice, text: "What should I review?" }).kind).toBe(
       "input",
     );
+    expect(
+      decideThreadAttention({
+        ...correctedNotice,
+        text: "The mockups are ready.\n\n**Which direction, or what should I take from which?**",
+      }).kind,
+    ).toBe("input");
+    expect(
+      decideThreadAttention({ ...correctedNotice, text: "**I will verify what you asked?**" }).kind,
+    ).not.toBe("input");
     expect(decideThreadAttention({ ...repeated, text: "Checks passed." }).kind).toBe("maybe");
     expect(
       decideThreadAttention({ ...repeated, text: "No changes. The new tab is live." }).kind,
@@ -1575,14 +1606,28 @@ describe("delegated limit recovery sweep", () => {
 
   it.effect("never auto-snoozes a completed thread whose reply asks a follow-up question", () =>
     Effect.gen(function* () {
+      const text = "What is your total budget in euros? Should I set that up?";
+      const runId = RunId.make("run-1");
       const result = yield* runInitialSweep({
         candidates: [
           shell({
             id: ThreadId.make("thread-drone"),
             status: "completed",
-            latestRunId: RunId.make("run-1"),
+            latestRunId: runId,
+            humanPrompt: false,
+            latestAssistantTextTail: text,
             latestRunCompletedAt: at(-55),
             latestUserMessageAt: at(-60_000),
+          }),
+          shell({
+            id: ThreadId.make("snoozed-question"),
+            status: "completed",
+            latestRunId: RunId.make("asked-after-snooze"),
+            humanPrompt: false,
+            latestAssistantTextTail: text,
+            latestRunCompletedAt: at(-55),
+            snoozedAt: at(-60_000),
+            snoozedUntil: at(DAY_MS),
           }),
         ],
         messages: [
@@ -1590,12 +1635,27 @@ describe("delegated limit recovery sweep", () => {
             role: "assistant",
             createdBy: "agent",
             streaming: false,
-            text: "What is your total budget in euros? Should I set that up?",
+            text,
             updatedAt: at(-200),
           },
         ],
       });
-      expect(result.dispatched).toEqual([]);
+      expect(result.dispatched).toHaveLength(2);
+      expect(result.dispatched).toEqual(
+        expect.arrayContaining(
+          [runId, RunId.make("asked-after-snooze")].map((id) =>
+            expect.objectContaining({
+              type: "thread.metadata.update",
+              attention: expect.objectContaining({
+                kind: "input",
+                runId: id,
+                sourceRunId: id,
+                sourceCompletedAtMs: NOW_MS - 55,
+              }),
+            }),
+          ),
+        ),
+      );
     }),
   );
 });

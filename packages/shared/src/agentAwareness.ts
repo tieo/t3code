@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 
 import {
   backgroundWorkHoldsCompletion,
@@ -119,6 +120,31 @@ function buildAgentAwarenessDeepLink(input: {
   readonly threadId: ThreadId;
 }): string {
   return `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`;
+}
+
+// A later automated receipt can carry an older question. Only the original ask
+// can wake a snooze, even when the answer is requested without a card.
+export function pendingTurnQuestion(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "attention" | "latestRunId" | "latestRunCompletedAt" | "status" | "settledOverride"
+  >,
+) {
+  const { attention } = thread;
+  if (
+    attention?.kind !== "input" ||
+    attention.runId !== thread.latestRunId ||
+    thread.status !== "completed" ||
+    thread.settledOverride === "settled"
+  )
+    return null;
+  const createdAt =
+    attention.sourceCompletedAtMs !== undefined
+      ? Option.getOrNull(DateTime.make(attention.sourceCompletedAtMs))
+      : attention.sourceRunId === attention.runId
+        ? (thread.latestRunCompletedAt ?? null)
+        : null;
+  return { createdAt };
 }
 
 export function suppressesCompletionAnnouncement(thread: {

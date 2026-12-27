@@ -678,8 +678,7 @@ export const make = Effect.gen(function* () {
             thread.activityRunStatus == null &&
             !thread.hasQueuedRun &&
             !isDelegatedAppThread(thread) &&
-            thread.settledOverride == null &&
-            (until === null || automatic)
+            thread.settledOverride == null
           ) {
             const attention = decideThreadAttention({
               runId,

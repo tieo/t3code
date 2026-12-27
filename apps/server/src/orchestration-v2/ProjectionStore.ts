@@ -1,4 +1,7 @@
-import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import {
+  pendingTurnQuestion,
+  type ProjectThreadAwarenessV2Input,
+} from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
   type GuestShareId,
@@ -434,6 +437,11 @@ const epochMillis = (value: DateTime.Utc | null | undefined) =>
 export function isSnoozed(
   thread: Pick<
     ProjectionSettlementCandidate,
+    | "attention"
+    | "latestRunId"
+    | "latestRunCompletedAt"
+    | "settledOverride"
+    | "status"
     | "snoozedUntil"
     | "snoozedAt"
     | "snoozeWakesOnRequest"
@@ -448,6 +456,14 @@ export function isSnoozed(
   if (thread.snoozeWakesOnRequest === false) return true;
   if (childAsks || (thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = epochMillis(thread.snoozedAt);
+  const question = pendingTurnQuestion(thread);
+  if (
+    question &&
+    (snoozedAtMs === null ||
+      question.createdAt === null ||
+      DateTime.toEpochMillis(question.createdAt) > snoozedAtMs)
+  )
+    return false;
   return !(
     thread.pendingRuntimeRequest !== null &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||

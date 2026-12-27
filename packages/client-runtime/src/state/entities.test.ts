@@ -21,6 +21,8 @@ import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
+import { hasUnseenCompletion, resolveThreadListRowStatus } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 
@@ -61,6 +63,43 @@ describe("V2 client presentation", () => {
       expect(shell.hasPendingUserInput).toBe(true);
       expect(isThreadWorking(shell)).toBe(false);
     }
+  });
+
+  it("keeps a prose question in Input after a visit and respects a later manual snooze", () => {
+    const runId = RunId.make("prose-question");
+    const asked = DateTime.makeUnsafe("2026-04-10T09:00:00Z");
+    const visited = DateTime.add(asked, { minutes: 1 });
+    const shell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      latestRunId: runId,
+      activeRunId: null,
+      status: "completed",
+      pendingRuntimeRequest: null,
+      latestRunCompletedAt: visited,
+      lastVisitedAt: visited,
+      attention: {
+        kind: "input",
+        runId,
+        sourceRunId: RunId.make("original-question"),
+        sourceCompletedAtMs: DateTime.toEpochMillis(asked),
+      },
+    });
+    expect(resolveThreadListRowStatus(shell)).toBe("input");
+    expect(hasUnseenCompletion(shell)).toBe(false);
+    const now = DateTime.formatIso(visited);
+    const snoozed = {
+      ...shell,
+      snoozedUntil: DateTime.formatIso(DateTime.add(visited, { hours: 1 })),
+    };
+    expect(effectiveSnoozed({ ...snoozed, snoozedAt: DateTime.formatIso(asked) }, { now })).toBe(
+      true,
+    );
+    expect(
+      effectiveSnoozed(
+        { ...snoozed, snoozedAt: DateTime.formatIso(DateTime.subtract(asked, { seconds: 1 })) },
+        { now },
+      ),
+    ).toBe(false);
   });
 
   it.each([
