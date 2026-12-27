@@ -510,7 +510,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
     insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
   };
-  const visibleThreadShells = useVisibleThreadShells(draftMessage.includes("@"));
+  const advanceToNextThreadAfterSend =
+    !props.isDraft &&
+    AsyncResult.isSuccess(preferencesResult) &&
+    !preferencesResult.waiting &&
+    preferencesResult.value.advanceToNextThreadAfterSend === true;
+  const visibleThreadShells = useVisibleThreadShells(
+    draftMessage.includes("@") || advanceToNextThreadAfterSend,
+  );
   const composerMenu = useComposerCommandMenu({
     projects,
     draftMessage: draftMessage,
@@ -846,11 +853,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     };
     // Snapshot the next thread now; sending moves this thread in the list.
-    const advanceToNextThreadAfterSend =
-      !props.isDraft &&
-      AsyncResult.isSuccess(preferencesResult) &&
-      !preferencesResult.waiting &&
-      preferencesResult.value.advanceToNextThreadAfterSend === true;
     const nextThreadAfterSend = advanceToNextThreadAfterSend
       ? planNextUnsettledThread({
           threads: visibleThreadShells,
