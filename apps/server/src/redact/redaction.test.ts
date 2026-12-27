@@ -62,6 +62,10 @@ it.layer(NodeServices.layer)("redaction", (it) => {
         const db = new NodeSqlite.DatabaseSync(file);
         db.exec("CREATE TABLE history (message BLOB)");
         db.prepare("INSERT INTO history VALUES (?)").run(Buffer.from(SECRET));
+        if (file === antigravity) {
+          db.exec("CREATE VIRTUAL TABLE conversations_fts USING fts5(user_body, agent_body)");
+          db.prepare("INSERT INTO conversations_fts VALUES (?, ?)").run(SECRET, "ordinary reply");
+        }
         db.close();
       }
       const muse = NodePath.join(home, "data", "muse", "sessions", "example", "session.jsonl");
@@ -82,6 +86,23 @@ it.layer(NodeServices.layer)("redaction", (it) => {
       assert.includeMembers([...report.databases.keys()], [antigravity, opencode, index]);
       assert.include(report.files, muse);
       assert.deepEqual(copies(home), [neighbor]);
+      const search = new NodeSqlite.DatabaseSync(antigravity, { readOnly: true });
+      try {
+        assert.equal(
+          search.prepare("SELECT user_body FROM conversations_fts").get()?.["user_body"],
+          "[redacted]",
+        );
+        assert.equal(
+          search
+            .prepare(
+              "SELECT agent_body FROM conversations_fts WHERE conversations_fts MATCH 'ordinary'",
+            )
+            .get()?.["agent_body"],
+          "ordinary reply",
+        );
+      } finally {
+        search.close();
+      }
     }).pipe(Effect.scoped),
   );
 

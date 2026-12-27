@@ -188,13 +188,25 @@ function redactDatabase(path: string, values: ReadonlyArray<string>): number {
       .prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table'")
       .all() as Array<{ name: string; sql: string | null }>;
     const virtual = tables.filter((table) => /^CREATE VIRTUAL TABLE/i.test(table.sql ?? ""));
+    const storedFts = new Set(
+      virtual
+        .filter(
+          ({ name, sql }) =>
+            /\bUSING\s+fts5\s*\(/i.test(sql ?? "") &&
+            tables.some((table) => table.name === `${name}_content`),
+        )
+        .map(({ name }) => name),
+    );
     let changed = 0;
     db.exec("BEGIN IMMEDIATE");
     for (const { name } of tables) {
-      // Full-text indexes are rebuilt from their source rows, never edited.
-      if (virtual.some((table) => name === table.name || name.startsWith(`${table.name}_`))) {
+      // Internal-content FTS stores transcript text itself. Other indexes are rebuilt from their
+      // source rows, and SQLite maintains the shadow tables when the virtual table is updated.
+      if (
+        !storedFts.has(name) &&
+        virtual.some((table) => name === table.name || name.startsWith(`${table.name}_`))
+      )
         continue;
-      }
       if (name.startsWith("sqlite_")) continue;
       const columns = db.prepare(`PRAGMA table_info(${quote(name)})`).all() as Array<{
         name: string;
