@@ -23,6 +23,7 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   type OrchestratorMcpQueueEntry,
+  type OrchestratorMcpRuntimeMode,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadRun,
@@ -1124,6 +1125,25 @@ const titleFromMessage = (message: string) => {
   return `${graphemePrefix(firstLine, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 };
 
+export const RUNTIME_MODE_FLAG_VALUES = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+
+/** The --runtime-mode value as a launch mode: undefined when not named, null when it names no mode. */
+export const runtimeModeFromFlag = (
+  value: Option.Option<string>,
+): OrchestratorMcpRuntimeMode | undefined | null =>
+  Option.match(value, {
+    onNone: () => undefined,
+    onSome: (mode) =>
+      (RUNTIME_MODE_FLAG_VALUES as readonly string[]).includes(mode)
+        ? (mode as OrchestratorMcpRuntimeMode)
+        : null,
+  });
+
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
 const launchTitle = (title: Option.Option<string>, message: string) =>
   Option.match(title, {
@@ -1411,6 +1431,12 @@ const threadStartCommand = Command.make("start", {
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
   ),
+  runtimeMode: Flag.String("runtime-mode").pipe(
+    Flag.withDescription(
+      "Runtime mode for the new thread: approval-required, auto-accept-edits, auto, or full-access. Defaults to the project's default mode.",
+    ),
+    Flag.optional,
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1421,6 +1447,11 @@ const threadStartCommand = Command.make("start", {
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
       const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
+      const runtimeMode = runtimeModeFromFlag(flags.runtimeMode);
+      if (runtimeMode === null)
+        return yield* new ThreadUsageError({
+          detail: `--runtime-mode must be one of: ${RUNTIME_MODE_FLAG_VALUES.join(", ")}.`,
+        });
       const modelSelection = yield* launchModelSelection(flags);
       const launch = launchTitle(flags.title, message);
       const title = yield* decodeTitle(launch.title).pipe(
@@ -1440,6 +1471,7 @@ const threadStartCommand = Command.make("start", {
               ...output,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(modelSelection === undefined ? {} : { modelSelection }),
+              ...(runtimeMode === undefined ? {} : { runtimeMode }),
             },
             ThreadLaunchResult,
           );
