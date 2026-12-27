@@ -2055,6 +2055,86 @@ it.live("handoffAutoAccept registers the target project when none there has this
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("handoffAutoAccept: a project id from this machine is refused, a failed move wakes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        projectAt("project:box", boxRepo),
+        projectAt("project:box-two", boxRepo),
+      ]);
+      const turnEnds = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.await(turnEnds),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { handoffAutoAccept: true },
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:autoaccept-own-id"),
+        threadId,
+        messageId: MessageId.make("message:autoaccept-own-id"),
+        text: "Move this to the box.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      const propose = (projectId: string) =>
+        a.handoff.propose(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerSessionId: "session",
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { environmentId: box.environmentId, projectId: ProjectId.make(projectId) },
+        );
+
+      const refused = yield* Effect.flip(propose("project:laptop"));
+      expect(refused.message).toContain("project:box for ");
+      expect(refused.message).toContain("project:box-two for ");
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
+
+      yield* propose("project:box-two");
+      // The checkout stops being a repository before the turn ends, so the move fails.
+      yield* fs.remove(path.join(laptopRepo, ".git"), { recursive: true });
+      yield* Deferred.succeed(turnEnds, undefined);
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.every(
+          (run) => !["queued", "starting", "running", "waiting", "preparing"].includes(run.status),
+        ),
+      );
+      yield* a.handoff.settle(threadId);
+      const woken = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.messages.some((message) => message.notification?.outcome === "failed"),
+      );
+      expect(woken.thread.handoff).toMatchObject({ state: "failed" });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("handoffAutoAccept: coordination an agent sends mid-turn does not call the move off", () =>
   Effect.scoped(
     Effect.gen(function* () {

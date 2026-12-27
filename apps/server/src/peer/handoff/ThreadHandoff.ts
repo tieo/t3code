@@ -403,13 +403,15 @@ const make = Effect.gen(function* () {
       );
 
   /**
-   * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
-   * the move, so it is woken with the reason, as a link request's answer wakes its agent.
+   * Ends a move as failed. An agent whose request was accepted, by the user or by this machine,
+   * ended its turn to wait for the move, so it is woken with the reason, as a link request's
+   * answer wakes its agent.
    */
   const failMove = Effect.fnUntraced(function* (
     threadId: ThreadId,
     expected: HandoffState,
     failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+    autoAccepted: boolean,
   ) {
     yield* Effect.logWarning("handoff.move-failed", {
       threadId,
@@ -435,13 +437,17 @@ const make = Effect.gen(function* () {
         turnItemTypes: ["handoff_request"],
         messageRoles: [],
       });
-      const asked = records.turnItems.some(
+      const accepted = records.turnItems.some(
         (item) =>
           item.type === "handoff_request" &&
           item.acceptedHandoffId === failed.handoffId &&
           item.failure !== undefined,
       );
-      if (!asked || records.thread.archivedAt !== null || records.thread.deletedAt !== null) {
+      if (
+        (!accepted && !autoAccepted) ||
+        records.thread.archivedAt !== null ||
+        records.thread.deletedAt !== null
+      ) {
         return;
       }
       yield* threads.dispatch({
@@ -449,7 +455,11 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`command:handoff:${threadId}:${failed.handoffId}:tell-agent`),
         threadId,
         messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
-        text: `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+        text: `${
+          autoAccepted
+            ? `Moving this thread to ${failed.label}`
+            : `The user accepted moving this thread to ${failed.label}, but the move`
+        } failed: ${failed.lastError} The thread stays here.`,
         notification: {
           source: { kind: "background_task" },
           outcome: "failed",
@@ -480,6 +490,27 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const remoteProjects = Effect.fn("ThreadHandoff.remoteProjects")(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+  ) {
+    type Row = ThreadHandoffProjectChoice & {
+      readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+    };
+    // Pages can shift while they are read, so a project can appear twice.
+    const byId = new Map<ProjectId, Row>();
+    let cursor: number | null = 0;
+    while (cursor !== null) {
+      const page: { readonly projects: ReadonlyArray<Row>; readonly nextCursor: number | null } =
+        yield* forwarding
+          .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
+          .pipe(Effect.mapError(fromRemote));
+      for (const project of page.projects) byId.set(project.id, project);
+      cursor = page.nextCursor;
+    }
+    return [...byId.values()];
+  });
+
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
@@ -503,27 +534,9 @@ const make = Effect.gen(function* () {
         reason: "Choose the destination project for this thread.",
       } as const;
     }
-    const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
-    let cursor: number | null = 0;
-    while (cursor !== null) {
-      const page: {
-        readonly projects: ReadonlyArray<
-          ThreadHandoffProjectChoice & {
-            readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
-          }
-        >;
-        readonly nextCursor: number | null;
-      } = yield* forwarding
-        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
-        .pipe(Effect.mapError(fromRemote));
-      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
-          matchesById.set(id, { id, title, workspaceRoot });
-        }
-      }
-      cursor = page.nextCursor;
-    }
-    const matches = [...matchesById.values()];
+    const matches = (yield* remoteProjects(scope, environmentId))
+      .filter((project) => project.repositoryIdentity?.canonicalKey === key)
+      .map(({ id, title, workspaceRoot }) => ({ id, title, workspaceRoot }));
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
     return {
       projectId: null,
@@ -550,7 +563,12 @@ const make = Effect.gen(function* () {
       !(yield* git.canPack(thread.worktreePath))
     )
       return undefined;
-    if (requested !== undefined) return requested;
+    // An id the destination does not have, such as this machine's own, names no choice.
+    if (
+      requested !== undefined &&
+      (yield* remoteProjects(scope, environmentId)).some((project) => project.id === requested)
+    )
+      return requested;
     const match = yield* inspectRemoteProject(scope, environmentId, thread.projectId);
     if (match.projectId !== null) return match.projectId;
     // An auto-accepted move must not bounce back as a user card when the
@@ -574,7 +592,17 @@ const make = Effect.gen(function* () {
         if (created.projectId !== null) return created.projectId;
       }
     }
-    return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
+    // The agent can only answer with an id; a user picks from the card's list.
+    const choices =
+      registerIfMissing && "projectChoices" in match
+        ? ` Pass projectId: ${match.projectChoices
+            .map((choice) => `${choice.id} for ${choice.workspaceRoot}`)
+            .join(", ")}.`
+        : "";
+    return yield* new ThreadHandoffError({
+      reason: "project_required",
+      message: `${match.reason}${choices}`,
+    });
   });
 
   /** The thread's subagents, newest last, each with the thread it ran in. */
@@ -1299,13 +1327,18 @@ const make = Effect.gen(function* () {
     }
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
-      yield* failMove(threadId, "departing", {
-        state: "failed",
-        handoffId: handoff.handoffId,
-        environmentId: handoff.environmentId,
-        label: handoff.label,
-        lastError: result.failure.message,
-      });
+      yield* failMove(
+        threadId,
+        "departing",
+        {
+          state: "failed",
+          handoffId: handoff.handoffId,
+          environmentId: handoff.environmentId,
+          label: handoff.label,
+          lastError: result.failure.message,
+        },
+        handoff.autoAccepted === true,
+      );
       stopRecovering();
       return yield* result.failure;
     }
@@ -1930,6 +1963,10 @@ const make = Effect.gen(function* () {
       environmentId: input.environmentId,
       label: link.label,
       projectId,
+      // The balancer's placement of an unstarted turn has no agent waiting on it.
+      ...(agentInitiated && input.placementRunId === undefined
+        ? { autoAccepted: true as const }
+        : {}),
       ...((request?.continuationPrompt ?? input.continuationPrompt) === undefined
         ? {}
         : { continuationPrompt: request?.continuationPrompt ?? input.continuationPrompt }),
@@ -1977,7 +2014,6 @@ const make = Effect.gen(function* () {
           state: "pending",
           ...base,
           acceptedAt: DateTime.formatIso(yield* DateTime.now),
-          ...(agentInitiated ? { autoAccepted: true as const } : {}),
         };
         yield* setHandoff(input.threadId, current, pending, "pending", undefined, request?.id);
         recovering.set(input.threadId, { handoffId: pending.handoffId });
@@ -2136,16 +2172,21 @@ const make = Effect.gen(function* () {
             continuationPrompt: _c,
             ...failed
           } = handoff;
-          yield* failMove(threadId, "pending", {
-            ...failed,
-            state: "failed",
-            lastError: SUBAGENTS_STILL_WORK,
-          });
+          yield* failMove(
+            threadId,
+            "pending",
+            {
+              ...failed,
+              state: "failed",
+              lastError: SUBAGENTS_STILL_WORK,
+            },
+            handoff.autoAccepted === true,
+          );
           if (recovering.get(threadId)?.handoffId === handoff.handoffId)
             recovering.delete(threadId);
           return;
         }
-        const { acceptedAt: _accepted, autoAccepted: _autoAccepted, ...moving } = handoff;
+        const { acceptedAt: _accepted, ...moving } = handoff;
         yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
       }
       const now = yield* threads.getThreadRecords(threadId, []);
