@@ -1257,7 +1257,9 @@ function listItemFromShell(
     ...threadPullRequests(shell.pullRequests),
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs, childAsks),
-    unansweredMessageIds: shell.unansweredMessageIds,
+    ...(shell.unansweredMessageIds == null
+      ? {}
+      : { unansweredMessageIds: shell.unansweredMessageIds }),
     pinned: shell.pinnedAt != null,
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...threadBackgroundWork(shell),
@@ -1425,7 +1427,9 @@ function threadDetail(
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs, childAsks),
-    unansweredMessageIds: shell.unansweredMessageIds,
+    ...(shell.unansweredMessageIds == null
+      ? {}
+      : { unansweredMessageIds: shell.unansweredMessageIds }),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
