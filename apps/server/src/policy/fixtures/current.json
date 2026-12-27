@@ -139,6 +139,7 @@
     "speechModelUnloadTimeout": { "value": "min_15", "locked": true },
     "speechPostProcessingModelSelection": { "value": null, "locked": true },
     "speechProjectCustomWords": { "value": [], "locked": true },
+    "startPriorityThreadIds": { "value": [], "locked": true },
     "storageCleanup": {
       "value": {
         "worktreeKeepWhen": "uncommitted-changes",
@@ -163,6 +164,7 @@
     "textGenerators": { "value": {}, "locked": true },
     "threadGroupsEnabled": { "value": false, "locked": true },
     "threadTitleInstructions": { "value": "", "locked": true },
+    "usageDetails": { "value": true, "locked": true },
     "usageHistoryRetentionDays": { "value": 92, "locked": true },
     "usageLimitSources": { "value": {}, "locked": true },
     "usageModelAliases": { "value": {}, "locked": true },
