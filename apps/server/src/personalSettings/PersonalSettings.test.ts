@@ -296,6 +296,50 @@ describe("personal settings between server and the work laptop", () => {
     ),
   );
 
+  // 2026-12-27, the work laptop: the synced chain carried a muse step with no
+  // seatGroup while the laptop's muse instance is personal-grouped, so the
+  // ungrouped step matched it and Work threads exhausted on Claude were moved
+  // to muse-ember-1.1, where the provider session failed to open. An entry
+  // without a group serves only seats without one; the grouped step stays.
+  // state:svc.host=same-host,other-host
+  it.live("never gives the laptop an ungrouped step only a grouped seat could serve", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ungroupedMuse: ModelChainEntry = {
+          driver: ProviderDriverKind.make("muse"),
+          model: "muse-ember-1.1",
+        };
+        const groupedMuse: ModelChainEntry = { ...ungroupedMuse, seatGroup: "personal" };
+        const server = yield* machine("server", {
+          ...serverSettings,
+          modelChain: [ungroupedMuse, groupedMuse, claudePersonal],
+        });
+        const laptop = yield* machine("laptop", {
+          providerInstances: instances({
+            [ProviderInstanceId.make("claudeWork")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              seatGroup: "work",
+            },
+            [ProviderInstanceId.make("claudeHome")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              seatGroup: "personal",
+            },
+            [ProviderInstanceId.make("musePersonal")]: {
+              driver: ProviderDriverKind.make("muse"),
+              seatGroup: "personal",
+              enabled: true,
+            },
+          }),
+        });
+        yield* laptop.personal.merge(yield* server.personal.document, SERVER);
+        yield* drain;
+        const applied = yield* laptop.settings.getSettings;
+        expect(applied.modelChain).toEqual([groupedMuse, claudePersonal]);
+        expect(applied.modelChain).not.toContainEqual(ungroupedMuse);
+      }),
+    ),
+  );
+
   it.live("carries an edit made on the laptop back to server without losing server's steps", () =>
     Effect.scoped(
       Effect.gen(function* () {
