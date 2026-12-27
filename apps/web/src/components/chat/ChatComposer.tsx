@@ -1375,19 +1375,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry?.snapshot,
     selectedModel,
     m,
-    selectedProviderEntry?.seatGroup,
   );
   const multipleProviderBlockReason = multipleModelSelections
     ?.map((selection) => {
       const provider = providerInstanceEntries.find(
         (entry) => entry.instanceId === selection.instanceId,
       );
-      return getProviderSendBlockReason(
-        provider?.snapshot,
-        selection.model,
-        m,
-        provider?.seatGroup,
-      );
+      return getProviderSendBlockReason(provider?.snapshot, selection.model, m);
     })
     .find((reason) => reason !== null);
   const sendDisabledReason =

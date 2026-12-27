@@ -176,11 +176,10 @@ export function providerSendBlock(
     | null
     | undefined,
   model: string,
-  seatGroup?: string,
 ): Msg | string | null {
   if (!provider || provider.unknownSince || isProviderCheckPending(provider)) return null;
   const name = provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
-  if (seatGroup || provider.auth.type === "customEndpoint" || provider.auth.endpoint) return null;
+  if (provider.auth.type === "customEndpoint" || provider.auth.endpoint) return null;
   if (!provider.installed && provider.status !== "disabled") {
     return msg`Install ${{ name }} in provider settings before sending.`;
   }
@@ -219,9 +218,8 @@ export function getProviderSendBlockReason(
   provider: Parameters<typeof providerSendBlock>[0],
   model: string,
   resolve: M = mSource,
-  seatGroup?: string,
 ): string | null {
-  const block = providerSendBlock(provider, model, seatGroup);
+  const block = providerSendBlock(provider, model);
   return block === null || typeof block === "string" ? block : resolve(block);
 }
 
@@ -235,6 +233,5 @@ export function modelSelectionSendBlockReason(
     config.providers.find((candidate) => candidate.instanceId === selection.instanceId),
     selection.model,
     m,
-    config.settings?.providerInstances[selection.instanceId]?.seatGroup,
   );
 }

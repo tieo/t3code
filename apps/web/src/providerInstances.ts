@@ -48,7 +48,6 @@ export interface ProviderInstanceEntry {
   readonly installed: boolean;
   readonly status: ServerProviderState;
   readonly isDefault: boolean;
-  readonly seatGroup?: string;
   readonly isAvailable: boolean;
   readonly snapshot: ServerProvider;
   readonly models: ReadonlyArray<ServerProviderModel>;
@@ -162,7 +161,6 @@ function applyProviderInstanceBranding(
   const explicitInstance = Object.hasOwn(settings.providerInstances, entry.instanceId)
     ? settings.providerInstances[entry.instanceId]
     : undefined;
-  if (explicitInstance?.seatGroup) entry = { ...entry, seatGroup: explicitInstance.seatGroup };
   if (entry.driverKind !== "acpRegistry" || explicitInstance === undefined) return entry;
   const config =
     explicitInstance.config !== null && typeof explicitInstance.config === "object"

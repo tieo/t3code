@@ -97,9 +97,9 @@ describe("getProviderSendBlockReason", () => {
     expect(getProviderSendBlockReason(provider, "custom-model")).toBeNull();
   });
 
-  it("lets a pool, gateway and stale snapshot send without an individual sign-in", () => {
+  it("lets a gateway and a stale snapshot send without an individual sign-in", () => {
     const signedOut = { ...provider, auth: { status: "unauthenticated" as const } };
-    expect(getProviderSendBlockReason(signedOut, "model", undefined, "pool")).toBeNull();
+    expect(getProviderSendBlockReason(signedOut, "model")).not.toBeNull();
     expect(
       getProviderSendBlockReason(
         {

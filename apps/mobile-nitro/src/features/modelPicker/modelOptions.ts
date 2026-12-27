@@ -282,11 +282,5 @@ export function isModelSelectionUnavailable(
   ) {
     return true;
   }
-  return (
-    providerSendBlock(
-      provider,
-      selection.model,
-      config.settings?.providerInstances[selection.instanceId]?.seatGroup,
-    ) !== null
-  );
+  return providerSendBlock(provider, selection.model) !== null;
 }

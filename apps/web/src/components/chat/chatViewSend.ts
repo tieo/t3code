@@ -458,18 +458,9 @@ export function resolveMultipleModelTargets(
     if (!provider?.enabled) {
       return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
-    const providerBlockReason = getProviderSendBlockReason(
-      provider.snapshot,
-      selection.model,
-      m,
-      provider.seatGroup,
-    );
+    const providerBlockReason = getProviderSendBlockReason(provider.snapshot, selection.model, m);
     if (providerBlockReason) return { error: providerBlockReason };
-    if (
-      !provider.isAvailable &&
-      provider.snapshot.auth.status !== "unknown" &&
-      !provider.seatGroup
-    ) {
+    if (!provider.isAvailable && provider.snapshot.auth.status !== "unknown") {
       return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
 

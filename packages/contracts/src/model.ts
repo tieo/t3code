@@ -277,7 +277,6 @@ export const PROVIDER_DEFINITIONS: Partial<Record<ProviderDriverKind, ProviderDe
   },
   [COPILOT_DRIVER_KIND]: {
     label: "GitHub Copilot",
-    apiHost: "api.githubcopilot.com",
     process: { group: "copilot", pattern: /copilot/i },
     runtimeModelCatalog: true,
   },
@@ -286,10 +285,9 @@ export const PROVIDER_DEFINITIONS: Partial<Record<ProviderDriverKind, ProviderDe
     apiHost: "api.x.ai",
     process: { group: "grok", pattern: /grok/i },
   },
-  [FX_DRIVER_KIND]: { label: "fx", process: { group: "fx", pattern: /\bfx\b/i } },
+  [FX_DRIVER_KIND]: { label: "fx" },
   [KIRO_DRIVER_KIND]: {
     label: "Kiro",
-    apiHost: "q.us-east-1.amazonaws.com",
     process: { group: "kiro", pattern: /kiro/i },
   },
   [MUSE_DRIVER_KIND]: {
@@ -307,7 +305,6 @@ export const PROVIDER_DEFINITIONS: Partial<Record<ProviderDriverKind, ProviderDe
   },
   [PI_DRIVER_KIND]: {
     label: "Pi",
-    process: { group: "pi", pattern: /\bpi\b/i },
     runtimeModelCatalog: true,
   },
   [OPENCODE_DRIVER_KIND]: {

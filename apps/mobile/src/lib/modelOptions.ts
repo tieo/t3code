@@ -212,13 +212,7 @@ export function isModelSelectionUnavailable(
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
-  return (
-    providerSendBlock(
-      provider,
-      selection.model,
-      config.settings?.providerInstances[selection.instanceId]?.seatGroup,
-    ) !== null
-  );
+  return providerSendBlock(provider, selection.model) !== null;
 }
 
 export function describeUnavailableModelSelection(

@@ -937,12 +937,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const provider = providerInstanceEntries.find(
         (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
       );
-      const reason = getProviderSendBlockReason(
-        provider?.snapshot,
-        ctxSelectedModel,
-        m,
-        provider?.seatGroup,
-      );
+      const reason = getProviderSendBlockReason(provider?.snapshot, ctxSelectedModel, m);
       if (reason) {
         setThreadError(threadIdForSend, reason);
         return;
