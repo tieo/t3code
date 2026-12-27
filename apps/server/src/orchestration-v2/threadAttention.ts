@@ -5,6 +5,7 @@ import type {
   ThreadAttentionDeclaration,
   ThreadAttentionMove,
 } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import { isDecisionQuestion } from "./decisionQuestion.ts";
 
 // Silence about review is not evidence that a result is disposable. Match the entire
@@ -14,6 +15,36 @@ export const routineReceipt =
 
 export function protectsReview(attention: ThreadAttention | undefined) {
   return attention?.kind === "input" || attention?.kind === "result" || attention?.kind === "maybe";
+}
+
+// Long enough that the thread the user is still reading does not move away under them.
+const READ_RESULT_GRACE_MS = 60 * 60 * 1_000;
+
+/**
+ * When the latest turn's result counts as read, or null while it has to stay. Only an open the
+ * server timed counts: a client's visit time is the thread's `updatedAt`, and a screen left open
+ * moves it for results nobody looked at.
+ */
+export function resultReadDueAt(input: {
+  readonly attention: ThreadAttention | undefined;
+  readonly runId: string | null;
+  readonly completedAt: DateTime.Utc | null | undefined;
+  readonly lastVisitedAt: DateTime.Utc | null | undefined;
+  readonly openedAt: number | undefined;
+  readonly wokeAtMs: number;
+  readonly text?: string | undefined;
+}) {
+  const { attention, completedAt, lastVisitedAt, openedAt, text = "" } = input;
+  if (attention?.kind !== "result" || attention.runId !== input.runId) return null;
+  // A result carried over a later receipt may hold an ask that only the earlier turn states.
+  if ((attention.sourceRunId ?? attention.runId) !== attention.runId) return null;
+  if (completedAt == null || lastVisitedAt == null || openedAt === undefined) return null;
+  const completedMs = DateTime.toEpochMillis(completedAt);
+  // Mark unread rewinds the visit to before the completion.
+  if (DateTime.toEpochMillis(lastVisitedAt) < completedMs) return null;
+  if (openedAt < completedMs || openedAt < input.wokeAtMs) return null;
+  if (text.includes("?") || needsReview({ latestAssistantTextTail: text })) return null;
+  return openedAt + READ_RESULT_GRACE_MS;
 }
 
 export function needsReview(thread: {

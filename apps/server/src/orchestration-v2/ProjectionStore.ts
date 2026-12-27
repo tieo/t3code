@@ -407,6 +407,9 @@ export type ProjectionSettlementCandidate = Pick<
     OrchestrationV2AppThread,
     "lastSnoozeWakeAt" | "attentionDeclaration" | "attentionFeedback"
   > & {
+    readonly lastVisitedAt?: OrchestrationV2AppThread["lastVisitedAt"] | undefined;
+    readonly opens?: OrchestrationV2AppThread["opens"] | undefined;
+    readonly hasActionableProposedPlan?: boolean;
     readonly humanPrompt?: boolean;
     /**
      * Whether a human participated: the thread was created by a user, a user-authored message
@@ -2168,6 +2171,7 @@ type SettlementThreadRow = Pick<
   | "latest_run_completed_at"
   | "latest_run_quiet_tools_json"
   | "latest_user_message_at"
+  | "has_actionable_proposed_plan"
 > & {
   readonly latest_resuming_message_at: string | null;
   readonly latest_run_queue_held: number | null;
@@ -2354,6 +2358,8 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   historyOrigin: fields.historyOrigin,
   snoozeWakesOnRequest: fields.snoozeWakesOnRequest,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
+  lastVisitedAt: fields.lastVisitedAt,
+  opens: fields.opens,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 
@@ -14844,6 +14850,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ELSE 0
               END AS has_human_participation,
               EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_plans plan
+                WHERE plan.thread_id = t.thread_id
+                  AND plan.kind = 'proposed_plan'
+                  AND plan.status = 'active'
+              ) AS has_actionable_proposed_plan,
+              EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs queued
                 WHERE queued.thread_id = t.thread_id AND queued.status = 'queued'
               ) AS has_queued_run,
@@ -15022,6 +15035,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   humanPrompt: row.human_prompt === 1,
                   hasReviewOutput: row.has_review_output === 1,
                   hasQueuedRun: row.has_queued_run === 1,
+                  hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
                   hasHumanParticipation: row.has_human_participation === 1,
                   ...(thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
                   status,
