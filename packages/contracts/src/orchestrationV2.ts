@@ -233,6 +233,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
+    /** Kept from the pending move: a failure then wakes the agent that asked. */
+    autoAccepted: Schema.optionalKey(Schema.Literal(true)),
     /** The sole unstarted turn reserved by the outbox for this move. */
     placementRunId: Schema.optionalKey(RunId),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
