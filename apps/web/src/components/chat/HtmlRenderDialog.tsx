@@ -39,7 +39,7 @@ export function HtmlRenderDialog(props: {
     });
   };
   const [contentHeight, setContentHeight] = useState<number>();
-  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   const enteredFullscreen = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const { onClose } = props;
@@ -47,7 +47,6 @@ export function HtmlRenderDialog(props: {
   // Fullscreen API is available, and the dialog becomes the fallback shell.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the state mirrors the browser's fullscreenchange event, which no render input holds
   useEffect(() => {
-    const box = boxRef.current;
     if (!box || typeof box.requestFullscreen !== "function") return;
     if (!enteredFullscreen.current)
       box.requestFullscreen().then(
@@ -64,7 +63,7 @@ export function HtmlRenderDialog(props: {
     };
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
-  }, [onClose]);
+  }, [box, onClose]);
   const close = () => {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
     onClose();
@@ -83,7 +82,7 @@ export function HtmlRenderDialog(props: {
       >
         <DialogTitle className="sr-only">{gt`Expanded ${{ title }} preview`}</DialogTitle>
         <div
-          ref={boxRef}
+          ref={setBox}
           className={cn(
             "relative",
             isFullscreen ? "flex h-full w-full flex-col bg-background" : "w-[min(96vw,1600px)]",
