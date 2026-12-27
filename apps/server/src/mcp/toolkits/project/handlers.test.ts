@@ -557,6 +557,54 @@ it.effect("a worker inherits full access and tool overrides when an agent reques
   ),
 );
 
+// state:svc.capacity=seat-missing,room
+it.effect("a launch on a signed-out provider creates no thread; unknown status launches", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const statuses = {
+        claudeAgent: "unauthenticated",
+        codex: "authenticated",
+        cursor: "unknown",
+      } as const;
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+        providers: Object.entries(statuses).map(([driver, status]) => ({
+          instanceId: ProviderInstanceId.make(driver),
+          driver: ProviderDriverKind.make(driver),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          version: null,
+          auth: { status },
+          checkedAt: "2026-01-01T00:00:00Z",
+          models: [{ slug: "model", name: "Model", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        })),
+      });
+      const launchOn = (driver: string) =>
+        call("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          modelSelection: { instanceId: ProviderInstanceId.make(driver), model: "model" },
+          workspaceStrategy: { type: "root" },
+        }).pipe(Effect.map((result) => result.at(-1)?.result));
+
+      expect(yield* launchOn("claudeAgent")).toMatchObject({
+        code: "provider_unavailable",
+        message: expect.stringContaining("Signed-in providers on this host: codex."),
+      });
+      expect(launched).toHaveLength(0);
+
+      yield* launchOn("codex");
+      yield* launchOn("cursor");
+      expect(launched).toHaveLength(2);
+    }),
+  ),
+);
+
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
   Effect.scoped(
     Effect.gen(function* () {

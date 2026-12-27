@@ -762,7 +762,9 @@ const launchesThread = McpToolAccess.startsThreads(
             )
           : ceiling;
       if (!replaying) {
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        yield* OrchestrationMcp.refuseSignedOut(registry, modelSelection.instanceId);
+        const providers = yield* registry.getProviders;
         startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, requestedMode, {
           modelSelection,
           supportedRuntimeModes: providers.find(
