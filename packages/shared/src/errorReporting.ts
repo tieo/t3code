@@ -34,6 +34,12 @@ export function parseErrorReportingDsn(dsn: string): ErrorReportingDsn | null {
 }
 
 const REDACTED = "[redacted]";
+// Only generated IDs identify the thread to the access monitor. Custom request
+// keys can contain private text and still go through the ordinary tag scrubber.
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const GENERATED_THREAD_ID = new RegExp(
+  `^(?:(?:mcp:)?${UUID}|mcp:launch:[0-9a-f]{64}|thread:mcp:${UUID}:${UUID}:[0-9]+|thread:delegated-task:command%3Amcp%3A${UUID}%3Adelegate-task%3A${UUID})$`,
+);
 const MESSAGE_MAX_CHARS = 300;
 const URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>]+/giu;
 
@@ -410,7 +416,12 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
       tags: Object.fromEntries(
         Object.entries({ ...options.tags, kind: input.kind, ...input.tags }).map(([key, value]) => [
           key,
-          scrubReportText(value, sensitive),
+          input.kind === "thread-runtime-mode" &&
+          key === "thread" &&
+          GENERATED_THREAD_ID.test(value) &&
+          !sensitive.some((part) => part.length > 0 && value.includes(part))
+            ? value
+            : scrubReportText(value, sensitive),
         ]),
       ),
       fingerprint: [fingerprint],
