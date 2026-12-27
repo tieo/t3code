@@ -1722,7 +1722,37 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "live-activity-row",
     ]);
-    expect(liveAnswerPreview([user, step, passed])).toBe("step");
+    expect(liveAnswerPreview([user, step, passed], [])).toBe("step");
+    // A reply shown as its own row, while the turn moves and once it is ready.
+    // state:ui.content=moving,ready
+    const sent = message("sent", "assistant", 7);
+    if (sent.kind !== "message") throw new Error("expected a message");
+    const shownEntry: TimelineEntry = {
+      ...sent,
+      projectedItem: {
+        item: { type: "assistant_message", delivery: "async" },
+      } as OrchestrationV2ProjectedTurnItem,
+    };
+    const steered = [user, shownEntry, passed];
+    const steeredRows = deriveMessagesTimelineRows({
+      timelineEntries: steered,
+      isWorking: true,
+      latestRun: running,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(liveAnswerPreview(steered, [])).toBe("sent");
+    expect(liveAnswerPreview(steered, steeredRows)).toBeNull();
+    const endedRows = deriveMessagesTimelineRows({
+      timelineEntries: steered,
+      isWorking: false,
+      latestRun: ended,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(liveAnswerPreview(steered, endedRows)).toBeNull();
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
     expect(rows([...turn, followUp], "zen", ended)).toEqual([

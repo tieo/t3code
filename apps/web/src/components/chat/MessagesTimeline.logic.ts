@@ -1814,7 +1814,11 @@ function workShownAsFinalAnswerOnly(
   );
 }
 
-export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
+/** The newest thought or reply for the working line, unless a row already shows that reply. */
+export function liveAnswerPreview(
+  entries: ReadonlyArray<TimelineEntry>,
+  rows: ReadonlyArray<MessagesTimelineRow>,
+): string | null {
   const boundary = lastResponseBoundaryIndex(entries);
   for (let index = entries.length - 1; index > boundary; index -= 1) {
     const entry = entries[index]!;
@@ -1826,7 +1830,11 @@ export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string
           : "";
     if (!text) continue;
     const line = liveThoughtLine(text);
-    if (line !== "") return line;
+    if (line === "") continue;
+    const shown =
+      entry.kind === "message" &&
+      rows.some((row) => row.kind === "message" && row.message.id === entry.message.id);
+    return shown ? null : line;
   }
   return null;
 }
