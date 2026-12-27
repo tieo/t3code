@@ -1422,8 +1422,7 @@ describe("MuseAdapter", () => {
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
-      const goalOf = () =>
-        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal;
+      const goalOf = () => harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal;
 
       fake.queueResponse("goal/set", { turnId: "goal-turn-1" });
       const set = yield* thread.startTurn("/goal ship it");
@@ -1515,6 +1514,57 @@ describe("MuseAdapter", () => {
         },
       );
       assert.deepStrictEqual(hosts, ["muse"]);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("stops one of two running subagents and reports no stop it did not get", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { nativeId } = yield* startTurn(thread, fake);
+      const child = (name: string, extra: Record<string, unknown> = {}) =>
+        subagentItem(nativeId, {
+          itemId: `item-${name}`,
+          subagentId: `subagent-${name}`,
+          childSessionId: `session-${name}`,
+          ...extra,
+        });
+      for (const name of ["a", "b"])
+        yield* fake.emit("item/started", { turnId: nativeId, item: child(name) });
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (event) => event.subagent.nativeTaskRef?.nativeId === "session-b",
+      );
+      const stop = (name: string) =>
+        harness.session.stopSubagent!({
+          providerThread: thread.currentProviderThread(),
+          nativeTaskId: `session-${name}`,
+        });
+      const stops = () => fake.calls.filter((call) => call.method === "subagent/stop");
+
+      yield* stop("a");
+      assert.deepStrictEqual(
+        stops().map((call) => call.params.subagentId),
+        ["subagent-a"],
+      );
+      assert.isFalse(fake.calls.some((call) => call.method === "turn/interrupt"));
+
+      fake.queueResponse("subagent/stop", new Error("not allowed"));
+      assert.strictEqual((yield* Effect.exit(stop("b")))._tag, "Failure");
+
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: child("a", { revision: 2, status: "cancelled" }),
+      });
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (event) =>
+          event.subagent.nativeTaskRef?.nativeId === "session-a" &&
+          event.subagent.status !== "running",
+      );
+      const sent = stops().length;
+      assert.strictEqual((yield* stop("a"))?.status, "cancelled");
+      assert.strictEqual(stops().length, sent);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 });

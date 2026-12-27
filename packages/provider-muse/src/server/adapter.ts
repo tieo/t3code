@@ -223,7 +223,9 @@ const museGoalRequest = (
   if (command === null) return null;
   if (command.type !== "set") return { verb: command.type };
   const edit = /^edit\s+([\s\S]+)$/iu.exec(command.objective);
-  return edit ? { verb: "edit", objective: edit[1]! } : { verb: "set", objective: command.objective };
+  return edit
+    ? { verb: "edit", objective: edit[1]! }
+    : { verb: "set", objective: command.objective };
 };
 const isGoalStatus = Schema.is(OrchestrationV2ProviderGoalStatus);
 const recordSchema = Schema.Record(Schema.String, Schema.Unknown);
@@ -335,6 +337,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const seenTerminals = new Set<string>();
       const observedChildren = new Map<string, ActiveTurn>();
       const childrenByItemId = new Map<string, ChildContext>();
+      const subagentsByItemId = new Map<
+        string,
+        { readonly item: MuseItem; readonly subagent: OrchestrationV2Subagent }
+      >();
       const agentTitles = new Map<string, string>();
       const finishedBackground: Array<BackgroundWorkReport> = [];
       let wake:
@@ -690,6 +696,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           completedAt,
           updatedAt: time,
         };
+        subagentsByItemId.set(item.itemId, { item, subagent });
         yield* emit({ type: "subagent.updated", driver: MUSE_PROVIDER, subagent });
         yield* emit({
           type: "node.updated",
@@ -2633,6 +2640,37 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               ),
             ),
         ),
+        stopSubagent: Effect.fn("MuseAdapter.stopSubagent")(function* (args) {
+          // The roster id moves from item to subagent to session id as Muse reveals them.
+          const find = () =>
+            [...subagentsByItemId.values()].find(({ item }) =>
+              [item.childSessionId, item.subagentId, item.itemId].includes(args.nativeTaskId),
+            );
+          const known = validateThread(args.providerThread) ? find() : undefined;
+          if (!known) return yield* protocolError("Muse subagent is unknown to this session");
+          const { startedAt, completedAt, status, result } = known.subagent;
+          if (
+            args.requestedAt !== undefined &&
+            startedAt !== null &&
+            DateTime.toEpochMillis(startedAt) > DateTime.toEpochMillis(args.requestedAt)
+          )
+            return;
+          if (completedAt !== null)
+            return {
+              status:
+                status === "completed" || status === "failed" ? status : ("cancelled" as const),
+              completedAt,
+              result,
+            };
+          if (!known.item.subagentId)
+            return yield* protocolError("Muse has not named this subagent yet");
+          yield* request("subagent/stop", { subagentId: known.item.subagentId }).pipe(
+            // A child that ended on its own meanwhile needs no stop.
+            Effect.catch((cause) =>
+              find()?.subagent.completedAt ? Effect.void : Effect.fail(cause),
+            ),
+          );
+        }),
         respondToRuntimeRequest: Effect.fn("MuseAdapter.respondToRuntimeRequest")(
           function* (args) {
             const entry = pending.get(args.requestId);

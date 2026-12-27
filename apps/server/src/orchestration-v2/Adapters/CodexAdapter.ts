@@ -11258,6 +11258,62 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               ),
           ),
+          stopSubagent: Effect.fn("CodexAdapter.stopSubagent")(function* (input) {
+            const protocolError = (detail: string, cause?: unknown) =>
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CODEX_PROVIDER,
+                detail,
+                ...(cause === undefined ? {} : { payload: cause }),
+              });
+            const child = Array.from((yield* Ref.get(subagentThreads)).entries()).find(
+              ([, candidate]) =>
+                candidate.task.nativeTaskRef?.nativeId === input.nativeTaskId &&
+                candidate.task.threadId === input.providerThread.appThreadId,
+            );
+            if (child === undefined) {
+              return yield* protocolError("Codex subagent has no known child thread to stop.");
+            }
+            const [childThreadId, subagent] = child;
+            if (
+              input.requestedAt !== undefined &&
+              DateTime.toEpochMillis(subagent.startedAt) > DateTime.toEpochMillis(input.requestedAt)
+            )
+              return;
+            const { status, completedAt, result } = subagent.task;
+            if (!isOrchestrationV2WorkActive(status)) {
+              return {
+                status:
+                  status === "completed" || status === "idle"
+                    ? "completed"
+                    : status === "failed"
+                      ? "failed"
+                      : "cancelled",
+                completedAt: completedAt ?? (yield* DateTime.now),
+                result,
+              } satisfies ProviderAdapter.ProviderAdapterSubagentOutcome;
+            }
+            const turn = Array.from((yield* Ref.get(activeTurns)).values()).find(
+              (context) => context.subagent === subagent,
+            );
+            if (turn === undefined) {
+              return yield* protocolError("Codex has no running turn for this subagent yet.");
+            }
+            yield* client
+              .request("turn/interrupt", { threadId: childThreadId, turnId: turn.nativeTurnId })
+              .pipe(
+                Effect.timeout("10 seconds"),
+                // Codex rejects the interrupt when the turn ended on its own meanwhile.
+                Effect.catch((cause) =>
+                  Ref.get(activeTurns).pipe(
+                    Effect.flatMap((turns) =>
+                      turns.get(turn.nativeTurnId) === turn
+                        ? Effect.fail(protocolError("Codex did not stop the subagent.", cause))
+                        : Effect.void,
+                    ),
+                  ),
+                ),
+              );
+          }),
           interruptTurn: Effect.fn("CodexAdapter.interruptTurn")(
             function* (requestedInput) {
               const nativeThreadId = requestedInput.providerThread.nativeThreadRef?.nativeId;
