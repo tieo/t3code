@@ -327,7 +327,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
         <ComposerBanner.Scroll
           key={activeQuestion.id}
-          className={decision ? "max-h-[min(42rem,60dvh)]" : undefined}
+          className="max-h-[min(42rem,calc(100dvh-8rem))]"
         >
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
             <div id={questionTextId}>
