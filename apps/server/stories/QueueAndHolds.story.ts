@@ -164,9 +164,8 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.stop(t2)),
         Story.call(story.providers.codex.interruptTurn, { threadId: t2 }),
         Story.succeed(story.providers.codex.interruptTurn),
-        Story.emit(Provider.turnInterrupted(t2)),
         Story.when(Thread.setModel(t2, altModel)),
-        Story.when(Thread.resumeQueue(t2)),
+        Story.emit(Provider.turnInterrupted(t2)),
         Story.call(story.providers.codex.unloadThread, { threadId: t2 }),
         Story.succeed(story.providers.codex.unloadThread),
         Story.call(story.providers.codex_alt.startTurn, {
