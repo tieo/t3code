@@ -1,4 +1,14 @@
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import {
+  DEFAULT_MODEL_BY_PROVIDER,
+  PROVIDER_DEFINITIONS,
+  PROVIDER_DISPLAY_NAMES,
+} from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  isProviderAvailable,
+  type ServerConfig,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { mSource, msg, type M } from "gt-i18n";
 
@@ -145,4 +155,72 @@ export function getProviderVersionLabel(version: string | null | undefined) {
     return `${year}-${month}-${day}${candidate ? ` ${candidate}` : ""}`;
   }
   return /^\d/.test(version) ? `v${version}` : version;
+}
+
+export function getProviderSendBlockReason(
+  provider:
+    | Pick<
+        ServerProvider,
+        | "driver"
+        | "displayName"
+        | "installed"
+        | "auth"
+        | "models"
+        | "status"
+        | "unknownSince"
+        | "modelsIncomplete"
+        | "modelsRetained"
+      >
+    | null
+    | undefined,
+  model: string,
+  resolve: M = mSource,
+  seatGroup?: string,
+): string | null {
+  if (!provider || provider.unknownSince || isProviderCheckPending(provider)) return null;
+  const name = provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  if (seatGroup || provider.auth.type === "customEndpoint" || provider.auth.endpoint) return null;
+  if (!provider.installed && provider.status !== "disabled") {
+    return resolve(msg`Install ${{ name }} in provider settings before sending.`);
+  }
+  if (provider.auth.status === "unknown") return null;
+  if (provider.auth.status === "unauthenticated") {
+    return resolve(msg`Sign in to ${{ name }} in provider settings before sending.`);
+  }
+  // Antigravity's account supplies the whole catalog. Other drivers can accept models
+  // outside their reported catalogs, including custom models and gateway models.
+  if (
+    !PROVIDER_DEFINITIONS[provider.driver]?.completeModelCatalog ||
+    provider.modelsIncomplete ||
+    provider.modelsRetained
+  ) {
+    return null;
+  }
+  const slug = model.trim();
+  if (!slug) return resolve(msg`Choose a model for ${{ name }} before sending.`);
+  if (provider.models.length === 0) {
+    return resolve(msg`Refresh models for ${{ name }} in provider settings before sending.`);
+  }
+  if (
+    provider.status === "ready" &&
+    slug !== DEFAULT_MODEL_BY_PROVIDER[provider.driver] &&
+    !provider.models.some((entry) => entry.slug === slug || entry.aliases?.includes(slug))
+  ) {
+    return resolve(msg`That model is no longer available for ${{ name }}. Choose another model.`);
+  }
+  return null;
+}
+
+export function modelSelectionSendBlockReason(
+  config: ServerConfig | null | undefined,
+  selection: ModelSelection | null,
+  m?: M,
+): string | null {
+  if (!config || !selection) return null;
+  return getProviderSendBlockReason(
+    config.providers.find((candidate) => candidate.instanceId === selection.instanceId),
+    selection.model,
+    m,
+    config.settings?.providerInstances[selection.instanceId]?.seatGroup,
+  );
 }

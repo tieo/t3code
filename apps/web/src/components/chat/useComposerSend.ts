@@ -1,3 +1,4 @@
+import { getProviderSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -932,6 +933,21 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
+    if (multipleModelSelections === null) {
+      const provider = providerInstanceEntries.find(
+        (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
+      );
+      const reason = getProviderSendBlockReason(
+        provider?.snapshot,
+        ctxSelectedModel,
+        m,
+        provider?.seatGroup,
+      );
+      if (reason) {
+        setThreadError(threadIdForSend, reason);
+        return;
+      }
+    }
     // A started thread's turn without a composer pick carries no model, so it runs on whatever
     // the thread is on when it starts, also after a seat move.
     const composerDraftForSend = useComposerDraftStore

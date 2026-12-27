@@ -3801,7 +3801,6 @@
   "47e42af053fd291e": ["Runde ", ["count"]],
   "47f95f4de9ad6ad4": "Thread erstellt",
   "47fc369e9a4a7dd4": "Festplattenvollzugriff",
-  "47fd65cf7c3ce204": "Wähle ein Antigravity-Modell, bevor du sendest.",
   "480022a9b9a61408": "Dieser Link ist abgelaufen oder ungültig",
   "480646ceb98c7163": "Schließen",
   "48127190ce8060ad": "Tippen zum Umschalten, halten zum Sprechen",
@@ -4401,7 +4400,6 @@
   "53a7e2c8c19a08f3": "Entfernen",
   "53aa3165c34a2082": "Befehl kopieren",
   "53ae361d4ac01e63": "Dateien beim Öffnen von Diffs oder dem Code-Tab eines Pull Requests aus- oder eingeklappt anzeigen.",
-  "53bacacd1fa6358a": "Melde dich in den Anbietereinstellungen bei Antigravity an, bevor du sendest.",
   "53bd5713144c647c": "Basis-Branch",
   "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
   "53d25c6a8148e181": "t3 konnte nicht entfernt werden",
@@ -5264,6 +5262,7 @@
   "64de83dfff7365ff": "Seine gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Binärpfads, werden entfernt. Er wird außerdem ausgeschaltet.",
   "64de9ca9d84bb8cb": "Eine Verknüpfung reicht bis zu einem Rechner und endet dort.",
   "64e05c99a5b244fa": "Erinnerungen",
+  "64e4cfb51a198acb": ["Melde dich vor dem Senden in den Provider-Einstellungen bei ", ["name"], " an."],
   "64e950d19d0040cd": "Das Diagramm konnte nicht gerendert werden.",
   "64f07bc30640ed5c": "Commit-Nachrichten sowie Titel und Beschreibungen von Pull Requests richten sich nach dem Verlauf des jeweiligen Projekts.",
   "64f2986f50b22a79": "Sprachmodell wird vorbereitet…",
@@ -5839,6 +5838,7 @@
   "6f09460a39aa7994": "Die Angaben verwenden ein Secret einer anderen Umgebung. Füge den Anbieter hier separat hinzu.",
   "6f0b47519a5e3916": "Portweiterleitung braucht die Desktop-App.",
   "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
+  "6f1476efa01a2152": ["Aktualisiere vor dem Senden die Modelle für ", ["name"], " in den Provider-Einstellungen."],
   "6f176bfd1cc995af": "Anbieter",
   "6f1987ad33d55517": ["Sättigung und Helligkeit von ", ["label"]],
   "6f1c7414253a4eeb": "Erledigt wird aufgehoben...",
@@ -6887,6 +6887,7 @@
       }
     ]
   ],
+  "83b03a3d35a0fa8f": ["Wähle vor dem Senden ein Modell für ", ["name"], " aus."],
   "83be7aade7ff6360": "Angemeldet",
   "83c37cddd0c83e83": "Mikrofonpegel",
   "83c414f0c86928ae": "Dein Desktop unterstützt keine automatische Aufnahme. Du wählst stattdessen das aufzunehmende Fenster.",
@@ -7136,7 +7137,6 @@
       }
     ]
   ],
-  "88d8ce135f11e28b": "Installiere Antigravity in den Anbietereinstellungen, bevor du sendest.",
   "88e1a60a5763ae49": "drücken",
   "88e63f144acff25e": "Vorlesen beenden",
   "88e95224b094fc59": ["Dieses Modell ist auf ", ["environment"], " nicht verfügbar. Wähle diese Umgebung, um ihr Modell separat festzulegen."],
@@ -9396,7 +9396,6 @@
   "b26e42117423d690": "Neuer Versuch in",
   "b270daa51cf1d73d": ["Von ", ["environment"], " entfernen"],
   "b288326dbc315f0e": ["Auf ", ["labels"]],
-  "b298e5b4f45ba80f": "Weder Claude, Codex, Grok Build, GitHub Copilot, Kiro, Antigravity noch fx nennt einen in seiner Konfiguration.",
   "b29e1856c4aab31f": "Dieser Rechner",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29ec552c308203a": "T3 Code meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
@@ -9417,7 +9416,6 @@
   "b2e5cee0a962b3a5": [["count", "plural", { "one": [["formatted"], " Antwort"], "other": [["formatted"], " Antworten"] }]],
   "b2e781a16a10fab0": "Residenter Speicher",
   "b2ee4206eda4da66": "Rechtes Panel umschalten",
-  "b2ef3cadd5361b90": "Dieses Antigravity-Modell ist nicht mehr verfügbar. Wähle ein anderes Modell.",
   "b2f37d684858e49f": "Der öffentliche DPoP-Schlüssel konnte nicht exportiert werden.",
   "b2f4351a8bff7cff": [
     [
@@ -10920,7 +10918,6 @@
   "cee760b7b971a842": [["status", "select", { "completed": "Nachricht gesendet", "declined": "Senden einer Nachricht abgelehnt", "failed": "Nachricht konnte nicht gesendet werden", "inProgress": "Nachricht wird gesendet", "other": "Nachricht wird gesendet", "stopped": "Senden einer Nachricht abgebrochen" }]],
   "cee91d3bcc035e5b": [["count", "plural", { "=1": "Abgelaufener Terminal-Kontext wird nicht gesendet", "other": "Abgelaufene Terminal-Kontexte werden nicht gesendet" }]],
   "cee9ef2f56b8a6fe": "Projektsuche: Umschalten",
-  "ceedf38fa845ab44": "Aktualisiere die Antigravity-Modelle in den Anbietereinstellungen, bevor du sendest.",
   "ceeec3aac269c31b": "Von überall erreichbar",
   "cef3a9cf24a5aa9a": "Gehirn",
   "cef63eba7dc7839b": "Setzling",
@@ -11368,6 +11365,7 @@
   "d6d84e82fcee7616": [["term", "select", { "cr": "Checkout der Änderungsanfrage konnte nicht vorbereitet werden", "mr": "Checkout des Merge Requests konnte nicht vorbereitet werden", "other": "Checkout des Pull Requests konnte nicht vorbereitet werden" }]],
   "d6e16bc660376879": ["Läuft · ", ["label"]],
   "d6e51caf0bf1df54": "Gespeichert",
+  "d6e9e66d0f4035a7": ["Installiere ", ["name"], " vor dem Senden in den Provider-Einstellungen."],
   "d6ea3e6e3cae3dbb": "Rechner verknüpfen",
   "d6f4fc131b68cf58": "Branch-Präfix auf Standard zurücksetzen",
   "d6fd95d65cb98387": "Mikrofon getrennt",
@@ -13274,6 +13272,7 @@
   "fb0ed973eddc882d": "Zum Abbrechen bearbeiten oder Esc drücken",
   "fb12178a63351b29": "Models, in order",
   "fb1e0a1a9e287b2d": "Anmeldung erforderlich",
+  "fb1f7e0e493fc560": ["Dieses Modell ist für ", ["name"], " nicht mehr verfügbar. Wähle ein anderes Modell."],
   "fb297f2e39e7f83f": "In jeder ausgewählten Umgebung verbunden oder lokal bereits verfügbar.",
   "fb333d76045b519b": "Dieses Gerät ist nicht mehr verfügbar. Öffne es erneut, um fortzufahren.",
   "fb3692e31c480e22": "Audio aufnehmen",

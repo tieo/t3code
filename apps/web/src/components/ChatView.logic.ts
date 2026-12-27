@@ -1,4 +1,3 @@
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -28,7 +27,6 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   findProviderHandoffAtRewindBoundary,
@@ -634,40 +632,6 @@ export function resolveComposerProviderSelection(input: {
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
   };
-}
-
-export function getAntigravitySendBlockReason(
-  provider:
-    | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">
-    | null
-    | undefined,
-  model: string,
-  resolve: MessageResolver = mSource,
-): string | null {
-  if (provider?.driver !== "antigravity") return null;
-  if (isProviderCheckPending(provider)) {
-    return resolve(msg`Checking ${{ name: "Antigravity" }}.`);
-  }
-  if (!provider.installed) {
-    return resolve(msg("Install Antigravity in provider settings before sending."));
-  }
-  if (provider.auth.status === "unauthenticated") {
-    return resolve(msg("Sign in to Antigravity in provider settings before sending."));
-  }
-  const slug = model.trim();
-  if (slug.length === 0) return resolve(msg("Choose an Antigravity model before sending."));
-  if (provider.auth.status === "unknown") return null;
-  if (provider.models.length === 0) {
-    return resolve(msg("Refresh Antigravity models in provider settings before sending."));
-  }
-  if (
-    provider.status === "ready" &&
-    slug !== ANTIGRAVITY_DEFAULT_MODEL &&
-    !provider.models.some((entry) => entry.slug === slug || entry.aliases?.includes(slug))
-  ) {
-    return resolve(msg("That Antigravity model is no longer available. Choose another model."));
-  }
-  return null;
 }
 
 export function reconcileMountedTerminalThreadIds(input: {

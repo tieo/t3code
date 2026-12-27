@@ -1,3 +1,4 @@
+import { modelSelectionSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -2016,7 +2017,8 @@ export const Composer = memo(function Composer(props: {
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
         >
           <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
-            {m(msg("Model unavailable. Open model settings."))}
+            {modelSelectionSendBlockReason(picks.config, picks.selection, m) ??
+              m(msg("Model unavailable. Open model settings."))}
           </Text>
         </Pressable>
       ) : null}

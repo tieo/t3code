@@ -3617,7 +3617,6 @@
   "47e42af053fd291e": ["Omgång ", ["count"]],
   "47f95f4de9ad6ad4": "Skapade tråd",
   "47fc369e9a4a7dd4": "Full skivåtkomst",
-  "47fd65cf7c3ce204": "Välj en Antigravity-modell innan du skickar.",
   "480022a9b9a61408": "Den här länken har upphört eller är ogiltig",
   "480646ceb98c7163": "Stäng",
   "48127190ce8060ad": "Tryck för att växla, håll ned för att prata",
@@ -4209,7 +4208,6 @@
   "53a7e2c8c19a08f3": "Ta bort",
   "53aa3165c34a2082": "Kopiera kommando",
   "53ae361d4ac01e63": "Börja med filer utfällda eller ihopfällda när du öppnar diffar eller fliken Kod i en pull request.",
-  "53bacacd1fa6358a": "Logga in på Antigravity i leverantörsinställningarna innan du skickar.",
   "53bd5713144c647c": "Basgren",
   "53d1365efb943e75": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på T3 Connect för att använda gästlänkar.",
   "53d25c6a8148e181": "Kunde inte ta bort t3",
@@ -5066,6 +5064,7 @@
   "64de83dfff7365ff": "Dess sparade inställningar, inklusive en eventuell anpassad sökväg till binärfilen, tas bort. Den stängs också av.",
   "64de9ca9d84bb8cb": "En länk når en maskin och slutar där.",
   "64e05c99a5b244fa": "Påminnelser",
+  "64e4cfb51a198acb": ["Logga in på ", ["name"], " i leverantörsinställningarna innan du skickar."],
   "64e950d19d0040cd": "Diagrammet kunde inte renderas.",
   "64f07bc30640ed5c": "Commit-meddelanden och titlar och beskrivningar för pull requests följer varje projekts historik.",
   "64f2986f50b22a79": "Förbereder talmodellen…",
@@ -5614,6 +5613,7 @@
   "6f09460a39aa7994": "Uppgifterna använder en hemlighet från en annan miljö. Lägg till leverantören här separat.",
   "6f0b47519a5e3916": "Portvidarebefordring kräver skrivbordsappen.",
   "6f0e108a57a89d78": "Pull requests är inte tillgängliga",
+  "6f1476efa01a2152": ["Uppdatera modellerna för ", ["name"], " i leverantörsinställningarna innan du skickar."],
   "6f176bfd1cc995af": "Leverantör",
   "6f1987ad33d55517": ["Mättnad och ljusstyrka för ", ["label"]],
   "6f1c7414253a4eeb": "Markerar som ej klar...",
@@ -6641,6 +6641,7 @@
       }
     ]
   ],
+  "83b03a3d35a0fa8f": ["Välj en modell för ", ["name"], " innan du skickar."],
   "83be7aade7ff6360": "Inloggad",
   "83c37cddd0c83e83": "Mikrofonens ingångsnivå",
   "83c414f0c86928ae": "Ditt skrivbord stöder inte automatisk fångst. Du väljer i stället vilket fönster som ska fångas.",
@@ -6890,7 +6891,6 @@
       }
     ]
   ],
-  "88d8ce135f11e28b": "Installera Antigravity i leverantörsinställningarna innan du skickar.",
   "88e1a60a5763ae49": "tryck",
   "88e63f144acff25e": "Sluta läsa upp",
   "88e95224b094fc59": ["Modellen är inte tillgänglig på ", ["environment"], ". Välj den miljön för att välja dess modell separat."],
@@ -9077,7 +9077,6 @@
   "b26e42117423d690": "Försöker igen om",
   "b270daa51cf1d73d": ["Ta bort från ", ["environment"]],
   "b288326dbc315f0e": ["På ", ["labels"]],
-  "b298e5b4f45ba80f": "Varken Claude, Codex, Grok Build, GitHub Copilot, Kiro, Antigravity eller fx anger någon i sin konfiguration.",
   "b29e1856c4aab31f": "Den här datorn",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29ec552c308203a": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
@@ -9098,7 +9097,6 @@
   "b2e5cee0a962b3a5": [["count", "plural", { "one": [["formatted"], " svar"], "other": [["formatted"], " svar"] }]],
   "b2e781a16a10fab0": "Residentminne",
   "b2ee4206eda4da66": "Växla högerpanelen",
-  "b2ef3cadd5361b90": "Den Antigravity-modellen är inte längre tillgänglig. Välj en annan modell.",
   "b2f37d684858e49f": "Kunde inte exportera den publika DPoP-nyckeln.",
   "b2f4351a8bff7cff": [
     [
@@ -10556,7 +10554,6 @@
   "cee760b7b971a842": [["status", "select", { "completed": "Skickade ett meddelande", "declined": "Avböjde att skicka ett meddelande", "failed": "Kunde inte skicka ett meddelande", "inProgress": "Skickar ett meddelande", "other": "Skickar ett meddelande", "stopped": "Slutade skicka ett meddelande" }]],
   "cee91d3bcc035e5b": [["count", "plural", { "=1": "Utgången terminalkontext skickas inte", "other": "Utgångna terminalkontexter skickas inte" }]],
   "cee9ef2f56b8a6fe": "Projektsökning: växla",
-  "ceedf38fa845ab44": "Uppdatera Antigravity-modellerna i leverantörsinställningarna innan du skickar.",
   "ceeec3aac269c31b": "Kan nås från var som helst",
   "cef3a9cf24a5aa9a": "Hjärna",
   "cef63eba7dc7839b": "Grodd",
@@ -10975,6 +10972,7 @@
   "d6d84e82fcee7616": ["Kunde inte förbereda utcheckning av ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }]],
   "d6e16bc660376879": ["Kör · ", ["label"]],
   "d6e51caf0bf1df54": "Sparat",
+  "d6e9e66d0f4035a7": ["Installera ", ["name"], " i leverantörsinställningarna innan du skickar."],
   "d6ea3e6e3cae3dbb": "Länka en dator",
   "d6f4fc131b68cf58": "Återställ grenprefix till standard",
   "d6fd95d65cb98387": "Mikrofonen kopplades från",
@@ -12766,6 +12764,7 @@
   "fb0ed973eddc882d": "Redigera eller tryck Esc för att avbryta",
   "fb12178a63351b29": "Models, in order",
   "fb1e0a1a9e287b2d": "Kräver inloggning",
+  "fb1f7e0e493fc560": ["Modellen är inte längre tillgänglig för ", ["name"], ". Välj en annan modell."],
   "fb297f2e39e7f83f": "Ansluten eller redan tillgänglig lokalt i varje vald miljö.",
   "fb333d76045b519b": "Den här enheten är inte längre tillgänglig. Öppna den igen för att fortsätta.",
   "fb3692e31c480e22": "Spela in ljud",

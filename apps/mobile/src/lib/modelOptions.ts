@@ -1,4 +1,8 @@
 import {
+  getProviderSendBlockReason,
+  modelSelectionSendBlockReason,
+} from "@t3tools/client-runtime/provider-status";
+import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
@@ -209,12 +213,12 @@ export function isModelSelectionUnavailable(
     return true;
   }
   return (
-    driver === "antigravity" &&
-    (!provider ||
-      !provider.installed ||
-      provider.auth.status === "unauthenticated" ||
-      provider.availability === "unavailable" ||
-      !findSelectedModel(provider, selection.model))
+    getProviderSendBlockReason(
+      provider,
+      selection.model,
+      undefined,
+      config.settings?.providerInstances[selection.instanceId]?.seatGroup,
+    ) !== null
   );
 }
 
@@ -249,10 +253,10 @@ export function describeUnavailableModelSelection(
         detail: m(msg("Turn it back on from web or desktop, or choose another model.")),
       }
     : {
-        title: m(msg`${{ provider: "Antigravity" }} model unavailable`),
-        detail: m(
-          msg`Set up ${{ provider: "Antigravity" }} on web or desktop, or choose another model.`,
-        ),
+        title: m(msg("Model unavailable")),
+        detail:
+          modelSelectionSendBlockReason(config, selection, m) ??
+          m(msg("Model unavailable. Open model settings.")),
       };
 }
 
