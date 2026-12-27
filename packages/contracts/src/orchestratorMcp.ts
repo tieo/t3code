@@ -709,6 +709,14 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
+/** A send that left its picked model: `from` read full (or followed the model list), `to` ran the turn. */
+export const OrchestratorMcpModelSwitch = Schema.Struct({
+  from: ModelSelection,
+  to: ModelSelection,
+  reason: Schema.Literals(["out_of_usage", "model_list"]),
+});
+export type OrchestratorMcpModelSwitch = typeof OrchestratorMcpModelSwitch.Type;
+
 export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   position: NonNegativeInt,
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
@@ -723,6 +731,8 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   type: Schema.String,
   fileOperation: Schema.optional(OrchestrationV2FileOperation),
   seatUnavailable: Schema.optional(Schema.Literal(true)),
+  /** On a user message whose turn left its picked model, the model it ran on instead. */
+  modelSwitch: Schema.optional(OrchestratorMcpModelSwitch),
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),
   /** A provider description appears on the first text page only. */
@@ -837,6 +847,8 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   /** Messages waiting in the thread's queue after this send. Absent from older servers. */
   queueLength: Schema.optional(NonNegativeInt),
+  /** Set when this message started a run that left its picked model for one with room. */
+  modelSwitch: Schema.optional(OrchestratorMcpModelSwitch),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 

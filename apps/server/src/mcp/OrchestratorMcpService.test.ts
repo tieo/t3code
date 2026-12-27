@@ -543,6 +543,9 @@ const layerIsolatedMcpEnvironment = (options: {
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerThreadsBase = ThreadManagementService.layer.pipe(
+    Layer.provide(
+      options.providers === undefined ? Layer.empty : ProviderRegistryMock.layer(options.providers),
+    ),
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
     Layer.provideMerge(Layer.merge(layerOrchestrator, layerSettings)),
     Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
@@ -6548,5 +6551,122 @@ describe("OrchestratorMcpService thread stop", () => {
           assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
         }).pipe(Effect.provide(layerTest));
       }),
+  );
+});
+
+// state:svc.capacity=room,quota-exhausted
+describe("OrchestratorMcpService send model switch", () => {
+  const driver = ProviderDriverKind.make("codex");
+  const fullInstanceId = ProviderInstanceId.make("codex");
+  const roomyInstanceId = ProviderInstanceId.make("codex-b");
+  const pickedSelection = { instanceId: fullInstanceId, model: "gpt-5.4" };
+  const threadId = ThreadId.make("thread:mcp-send-model-switch");
+  const client: McpInvocationScope = {
+    environmentId: EnvironmentId.make("environment:mcp-send-model-switch"),
+    requestNamespace: "client:mcp-send-model-switch",
+    thread: undefined,
+    client: { sessionId: "mcp-send-model-switch", label: "Claude Code", access: "full-access" },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+
+  // TestClock starts at the epoch, so the readings are stamped there to read fresh.
+  const providerWithUsage = (
+    instanceId: ProviderInstanceId,
+    usedPercent: number,
+  ): ServerProvider => ({
+    instanceId,
+    driver,
+    enabled: true,
+    installed: true,
+    version: "test",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "1970-01-01T00:00:00.000Z",
+    models: [
+      { slug: "gpt-5.4", name: "gpt-5.4", isCustom: false, capabilities: null },
+      { slug: "gpt-5.3", name: "gpt-5.3", isCustom: false, capabilities: null },
+    ],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "1970-01-01T00:00:00.000Z",
+      windows: [{ id: "session", kind: "session", label: "Session", usedPercent }],
+    },
+  });
+
+  const layerForPickedSeatUsedPercent = (usedPercent: number) =>
+    layerIsolatedMcpEnvironment({
+      name: "mcp-send-model-switch",
+      providers: [
+        providerWithUsage(fullInstanceId, usedPercent),
+        providerWithUsage(roomyInstanceId, 10),
+      ],
+      settings: {
+        continueLimitedThreadsDownModelChain: true,
+        providerInstances: { [roomyInstanceId]: { driver: "codex", enabled: true } },
+        modelChain: [
+          { driver, model: "gpt-5.4" },
+          { driver, model: "gpt-5.3" },
+        ],
+      },
+      adapters: [makeStubAdapter(fullInstanceId), makeStubAdapter(roomyInstanceId)],
+    });
+
+  const sendAndReadBack = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create"),
+      threadId,
+      projectId: ProjectId.make("project:mcp-send-model-switch"),
+      title: "Model switch",
+      modelSelection: pickedSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const sent = yield* service.sendToThread(client, {
+      threadId,
+      message: "Please continue",
+      clientRequestId: "model-switch-send",
+    });
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+      (candidate) => candidate.id === sent.runId,
+    );
+
+    const read = yield* service.readThread(client, { threadId });
+    const item = read.items.find(
+      (candidate) => candidate.type === "user_message" && candidate.messageId === sent.messageId,
+    );
+    return { sent, run, item };
+  });
+
+  it.effect("sendToThread modelSwitch informs sender when routed off a full model", () =>
+    Effect.gen(function* () {
+      const { sent, run, item } = yield* sendAndReadBack.pipe(
+        Effect.provide(layerForPickedSeatUsedPercent(100)),
+      );
+      assert.isDefined(run);
+      assert.deepEqual(sent.modelSwitch?.from, pickedSelection);
+      assert.deepEqual(sent.modelSwitch?.to, run!.modelSelection);
+      assert.notDeepEqual(sent.modelSwitch?.to, pickedSelection);
+      assert.equal(sent.modelSwitch?.reason, "out_of_usage");
+      assert.deepEqual(item?.modelSwitch, sent.modelSwitch);
+    }),
+  );
+
+  it.effect("sendToThread carries no modelSwitch when the picked model has room", () =>
+    Effect.gen(function* () {
+      const { sent, item } = yield* sendAndReadBack.pipe(
+        Effect.provide(layerForPickedSeatUsedPercent(10)),
+      );
+      assert.isFalse("modelSwitch" in sent);
+      assert.isFalse(item !== undefined && "modelSwitch" in item);
+    }),
   );
 });

@@ -72,6 +72,7 @@ import {
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
   type OrchestratorMcpThreadTimelineItem,
+  type OrchestratorMcpModelSwitch,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
   orchestratorMcpQueueSendNext,
@@ -1707,6 +1708,16 @@ function commandPage(
   };
 }
 
+const modelSwitchOf = (input: {
+  readonly from: ModelSelection;
+  readonly to: ModelSelection;
+  readonly reason?: "model_list" | undefined;
+}): OrchestratorMcpModelSwitch => ({
+  from: input.from,
+  to: input.to,
+  reason: input.reason ?? "out_of_usage",
+});
+
 function timelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
@@ -1756,6 +1767,9 @@ function timelineItem(input: {
       ? { seatUnavailable: true as const }
       : {}),
     ...(operation === undefined ? {} : { fileOperation: operation }),
+    ...(activity.type === "user_message" && activity.fullPick !== undefined
+      ? { modelSwitch: modelSwitchOf(activity.fullPick) }
+      : {}),
     status: input.row.item.status,
     title: input.row.item.title,
     ...(description === undefined
@@ -5283,6 +5297,17 @@ const make = Effect.gen(function* () {
                 ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
                 threadId: input.threadId,
                 queuedRunId: result.run.id,
+              }),
+            }
+          : {}),
+        ...(result.run.userMessageId === messageId && result.run.fullModelPick !== undefined
+          ? {
+              modelSwitch: modelSwitchOf({
+                from: result.run.fullModelPick,
+                to: result.run.modelSelection,
+                ...(result.run.fullModelPickReason === undefined
+                  ? {}
+                  : { reason: result.run.fullModelPickReason }),
               }),
             }
           : {}),

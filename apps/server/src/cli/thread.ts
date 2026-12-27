@@ -27,6 +27,7 @@ import {
   type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
+  type OrchestratorMcpModelSwitch,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProjectTrackedFolders } from "@t3tools/contracts/project";
@@ -1057,6 +1058,13 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
   }
 });
 
+const modelSwitchLine = (modelSwitch: OrchestratorMcpModelSwitch) => {
+  const selectionName = (selection: ModelSelection) => `${selection.instanceId}/${selection.model}`;
+  return modelSwitch.reason === "model_list"
+    ? `Started on ${selectionName(modelSwitch.to)} from the model list · recorded on ${selectionName(modelSwitch.from)}`
+    : `${selectionName(modelSwitch.from)} was out of usage · ran on ${selectionName(modelSwitch.to)}`;
+};
+
 /**
  * With --json the result always reaches stdout, so a script keeps the thread
  * id even when the run fails.
@@ -1495,6 +1503,7 @@ export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
         createdBy: item.createdBy,
         creationSource: item.creationSource,
         senderThreadId: item.senderThreadId ?? null,
+        ...(item.modelSwitch === undefined ? {} : { modelSwitch: item.modelSwitch }),
         text,
       })),
     ),
@@ -1701,6 +1710,9 @@ const threadSendCommand = Command.make("send", {
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
+            if (!flags.json && sent.modelSwitch !== undefined) {
+              yield* Console.log(modelSwitchLine(sent.modelSwitch));
+            }
             return yield* finishRun(targetTools, {
               threadId,
               runId: sent.runId,
@@ -1708,15 +1720,20 @@ const threadSendCommand = Command.make("send", {
               followWakes,
             });
           }
-          yield* flags.json
-            ? printJson(sent)
-            : Console.log(
-                sent.delivery === "queued"
-                  ? sent.queuePosition == null
-                    ? "Queued."
-                    : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
-                  : "Sent.",
-              );
+          if (flags.json) {
+            yield* printJson(sent);
+          } else {
+            yield* Console.log(
+              sent.delivery === "queued"
+                ? sent.queuePosition == null
+                  ? "Queued."
+                  : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
+                : "Sent.",
+            );
+            if (sent.modelSwitch !== undefined) {
+              yield* Console.log(modelSwitchLine(sent.modelSwitch));
+            }
+          }
         }),
       );
     }).pipe(reportThreadErrors),
