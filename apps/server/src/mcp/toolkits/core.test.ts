@@ -948,6 +948,37 @@ it.effect("bulk-deletes many threads through organize with per-thread results", 
   );
 });
 
+it.effect("resumes a held queue through t3_queue", () => {
+  const dispatched: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const resumed = yield* server
+      .callTool({ name: "t3_queue", arguments: { action: "resume", threadId } })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(resumed.isError, JSON.stringify(resumed.content)).not.toBe(true);
+    expect(dispatched).toMatchObject([{ type: "queue.resume", threadId }]);
+    expect(dispatched).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
