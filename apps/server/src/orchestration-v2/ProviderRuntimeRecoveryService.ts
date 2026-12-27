@@ -37,7 +37,7 @@ import {
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
-import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import { isJobResultMessage, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -510,16 +510,17 @@ export const make = Effect.gen(function* () {
                 pendingRequests.length === 0
               );
             }
-            // Nobody reviews a delegated, agent-sent, scheduled or workflow prompt. Of the system's,
-            // only one a workflow step claims below is sent again.
+            // Jobs mark the wake sent at dispatch. Recovery owns delivery if the provider
+            // never started it. Other notifications have their own mailbox.
             return queuedMessages.some(
               (message) =>
                 message.id === run.userMessageId &&
-                message.notification === undefined &&
                 message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined ||
-                  message.creationSource === "mcp" ||
-                  systemMessageIds.has(message.id)),
+                (isJobResultMessage(message) ||
+                  (message.notification === undefined &&
+                    (message.scheduledTaskId !== undefined ||
+                      message.creationSource === "mcp" ||
+                      systemMessageIds.has(message.id)))),
             );
           })
         : [];

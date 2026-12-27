@@ -6504,6 +6504,46 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect.each(["completed", "failed"] as const)(
+    "keeps one unstarted %s job notification through shutdown and startup",
+    (outcome) =>
+      Effect.gen(function* () {
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make(`restart-job-${outcome}`);
+        yield* queueTestThread(threadId);
+        const messageId = MessageId.make("message:t3-job:t3job-123456abcdef");
+        const text = `T3 job build ${outcome}`;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:t3-job:t3job-123456abcdef"),
+          threadId,
+          messageId,
+          text,
+          attachments: [],
+          notification: { source: { kind: "command" }, outcome, summary: text, detail: text },
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        const [run] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        assert.isDefined(run);
+        assert.include(run, { status: "starting", startedAt: null, userMessageId: messageId });
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* recovery.recover;
+        const restored = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(restored.runs, [run]);
+        const claim = outbox.claimNext({ workerId: "job-worker", lane: "turns" });
+        assert.deepEqual(Option.getOrThrow(yield* claim).request, {
+          type: "provider-turn.start",
+          runId: run.id,
+        });
+        assert.isTrue(Option.isNone(yield* claim));
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
