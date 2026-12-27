@@ -1303,8 +1303,8 @@ const threadListCommand = Command.make("list", {
           ? { allProjects: true }
           : { projectId: (yield* resolveProject(tools, flags.project)).id };
         const filters = {
-          ...(Option.isSome(flags.provider) ? { providerInstanceId: flags.provider } : {}),
-          ...(Option.isSome(flags.updatedSince) ? { updatedSince: flags.updatedSince } : {}),
+          ...(Option.isSome(flags.provider) ? { providerInstanceId: flags.provider.value } : {}),
+          ...(Option.isSome(flags.updatedSince) ? { updatedSince: flags.updatedSince.value } : {}),
           ...(flags.queued ? { queued: true } : {}),
           ...(flags.queueInfo ? { includeQueueInfo: true } : {}),
           ...(flags.counts ? { includeCounts: true } : {}),
