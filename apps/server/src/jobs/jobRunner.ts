@@ -5,6 +5,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { EMPTY_SECRET_STREAM, pushSecretStream } from "../redact/secretGuard.ts";
+
 export const JOB_FILES = {
   spec: "job.json",
   runner: "runner.json",
@@ -141,6 +143,20 @@ export class CappedOutput {
   }
 }
 
+/** Scrubs one stream of a command's output; latin1 keeps every byte as it was. */
+export function guardedOutput(write: (chunk: Buffer) => void) {
+  let state = EMPTY_SECRET_STREAM;
+  const push = (chunk: string, end: boolean) => {
+    const next = pushSecretStream(state, chunk, end);
+    state = next.state;
+    if (next.text.length > 0) write(Buffer.from(next.text, "latin1"));
+  };
+  return {
+    write: (chunk: Buffer) => push(chunk.toString("latin1"), false),
+    end: () => push("", true),
+  };
+}
+
 const writeJsonAtomic = (path: string, value: unknown) => {
   const pending = `${path}.pending`;
   NodeFS.writeFileSync(pending, JSON.stringify(value));
@@ -234,12 +250,17 @@ export function runJob(jobDir: string): Promise<JobStatus> {
       startedAt: new Date().toISOString(),
       ...(identity === undefined ? {} : { identity }),
     } satisfies JobRunnerRecord);
-    child.stdout.on("data", (chunk: Buffer) => output.write(chunk));
-    child.stderr.on("data", (chunk: Buffer) => output.write(chunk));
+    // Separate, so a value split across chunks of one stream is not interrupted by the other.
+    const stdout = guardedOutput((chunk) => output.write(chunk));
+    const stderr = guardedOutput((chunk) => output.write(chunk));
+    child.stdout.on("data", stdout.write);
+    child.stderr.on("data", stderr.write);
     const finish = (status: Omit<JobStatus, "endedAt" | "outputBytes" | "omittedBytes">) => {
       clearTimeout(limit);
       stopWatcher.close();
       if (escalation !== undefined) clearTimeout(escalation);
+      stdout.end();
+      stderr.end();
       const omittedBytes = output.finish();
       NodeFS.closeSync(fd);
       const ended: JobStatus = {

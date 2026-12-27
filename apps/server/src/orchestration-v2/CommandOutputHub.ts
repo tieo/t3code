@@ -25,6 +25,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
+import {
+  EMPTY_SECRET_STREAM,
+  pushSecretStream,
+  scrubSecrets,
+  type SecretStreamState,
+} from "../redact/secretGuard.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -82,10 +88,11 @@ function persistedCommandOutput(output: string | undefined): {
   readonly truncated: boolean;
 } {
   if (output === undefined) return { text: "", truncated: false };
-  let source = output;
-  if (output.length > MAX_FINAL_SOURCE_CHARS) {
+  const scrubbed = scrubSecrets(output);
+  let source = scrubbed;
+  if (scrubbed.length > MAX_FINAL_SOURCE_CHARS) {
     // Cut at a newline to avoid splitting escape sequences.
-    source = output.slice(output.length - MAX_FINAL_SOURCE_CHARS);
+    source = scrubbed.slice(scrubbed.length - MAX_FINAL_SOURCE_CHARS);
     const newline = source.indexOf("\n");
     if (newline !== -1 && source.length - (newline + 1) >= TERMINAL_OUTPUT_TAIL_CHARS) {
       source = source.slice(newline + 1);
@@ -94,7 +101,7 @@ function persistedCommandOutput(output: string | undefined): {
   const normalized = normalizeTerminalOutput(source);
   return {
     text: normalized.text,
-    truncated: normalized.truncated || source.length !== output.length,
+    truncated: normalized.truncated || source.length !== scrubbed.length,
   };
 }
 
@@ -120,6 +127,7 @@ export const make = Effect.gen(function* () {
   const tails = new Map<string, TerminalOutputScreenState>();
   const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
+  const guards = new Map<string, SecretStreamState>();
 
   const wakeAll = (key: string, chunk: string, replace = false) =>
     Effect.forEach(
@@ -142,33 +150,53 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
 
+  /** Adds text that already passed the secret guard. */
+  const show = (key: string, text: string, replace: boolean) => {
+    const tail = appendTerminalOutputScreen(
+      replace ? EMPTY_TERMINAL_OUTPUT_SCREEN : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
+      text,
+    );
+    setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
+      guards.delete(oldest);
+      // Eviction invalidates viewers' state; resync on their next frame.
+      for (const subscriber of subscribers.get(oldest) ?? []) {
+        subscriber.needsReplace = true;
+        subscriber.pendingAppend = "";
+      }
+    });
+    return wakeAll(key, text, replace);
+  };
+
   const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
     Effect.suspend(() => {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
-      const tail = appendTerminalOutputScreen(
-        replace === true
-          ? EMPTY_TERMINAL_OUTPUT_SCREEN
-          : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
+      const next = pushSecretStream(
+        replace === true ? EMPTY_SECRET_STREAM : (guards.get(key) ?? EMPTY_SECRET_STREAM),
         chunk,
       );
-      setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
-        // Eviction invalidates viewers' state; resync on their next frame.
-        for (const subscriber of subscribers.get(oldest) ?? []) {
-          subscriber.needsReplace = true;
-          subscriber.pendingAppend = "";
-        }
-      });
-      return wakeAll(key, chunk, replace === true);
+      guards.set(key, next.state);
+      if (next.text.length === 0 && replace !== true) return Effect.void;
+      return show(key, next.text, replace === true);
     });
 
   const finish: CommandOutputHubShape["finish"] = (target) =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
       const key = commandKey(target);
-      const tail = tails.get(key);
-      if (tail === undefined) return;
-      tails.delete(key);
-      setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+      const guard = guards.get(key);
+      guards.delete(key);
+      const rest = guard === undefined ? "" : pushSecretStream(guard, "", true).text;
+      const shown = rest.length === 0 ? Effect.void : show(key, rest, false);
+      return shown.pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            const tail = tails.get(key);
+            if (tail === undefined) return;
+            tails.delete(key);
+            setBounded(finished, key, tail, MAX_FINISHED_COMMANDS);
+          }),
+        ),
+      );
     });
 
   const subscribe: CommandOutputHubShape["subscribe"] = (target) =>
