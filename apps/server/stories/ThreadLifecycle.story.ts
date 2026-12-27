@@ -166,7 +166,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.when(
         Thread.queue(t1, "bg-wake", {
           createdBy: "agent",
-          creationSource: "provider",
+          creationSource: "server",
           notification: {
             source: { kind: "background_task" },
             outcome: "updated",
@@ -182,10 +182,9 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           scheduledTaskId: ScheduledTaskId.make("schedule:settle"),
         }),
       ),
-      Story.when(Thread.stop(t1)),
-      Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
-      Story.emit(Provider.turnInterrupted(t1)),
+      // Stop releases unattended messages when the turn ends. A provider failure holds them.
+      Story.emit(Provider.turnFailed(t1, { message: "Provider unavailable" })),
+      Story.runs(t1, ["failed", "queued:held", "queued:held", "queued:held"]),
 
       // A stale expectedLatestRunId rejects settling; the latest run id settles and cancels held automatic runs.
       Story.when(Thread.settle(t1, { expectedLatestRunIndex: 0 })),
@@ -195,8 +194,9 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.succeed(Provider.unloadThread),
       Story.projection(t1, (p) => {
         assert.isNotNull(p.thread.settledAt);
-        assert.isTrue(
-          p.runs.every((run) => run.status === "interrupted" || run.status === "cancelled"),
+        assert.deepEqual(
+          p.runs.map((run) => run.status),
+          ["failed", "cancelled", "cancelled", "cancelled"],
         );
       }),
 
@@ -214,10 +214,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           senderThreadId: sender,
         }),
       ),
-      Story.when(Thread.stop(t1)),
-      Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
-      Story.emit(Provider.turnInterrupted(t1)),
+      Story.emit(Provider.turnFailed(t1, { message: "Provider unavailable" })),
       Story.when(Thread.settle(t1)),
       Story.rejected("OrchestratorDispatchError", /has a queued message/),
       Story.projection(t1, (p) => {
