@@ -8854,25 +8854,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const left = leftSelection.instanceId;
       const { runs } =
         left === command.modelSelection.instanceId &&
-        leftSelection.model === command.modelSelection.model
+        (automatic === undefined || leftSelection.model === command.modelSelection.model)
           ? { runs: [] }
-          : yield* loadProjectionForCommand(command, ["runs"], {
-              runStatuses: ["queued"],
-              includeLatestExecutedRun: true,
-            });
-      const latest = latestExecutedRun(runs);
+          : yield* loadProjectionForCommand(command, ["runs"], { runStatuses: ["queued"] });
       const pinnedIds = runs.flatMap((run) =>
-        run.status === "queued" && run.modelSelection.instanceId === left
-          ? [run.userMessageId]
-          : [],
+        run.modelSelection.instanceId === left ? [run.userMessageId] : [],
       );
+      const latest =
+        pinnedIds.length > 0 && automatic === undefined
+          ? (yield* loadProjectionForCommand(command, ["runs"], {
+              runStatuses: [],
+              includeLatestExecutedRun: true,
+            })).runs[0]
+          : undefined;
       const following =
         pinnedIds.length === 0
           ? []
           : runsFollowingOffLimitedInstance(
               {
-                runs,
-                ...(latest == null || automatic !== undefined
+                runs: latest === undefined ? runs : [...runs, latest],
+                ...(latest === undefined
                   ? { turnItems: [], providerSessions: [] }
                   : yield* loadProjectionForCommand(command, ["turnItems", "providerSessions"], {
                       turnItemTypes: ["error"],
@@ -14562,7 +14563,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       answeredRunId ?? command.usageLimitContinuationOfRunId ?? command.manualContinuationOfRunId;
     const readNotifiedFollowupId = Effect.fnUntraced(function* () {
       const records = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "providerThreads"])
+        .getThreadRecords(command.threadId, ["runs", "providerThreads"], {
+          delegatedTaskRunsOnly: true,
+        })
         .pipe(mapDispatchError(command));
       const workRunIds = new Set(
         records.providerThreads.flatMap((thread) =>
