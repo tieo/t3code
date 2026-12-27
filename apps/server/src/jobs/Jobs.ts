@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { scrubSecrets } from "../redact/secretGuard.ts";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -189,7 +190,12 @@ const outputTail = (outputPath: string): string => {
   } catch {
     return "";
   }
-  const lines = text.replace(/\s+$/, "").split("\n").slice(-WAKE_TAIL_LINES).join("\n");
+  // Scrubbed before the excerpt is cut; logs of an older runner are still unscrubbed.
+  const lines = scrubSecrets(text)
+    .replace(/\s+$/, "")
+    .split("\n")
+    .slice(-WAKE_TAIL_LINES)
+    .join("\n");
   return lines.length > WAKE_TAIL_CHARS ? lines.slice(lines.length - WAKE_TAIL_CHARS) : lines;
 };
 

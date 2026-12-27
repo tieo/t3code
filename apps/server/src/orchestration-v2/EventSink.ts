@@ -26,6 +26,7 @@ import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import { isUnheldQueuedRun, makeQueuedMessageIntake } from "./QueuedMessageIntake.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
+import { scrubEvents } from "../redact/secretGuard.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1881,12 +1882,17 @@ const layerBase: Layer.Layer<
       threadViewers.isViewed,
     );
 
+    // Tool records lose token-shaped strings before anything stores or publishes them.
+    const guarded = <A extends { readonly events: ReadonlyArray<OrchestrationV2DomainEvent> }>(
+      input: A,
+    ): A => ({ ...input, events: scrubEvents(input.events) });
+
     return EventSinkV2.of({
       takeQueuedMessageIntake,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
-        writeEffect({ ...input, effects: [] }).pipe(
+        writeEffect({ ...guarded(input), effects: [] }).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1897,7 +1903,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeWithEffects: (input) =>
-        writeEffect(input).pipe(
+        writeEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1908,7 +1914,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfRunCurrent: (input) =>
-        writeIfRunCurrentEffect(input).pipe(
+        writeIfRunCurrentEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1919,7 +1925,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfProviderThreadOwner: (input) =>
-        writeIfProviderThreadOwnerEffect(input).pipe(
+        writeIfProviderThreadOwnerEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1930,25 +1936,25 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfProviderThreadUnchanged: (input) =>
-        writeIfProviderThreadUnchangedEffect(input).pipe(
+        writeIfProviderThreadUnchangedEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
       writeIfTurnItemUnchanged: (input) =>
-        writeIfTurnItemUnchangedEffect(input).pipe(
+        writeIfTurnItemUnchangedEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
       writeIfSubagentUnchanged: (input) =>
-        writeIfSubagentUnchangedEffect(input).pipe(
+        writeIfSubagentUnchangedEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
       commitCommand: (input) =>
-        commitCommandEffect(input).pipe(
+        commitCommandEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
