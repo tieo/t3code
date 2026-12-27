@@ -32,6 +32,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
+import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -388,7 +389,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             message: "Compaction window saved.",
           };
         }
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        yield* OrchestrationMcp.refuseSignedOut(registry, modelSelection.instanceId);
+        const providers = yield* registry.getProviders;
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
           picked: modelSelection.options,

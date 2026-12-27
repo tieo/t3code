@@ -76,7 +76,7 @@ import {
   type OrchestratorMcpThreadWaitResult,
   orchestratorMcpQueueSendNext,
 } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -640,6 +640,35 @@ export function providerConstraints(
   }
   return constraints;
 }
+
+const signedOut = (provider: ServerProvider | undefined) =>
+  provider !== undefined && provider.enabled && provider.auth.status === "unauthenticated";
+
+function signedInHint(providers: ReadonlyArray<ServerProvider>): string {
+  const ids = providers
+    .filter((provider) => provider.enabled && provider.auth.status === "authenticated")
+    .map((provider) => provider.instanceId);
+  return ids.length === 0
+    ? "No provider is signed in on this host."
+    : `Signed-in providers on this host: ${ids.join(", ")}.`;
+}
+
+/** A thread on a signed-out provider fails its first turn, so none is created. Unknown passes. */
+export const refuseSignedOut = Effect.fn("OrchestratorMcpService.refuseSignedOut")(function* (
+  registry: ProviderRegistry.ProviderRegistry["Service"],
+  instanceId: ProviderInstanceId,
+) {
+  const find = (providers: ReadonlyArray<ServerProvider>) =>
+    providers.find((provider) => provider.instanceId === instanceId);
+  if (!signedOut(find(yield* registry.getProviders))) return;
+  // The stored status can predate a sign-in.
+  const providers = yield* registry.refreshInstance(instanceId);
+  if (!signedOut(find(providers))) return;
+  return yield* failure(
+    "provider_unavailable",
+    `Provider ${instanceId} is signed out on this host, so nothing was changed. ${signedInHint(providers)}`,
+  );
+});
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
@@ -2487,7 +2516,9 @@ const make = Effect.gen(function* () {
     if (constraints.length > 0) {
       return yield* failure(
         "provider_unavailable",
-        `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}`,
+        `Provider ${instanceId} cannot run a child task: ${constraints.join(" ")}${
+          signedOut(provider) ? ` ${signedInHint(input.providers)}` : ""
+        }`,
       );
     }
 
