@@ -12,6 +12,21 @@ export interface HostHealthProbes {
   readonly availableParallelism: () => number;
   /** Parity dead-man status from /run/host-health.json, or null when absent. */
   readonly hostHealthStatus?: () => string | null;
+  /** MemAvailable in bytes from /proc/meminfo, or null when unreadable. */
+  readonly memAvailableBytes?: () => number | null;
+}
+
+export function parseMemAvailableBytes(meminfo: string): number | null {
+  const match = /^MemAvailable:\s+(\d+)\s+kB/m.exec(meminfo);
+  return match === null ? null : Number(match[1]) * 1024;
+}
+
+function systemMemAvailableBytes(): number | null {
+  try {
+    return parseMemAvailableBytes(NodeFS.readFileSync("/proc/meminfo", "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 /** Red statuses in the shared host-health file: placement and spawn refuse
@@ -44,13 +59,19 @@ export interface HostHealth {
   readonly saturated: boolean;
   /** Status from the shared host-health file, or null when it is absent. */
   readonly hostHealthStatus: string | null;
+  /** MemAvailable in bytes, or null when the host does not report it. */
+  readonly memAvailableBytes: number | null;
   readonly reason: string | null;
 }
 
 // Matches the severe CPU grade HostResources derives from loadPerCpu.
 const HOST_SATURATION_LOAD_PER_CPU = 3;
 
-export function classifyHostHealth(load1: number, cpus: number): HostHealth {
+export function classifyHostHealth(
+  load1: number,
+  cpus: number,
+  memAvailableBytes: number | null = null,
+): HostHealth {
   const usableCpus = Math.max(1, Math.floor(cpus) || 1);
   const loadPerCpu = load1 / usableCpus;
   const saturated = loadPerCpu >= HOST_SATURATION_LOAD_PER_CPU;
@@ -60,10 +81,31 @@ export function classifyHostHealth(load1: number, cpus: number): HostHealth {
     loadPerCpu,
     saturated,
     hostHealthStatus: null,
+    memAvailableBytes,
     reason: saturated
       ? `host saturated: load ${load1.toFixed(1)} on ${usableCpus} usable CPU(s) is ${loadPerCpu.toFixed(1)} per CPU`
       : null,
   };
+}
+
+/** Working set reserved per admitted start: measured muse sessions run 300-560 MB RSS before growth. */
+export const START_MEMORY_RESERVE_BYTES = 640 * 1024 * 1024;
+/** Headroom kept out of start admission for the server itself and non-provider growth. */
+export const START_MEMORY_SAFETY_RESERVE_BYTES = 1024 * 1024 * 1024;
+
+/**
+ * How many starts memory admits: MemAvailable minus the safety reserve, in per-start
+ * working sets. Unknown memory admits unbounded (the count limit decides); known-low
+ * memory defers starts instead of piling residents into swap.
+ */
+export function memoryStartLimit(memAvailableBytes: number | null): number {
+  if (memAvailableBytes === null) return Number.POSITIVE_INFINITY;
+  return Math.max(
+    0,
+    Math.floor(
+      (memAvailableBytes - START_MEMORY_SAFETY_RESERVE_BYTES) / START_MEMORY_RESERVE_BYTES,
+    ),
+  );
 }
 
 /**
@@ -74,7 +116,11 @@ export function classifyHostHealth(load1: number, cpus: number): HostHealth {
  */
 export function readHostHealth(probes: HostHealthProbes = systemHostHealthProbes): HostHealth {
   const load1 = probes.loadavg()[0] ?? 0;
-  const byLoad = classifyHostHealth(load1, probes.availableParallelism());
+  const byLoad = classifyHostHealth(
+    load1,
+    probes.availableParallelism(),
+    probes.memAvailableBytes !== undefined ? probes.memAvailableBytes() : systemMemAvailableBytes(),
+  );
   const status = probes.hostHealthStatus?.() ?? null;
   if (status === null) return byLoad;
   const red = HOST_HEALTH_RED_STATUSES.has(status);

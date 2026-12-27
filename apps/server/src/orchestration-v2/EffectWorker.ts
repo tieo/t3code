@@ -51,6 +51,7 @@ import {
   closedStartCircuitBreaker,
   type HostHealth,
   isStartCircuitBreakerOpen,
+  memoryStartLimit,
   readHostHealth,
   recordStartFailure,
   recordStartSuccess,
@@ -261,9 +262,10 @@ export const layerExecutorWithOptions = (
     const admitting = yield* Semaphore.make(1);
     const connecting = new Set<RunId>();
     const localCapacity = Effect.fnUntraced(function* (health: HostHealth) {
-      const limit =
+      const countLimit =
         (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)))
           ?.hostMaxConcurrentRuns ?? defaultMaxConcurrentRuns(health.cpus);
+      const limit = Math.min(countLimit, memoryStartLimit(health.memAvailableBytes));
       const occupied = new Set(connecting);
       for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
       return { limit, occupied };
