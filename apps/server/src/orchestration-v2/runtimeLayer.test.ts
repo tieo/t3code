@@ -2406,11 +2406,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           dispatchMode: { type: "queue_after_active" },
         });
 
-        // A message sent now lines up behind the wake, not ahead of the capture.
+        // A person takes over an unstarted wake. An ordinary follow-up waits behind it.
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
+          createdBy: "agent",
+          creationSource: "server",
           commandId: CommandId.make(`${threadId}:later`),
           threadId,
           messageId: MessageId.make(`${threadId}:later`),
@@ -3434,7 +3434,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const held = stopped.runs.find((run) => run.status === "queued");
       assert.isTrue(held?.queueHeld);
 
-      // An agent can start a turn without releasing the user's queue. The answer must wait its turn.
+      // An ordinary follow-up waits behind the held message. The answer keeps its own hold state.
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`${threadId}:agent`),
@@ -6420,7 +6420,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       yield* dispatcher.awaitHeld("issue");
       assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
-      yield* dispatcher.send("tick", "agent", true);
+      yield* dispatcher.send("tick", "agent", false, true);
       assert.equal((yield* dispatcher.runFor("tick")).status, "starting");
       yield* witness.send("active", "agent", true);
       yield* witness.send("queued", "agent", false);

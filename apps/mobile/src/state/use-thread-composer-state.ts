@@ -135,7 +135,10 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
+import {
+  sentModelPickBasis,
+  threadModelSelection,
+} from "@t3tools/client-runtime/state/composer-model-pick";
 import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
@@ -383,10 +386,10 @@ export function useThreadComposerState(input: {
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
-  const threadModelSelection = selectedThread
+  const displayedThreadModel = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
-  const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
+  const modelSelection = selectedDraft.modelSelection ?? displayedThreadModel;
   const handoffSelection = isModelSelectionUnavailable(
     serverConfig,
     modelSelection,
@@ -994,14 +997,14 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       // A missing unstarted seed uses the displayed fallback. Ordinary sends follow the thread.
-      ...(draft.modelSelection || modelSelection !== thread.modelSelection
+      ...(draft.modelSelection || modelSelection !== threadModelSelection(thread)
         ? {
             modelSelection,
             modelPickBasis: queuedMessagePickBasis(
               selectedThreadQueuedMessages,
               draft.modelSelection
                 ? sentModelPickBasis(draft.modelSelection, draft.modelPickBasis)
-                : thread.modelSelection,
+                : threadModelSelection(thread),
               serverConfig?.providers,
             ),
           }
@@ -1110,7 +1113,9 @@ export function useThreadComposerState(input: {
       text,
       restoreToDraft: false,
       attachments: [],
-      modelSelection,
+      ...(modelSelection !== threadModelSelection(thread)
+        ? { modelSelection, modelPickBasis: threadModelSelection(thread) }
+        : {}),
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,

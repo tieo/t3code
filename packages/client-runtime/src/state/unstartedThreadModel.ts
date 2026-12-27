@@ -10,10 +10,14 @@ import { isProviderCheckPending } from "./providerInstanceDisplay.ts";
  * installed (not one still being checked) gives way to the client's default for a new thread.
  */
 export function resolveUnstartedThreadModelSelection(
-  thread: Pick<EnvironmentThreadShell, "modelSelection" | "latestRun" | "itemCount" | "runtime">,
+  thread: Pick<
+    EnvironmentThreadShell,
+    "modelSelection" | "pendingModelSelection" | "latestRun" | "itemCount" | "runtime"
+  >,
   providers: ReadonlyArray<ServerProvider>,
   resolveDefault: () => ModelSelection | null,
 ): ModelSelection {
+  if (thread.pendingModelSelection) return thread.pendingModelSelection;
   const selection = thread.modelSelection;
   if (thread.latestRun !== null || thread.itemCount > 0 || thread.runtime) return selection;
   const provider = providers.find((entry) => entry.instanceId === selection.instanceId);

@@ -12280,6 +12280,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         cause: failure,
                         class: "provider_error",
                       }),
+                    {
+                      childTurnsContinue:
+                        agentAnswered &&
+                        (hasSurvivingBackgroundWork(context) ||
+                          [...context.tools.values()].some(
+                            (tool) =>
+                              tool.kind === "execute" && toolStatus(tool.status) === "running",
+                          )),
+                    },
                   ).pipe(
                     Effect.andThen(
                       Effect.logWarning("orchestration-v2.acp-prompt-failed", {

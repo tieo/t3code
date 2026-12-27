@@ -4347,6 +4347,34 @@ it.effect("keeps a sidebar correction through replay and rejects a late declarat
     });
     const afterSettle = yield* projections.getThread(threadId);
     assert.deepEqual([afterSnooze.snoozedUntil, afterSettle.settledOverride], [null, null]);
+
+    yield* orchestrator.dispatch(jobReceiptCommand(threadId, 9));
+    const newer = yield* projections.getThreadShell(threadId);
+    assert.ok(newer?.latestRunId && newer.latestRunId !== runId);
+    const automatic = command(`server:turn-attention:${runId}`);
+    const stale = yield* orchestrator.dispatch({ ...automatic, attention });
+    assert.deepEqual(stale.storedEvents, []);
+    const replay = yield* orchestrator.dispatch({ ...automatic, attention });
+    assert.isTrue(replay.replayed);
+    assert.deepEqual(replay.storedEvents, []);
+    assert.deepEqual(yield* projections.getThreadShell(threadId), newer);
+    const older = RunId.make("run:older");
+    for (const invalid of [
+      {
+        ...command("late-move"),
+        attentionMove: { runId, from: "result" as const, to: "maybe" as const },
+      },
+      { ...command("late-vote"), attentionDeclaration },
+      { ...command("client-decision"), attention },
+      {
+        ...command(`server:turn-attention:${older}`),
+        attention: { ...attention, runId: older },
+        title: "Should not change",
+      },
+      { ...command("mixed-vote"), attention, attentionDeclaration },
+    ]) {
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(orchestrator.dispatch(invalid))));
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -6229,11 +6257,11 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     assert.notEqual(first.delegatedTaskId, original.id);
 
     yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'obsolete-run'`;
-    // A user send interrupts a wake still waiting to start. The command owner is already running.
+    // A person takes over a wake before it starts. The task must stay open to own its command.
     yield* eventSink.write({
       events: [
         {
-          id: EventId.make("event:wake:owner-running"),
+          id: EventId.make("event:wake:first-started"),
           type: "run.updated",
           threadId: childThreadId,
           runId: first.id,

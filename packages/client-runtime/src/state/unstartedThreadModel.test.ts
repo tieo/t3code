@@ -20,6 +20,12 @@ function codexProvider(fields: Partial<ServerProvider>): ServerProvider {
 }
 
 describe("resolveUnstartedThreadModelSelection", () => {
+  it("keeps a pending choice even when the previous provider is disabled", () => {
+    const thread = { ...unstarted, pendingModelSelection: claude };
+    const disabled = [codexProvider({ enabled: false, status: "disabled" })];
+    expect(resolveUnstartedThreadModelSelection(thread, disabled, () => codex)).toBe(claude);
+  });
+
   it("replaces an unstarted thread's seed whose agent is not installed", () => {
     expect(resolveUnstartedThreadModelSelection(unstarted, [codexProvider({})], () => claude)).toBe(
       claude,

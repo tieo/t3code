@@ -169,7 +169,10 @@ vi.mock("./session", () => ({
 }));
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
-    selectedThread: state.thread,
+    selectedThread: {
+      ...state.thread,
+      pendingModelSelection: state.projection?.thread.pendingModelSelection,
+    },
     selectedThreadCreation: null,
     selectedEnvironmentRuntime: {
       connectionState: state.connectionState,

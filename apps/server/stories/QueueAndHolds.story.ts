@@ -59,8 +59,14 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnFailed(t1, { message: "transient 502" })),
       Story.runs(t1, ["failed", "queued:held", "queued:held"]),
 
-      // A new turn completing releases the held agent message while leaving the user's held.
-      Story.when(Thread.send(t1, "tick", { createdBy: "agent", creationSource: "server" })),
+      // A buffered wake can start ahead of a held queue. Ordinary sends wait behind it.
+      Story.when(
+        Thread.queue(t1, "tick", {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "tick" },
+        }),
+      ),
       Story.turnStarts(t1, "tick"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "agent-issue"),
@@ -164,9 +170,9 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.stop(t2)),
         Story.call(story.providers.codex.interruptTurn, { threadId: t2 }),
         Story.succeed(story.providers.codex.interruptTurn),
-        Story.emit(Provider.turnInterrupted(t2)),
+        Story.runs(t2, ["running", "queued:held"]),
         Story.when(Thread.setModel(t2, altModel)),
-        Story.when(Thread.resumeQueue(t2)),
+        Story.emit(Provider.turnInterrupted(t2)),
         Story.call(story.providers.codex.unloadThread, { threadId: t2 }),
         Story.succeed(story.providers.codex.unloadThread),
         Story.call(story.providers.codex_alt.startTurn, {
@@ -185,7 +191,10 @@ describe("Spec: Queue and Holds", () => {
   );
 
   it.effect("places held queued messages after a continuation that started first", () => {
-    const story = Story.make({ name: "queue-continuation-order" });
+    const story = Story.make({
+      name: "queue-continuation-order",
+      providers: { codex: { supportsResumeTurn: true } },
+    });
     const t1 = Thread.ref("continuation-order");
     return story(
       Story.runningTurn(t1, "active"),
@@ -196,8 +205,10 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnInterrupted(t1)),
       Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
 
-      Story.when(Thread.send(t1, "continue")),
-      Story.turnStarts(t1, "continue"),
+      Story.when(Thread.continue(t1)),
+      Story.call(Provider.resumeTurn, { threadId: t1 }),
+      Story.succeed(Provider.resumeTurn),
+      Story.emit(Provider.turnRunning(t1)),
       Story.when(Thread.resumeQueue(t1)),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, "first-queued"),
@@ -208,7 +219,8 @@ describe("Spec: Queue and Holds", () => {
         const texts = p.runs.map(
           (run) => p.messages.find((msg) => msg.id === run.userMessageId)?.text,
         );
-        assert.deepEqual(texts, ["active", "continue", "first-queued", "second-queued"]);
+        assert.equal(p.runs[1]?.manualContinuationOfRunId, p.runs[0]?.id);
+        assert.deepEqual(texts, ["active", "", "first-queued", "second-queued"]);
         const ordinals = p.runs.map((run) => run.ordinal);
         assert.deepEqual(
           ordinals,
