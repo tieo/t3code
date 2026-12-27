@@ -107,7 +107,12 @@ export function HtmlRenderFrame(props: {
   }, [expanded, onFullscreenChange]);
 
   return (
-    <div ref={observeBox} className="group/html-render relative" style={{ height }}>
+    <div
+      ref={observeBox}
+      data-html-render-frame=""
+      className="group/html-render relative"
+      style={{ height }}
+    >
       {src !== null ? (
         <>
           <HtmlRenderDocument

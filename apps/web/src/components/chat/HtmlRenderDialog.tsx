@@ -6,13 +6,14 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { textDirection } from "~/textDirection";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
+import { cn } from "~/lib/utils";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export function HtmlRenderDialog(props: {
@@ -38,11 +39,40 @@ export function HtmlRenderDialog(props: {
     });
   };
   const [contentHeight, setContentHeight] = useState<number>();
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const enteredFullscreen = useRef(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const { onClose } = props;
+  // Expand is a real fullscreen: the card itself fills the screen where the
+  // Fullscreen API is available, and the dialog becomes the fallback shell.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || typeof box.requestFullscreen !== "function") return;
+    if (!enteredFullscreen.current)
+      box.requestFullscreen().then(
+        () => {
+          enteredFullscreen.current = true;
+        },
+        () => undefined,
+      );
+    const onChange = () => {
+      const active = document.fullscreenElement === box;
+      setIsFullscreen(active);
+      // Leaving fullscreen by Esc closes the preview, like the dialog's own Esc.
+      if (!active && enteredFullscreen.current) onClose();
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, [onClose]);
+  const close = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    onClose();
+  };
   // Zoom divides the page's layout width, so the page reflows to fill the card
   // at every level, and the frame is as tall as the page so only the card scrolls.
   const height = htmlRenderFitHeight(props.htmlRender, width / zoom, contentHeight);
   return (
-    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+    <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogPopup
         variant="media"
         showCloseButton={false}
@@ -51,19 +81,31 @@ export function HtmlRenderDialog(props: {
         initialFocus={previewRef}
       >
         <DialogTitle className="sr-only">{gt`Expanded ${{ title }} preview`}</DialogTitle>
-        {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
-        <div className="relative w-[min(92vw,1176px)]">
+        <div
+          ref={boxRef}
+          className={cn(
+            "relative",
+            isFullscreen ? "flex h-full w-full flex-col bg-background" : "w-[min(96vw,1600px)]",
+          )}
+        >
           <Button
             aria-label={gt`Close`}
             size="icon-xs"
             variant="media-close"
-            className="absolute right-0 -top-10 z-20"
-            onClick={props.onClose}
+            className={cn("absolute right-0 z-20", isFullscreen ? "top-2" : "-top-10")}
+            onClick={close}
           >
             <XIcon />
           </Button>
           {/* Keep the measured width fixed when a page reflows just enough to toggle the scrollbar. */}
-          <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
+          <div
+            className={cn(
+              "scrollbar-gutter-stable overflow-y-auto overscroll-contain bg-background",
+              isFullscreen
+                ? "min-h-0 flex-1 p-4"
+                : "max-h-[calc(100dvh-8rem)] rounded-lg p-4 shadow-2xl ring-1 ring-border/70",
+            )}
+          >
             <div ref={measureBox}>
               <div className="relative" style={{ zoom, height }}>
                 <HtmlRenderDocument
@@ -79,12 +121,17 @@ export function HtmlRenderDialog(props: {
                   onCite={props.onCite}
                   onAskInSideChat={props.onAskInSideChat}
                   onSelectionHandled={props.onClose}
-                  onUnhandledEscape={props.onClose}
+                  onUnhandledEscape={close}
                 />
               </div>
             </div>
           </div>
-          <div className="mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80">
+          <div
+            className={cn(
+              "flex min-w-0 items-center justify-center gap-3 text-xs",
+              isFullscreen ? "border-t px-4 py-2 text-foreground/70" : "mt-2 text-white/80",
+            )}
+          >
             <span className="truncate" dir={textDirection(title)}>
               {title}
             </span>

@@ -306,3 +306,38 @@ it("shows the next question from the top after the previous one was scrolled", a
   const first = screen.getByRole("button", { name: /Option 2\.1 / });
   await expect.element(first.getByText(/^1$/)).toBeVisible();
 });
+
+// state:ui.viewport=wide,narrow
+it("marks only the decision visual that widens the composer card", async () => {
+  const withVisual: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        ...prompt.questions[0]!,
+        decision: {
+          context: "The phone and web client share a release.",
+          htmlRender: { title: "Rollout preview", attachmentId: "thread-a-html", height: 120 },
+        },
+      },
+    ],
+  };
+  const view = (request: PendingUserInput) => (
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[request]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />
+  );
+  await using screen = await render(view(withVisual));
+  await expect.element(screen.getByText("How should this ship?")).toBeVisible();
+  expect(screen.container.querySelector("[data-html-render-frame]")).not.toBeNull();
+
+  await screen.rerender(view(prompt));
+  expect(screen.container.querySelector("[data-html-render-frame]")).toBeNull();
+});
