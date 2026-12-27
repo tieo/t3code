@@ -2429,6 +2429,8 @@ export const layerWithOptions = (
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
+            // An interrupted turn may still be subscribed when its idle timer expires.
+            gracefulSubscribers: true,
             cancelIdleFiber: false,
             onlyIfIdleFiber: input.idleFiber,
           }).pipe(
