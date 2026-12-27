@@ -9,6 +9,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { useChatShortcuts } from "./useChatShortcuts";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -386,4 +387,49 @@ it("takes the full available height at a phone viewport with a five-question dec
   // The scroll area may use the full viewport minus the header row, so with
   // this much content the panel fills most of the screen instead of a slice.
   expect(panelHeight).toBeGreaterThan(window.innerHeight * 0.75);
+});
+
+it("requests fullscreen on the preview box once the popup mounts it", async () => {
+  const calls: Element[] = [];
+  const original = Element.prototype.requestFullscreen;
+  Element.prototype.requestFullscreen = function (this: Element) {
+    calls.push(this);
+    return Promise.resolve();
+  };
+  try {
+    await using screen = await render(
+      <HtmlRenderDialog
+        src="about:blank"
+        htmlRender={{ title: "Rollout preview", attachmentId: "thread-a-html", height: 120 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    const box = document.querySelector('[class*="96vw"]');
+    expect(box).not.toBeNull();
+    expect(calls).toContain(box);
+  } finally {
+    Element.prototype.requestFullscreen = original;
+  }
+});
+
+it("keeps the capped dialog when fullscreen is refused", async () => {
+  const original = Element.prototype.requestFullscreen;
+  Element.prototype.requestFullscreen = function () {
+    return Promise.reject(new Error("denied"));
+  };
+  try {
+    await using screen = await render(
+      <HtmlRenderDialog
+        src="about:blank"
+        htmlRender={{ title: "Rollout preview", attachmentId: "thread-a-html", height: 120 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    expect(document.querySelector('[class*="96vw"]')).not.toBeNull();
+  } finally {
+    Element.prototype.requestFullscreen = original;
+  }
 });
