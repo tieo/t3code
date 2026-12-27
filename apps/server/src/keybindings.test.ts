@@ -151,6 +151,22 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("backfills defaults without shifting unknown or invalid entries during migration", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const unknown = { key: "mod+j", command: "workspace.futureCommand" };
+      const invalid = { key: "", command: "thread.next" };
+      const recent = { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" };
+      yield* fs.writeFileString(keybindingsConfigPath, JSON.stringify([unknown, invalid, recent]));
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const saved = JSON.parse(yield* fs.readFileString(keybindingsConfigPath)) as unknown[];
+      assert.isTrue(saved.length > 3);
+      assert.deepEqual(saved.slice(-3), [unknown, invalid, { ...recent, command: "thread.next" }]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("ignores invalid entries in runtime and reports them as issues", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

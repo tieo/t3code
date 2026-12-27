@@ -455,11 +455,12 @@ const make = Effect.gen(function* () {
       readonly keybindings: readonly KeybindingRule[];
       readonly issues: readonly ServerConfigIssue[];
       readonly entries: ReadonlyArray<unknown>;
+      readonly rulesByIndex: ReadonlyMap<number, KeybindingRule>;
     },
     KeybindingsConfigError
   > {
     if (!(yield* readConfigExists)) {
-      return { keybindings: [], issues: [], entries: [] };
+      return { keybindings: [], issues: [], entries: [], rulesByIndex: new Map() };
     }
 
     const rawConfig = yield* readRawConfig;
@@ -470,10 +471,11 @@ const make = Effect.gen(function* () {
         keybindings: [],
         issues: [malformedConfigIssue(detail)],
         entries: [],
+        rulesByIndex: new Map(),
       };
     }
 
-    const keybindings: KeybindingRule[] = [];
+    const rulesByIndex = new Map<number, KeybindingRule>();
     const issues: ServerConfigIssue[] = [];
     for (const [index, entry] of decodedEntries.value.entries()) {
       const decodedRule = decodeKeybindingRuleExit(entry);
@@ -524,10 +526,15 @@ const make = Effect.gen(function* () {
         });
         continue;
       }
-      keybindings.push(decodedRule.value);
+      rulesByIndex.set(index, decodedRule.value);
     }
 
-    return { keybindings, issues, entries: decodedEntries.value };
+    return {
+      keybindings: [...rulesByIndex.values()],
+      issues,
+      entries: decodedEntries.value,
+      rulesByIndex,
+    };
   });
 
   const appliedMigrationsPath = path.join(
@@ -638,7 +645,7 @@ const make = Effect.gen(function* () {
       }
 
       const runtimeConfig = yield* loadRuntimeCustomKeybindingsConfig();
-      if (runtimeConfig.issues.length > 0) {
+      if (runtimeConfig.issues.some((issue) => issue.kind === "keybindings.malformed-config")) {
         yield* Effect.logWarning(
           "skipping startup keybindings default sync because config has issues",
           {
@@ -709,7 +716,7 @@ const make = Effect.gen(function* () {
       }
 
       // Put defaults before persisted rules so custom shortcuts win overlapping conditions.
-      const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - customConfig.length);
+      const availableSlots = Math.max(0, MAX_KEYBINDINGS_COUNT - runtimeConfig.entries.length);
       const defaultsToAppend = missingDefaults.slice(0, availableSlots);
       const skippedDefaults = missingDefaults.slice(availableSlots);
       if (skippedDefaults.length > 0) {
@@ -723,12 +730,14 @@ const make = Effect.gen(function* () {
         ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
       );
       if (defaultsToAppend.length > 0 || replacements.length > 0) {
-        // With no issues every entry decoded, so the written-back raw entries line up by index.
-        const updatedConfig = customConfig.map(
-          (entry, index) =>
-            replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
-            runtimeConfig.entries[index],
-        );
+        const updatedConfig = runtimeConfig.entries.map((entry, index) => {
+          const rule = runtimeConfig.rulesByIndex.get(index);
+          if (!rule) return entry;
+          return (
+            replacements.find((late) => isSameKeybindingRule(rule, late.match))?.replaceWith ??
+            entry
+          );
+        });
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
         yield* reloadAndEmitIfChanged;
       }
