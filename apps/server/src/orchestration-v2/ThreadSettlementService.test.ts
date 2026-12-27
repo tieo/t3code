@@ -978,6 +978,8 @@ describe("delegated limit recovery sweep", () => {
     readonly autoResumeLimitedThreads?: boolean;
     readonly hasRunInterruptRequest?: boolean;
     readonly dispatchError?: Orchestrator.OrchestratorDispatchError;
+    readonly staleAttention?: ThreadId;
+    readonly replayedAttention?: ThreadId;
     readonly messages?: ReadonlyArray<{
       readonly role: "user" | "assistant";
       readonly createdBy: "user" | "agent";
@@ -1013,9 +1015,12 @@ describe("delegated limit recovery sweep", () => {
             dispatch: (command: OrchestrationV2ServerCommand) =>
               Effect.suspend(() => {
                 dispatched.push(command);
-                return options.dispatchError === undefined
-                  ? Effect.void
-                  : Effect.fail(options.dispatchError);
+                if (options.dispatchError !== undefined) return Effect.fail(options.dispatchError);
+                const id = command.type === "thread.metadata.update" ? command.threadId : null;
+                return Effect.succeed({
+                  storedEvents: id === options.staleAttention ? [] : [command],
+                  replayed: id === options.replayedAttention,
+                });
               }),
           } as unknown as Orchestrator.OrchestratorV2["Service"]),
           Layer.succeed(ProjectionStore.ProjectionStoreV2, {
@@ -1559,6 +1564,33 @@ describe("delegated limit recovery sweep", () => {
         const again = yield* runInitialSweep({ candidates: [{ ...candidate, attention }] });
         expect(again.dispatched).toEqual([]);
       }),
+  );
+
+  it.effect("skips a superseded attention sweep without waking an expired snooze", () =>
+    Effect.gen(function* () {
+      const stale = ThreadId.make("superseded");
+      const replayed = ThreadId.make("replayed");
+      const candidates = [stale, replayed, ThreadId.make("current")].map((id) =>
+        shell({
+          id,
+          status: "completed",
+          latestRunId: RunId.make(`run:${id}`),
+          latestRunCompletedAt: at(-55),
+          humanPrompt: false,
+          snoozedUntil: at(-10),
+          snoozedAt: at(-500),
+        }),
+      );
+      const result = yield* runInitialSweep({
+        candidates,
+        staleAttention: stale,
+        replayedAttention: replayed,
+      });
+      expect(result.warnings).toEqual([]);
+      expect(
+        result.dispatched.filter((command) => command.type === "thread.unsnooze"),
+      ).toMatchObject([{ threadId: "current" }]);
+    }),
   );
 
   it.effect("reconciles an unclassified receipt and an older result after a missed turn end", () =>

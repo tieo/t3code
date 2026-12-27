@@ -7788,6 +7788,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const declaration = command.attentionDeclaration;
       const move = command.attentionMove;
       const decision = command.attention ?? move;
+      const superseded =
+        command.attention &&
+        command.commandId === `server:turn-attention:${command.attention.runId}` &&
+        shell !== null &&
+        command.attention.runId !== shell.latestRunId;
       if (
         [declaration, command.attention, move].filter(Boolean).length !== 1 ||
         Object.entries(command).some(
@@ -7816,6 +7821,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.handoff?.state === "departed" ||
         (declaration && declaration.runId !== shell.activeRunId) ||
         (decision &&
+          !superseded &&
           (decision.runId !== shell.latestRunId ||
             shell.status !== "completed" ||
             shell.activeRunId !== null ||
@@ -7828,7 +7834,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The turn changed before its attention status could be recorded.",
         });
       }
-      if (command.attention && thread.attention?.runId === command.attention.runId) return;
+      if (superseded || (command.attention && thread.attention?.runId === command.attention.runId))
+        return;
       if (
         declaration &&
         thread.attentionDeclaration?.runId === declaration.runId &&
