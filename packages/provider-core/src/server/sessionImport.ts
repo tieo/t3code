@@ -17,6 +17,7 @@ export interface NativeSessionMessage {
 }
 
 export interface NativeSessionScanner {
+  readonly resumeFromHistory?: true;
   readonly storage: "journal" | "database";
   readonly home: (
     environment: NodeJS.ProcessEnv,

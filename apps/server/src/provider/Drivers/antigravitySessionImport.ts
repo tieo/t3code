@@ -36,6 +36,8 @@ function orderedText(body: unknown, offsets: unknown, role: NativeSessionMessage
 
 export const antigravitySessionScanner: NativeSessionScanner = {
   storage: "database",
+  // ACP uses an instance profile separate from the interactive CLI store.
+  resumeFromHistory: true,
   home: (env, home) => {
     const root = env.ANTIGRAVITY_DATA_DIR?.split(",")[0]?.trim();
     return root

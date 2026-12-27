@@ -544,8 +544,9 @@ const make = Effect.gen(function* () {
               runtimeMode,
               status: "stopped",
               lastSeenAt: thread.updatedAt,
-              resumeCursor:
-                thread.source === "claudeAgent"
+              resumeCursor: outcome.resumeFromHistory
+                ? null
+                : thread.source === "claudeAgent"
                   ? { threadId, resume: thread.providerSessionId }
                   : { threadId: nativeThreadId },
               runtimePayload: { cwd },
@@ -697,11 +698,9 @@ const make = Effect.gen(function* () {
           providerSessionId: null,
           appThreadId: threadId,
           ownerNodeId: null,
-          nativeThreadRef: {
-            driver,
-            nativeId: nativeThreadId,
-            strength: "strong",
-          },
+          nativeThreadRef: outcome.resumeFromHistory
+            ? null
+            : { driver, nativeId: nativeThreadId, strength: "strong" },
           nativeConversationHeadRef: null,
           status: "idle",
           firstRunOrdinal: null,

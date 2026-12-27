@@ -306,6 +306,7 @@ export type AgentSessionRecentThread =
   | {
       readonly _tag: "Importable";
       readonly thread: AgentSessionThread;
+      readonly resumeFromHistory?: true;
       readonly source: AgentSessionImportSource;
       /** The root's linked worktree the session ran in, or null when it ran in the root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
@@ -3109,6 +3110,7 @@ export const make = Effect.gen(function* () {
               source,
               worktree: yield* rootWorktree(path.resolve(localCwd(candidate.cwd))),
               windowsCwd: mappedWindowsCwd(nativeEntry.cwd) !== null,
+              ...(nativeScanner.resumeFromHistory ? { resumeFromHistory: true as const } : {}),
             });
           }
           const snapshot = yield* readTranscript(
