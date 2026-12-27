@@ -1,3 +1,5 @@
+import { PROVIDER_DEFINITIONS } from "@t3tools/contracts/model";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
 import * as Config from "effect/Config";
@@ -7,20 +9,16 @@ import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-/** The API host a driver's turns call. Drivers not listed fall back to a general host. */
-const DRIVER_HOSTS: Readonly<Record<string, string>> = {
-  claudeAgent: "api.anthropic.com",
-  claude: "api.anthropic.com",
-  anthropic: "api.anthropic.com",
-  codex: "chatgpt.com",
-  openai: "api.openai.com",
-  cursor: "api2.cursor.sh",
-  grok: "api.x.ai",
-};
 const GENERAL_HOST = "cloudflare.com";
 const PROBE_TIMEOUT_MS = 5_000;
 
-export const probeHostForDriver = (driver: string): string => DRIVER_HOSTS[driver] ?? GENERAL_HOST;
+export function probeHostForDriver(driver: string): string {
+  if (driver === "openai") return "api.openai.com";
+  const kind = driver === "claude" || driver === "anthropic" ? "claudeAgent" : driver;
+  return (
+    (isProviderDriverKind(kind) ? PROVIDER_DEFINITIONS[kind]?.apiHost : undefined) ?? GENERAL_HOST
+  );
+}
 
 /** Whether a host answers: a name lookup, then a TCP connect to port 443. Never spends a model turn. */
 export class NetworkProbe extends Context.Service<

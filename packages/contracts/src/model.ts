@@ -235,17 +235,94 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
   [OPENCODE_DRIVER_KIND]: {},
 };
 
-export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>> = {
-  [ProviderDriverKind.make("antigravity")]: "Antigravity",
-  [CODEX_DRIVER_KIND]: "Codex",
-  [CLAUDE_DRIVER_KIND]: "Claude",
-  [CURSOR_DRIVER_KIND]: "Grok Build",
-  [COPILOT_DRIVER_KIND]: "GitHub Copilot",
-  [GROK_DRIVER_KIND]: "Grok Build (legacy ACP)",
-  [FX_DRIVER_KIND]: "fx",
-  [KIRO_DRIVER_KIND]: "Kiro",
-  [MUSE_DRIVER_KIND]: "Muse Code",
-  [ACP_REGISTRY_DRIVER_KIND]: "ACP Registry",
-  [PI_DRIVER_KIND]: "Pi",
-  [OPENCODE_DRIVER_KIND]: "OpenCode",
+interface ProviderDefinition {
+  readonly label: string;
+  readonly apiHost?: string;
+  readonly process?: { readonly group: string; readonly pattern: RegExp };
+  readonly metricFamily?: { readonly label: string; readonly pattern: RegExp };
+  readonly runtimeModelCatalog?: boolean;
+  readonly completeModelCatalog?: boolean;
+}
+
+export const PROVIDER_DEFINITIONS: Partial<Record<ProviderDriverKind, ProviderDefinition>> = {
+  [ProviderDriverKind.make("antigravity")]: {
+    label: "Antigravity",
+    apiHost: "daily-cloudcode-pa.googleapis.com",
+    process: { group: "antigravity", pattern: /antigravity|gemini|\bagy\b/i },
+    metricFamily: { label: "gemini", pattern: /gemini|^antigravity-default$/i },
+    runtimeModelCatalog: true,
+    completeModelCatalog: true,
+  },
+  [CODEX_DRIVER_KIND]: {
+    label: "Codex",
+    apiHost: "chatgpt.com",
+    process: { group: "codex", pattern: /codex/i },
+    metricFamily: { label: "gpt", pattern: /gpt/i },
+    runtimeModelCatalog: true,
+  },
+  [CLAUDE_DRIVER_KIND]: {
+    label: "Claude",
+    apiHost: "api.anthropic.com",
+    process: { group: "claude", pattern: /claude/i },
+    metricFamily: { label: "claude", pattern: /claude/i },
+  },
+  [CURSOR_DRIVER_KIND]: {
+    label: "Grok Build",
+    apiHost: "api2.cursor.sh",
+    process: { group: "cursor", pattern: /cursor/i },
+    runtimeModelCatalog: true,
+  },
+  [COPILOT_DRIVER_KIND]: {
+    label: "GitHub Copilot",
+    apiHost: "api.githubcopilot.com",
+    process: { group: "copilot", pattern: /copilot/i },
+    runtimeModelCatalog: true,
+  },
+  [GROK_DRIVER_KIND]: {
+    label: "Grok Build (legacy ACP)",
+    apiHost: "api.x.ai",
+    process: { group: "grok", pattern: /grok/i },
+  },
+  [FX_DRIVER_KIND]: { label: "fx", process: { group: "fx", pattern: /\bfx\b/i } },
+  [KIRO_DRIVER_KIND]: {
+    label: "Kiro",
+    apiHost: "q.us-east-1.amazonaws.com",
+    process: { group: "kiro", pattern: /kiro/i },
+  },
+  [MUSE_DRIVER_KIND]: {
+    label: "Muse Code",
+    apiHost: "api.meta.ai",
+    process: { group: "muse", pattern: /\bmuse\b/i },
+    metricFamily: { label: "muse", pattern: /\bmuse\b/i },
+    runtimeModelCatalog: true,
+  },
+  [ACP_REGISTRY_DRIVER_KIND]: { label: "ACP Registry", runtimeModelCatalog: true },
+  [PI_DRIVER_KIND]: {
+    label: "Pi",
+    process: { group: "pi", pattern: /\bpi\b/i },
+    runtimeModelCatalog: true,
+  },
+  [OPENCODE_DRIVER_KIND]: {
+    label: "OpenCode",
+    apiHost: "opencode.ai",
+    process: { group: "opencode", pattern: /opencode/i },
+    runtimeModelCatalog: true,
+  },
 };
+
+export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>> =
+  Object.fromEntries(
+    Object.entries(PROVIDER_DEFINITIONS).map(([driver, definition]) => [driver, definition.label]),
+  );
+
+const providerProcesses = Object.values(PROVIDER_DEFINITIONS).flatMap(({ process }) =>
+  process ? [process] : [],
+);
+
+export function matchProviderProcessGroup(label: string): string | undefined {
+  return providerProcesses.find(({ pattern }) => pattern.test(label))?.group;
+}
+
+export const PROVIDER_PROCESS_GROUPS: ReadonlySet<string> = new Set(
+  providerProcesses.map(({ group }) => group),
+);
