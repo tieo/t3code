@@ -248,7 +248,7 @@ it("keeps unrelated projects filtered out when a thread outside the filter opens
   stack.defer(() => useUiStateStore.setState(ui, true));
   const [filtered, opened, unrelated] = [project("web"), project("api"), project("docs")];
   useUiStateStore.setState({
-    sidebarProjectScopeKeys: [`local:${filtered.workspaceRoot}`],
+    sidebarHiddenProjectKeys: [`local:${opened.workspaceRoot}`, `local:${unrelated.workspaceRoot}`],
     sidebarExcludedEnvironmentIds: [],
   });
   const openedThread = threadShell(opened.id, 1);
@@ -280,7 +280,9 @@ it("keeps unrelated projects filtered out when a thread outside the filter opens
   });
   await screen.rerender(sidebar());
   await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
-  expect(useUiStateStore.getState().sidebarProjectScopeKeys).not.toEqual([]);
+  expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toContain(
+    `local:${unrelated.workspaceRoot}`,
+  );
   await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
 });
 
@@ -686,7 +688,8 @@ describe("sidebar render isolation", () => {
     const allProjectKeys = projects.map((item) => `local:${item.workspaceRoot}`);
     const beforeSearch = rowRenders();
     await userEvent.type(searchInput, "project-095");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    const projectOption = page.getByRole("listbox").getByText("project-095");
+    await expect.element(projectOption).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
@@ -697,14 +700,14 @@ describe("sidebar render isolation", () => {
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(projectOption).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await userEvent.type(reopenedSearch, "project-001");
     await expect.element(page.getByText("project-001")).toBeVisible();
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(projectOption).toBeVisible();
 
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>

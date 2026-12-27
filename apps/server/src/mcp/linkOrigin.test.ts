@@ -57,6 +57,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -82,7 +83,7 @@ const makeTestLayer = () => {
   const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
     Layer.provide(NodeServices.layer),
   );
-  const layerSettings = ServerSettings.layerTest();
+  const layerSettings = ServerSettings.layerTest({ defaultThreadEnvMode: "local" });
   const layerEnvironment = Layer.succeed(
     ServerEnvironment.ServerEnvironment,
     ServerEnvironment.ServerEnvironment.of({
@@ -208,7 +209,26 @@ const makeTestLayer = () => {
         }),
       ),
     ),
-    Layer.provideMerge(layerSupport),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerSupport,
+        ProviderRegistryMock.layer([
+          {
+            instanceId,
+            driver: adapter.driver,
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-18T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          },
+        ]),
+      ),
+    ),
   );
 };
 
