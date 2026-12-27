@@ -28,6 +28,7 @@ import * as ProviderSignIn from "./ProviderSignIn.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ProviderSignIn as ProviderSignInResult } from "@t3tools/contracts/providerSignIn";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
@@ -153,6 +154,7 @@ const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
   const controllers = new Map<ProviderInstanceId, ProviderAuthController>([
     [seat, built.controller],
   ]);
+  const unexpectedRefresh = () => Effect.die("Sign-in only reads the cached provider status.");
   const getInstance = (instanceId: ProviderInstanceId) =>
     Effect.gen(function* () {
       const entry = (yield* settings.getSettings).providerInstances[instanceId];
@@ -165,8 +167,24 @@ const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
         enabled: entry.enabled ?? true,
         continuationIdentity: { driverKind: entry.driver, continuationKey: instanceId },
         ...(auth ? { auth } : {}),
-        get snapshot(): never {
-          throw new Error("Sign-in reads the account from the provider's own tooling.");
+        snapshot: {
+          resolveMaintenance: unexpectedRefresh,
+          getSnapshot: Effect.sync((): ServerProvider => ({
+            instanceId,
+            driver: entry.driver,
+            enabled: entry.enabled ?? true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: script.signedIn ? "authenticated" : "unauthenticated" },
+            checkedAt: "2026-09-02T00:00:00.000Z",
+            models: [],
+            slashCommands: [],
+            skills: [],
+          })),
+          refresh: unexpectedRefresh(),
+          streamChanges: Stream.empty,
+          applyUsageLimits: unexpectedRefresh,
         },
         get orchestrationAdapter(): never {
           throw new Error("Sign-in never starts a session.");
