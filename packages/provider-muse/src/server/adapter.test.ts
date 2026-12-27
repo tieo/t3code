@@ -1417,4 +1417,44 @@ describe("MuseAdapter", () => {
         assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
+
+  it.effect("sends /goal to Muse's goal verbs and reports the goal it announces", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const goalOf = () =>
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal;
+
+      fake.queueResponse("goal/set", { turnId: "goal-turn-1" });
+      const set = yield* thread.startTurn("/goal ship it");
+      const setCall = yield* fake.takeCall("goal/set");
+      assert.strictEqual(setCall.params.objective, "ship it");
+      yield* set.awaitStarted();
+      yield* fake.emit("session/goalChanged", {
+        goal: { objective: "ship it", status: "active", percentComplete: 0 },
+      });
+      yield* fake.emit("turn/completed", { turnId: "goal-turn-1", terminal: "completed" });
+      assert.strictEqual((yield* set.awaitTerminal()).status, "completed");
+      assert.deepStrictEqual(goalOf(), { objective: "ship it", status: "active" });
+
+      const clear = yield* thread.startTurn("/goal clear");
+      yield* fake.takeCall("goal/clear");
+      yield* fake.emit("session/goalChanged", { goal: null });
+      assert.strictEqual((yield* clear.awaitTerminal()).status, "completed");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.goal === null,
+      );
+      assert.isFalse(fake.calls.some((call) => call.method === "turn/start"));
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("sends no goal request for an ordinary turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      yield* startTurn(thread, fake, "Explain the goal of this module");
+      assert.isFalse(fake.calls.some((call) => call.method.startsWith("goal/")));
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
 });

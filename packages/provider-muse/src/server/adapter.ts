@@ -2,19 +2,21 @@ import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code
 import type { NodeId, PlanId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItemStatus,
-  OrchestrationV2TurnItem,
-  OrchestrationV2PlanStep,
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItemStatus,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2PlanStep,
+  OrchestrationV2ProviderGoalStatus,
+  parseGoalCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -47,6 +49,8 @@ import {
   MuseCompactResult,
   MuseContextUsage,
   MuseDelta,
+  MuseGoalChanged,
+  MuseGoalResult,
   MuseItemEvent,
   MuseSessionResult,
   MuseSubscriptionUsage,
@@ -165,6 +169,8 @@ interface ActiveTurn {
   interruptRequested: boolean;
   foregroundCompleted: boolean;
   compact: boolean;
+  /** A `/goal` command Muse answered without starting a turn. */
+  control?: boolean;
 }
 
 interface MuseRetryRow {
@@ -206,11 +212,26 @@ const nativeRef = (nativeId: string) => ({
 /** The roster lists a child under its turn item's native id, so readers can pair the two. */
 const backgroundTaskId = (item: MuseItem) =>
   item.kind === "subagent" ? item.childSessionId || item.subagentId || item.itemId : item.itemId;
+type MuseGoalRequest = {
+  readonly verb: "set" | "edit" | "clear" | "pause" | "resume" | "show";
+  readonly objective?: string;
+};
+const museGoalRequest = (
+  message: Parameters<typeof parseGoalCommand>[0],
+): MuseGoalRequest | null => {
+  const command = parseGoalCommand(message);
+  if (command === null) return null;
+  if (command.type !== "set") return { verb: command.type };
+  const edit = /^edit\s+([\s\S]+)$/iu.exec(command.objective);
+  return edit ? { verb: "edit", objective: edit[1]! } : { verb: "set", objective: command.objective };
+};
+const isGoalStatus = Schema.is(OrchestrationV2ProviderGoalStatus);
 const recordSchema = Schema.Record(Schema.String, Schema.Unknown);
 const INFORMATIONAL_NOTIFICATIONS = new Set([
   "session/contextUsage",
   "session/tokenUsage",
   "session/todoListChanged",
+  "session/goalChanged",
   "turn/retryScheduled",
   "turn/modelRetryScheduled",
   "usage/changed",
@@ -319,6 +340,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       let wake:
         | { readonly nativeId: string; readonly events: Array<[string, unknown]> }
         | undefined;
+      // Set while a goal verb is out: the turn it wakes belongs to the run that sent it.
+      let goalRequestPending = false;
       const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
         Queue.offer(events, event).pipe(Effect.asVoid);
       const decode = <A, I>(schema: Schema.Codec<A, I>, data: unknown) =>
@@ -1025,7 +1048,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         });
         yield* updateThread({
           status: disposition === "broken" ? "error" : "idle",
-          ...(!turn.compact && status === "completed"
+          ...(!turn.compact && !turn.control && status === "completed"
             ? { nativeConversationHeadRef: nativeRef(turn.nativeId) }
             : {}),
         });
@@ -1380,6 +1403,20 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           return;
         }
         if (params.sessionId !== nativeSessionId) return;
+        if (method === "session/goalChanged") {
+          const { goal } = yield* decode(MuseGoalChanged, params);
+          if (goal && !isGoalStatus(goal.status)) {
+            yield* Effect.logWarning(`Skipped a Muse goal with unknown status ${goal.status}`);
+            return;
+          }
+          yield* updateThread({
+            goal:
+              goal && isGoalStatus(goal.status)
+                ? { objective: goal.objective, status: goal.status }
+                : null,
+          });
+          return;
+        }
         if (method === "view/gap")
           return yield* protocolError("Muse delivery gap requires session recovery");
         if (method === "session/contextUsage") {
@@ -1432,6 +1469,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           else if (!active && !wake) {
             const held = { nativeId: params.turnId, events: [] };
             wake = held;
+            if (goalRequestPending) return;
             const notification = backgroundWorkNotification(finishedBackground.splice(0));
             if (thread?.appThreadId && options.continuationRequests)
               yield* options.continuationRequests.offer({
@@ -2174,8 +2212,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           turnInput.message.createdBy === "agent" &&
           turnInput.message.creationSource === "provider";
         const adopted = continuation ? wake : undefined;
+        const goal = compact || continuation ? null : museGoalRequest(turnInput.message);
         const effort = continuation ? undefined : yield* selectionEffort(turnInput.modelSelection);
-        const parts = compact || continuation ? [] : yield* prompt(turnInput.message);
+        const parts = compact || continuation || goal ? [] : yield* prompt(turnInput.message);
         const targetModel = continuation
           ? undefined
           : yield* resolveModel(turnInput.modelSelection);
@@ -2185,7 +2224,20 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           });
           session = { ...session, model: targetModel };
         }
-        const nativeId = adopted?.nativeId ?? host.connection.mintCommandId();
+        let goalTurnId: string | undefined;
+        if (goal && goal.verb !== "show") {
+          yield* turnInput.onPromptOffer ?? Effect.void;
+          goalRequestPending = true;
+          goalTurnId = (yield* request(
+            `goal/${goal.verb}`,
+            goal.objective === undefined ? {} : { objective: goal.objective },
+          ).pipe(
+            Effect.flatMap((value) => decode(MuseGoalResult, value)),
+            Effect.onError(() => Effect.sync(() => (goalRequestPending = false))),
+          )).turnId;
+        }
+        const control = goal !== null && goalTurnId === undefined;
+        const nativeId = adopted?.nativeId ?? goalTurnId ?? host.connection.mintCommandId();
         const startedAt = yield* DateTime.now;
         const providerTurn: OrchestrationV2ProviderTurn = {
           id: idAllocator.derive.providerTurn({
@@ -2223,10 +2275,16 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           interruptRequested: false,
           foregroundCompleted: false,
           compact,
+          control,
         };
         yield* Effect.gen(function* () {
-          thread = turnInput.providerThread;
+          // The goal verb's own notification can land before the run's thread row does.
+          thread =
+            goal && thread
+              ? { ...turnInput.providerThread, goal: thread.goal ?? null }
+              : turnInput.providerThread;
           active = turn;
+          goalRequestPending = false;
           yield* emit({
             type: "provider_turn.updated",
             driver: MUSE_PROVIDER,
@@ -2243,14 +2301,33 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           });
           yield* updateSession("running");
           // Compaction cannot join a running wake, so the wake stays held for its continuation.
-          const held = compact ? undefined : wake;
+          const held = compact || control ? undefined : wake;
           if (held) wake = undefined;
           if (continuation && !held) return yield* finish(turn, "completed");
           if (held && !continuation) turn.joined.add(held.nativeId);
           for (const [method, data] of held?.events ?? [])
             yield* handleNotification(method, data).pipe(Effect.catch(failHost));
         }).pipe(eventPermit.withPermits(1));
-        if (continuation) return;
+        if (continuation || goalTurnId !== undefined) return;
+        if (goal) {
+          yield* eventPermit.withPermits(1)(
+            Effect.gen(function* () {
+              if (goal.verb === "show")
+                yield* publishItem(turn, {
+                  itemId: `goal:${nativeId}`,
+                  kind: "agentMessage",
+                  revision: 1,
+                  status: "completed",
+                  turnId: nativeId,
+                  text: thread?.goal
+                    ? `Goal ${thread.goal.status.replace("_", " ")}: ${thread.goal.objective}`
+                    : "No goal is set.",
+                });
+              yield* finish(turn, "completed");
+            }),
+          );
+          return;
+        }
         yield* Effect.gen(function* () {
           if (compact) {
             // The turn's terminal reports a declined compaction; only a broken host fails the command.
