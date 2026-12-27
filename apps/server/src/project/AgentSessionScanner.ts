@@ -1,3 +1,4 @@
+// provider-specific: antigravity, muse and opencode are scanned through their own drivers native session scanners registered in builtInDrivers
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import type {
   NativeSessionEntry,
@@ -2465,7 +2466,7 @@ export const make = Effect.gen(function* () {
             config.value.homePath,
             environmentHome("CLAUDE_CONFIG_DIR"),
           );
-        } else {
+        } else if (source === "codex") {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
           const codexHome = environmentHome("CODEX_HOME");
@@ -2479,6 +2480,8 @@ export const make = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
           );
           homePath = layout.sharedHomePath;
+        } else {
+          continue;
         }
 
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
@@ -2487,7 +2490,11 @@ export const make = Effect.gen(function* () {
         homes.push({ homePath, providerInstanceId: instanceId });
       }
       const defaultInstance = instances[0];
-      if (defaultInstance !== undefined && source !== "pi" && nativeScanner === undefined) {
+      if (
+        defaultInstance !== undefined &&
+        (source === "claudeAgent" || source === "codex") &&
+        nativeScanner === undefined
+      ) {
         for (const homePath of yield* windowsProfileHomes(
           source === "claudeAgent" ? ".claude" : ".codex",
         )) {
