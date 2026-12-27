@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type {
   ThreadAttention,
@@ -46,9 +46,7 @@ export function decideThreadAttention(input: {
   // is insufficient evidence, and a user visit is never training data.
   const pattern =
     text && text.length < 400 && !input.hasOutput
-      ? createHash("sha256")
-          .update(JSON.stringify([human, vote, text]))
-          .digest("base64url")
+      ? canonicalJsonDigest([human, vote, text])
       : undefined;
   const current = (kind: ThreadAttention["kind"]): ThreadAttention => ({
     runId,

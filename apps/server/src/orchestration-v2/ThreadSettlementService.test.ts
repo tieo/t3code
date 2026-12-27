@@ -536,7 +536,6 @@ describe("resolveAutoSettlementAt", () => {
     const link = { ...persistedLink("merged", at(-5 * 60_000)), source: "agent" as const };
     const thread = shell({
       branch: "planning",
-      latestRunId: RunId.make("planning"),
       latestUserMessageAt: at(-6 * 60_000),
       latestRunId: RunId.make("run-done"),
       latestRunCompletedAt: at(-100),
@@ -1188,7 +1187,7 @@ describe("delegated limit recovery sweep", () => {
         latestRunId: runId,
         latestRunCompletedAt: at(-60_000),
         pendingBackgroundTasks: [
-          { taskId: "task", kind: "command" as const, runId, awaited: true },
+          { taskId: "task", kind: "command" as const, runId, awaited: true as const },
         ],
       };
       const result = yield* runInitialSweep({
