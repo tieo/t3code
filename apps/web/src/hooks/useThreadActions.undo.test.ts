@@ -315,7 +315,7 @@ describe("Undo of a snooze that replaced an earlier wake time", () => {
     await currentUndo()();
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil: earlierWake },
+      input: { threadId: target.threadId, snoozedUntil: earlierWake, snoozeReason: "user" },
     });
     expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: awake.environmentId,

@@ -1576,8 +1576,13 @@ it.effect("a task to a box without this repository runs in its No project", () =
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
+      const workspaceRoot = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
       yield* Ref.update(thread.projects, (projects) =>
-        projects.filter((project) => project.id !== boxProject),
+        projects
+          .filter((project) => project.id !== boxProject)
+          .map((project) =>
+            project.id === boxScratchProject ? { ...project, workspaceRoot } : project,
+          ),
       );
       const b = yield* serveBox(thread);
       const offers = yield* SubscriptionRef.make<
@@ -1596,7 +1601,7 @@ it.effect("a task to a box without this repository runs in its No project", () =
       expect(result.isError, JSON.stringify(result.content)).toBe(false);
       expect(yield* Ref.get(thread.launchedIn)).toBe(boxScratchProject);
     }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
 );
 
 it.effect("a task named only by environment inherits the parent's model, within the link", () =>
@@ -2621,8 +2626,8 @@ it.effect(
           yield* a.orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make("command:send:box-local"),
-            createdBy: "user",
-            creationSource: "web",
+            createdBy: "agent",
+            creationSource: "mcp",
             threadId: remoteThreadId,
             messageId: localMessageId,
             text: "Summarize the suite results afterward.",
@@ -2695,13 +2700,14 @@ it.effect(
         const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
         const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
         const activeId = parent.subagents.find((task) => task.id === started)?.remoteChild?.runId;
+        // A human send would interrupt the automatic start before cancellation is tested.
         for (let i = 0; i < 50; i++) {
           yield* a.orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make(`command:newer:${i}`),
             messageId: MessageId.make(`message:newer:${i}`),
-            createdBy: "user",
-            creationSource: "web",
+            createdBy: "agent",
+            creationSource: "mcp",
             threadId: remoteThreadId,
             text: "Newer work",
             attachments: [],

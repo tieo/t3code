@@ -212,7 +212,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
 
 const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate")(function* (
   suffix: string,
-  _delegatedFrom?: OrchestrationV2DelegatedFrom,
+  delegatedFrom?: OrchestrationV2DelegatedFrom,
 ) {
   const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
@@ -231,6 +231,7 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
       makeThread(threadId, now, {
         projectId: ProjectId.make(`project:${suffix}`),
         title: "Rolled-back recovery candidate",
+        delegatedFrom,
       }),
     ),
   );

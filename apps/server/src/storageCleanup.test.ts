@@ -2103,6 +2103,8 @@ describe("subagent worktree ownership", () => {
       yield* TestClock.setTime(NOW_MS);
       const fixture = yield* cleanupFixture({
         ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeOnMerge: false,
+        worktreeUnchanged: false,
         worktreeSettledAfterDays: scenario === "immediate" ? 0 : 8,
       });
       const root = shell({
@@ -2415,6 +2417,8 @@ describe("subagent worktree ownership", () => {
       fixture.setSettings({
         storageCleanup: {
           ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: false,
+          worktreeUnchanged: false,
           worktreeSettledAfterDays: scenario === "recent-inactive" ? null : 8,
           worktreeAfterDays: scenario === "recent-inactive" ? 8 : null,
         },

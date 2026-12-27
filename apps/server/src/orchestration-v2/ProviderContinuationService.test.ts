@@ -754,7 +754,14 @@ describe("ProviderContinuationService", () => {
         const wakeQueued = yield* awaitEvent(
           (event) => event.type === "run.created" && event.payload.ordinal === 3,
         );
-        yield* requests.offer({ threadId, providerThreadId, driver, detail: null });
+        // Buffered output belongs to an already running provider turn and takes priority.
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: "Background task completed.",
+          delivery: "message_text",
+        });
         yield* Fiber.join(wakeQueued);
 
         const now = yield* DateTime.now;
@@ -774,8 +781,9 @@ describe("ProviderContinuationService", () => {
           .getThreadProjection(threadId)
           .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
         while (true) {
-          const nextRun = requests.settled!(threadId)!;
+          const nextRun = requests.settled!(threadId);
           if ((yield* statuses)[1] !== "queued") break;
+          assert.isDefined(nextRun);
           yield* nextRun;
         }
         assert.deepEqual(yield* statuses, ["completed", "starting", "queued"]);
