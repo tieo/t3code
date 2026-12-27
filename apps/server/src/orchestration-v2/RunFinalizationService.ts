@@ -181,7 +181,6 @@ export const layerObserver = Layer.effect(
             Effect.andThen(
               vcsStatus.refreshLocalStatus(cwd).pipe(
                 Effect.delay("30 seconds"),
-                // oxlint-disable-next-line t3code/no-unbounded-retry -- ends on unlock, another error, or observer shutdown
                 Effect.retry({ while: isStatusIndexLockedError }),
                 Effect.catch((error) =>
                   Effect.logError("Checkpoint status recovery failed", { cwd, error }),
