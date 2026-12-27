@@ -74,7 +74,10 @@ import {
   structuralProtocolMethod,
   summarizeNativeProtocolPayload,
 } from "@t3tools/provider-core/server/nativeProtocolLogging";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
@@ -1307,6 +1310,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           ...options.environment,
           ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
         };
+        const mcpSession = yield* mcpSessions.read(input.threadId);
         const connection = yield* runtime.connectToOpenCodeServer({
           binaryPath: options.settings.binaryPath,
           directory: cwd,
@@ -1315,7 +1319,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
           // An external server keeps the environment it was started with.
-          environment,
+          environment: OpenCodeRuntime.withDisabledOpenCodeMcpServers(
+            environment,
+            mcpSession?.tools?.disabledAgentMcpServers ?? [],
+            "v1",
+          ),
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",
@@ -1337,7 +1345,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             : {}),
         });
 
-        const mcpSession = yield* mcpSessions.read(input.threadId);
         const hasT3Mcp = mcpSession !== undefined && !connection.external;
         const orchestrationSystemPrompt = t3OrchestrationSystemPrompt(
           hasT3Mcp,
@@ -5716,7 +5723,9 @@ export const OpenCodeAdapterDriver: ProviderAdapterDriver<
       return yield* makeOpenCodeAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: yield* withVendorCliInstallPath(
+          yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        ),
         ...(providerEventLoggers.native === undefined
           ? {}
           : { nativeEventLogger: providerEventLoggers.native }),

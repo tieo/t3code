@@ -1,3 +1,6 @@
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { isT3McpServer } from "@t3tools/shared/agentTools";
+import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NodeOS from "node:os";
 import {
@@ -84,7 +87,10 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { providerProbeEnvironment } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -301,7 +307,9 @@ export const OpenCodeDriver: ProviderDriver<
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const digest = yield* Digest.Digest;
     const host = yield* ProviderHost.ProviderHost;
-    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+    const processEnv = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment),
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -320,6 +328,15 @@ export const OpenCodeDriver: ProviderDriver<
       // The instance registry has already read a referenced password from its secret provider.
       serverPassword: settingsSecretLiteral(config.serverPassword),
     } satisfies OpenCodeSettings;
+    const platform = yield* HostProcess.Platform;
+    const setup = {
+      canAuthenticate: false,
+      documentationUrl: "https://opencode.ai/docs/cli/commands#auth",
+      canInstall:
+        ["", "opencode"].includes(effectiveConfig.binaryPath.trim()) &&
+        effectiveConfig.serverUrl.trim() === "" &&
+        vendorCliInstallCommand(DRIVER_KIND, platform === "win32" ? "windows" : "linux") !== null,
+    };
     const probeRuntime = (probeEnv: NodeJS.ProcessEnv) =>
       probeOpenCodeRuntime(effectiveConfig, probeEnv).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -400,12 +417,34 @@ export const OpenCodeDriver: ProviderDriver<
           config: effectiveConfig,
         }),
     });
+    const nativeMcpServersOff = (settings: ServerSettings) =>
+      settings.disabledAgentMcpServers.filter((name) => !isT3McpServer(settings, name)).toSorted();
     const openCode2Server = yield* OpenCode2Server.make({
       binaryPath: effectiveConfig.binaryPath,
       serverUrl: effectiveConfig.serverUrl,
       serverPassword: effectiveConfig.serverPassword,
       directory: host.paths.cwd,
       environment: processEnv,
+      configureOwnedEnvironment: (environment) =>
+        Effect.gen(function* () {
+          const settings = yield* host.settings.get;
+          const runtime = yield* runtimeProbe.lastSuccess;
+          const mode =
+            Option.isSome(runtime) && compareSemverVersions(runtime.value.version, "2.2.3") >= 0
+              ? "v2"
+              : "v2-legacy";
+          return OpenCodeRuntime.withDisabledOpenCodeMcpServers(
+            environment,
+            nativeMcpServersOff(settings),
+            mode,
+          );
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not read agent MCP settings for OpenCode.", { error }).pipe(
+              Effect.as(environment),
+            ),
+          ),
+        ),
       // Read at spawn, including after idle expiry. A shared server keeps its
       // setting until it exits so a toggle cannot interrupt another thread.
       disableBackgroundCompaction: Effect.gen(function* () {
@@ -423,6 +462,12 @@ export const OpenCodeDriver: ProviderDriver<
           Effect.provideService(HttpClient.HttpClient, httpClient),
         ),
       ),
+    );
+    yield* host.settings.changes.pipe(
+      Stream.map((settings) => JSON.stringify(nativeMcpServersOff(settings))),
+      Stream.changes,
+      Stream.runForEach(() => openCode2Server.closeIdle),
+      Effect.forkScoped,
     );
     const openCodeV2Adapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -723,6 +768,7 @@ export const OpenCodeDriver: ProviderDriver<
     ).pipe(
       Effect.map(({ provider, usageLimits, installedVersion }) => ({
         ...provider,
+        setup,
         usageLimits,
         ...(installedVersion === undefined ? {} : { installedVersion }),
       })),

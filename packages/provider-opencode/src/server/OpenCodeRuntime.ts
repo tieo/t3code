@@ -1,3 +1,4 @@
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { isLowReasoning } from "@t3tools/shared/reasoningDefault";
 import * as NodeURL from "node:url";
@@ -69,6 +70,52 @@ function resolveOpenCodeConfigContent(
     inheritedEnvironment.OPENCODE_CONFIG_CONTENT ??
     OPENCODE_EMPTY_CONFIG_CONTENT
   );
+}
+
+const decodeMcpInlineConfig = Schema.decodeOption(fromLenientJson(Schema.Unknown));
+
+// OpenCode 2 policies interpret wildcard patterns, so advertise only exact literal server names.
+export const canDisableOpenCodeMcpServer = (name: string) => /^[\w.-]+$/.test(name);
+
+/** Overlay the process environment without modifying OpenCode's user or workspace files. */
+export function withDisabledOpenCodeMcpServers(
+  environment: NodeJS.ProcessEnv,
+  disabled: ReadonlyArray<string>,
+  mode: "v1" | "v2" | "v2-legacy",
+): NodeJS.ProcessEnv {
+  const names = disabled.filter(canDisableOpenCodeMcpServer);
+  if (names.length === 0) return environment;
+  const config = Option.getOrUndefined(
+    decodeMcpInlineConfig(resolveOpenCodeConfigContent(environment)),
+  );
+  if (!P.isReadonlyObject(config)) return environment;
+  if (mode === "v1") {
+    const mcp = P.isReadonlyObject(config.mcp) ? config.mcp : {};
+    const entries = names.map((name) => {
+      const current = Object.hasOwn(mcp, name) ? mcp[name] : undefined;
+      return [name, { ...(P.isReadonlyObject(current) ? current : {}), enabled: false }];
+    });
+    return {
+      ...environment,
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        ...config,
+        mcp: { ...mcp, ...Object.fromEntries(entries) },
+      }),
+    };
+  }
+  if (config.policies !== undefined && !Array.isArray(config.policies)) return environment;
+  const policies = names.map((name) => ({
+    action: mode === "v2" ? "mcp.use" : "integration.use",
+    resource: mode === "v2" ? name : `mcp:${name}`,
+    effect: "deny",
+  }));
+  return {
+    ...environment,
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      ...config,
+      policies: [...(config.policies ?? []), ...policies],
+    }),
+  };
 }
 
 export function resolveOpenCodeServerPassword(

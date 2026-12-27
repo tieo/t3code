@@ -1,3 +1,4 @@
+import { isT3McpServer } from "@t3tools/shared/agentTools";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -36,6 +37,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -459,6 +461,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const profileDirectory = directories.profile;
+    const profileConfigLock = yield* Semaphore.make(1);
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -661,34 +664,54 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
-        baseEnv: processEnvironment,
-        auth,
-        userHome,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError((cause) =>
-          isNodeRuntimeUnavailableError(cause.cause)
-            ? new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
-                cause,
-              })
-            : isAntigravityHelperResourceError(cause.cause)
+      const profile = yield* profileConfigLock
+        .withPermit(
+          Effect.gen(function* () {
+            const currentSettings = yield* host.settings.get.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "configure",
+                    detail: "Could not read agent MCP settings.",
+                    cause,
+                  }),
+              ),
+            );
+            return yield* prepareAntigravityProfile({
+              profileDirectory,
+              baseEnv: processEnvironment,
+              auth,
+              userHome,
+              disabledMcpServers: currentSettings.disabledAgentMcpServers.filter(
+                (name) => !isT3McpServer(currentSettings, name),
+              ),
+            });
+          }),
+        )
+        .pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.mapError((cause) =>
+            isNodeRuntimeUnavailableError(cause.cause)
               ? new ProviderSetupError({
                   instanceId,
                   operation: "start",
-                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                  detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
                   cause,
                 })
-              : cause,
-        ),
-      );
-      // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
+              : isAntigravityHelperResourceError(cause.cause)
+                ? new ProviderSetupError({
+                    instanceId,
+                    operation: "start",
+                    detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                    cause,
+                  })
+                : cause,
+          ),
+        );
+      // Read the harness profile after applying its MCP settings.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

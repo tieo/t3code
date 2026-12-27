@@ -165,3 +165,16 @@ describe("OpenCode2Server spawned server", () => {
     ),
   );
 });
+
+it("generates an OpenCode MCP policy while preserving inline configuration", () => {
+  const environment = { OPENCODE_CONFIG_CONTENT: '{"model":"demo/test","policies":[]}' };
+  assert.strictEqual(
+    OpenCodeRuntime.withDisabledOpenCodeMcpServers(environment, [], "v2"),
+    environment,
+  );
+  const updated = OpenCodeRuntime.withDisabledOpenCodeMcpServers(environment, ["docs"], "v2");
+  assert.deepStrictEqual(JSON.parse(updated.OPENCODE_CONFIG_CONTENT ?? "{}"), {
+    model: "demo/test",
+    policies: [{ action: "mcp.use", resource: "docs", effect: "deny" }],
+  });
+});

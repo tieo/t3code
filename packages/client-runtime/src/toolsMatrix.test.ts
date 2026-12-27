@@ -1,3 +1,4 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
@@ -282,4 +283,28 @@ describe("tools matrix", () => {
       disabledAgentMcpServers: ["other", "Linear Docs", "linear-docs"],
     });
   });
+});
+
+it.each([
+  ["opencode", true],
+  ["antigravity", true],
+  ["muse", false],
+])("uses the config source capability for %s", (driver, canDisable) => {
+  const server = {
+    ...copy("native"),
+    sources: [
+      {
+        agent: driver,
+        driver: ProviderDriverKind.make(driver),
+        file: "~/settings.json",
+        canDisable,
+      },
+    ],
+  };
+  const [row] = buildToolRows(
+    [environment("a", {}, { agents: read({ servers: [server] }) })],
+    [],
+    null,
+  );
+  expect(toolCellActions(row!, row!.cells[0]!, false).menu.includes("agent-off")).toBe(canDisable);
 });

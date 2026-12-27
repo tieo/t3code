@@ -243,6 +243,8 @@ export const AgentMcpServerSource = Schema.Struct({
   file: Schema.String,
   /** The folder of the one project the agent loads it in. */
   project: Schema.optionalKey(Schema.String),
+  /** The current adapter can switch off this source in sessions it launches. */
+  canDisable: Schema.optionalKey(Schema.Boolean),
   /** Switched off in that agent's config. */
   disabled: Schema.optionalKey(Schema.Boolean),
 });
