@@ -100,11 +100,17 @@ export function exhaustedUsageWindow(
           return limits.find(({ id }) => id === "totalPercentUsed");
         return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
       case "antigravity": {
-        const requiredPools =
-          windows.some(({ id }) => id.startsWith("gemini-")) &&
-          windows.some(({ id }) => id.startsWith("3p-"))
-            ? 2
-            : 1;
+        const offered = new Set(
+          provider.models.flatMap(({ slug }) => {
+            const family = antigravityModelFamily(provider, slug);
+            return family === undefined ? [] : [family === "gemini" ? "gemini" : "3p"];
+          }),
+        );
+        for (const { id } of windows) {
+          const pool = /^(gemini|3p)-/.exec(id)?.[1];
+          if (pool) offered.add(pool);
+        }
+        const requiredPools = offered.size;
         const pools = new Set<string>();
         return limits.find(({ id }) => {
           const pool = /^(gemini|3p)-/.exec(id)?.[1];
@@ -172,11 +178,29 @@ export const SEAT_READINGS_FRESH_MS = 15 * MINUTE;
  * Whether `window` may meter `model`. Empty modelIds name no model the provider can tell
  * apart, such as an aggregate of per-model spend, so they may meter any of them.
  */
-function usageWindowMeters(window: ServerProviderUsageWindow, model: string): boolean {
+export function isModelScopedUsageWindow(
+  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
+  driver?: string,
+): boolean {
+  return (
+    !!window.modelIds?.length ||
+    window.providerIds !== undefined ||
+    window.id.startsWith(SCOPED_WINDOW_PREFIX) ||
+    (driver === "antigravity" && /^(gemini|3p)-/.test(window.id))
+  );
+}
+
+export function usageWindowMeters(
+  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
+  model: string,
+  provider?: Pick<ServerProvider, "driver" | "models">,
+): boolean {
   // A scoped window names its model as a display name ("Fable") where the
   // routed model is a slug ("claude-fable-5"): token containment is the match.
   const modelToken = scopeToken(model);
   return (
+    windowLimitsModel(window, model) &&
+    (provider?.driver !== "antigravity" || antigravityBucketMeters(provider, window, model)) &&
     (window.modelIds === undefined ||
       window.modelIds.length === 0 ||
       window.modelIds.some((id) => id === model || modelToken.includes(scopeToken(id)))) &&
@@ -191,7 +215,7 @@ function usageWindowMeters(window: ServerProviderUsageWindow, model: string): bo
  */
 function antigravityBucketMeters(
   seat: Pick<ServerProvider, "models">,
-  window: ServerProviderUsageWindow,
+  window: Pick<ServerProviderUsageWindow, "id">,
   model: string,
 ): boolean {
   const family = antigravityModelFamily(seat, model);
