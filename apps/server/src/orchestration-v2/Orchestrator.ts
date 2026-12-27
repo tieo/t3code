@@ -8652,27 +8652,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // The thread leaves the selection it runs on; a pending pick is where it goes.
       const leftSelection = automatic ?? thread.modelSelection;
       const left = leftSelection.instanceId;
-      const { runs } =
+      const { runs: queued } =
         left === command.modelSelection.instanceId &&
-        leftSelection.model === command.modelSelection.model
+        (automatic === undefined || leftSelection.model === command.modelSelection.model)
           ? { runs: [] }
           : yield* loadProjectionForCommand(command, ["runs"], {
               runStatuses: ["queued"],
-              includeLatestExecutedRun: true,
             });
-      const latest = latestExecutedRun(runs);
-      const pinnedIds = runs.flatMap((run) =>
-        run.status === "queued" && run.modelSelection.instanceId === left
-          ? [run.userMessageId]
-          : [],
+      const pinnedIds = queued.flatMap((run) =>
+        run.modelSelection.instanceId === left ? [run.userMessageId] : [],
       );
+      const latest =
+        pinnedIds.length === 0 || automatic !== undefined
+          ? undefined
+          : (yield* loadProjectionForCommand(command, ["runs"], {
+              runStatuses: [],
+              includeLatestExecutedRun: true,
+            })).runs[0];
       const following =
         pinnedIds.length === 0
           ? []
           : runsFollowingOffLimitedInstance(
               {
-                runs,
-                ...(latest == null || automatic !== undefined
+                runs: latest ? [...queued, latest] : queued,
+                ...(latest?.status !== "failed" || latest.providerInstanceId !== left
                   ? { turnItems: [], providerSessions: [] }
                   : yield* loadProjectionForCommand(command, ["turnItems", "providerSessions"], {
                       turnItemTypes: ["error"],
@@ -14333,23 +14336,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .toSorted((a, b) => b.ordinal - a.ordinal);
       return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])?.delegatedTaskId;
     });
-    const latestFollowupId =
-      continuedRunId !== undefined
-        ? (yield* projectionStore
-            .getThreadRecords(command.threadId, ["runs"], { runIds: [continuedRunId] })
-            .pipe(mapDispatchError(command))).runs[0]?.delegatedTaskId
-        : command.notification === undefined
-          ? undefined
-          : yield* readNotifiedFollowupId();
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
         // Every run followUpOwnerRun can pick, so a long parent's history stays unread.
         runStatuses: ["preparing", "starting", "running", "waiting"],
         includeLatestExecutedRun: true,
-        subagentIds: [
-          ...(child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : []),
-          ...(latestFollowupId === undefined ? [] : [latestFollowupId]),
-        ],
+        subagentChildThreadIds: [child.id],
       })
       .pipe(mapDispatchError(command));
     const original = parent.subagents.find(
@@ -14359,14 +14351,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.id === (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined),
     );
     if (original === undefined || original.result === null) return;
-    const openFollowup = parent.subagents.find(
+    const open = parent.subagents.filter(
       (task) =>
-        task.id === latestFollowupId &&
         task.origin === "app_owned" &&
         task.childThreadId === child.id &&
         task.cancelledRunId === undefined &&
         task.result === null,
     );
+    const latestFollowupId =
+      open.length === 0
+        ? undefined
+        : continuedRunId !== undefined
+          ? (yield* projectionStore
+              .getThreadRecords(command.threadId, ["runs"], { runIds: [continuedRunId] })
+              .pipe(mapDispatchError(command))).runs[0]?.delegatedTaskId
+          : command.notification === undefined
+            ? undefined
+            : yield* readNotifiedFollowupId();
+    const openFollowup = open.find((task) => task.id === latestFollowupId);
     if (openFollowup !== undefined) {
       yield* emit(
         events,
