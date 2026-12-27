@@ -393,17 +393,25 @@ const make = Effect.gen(function* () {
       // The checks ride in the id, so the turn export can say which hook a push came from.
       const key = `${depth + 1}:c=${checks.join("+")}:${event.threadId}:${run.id}`;
       const messageId = MessageId.make(`${PUSH_MESSAGE_PREFIX}${key}`);
-      yield* engine.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:turn-end-check:${key}`),
-        threadId: event.threadId,
-        messageId,
-        text: `[T3 Code turn check, not the user]\n\n${reasons.join("\n\n")}`,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
+      const pushed = yield* engine
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:turn-end-check:${key}`),
+          threadId: event.threadId,
+          messageId,
+          text: `[T3 Code turn check, not the user]\n\n${reasons.join("\n\n")}`,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.as(true),
+          // A thread can start moving while its hooks run. It is not pushed here any more: the
+          // turn that continues it on the other environment is checked when it ends there.
+          Effect.catchTags({ OrchestratorThreadMovedError: () => Effect.succeed(false) }),
+        );
+      if (!pushed) return;
       for (const { command, text } of hookTexts) {
         yield* recorder.record({
           threadId: event.threadId,

@@ -5,10 +5,12 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { hookTextDigest } from "@t3tools/provider-core/server/hookText";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
 
 import { ProcessRunner } from "../processRunner.ts";
@@ -223,6 +225,7 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
   const reason = "Verify before you claim it works: ünïcode.";
   const dispatched: Array<unknown> = [];
   const recorded: Array<HookTextEntry> = [];
+  const warnings: Array<unknown> = [];
   const completed = (provider: string, thread: string) => ({
     type: "run.updated" as const,
     threadId: thread,
@@ -260,7 +263,19 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
   });
   const layers = Layer.mergeAll(
     Layer.succeed(Orchestrator.OrchestratorV2, {
-      dispatch: (command: unknown) => Effect.sync(() => void dispatched.push(command)),
+      dispatch: (command: { readonly commandId: string; readonly threadId: string }) =>
+        command.threadId === "t-moving"
+          ? Effect.fail(
+              new Orchestrator.OrchestratorThreadMovedError({
+                commandId: CommandId.make(command.commandId),
+                threadId: ThreadId.make(command.threadId),
+                label: "elsewhere",
+                state: "departing",
+              }),
+            )
+          : command.threadId === "t-broken"
+            ? Effect.die("dispatch broke")
+            : Effect.sync(() => void dispatched.push(command)),
       streamDomainEvents: Stream.empty,
     } as never),
     Layer.succeed(ProjectionStore.ProjectionStoreV2, {
@@ -285,6 +300,11 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     const reactor = yield* TurnEndCheckReactor;
     yield* reactor.handle(completed("claudeAgent", "t-claude") as never);
     yield* reactor.handle(completed("codex", "t-codex") as never);
+    // A moving thread takes no push and that is no fault; any other refusal is still one.
+    yield* reactor.handle(completed("codex", "t-moving") as never);
+    assert.deepStrictEqual(warnings, []);
+    yield* reactor.handle(completed("codex", "t-broken") as never);
+    assert.deepStrictEqual(warnings, [["turn end check failed"]]);
     assert.strictEqual(dispatched.length, 2);
     assert.deepStrictEqual(
       recorded.map((entry) => [
@@ -313,11 +333,23 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     );
   }).pipe(
     Effect.provide(
-      turnEndCheckLayer.pipe(
-        Layer.provide(layers),
-        Layer.provide(NodeServices.layer),
-        Layer.provide(
-          ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_TURN_END_HOOKS: hook })),
+      Layer.mergeAll(
+        turnEndCheckLayer.pipe(
+          Layer.provide(layers),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(
+            ConfigProvider.layer(ConfigProvider.fromUnknown({ T3CODE_TURN_END_HOOKS: hook })),
+          ),
+        ),
+        Logger.layer(
+          [
+            Logger.make((options) => {
+              if (options.logLevel === "Warn") {
+                warnings.push([options.message].flat().slice(0, 1));
+              }
+            }),
+          ],
+          { mergeWithExisting: false },
         ),
       ),
     ),

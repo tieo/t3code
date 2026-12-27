@@ -2289,5 +2289,44 @@ it.effect("reports a failure a thread shows to the error intake", () => {
       "Thread created with approval-required",
       "Workspace preparation failed: Failed to read Git process exit code.",
     ]);
+    // A spent allowance is the seat's state, shown in the thread, and no fault of the app.
+    // state:agent.session=quota-refused,running
+    for (const [index, driver] of ["codex", "claudeAgent", "cursor", "antigravity"].entries()) {
+      const runId = RunId.make(`run:limit:${driver}`);
+      yield* sink.write({
+        events: [
+          turnItemUpdatedEvent(`event:limit:${driver}`, {
+            id: TurnItemId.make(`item:limit:${driver}`),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "error",
+            failure: {
+              class: "usage_limit",
+              message: `${driver} is out of usage.`,
+              code: null,
+              retryable: null,
+            },
+          }),
+          runEvent(`event:limit-run:${driver}`, "run.updated", {
+            ...makeRun(threadId, runId, now, { status: "failed", ordinal: index + 1 }),
+          }),
+        ],
+      });
+    }
+    expect(reports.map((report) => report.message)).toEqual([
+      "Thread created with approval-required",
+      "Workspace preparation failed: Failed to read Git process exit code.",
+    ]);
   }).pipe(Effect.provide(layer.pipe(Layer.provide(reporting))));
 });
