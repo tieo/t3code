@@ -29,6 +29,8 @@ import {
 import {
   launchModelSelection,
   locateThreadFederated,
+  runtimeModeFromFlag,
+  RUNTIME_MODE_FLAG_VALUES,
   readLatestMessages,
   resolveProject,
   threadCommand,
@@ -994,6 +996,20 @@ it.effect("start --local asks for the project folder and rejects worktree flags"
     ),
   ),
 );
+
+// state:svc.lifecycle=running,upgraded-over-old-data
+it("runtimeModeFromFlag names each mode, passes an unnamed flag through, and refuses other words", () => {
+  assert.deepStrictEqual(RUNTIME_MODE_FLAG_VALUES, [
+    "approval-required",
+    "auto-accept-edits",
+    "auto",
+    "full-access",
+  ]);
+  for (const mode of RUNTIME_MODE_FLAG_VALUES) assert.equal(runtimeModeFromFlag(Option.some(mode)), mode);
+  assert.equal(runtimeModeFromFlag(Option.none()), undefined);
+  assert.equal(runtimeModeFromFlag(Option.some("inherit")), null);
+  assert.equal(runtimeModeFromFlag(Option.some("everything")), null);
+});
 
 it.effect("configure sets the model, then prints what the thread now uses", () =>
   Effect.gen(function* () {
