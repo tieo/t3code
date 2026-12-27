@@ -1,3 +1,4 @@
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -193,9 +194,13 @@ export const MuseDriver: ProviderDriver<
     // An idle instance's limits come from `muse usage --json` under the
     // instance's own environment, so a seat nobody runs still reads.
     const checkUsageLimits = Effect.gen(function* () {
+      const usage = yield* resolveSpawnCommand(effectiveConfig.binaryPath, ["usage", "--json"], {
+        env: processEnvironment,
+      });
       const child = yield* spawner.spawn(
-        ChildProcess.make(effectiveConfig.binaryPath, ["usage", "--json"], {
+        ChildProcess.make(usage.command, usage.args, {
           env: processEnvironment,
+          shell: usage.shell,
         }),
       );
       const [out, stderr, exitCode] = yield* Effect.all(

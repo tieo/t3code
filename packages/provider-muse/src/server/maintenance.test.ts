@@ -97,4 +97,32 @@ it.layer(NodeServices.layer)("Muse maintenance", (it) => {
       expect((yield* museMaintenance.resolve(null)).update).toBeNull();
     }),
   );
+
+  it.effect("uses the publisher's launcher behind a Windows shim", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const shim = `${directory}/muse.cmd`;
+      const launcher = `${directory}/.muse-launcher.ps1`;
+      const context = {
+        binaryPath: "muse",
+        resolvedCommandPath: shim,
+        realCommandPath: shim,
+        platform: "win32" as const,
+        env: {},
+      };
+      yield* fs.writeFileString(
+        shim,
+        '@echo off\npowershell.exe -File "%~dp0.muse-launcher.ps1" %*',
+      );
+      expect((yield* museMaintenance.resolve(context)).update).toBeNull();
+      yield* fs.writeFileString(launcher, "# muse-code/launcher-ps-2\n# MUSE_SYNC_UPDATE\n");
+      expect((yield* museMaintenance.resolve(context)).update).toMatchObject({
+        executable: shim,
+        args: ["--version"],
+        lockKey: `muse:${launcher}`,
+        env: { MUSE_SYNC_UPDATE: "1" },
+      });
+    }),
+  );
 });
