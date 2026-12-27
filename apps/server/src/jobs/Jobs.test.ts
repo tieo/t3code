@@ -411,6 +411,29 @@ it.live("stops the job of an archived thread without waking it", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.live("fails a job when its working directory is replaced while it runs", () =>
+  Effect.promise(async () => {
+    const dir = tempDir();
+    const cwd = NodePath.join(dir, "checkout");
+    NodeFS.mkdirSync(cwd);
+    NodeFS.writeFileSync(
+      NodePath.join(dir, JOB_FILES.spec),
+      JSON.stringify({
+        platform: "linux",
+        command: 'mv "$PWD" "$PWD.old" && mkdir "$PWD" && exec sleep 30',
+        cwd,
+        maxRunMs: 4000,
+        outputCapBytes: 1024,
+      }),
+    );
+    const status = await runJob(dir);
+    assert.isFalse(status.timedOut);
+    assert.isFalse(status.stopped);
+    assert.notEqual(status.exitCode, 0);
+    assert.include(NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.output), "utf8"), cwd);
+  }),
+);
+
 it.live("stops a command at its time limit and its whole process group with it", () =>
   Effect.promise(async () => {
     const dir = tempDir();

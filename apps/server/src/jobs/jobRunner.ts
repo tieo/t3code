@@ -194,6 +194,16 @@ export function runJob(jobDir: string): Promise<JobStatus> {
   let stopped = false;
   return new Promise((resolve) => {
     const [shell, args] = shellCommand(spec);
+    const directory = NodeFS.statSync(spec.cwd, { throwIfNoEntry: false, bigint: true });
+    const checkDirectory = () => {
+      try {
+        const current = NodeFS.statSync(spec.cwd, { bigint: true });
+        if (directory?.dev === current.dev && directory.ino === current.ino) return;
+        return `Working directory replaced: ${spec.cwd}`;
+      } catch (error) {
+        return `Working directory unavailable: ${spec.cwd} (${String(error)})`;
+      }
+    };
     // Its own process group, so a stop or a timeout reaches every process the command starts.
     const child = NodeChildProcess.spawn(shell, args, {
       cwd: spec.cwd,
@@ -211,12 +221,19 @@ export function runJob(jobDir: string): Promise<JobStatus> {
         } else process.kill(-child.pid, signal);
       } catch {}
     };
-    const end = (reason: "timeout" | "stop") => {
+    let directoryError: string | undefined;
+    const end = (reason: "timeout" | "stop" | "directory") => {
+      if (escalation !== undefined) return;
       if (reason === "timeout") timedOut = true;
-      else stopped = true;
+      else if (reason === "stop") stopped = true;
       signalGroup("SIGTERM");
       escalation ??= setTimeout(() => signalGroup("SIGKILL"), KILL_GRACE_MS);
     };
+    const directoryCheck = setInterval(() => {
+      if (escalation !== undefined) return;
+      directoryError = checkDirectory();
+      if (directoryError) end("directory");
+    }, 1000);
     const limit = setTimeout(() => end("timeout"), spec.maxRunMs);
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
       process.on(signal, () => end("stop"));
@@ -237,13 +254,17 @@ export function runJob(jobDir: string): Promise<JobStatus> {
     child.stdout.on("data", (chunk: Buffer) => output.write(chunk));
     child.stderr.on("data", (chunk: Buffer) => output.write(chunk));
     const finish = (status: Omit<JobStatus, "endedAt" | "outputBytes" | "omittedBytes">) => {
+      clearInterval(directoryCheck);
       clearTimeout(limit);
       stopWatcher.close();
       if (escalation !== undefined) clearTimeout(escalation);
+      if (!timedOut && !stopped) directoryError ??= checkDirectory();
+      if (directoryError) output.write(Buffer.from(`\nT3 job failed: ${directoryError}\n`));
       const omittedBytes = output.finish();
       NodeFS.closeSync(fd);
       const ended: JobStatus = {
         ...status,
+        ...(directoryError ? { error: directoryError, exitCode: 1 } : {}),
         endedAt: new Date().toISOString(),
         outputBytes: output.bytes,
         omittedBytes,
@@ -251,10 +272,13 @@ export function runJob(jobDir: string): Promise<JobStatus> {
       writeJsonAtomic(NodePath.join(jobDir, JOB_FILES.status), ended);
       resolve(ended);
     };
-    child.on("error", (error) =>
-      finish({ exitCode: null, signal: null, timedOut, stopped, error: error.message }),
+    let spawnError: string | undefined;
+    child.once("error", (error) => {
+      spawnError = error.message;
+    });
+    child.once("close", (exitCode, signal) =>
+      finish({ exitCode, signal, timedOut, stopped, ...(spawnError ? { error: spawnError } : {}) }),
     );
-    child.on("close", (exitCode, signal) => finish({ exitCode, signal, timedOut, stopped }));
   });
 }
 

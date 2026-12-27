@@ -34,6 +34,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 import { forkParked } from "../serverActivation.ts";
+import { withJobRegistration } from "../workspace/workspaceLease.ts";
 import {
   JOB_FILES,
   type JobRunnerRecord,
@@ -343,14 +344,19 @@ const make = Effect.gen(function* () {
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
-    if (
-      !NodePath.isAbsolute(input.cwd) ||
-      !NodeFS.statSync(input.cwd, { throwIfNoEntry: false })?.isDirectory()
-    )
-      return yield* new JobsError({
-        reason: "invalid",
-        detail: `cwd must be an existing absolute directory; ${input.cwd} is not.`,
-      });
+    const validateCwd = Effect.try({
+      try: () => {
+        if (!NodePath.isAbsolute(input.cwd) || !NodeFS.statSync(input.cwd).isDirectory()) {
+          throw new Error("Not an absolute directory");
+        }
+      },
+      catch: () =>
+        new JobsError({
+          reason: "invalid",
+          detail: `cwd must be an existing absolute directory; ${input.cwd} is not.`,
+        }),
+    });
+    yield* validateCwd;
     if (input.allowRemoteCaller !== true) {
       const thread = yield* projections
         .findThread(input.threadId)
@@ -500,13 +506,15 @@ const make = Effect.gen(function* () {
       survivesRestart: true,
     });
     const initialWake = input.allowRemoteCaller === true ? "none" : "pending";
-    yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
+    const record =
+      sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
         max_run_ms, created_at, wake, receipt_only_on_success)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
         ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, ${initialWake},
         ${input.receiptOnlyOnSuccess === true ? 1 : 0})`.pipe(
-      Effect.mapError(storageError("record")),
-    );
+        Effect.mapError(storageError("record")),
+      );
+    yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
     yield* Effect.try({
       try: () => {
         const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
