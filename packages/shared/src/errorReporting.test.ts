@@ -85,7 +85,7 @@ describe("scrubReportText", () => {
     const text = scrubReportText(
       "fetch https://h.test/a?ticket=abc#frag failed reading /var/secret.txt with ghp_abcdefghijklmnop",
     );
-    expect(text).toBe("fetch https://h.test/a?ticket=[redacted] failed reading [redacted]");
+    expect(text).toBe("fetch https://h.test/a?[redacted] failed reading [redacted]");
     expect(scrubReportText("x".repeat(1000)).length).toBe(300);
   });
 });

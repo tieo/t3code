@@ -318,11 +318,11 @@ export function AddProviderInstanceDialog({
     kind: "provider",
     driver:
       (options.find((option) => !addedDrivers.has(option.driverKind)) ?? options[0])?.driverKind ??
-      CODEX_DRIVER_KIND,
+      providerClients.definitions[0]!.driverKind,
   }));
   // The tile Back returns to after an agent was opened from the list below the tiles.
   const [selectedDriver, setSelectedDriver] = useState(
-    choice.kind === "provider" ? choice.driver : CODEX_DRIVER_KIND,
+    choice.kind === "provider" ? choice.driver : providerClients.definitions[0]!.driverKind,
   );
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");

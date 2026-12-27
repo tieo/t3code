@@ -666,7 +666,7 @@ export function ProviderInstanceDetail({
             <SettingsRow
               title={gt`Not supported`}
               description={
-                (instance.driver === "grok" ? provider?.unavailableReason : undefined) ?? (
+                provider?.unavailableReason ?? (
                   <T>
                     This provider uses{" "}
                     <code className="text-foreground">
