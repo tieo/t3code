@@ -641,6 +641,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
           return { sequence, cancelled: queued.length };
         }
+        if (input.action === "resume") {
+          return yield* dispatch(input.threadId, (common) => ({
+            ...common,
+            type: "queue.resume",
+          }));
+        }
         const runId = yield* required(input.queuedRunId, "queuedRunId");
         switch (input.action) {
           case "edit": {

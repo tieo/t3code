@@ -132,7 +132,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`. `maxBytes` (default 20000, max 200000) bounds the whole list/read result; a cut page says how to continue (`nextCursor`, or `nextTextOffset` with `textOffset`). read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. cancel_all: cancel every queued message (for a runaway held backlog); needs no `queuedRunId`. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. Writes fail after it leaves the queue.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, each entry with its `position` (1 = next to run), paged by `cursor` and `limit`. `maxBytes` (default 20000, max 200000) bounds the whole list/read result; a cut page says how to continue (`nextCursor`, or `nextTextOffset` with `textOffset`). read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. cancel_all: cancel every queued message (for a runaway held backlog); needs no `queuedRunId`. reorder: before `beforeRunId` (null: end). promote_to_steer: steer active `targetRunId` with it now. stop_retrying: after a provider failure, keep the queue held, no auto-retry; needs no `queuedRunId`. resume: release a queue held after a provider failure and start its stored turns in order, without duplicating them; needs no `queuedRunId`. Writes fail after it leaves the queue.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -142,6 +142,7 @@ const QueueTool = Tool.make("t3_queue", {
       "reorder",
       "promote_to_steer",
       "stop_retrying",
+      "resume",
     ]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
