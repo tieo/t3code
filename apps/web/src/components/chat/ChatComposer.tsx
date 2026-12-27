@@ -5113,7 +5113,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (isInsideRestingComposerControlScope(event.target)) return;
         composerMentionDragHandlers.onDrop(event);
       }}
-      className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
+      className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width) [&:has([data-html-render-frame])]:max-w-[min(104rem,100%)]"
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
