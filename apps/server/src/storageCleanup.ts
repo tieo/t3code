@@ -69,6 +69,7 @@ import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
+import { recoverAbandonedIndexLock } from "./vcs/gitIndexLock.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
@@ -1072,15 +1073,17 @@ const make = Effect.gen(function* () {
     if (paths === null) return true;
     const [index, reftable, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
     if (!index || !reftable || states.length !== PAUSED_OPERATION_STATES.length) return true;
-    if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
-      return yield* failure(
-        "Git index is locked. Status will resume when the index lock is removed.",
-      );
+    // Even on a branch, a paused merge can have clean status and hold edits only in its autostash.
     for (const state of states) {
       if (yield* fs.exists(path.resolve(cwd, state))) return true;
     }
     if ((yield* fs.exists(path.resolve(cwd, reftable))) && (yield* pausedOperationRef(cwd)))
       return true;
+    const lockPath = `${path.resolve(cwd, index)}.lock`;
+    if ((yield* fs.exists(lockPath)) && !(yield* recoverAbandonedIndexLock(lockPath, cwd)))
+      return yield* failure(
+        "Git index is locked. Status will resume when the index lock is removed.",
+      );
     // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
     const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
     if (head === null) return true;

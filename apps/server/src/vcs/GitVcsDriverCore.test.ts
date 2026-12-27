@@ -729,22 +729,33 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
       }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(wslDriveDir)))),
   );
 });
-it.effect("removes a stale index lock left by a killed Git process and resumes status", () =>
-  Effect.gen(function* () {
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* makeTmpDir();
-    yield* initRepoWithCommit(cwd);
-    const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
-    const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
-    yield* fs.writeFileString(lockPath, "");
-    NodeFS.utimesSync(lockPath, 0, 0);
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "keeps an open stale index lock and resumes status after its owner exits",
+  () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
+      const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
+      yield* fs.writeFileString(lockPath, "");
+      NodeFS.utimesSync(lockPath, 0, 0);
 
-    const status = yield* TestClock.withLive(driver.statusDetailsLocal(cwd));
-    assert.isFalse(status.hasWorkingTreeChanges);
-    assert.isFalse(yield* fs.exists(lockPath));
-  }).pipe(Effect.provide(layerTest)),
+      const handle = NodeFS.openSync(lockPath, "r+");
+      try {
+        const held = yield* TestClock.withLive(driver.statusDetailsLocal(cwd).pipe(Effect.result));
+        assert.isTrue(Result.isFailure(held));
+        assert.isTrue(yield* fs.exists(lockPath));
+      } finally {
+        NodeFS.closeSync(handle);
+      }
+
+      const status = yield* TestClock.withLive(driver.statusDetailsLocal(cwd));
+      assert.isFalse(status.hasWorkingTreeChanges);
+      assert.isFalse(yield* fs.exists(lockPath));
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(["origin"] as const)(

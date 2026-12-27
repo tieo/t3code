@@ -1345,6 +1345,14 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       setTaskFolders(taskFolders);
       setThreads([shell({ branch: "task", worktreePath: root })]);
 
+      if ((yield* HostProcess.Platform) === "linux") {
+        const admin = (yield* command(`${root}/dist/api`, [
+          "rev-parse",
+          "--absolute-git-dir",
+        ])).stdout.trim();
+        yield* fs.writeFileString(`${admin}/index.lock`, "");
+        yield* fs.utimes(`${admin}/index.lock`, 1, 1);
+      }
       const report = yield* service.runNow;
 
       expect(
