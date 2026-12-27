@@ -2025,8 +2025,17 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           // Resolved external servers ride next to the bridge: serve mode reads
           // none of Muse's own files. Optional like the bridge, so one dead
           // server cannot fail the run.
+          // Command servers become T3 addresses that start the command on the first call.
+          const relayed = yield* McpProviderSession.withCommandsOnFirstUse(mcpSession, {
+            agent: "muse",
+            cwd,
+            environment: {
+              ...options.environment,
+              ...ProviderAdapter.runtimePolicyEnvironment(args.runtimePolicy),
+            },
+          });
           const externalMcpServers = Object.fromEntries(
-            (mcpSession?.tools?.servers ?? []).flatMap((server) => {
+            (relayed?.tools?.servers ?? []).flatMap((server) => {
               if (server.name === "t3-code") return [];
               const { transport } = server;
               return [

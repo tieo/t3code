@@ -1457,4 +1457,64 @@ describe("MuseAdapter", () => {
       assert.isFalse(fake.calls.some((call) => call.method.startsWith("goal/")));
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
+
+  it.effect("hands Muse a command server's first-use address instead of its command", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const hosts: Array<string> = [];
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer [REDACTED]",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "local",
+              transport: { type: "stdio", command: "/bin/local", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "test",
+        },
+        relayCommands: (session, host) =>
+          Effect.sync(() => {
+            hosts.push(host.agent);
+            return {
+              ...session,
+              tools: {
+                ...session.tools!,
+                servers: [
+                  {
+                    name: "local",
+                    transport: {
+                      type: "http" as const,
+                      url: "http://127.0.0.1:43210/mcp/up/local",
+                      headers: [],
+                    },
+                  },
+                ],
+              },
+            };
+          }),
+      });
+      const fake = yield* makeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      yield* openMuse(fake);
+      const call = yield* fake.takeCall("session/start");
+      assert.deepStrictEqual(
+        (call.params.config as { mcpServers: Record<string, unknown> }).mcpServers.local,
+        {
+          transport: "streamableHttp",
+          mode: "optional",
+          url: "http://127.0.0.1:43210/mcp/up/local",
+          headers: {},
+        },
+      );
+      assert.deepStrictEqual(hosts, ["muse"]);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
 });
