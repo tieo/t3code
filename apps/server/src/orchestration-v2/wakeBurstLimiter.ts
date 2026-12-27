@@ -78,6 +78,7 @@ export interface WakeBurstTarget {
    * simultaneous provider starts while no aged run starves indefinitely behind pacing.
    */
   readonly aged?: boolean;
+  readonly hostHasRoom?: boolean;
 }
 
 /** How recent a human-authored message must be for its thread's wakes to count as priority. */
@@ -284,7 +285,7 @@ export function evaluateWakeBurstAdmission(
   const severe = health.saturated || health.loadPerCpu >= config.severeLoadPerCpu;
   const elevated = severe || health.loadPerCpu > config.highLoadPerCpu;
 
-  if (!elevated) {
+  if (!elevated && !target.hostHasRoom) {
     const nextTimestamps = [...bounded, nowMs];
     return {
       allowed: true,
@@ -300,7 +301,8 @@ export function evaluateWakeBurstAdmission(
     };
   }
 
-  if (target.isOtherThread && target.priority !== true && target.aged !== true) {
+  const pace = !target.hostHasRoom && !target.priority && !target.aged;
+  if (target.isOtherThread && pace) {
     const senderEntries = prunedSenders.get(target.senderKey) ?? [];
     const distinctTargets = new Set(senderEntries.map((entry) => entry.targetThreadId));
     if (
@@ -355,7 +357,7 @@ export function evaluateWakeBurstAdmission(
     };
   }
 
-  if (target.priority !== true && target.aged !== true && bounded.length >= maxPerMinute) {
+  if (pace && bounded.length >= maxPerMinute) {
     const oldestRelevantTs = bounded[bounded.length - maxPerMinute] ?? nowMs;
     const windowResetMs = oldestRelevantTs + config.windowMs;
     const baseTarget = Math.max(nowMs + config.paceIntervalMs, windowResetMs);
