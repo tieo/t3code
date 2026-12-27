@@ -3243,7 +3243,15 @@ function isToolReply(item: { readonly toolName: string | null; readonly output?:
   return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
 }
 
-const decodeUnanswered = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(MessageId)));
+// Ordering inside json_group_array allocates a temporary B-tree for every thread in the sweep.
+const decodeFailedPrompts = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.Int, MessageId]))),
+);
+const decodeUnanswered = (json: string) =>
+  decodeFailedPrompts(json).pipe(
+    Effect.map((rows) => rows.toSorted(([a], [b]) => a - b).map(([, id]) => id)),
+  );
+
 const decodeQuietRunTools = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Array(Schema.Struct({ toolName: Schema.NullOr(Schema.String), output: Schema.Unknown })),
@@ -14167,7 +14175,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // A later successful turn may be unrelated. Only a response on this run or a
     // replacement human request with the same content retires the failed prompt.
     const unansweredMessages = sql`(
-      SELECT json_group_array(m.message_id ORDER BY f.ordinal)
+      SELECT json_group_array(json_array(f.ordinal, m.message_id))
       FROM orchestration_v2_projection_runs f
       JOIN orchestration_v2_projection_messages m
         ON m.message_id = json_extract(f.payload_json, '$.userMessageId')
