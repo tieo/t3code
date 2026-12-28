@@ -64,6 +64,8 @@ describe("buildThreadTitlePrompt regeneration verdict", () => {
     });
     const json = toJsonSchemaObject(outputSchema) as { required?: ReadonlyArray<string> };
     expect(json.required).toEqual(expect.arrayContaining(["title", "needsRefinement", "verdict"]));
-    expect(Schema.decodeSync(outputSchema)({ title: "Fleet rollout" }).verdict).toBe("unfit");
+    expect(Schema.decodeSync(outputSchema)({ title: "Fleet rollout" })).toMatchObject({
+      verdict: "unfit",
+    });
   });
 });

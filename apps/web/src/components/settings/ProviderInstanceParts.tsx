@@ -25,10 +25,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, DownloadIcon, LayersIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
-import {
-  normalizeProviderAccentColor,
-  normalizeProviderBadgeIcon,
-} from "../../providerInstances";
+import { normalizeProviderAccentColor, normalizeProviderBadgeIcon } from "../../providerInstances";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ManagedControl } from "../ManagedPolicy";

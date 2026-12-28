@@ -90,7 +90,9 @@ export const ModelListRow = memo(function ModelListRow(props: {
               {/* The logo is decorative, so name the provider for screen readers. */}
               <span className="sr-only">, {props.providerDisplayName}</span>
             </div>
-            {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+            {props.isSelected ? (
+              <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            ) : null}
           </div>
           {props.subProvider ? (
             <span className="min-w-0 max-w-full text-xs wrap-anywhere text-muted-foreground/70">

@@ -2363,7 +2363,9 @@ export const layerWithOptions = (
                 );
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasListeningAgentServer = yield* hasListeningAgentServerFor(
+            entry.attachedThreadIds,
+          );
           const holdsSkillHooks =
             probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
           const hasPendingWork =

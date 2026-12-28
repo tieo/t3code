@@ -601,7 +601,12 @@ describe("watchAntigravityPromptOutcome", () => {
             ...(accepted && url !== undefined ? { verificationUrl: url } : {}),
           }),
         );
-        assert.equal(outcome?.verification?.message, "Verify your account to continue.");
+        assert.equal(
+          outcome !== undefined && "verification" in outcome
+            ? outcome.verification?.message
+            : undefined,
+          "Verify your account to continue.",
+        );
       }
       assert.isUndefined(yield* turn([[PLANNER_RESPONSE, verificationError(VERIFICATION_URL)]]));
       // Saved history the harness or the model refuses fails every later prompt.

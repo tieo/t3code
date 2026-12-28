@@ -223,7 +223,9 @@ export function fromRunner(
       title: yield* generatedThreadTitle(generated.title),
       ...(generated.needsRefinement ? { needsRefinement: true } : {}),
       ...("declined" in generated && generated.declined ? { declined: true } : {}),
-      ...("verdict" in generated && generated.verdict ? { verdict: generated.verdict } : {}),
+      ...("verdict" in generated && (generated.verdict === "fit" || generated.verdict === "unfit")
+        ? { verdict: generated.verdict }
+        : {}),
     };
   });
 

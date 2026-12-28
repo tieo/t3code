@@ -4481,7 +4481,10 @@ export default function ChatView(props: ChatViewProps) {
                     footer={timelineFooter}
                     footerStatus={
                       shownThreadSyncPhase === null ? null : routeThreadDetailRef === null ? (
-                        <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
+                        <ThreadSyncStatus
+                          phase={shownThreadSyncPhase}
+                          loadError={threadLoadError}
+                        />
                       ) : (
                         <ThreadSyncSteps
                           threadRef={routeThreadDetailRef}
@@ -4708,7 +4711,7 @@ export default function ChatView(props: ChatViewProps) {
                                             ? gt`Sending feedback`
                                             : threadLoadError !== null
                                               ? gt`Could not load conversation`
-                                            : threadDetailLoading && !activeEnvironmentUnavailable
+                                              : threadDetailLoading && !activeEnvironmentUnavailable
                                                 ? gt`Messages loading`
                                                 : worktreeSetupBlocksSend
                                                   ? gt`Preparing worktree`

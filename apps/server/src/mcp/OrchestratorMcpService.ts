@@ -2738,10 +2738,7 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(threadManagementFailure))
           : [],
     };
-    const { childRun, progress, followupRuns, taskResultRun } = delegatedTaskWork(
-      childWork,
-      task,
-    );
+    const { childRun, progress, followupRuns, taskResultRun } = delegatedTaskWork(childWork, task);
     const taskWorkState =
       followupRuns === undefined
         ? progress.state
@@ -4971,9 +4968,7 @@ const make = Effect.gen(function* () {
       const queuedFiltered =
         input.queued === undefined
           ? filtered
-          : filtered.filter(
-              ({ id }) => (queueInfoById.get(id)?.count ?? 0) > 0 === input.queued,
-            );
+          : filtered.filter(({ id }) => (queueInfoById.get(id)?.count ?? 0) > 0 === input.queued);
       // The unfiltered listing is already one page of `listedTotal`.
       const total = unfiltered ? listedTotal : queuedFiltered.length;
       const counted = unfiltered ? queuedFiltered : queuedFiltered.slice(cursor, cursor + limit);
@@ -4988,8 +4983,7 @@ const make = Effect.gen(function* () {
         counts = {
           total: matched.length,
           failed: byStatus["failed"] ?? 0,
-          queued: matched.filter((thread) => (queueInfoById.get(thread.id)?.count ?? 0) > 0)
-            .length,
+          queued: matched.filter((thread) => (queueInfoById.get(thread.id)?.count ?? 0) > 0).length,
           settled: matched.filter((thread) => threadSettlement(thread).settled).length,
           snoozed: matched.filter((thread) =>
             isSnoozed(thread, nowMs, askingDecided?.has(thread.id) ?? false),

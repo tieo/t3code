@@ -40,7 +40,6 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
-import { Platform } from "react-native";
 import type { ReactNode } from "react";
 
 export function ThreadHeader(props: {

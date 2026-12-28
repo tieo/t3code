@@ -292,6 +292,7 @@ const make = Effect.gen(function* () {
         return {
           status: "failed" as const,
           message: "The model declined to write a title for this thread.",
+          retryable: false,
         };
       }
       if (input.kind.type === "initial" && result.needsRefinement === true) {

@@ -75,7 +75,7 @@ import * as Result from "effect/Result";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { InfoIcon, PlusIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
-import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
+import { getMessages, msg, plural, T, useGT, useMessages, Var } from "gt-react";
 
 import {
   useEnvironmentSettings,

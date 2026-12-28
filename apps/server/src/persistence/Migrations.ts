@@ -536,12 +536,28 @@ const migrationEntries = [
   [193, "WorkflowStepMessage", () => import("./Migrations/193_WorkflowStepMessage.ts")],
   [194, "RetireAgendaTriggers", () => import("./Migrations/194_RetireAgendaTriggers.ts")],
   [195, "TextGenerationSessions", () => import("./Migrations/195_TextGenerationSessions.ts")],
-  [196, "DeletedThreadCleanupClaims", () => import("./Migrations/196_DeletedThreadCleanupClaims.ts")],
-  [197, "LatestAuthoredMessageIndex", () => import("./Migrations/197_LatestAuthoredMessageIndex.ts")],
+  [
+    196,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/196_DeletedThreadCleanupClaims.ts"),
+  ],
+  [
+    197,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/197_LatestAuthoredMessageIndex.ts"),
+  ],
   [198, "FewerEventIndexWrites", () => import("./Migrations/198_FewerEventIndexWrites.ts")],
   [199, "ResumingMessageIndex", () => import("./Migrations/199_ResumingMessageIndex.ts")],
-  [200, "RunningNativeSubagentIndex", () => import("./Migrations/200_RunningNativeSubagentIndex.ts")],
-  [201, "RefreshMultilineInlineCodeSearchText", () => import("./Migrations/201_RefreshMultilineInlineCodeSearchText.ts")],
+  [
+    200,
+    "RunningNativeSubagentIndex",
+    () => import("./Migrations/200_RunningNativeSubagentIndex.ts"),
+  ],
+  [
+    201,
+    "RefreshMultilineInlineCodeSearchText",
+    () => import("./Migrations/201_RefreshMultilineInlineCodeSearchText.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

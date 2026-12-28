@@ -5389,6 +5389,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     },
   };
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
+  const snapshotFor = (
+    options?: Parameters<
+      ThreadManagementService.ThreadManagementService["Service"]["readShellSnapshot"]
+    >[0],
+  ) => {
+    if (options?.familyOf !== undefined) {
+      return makeShellSnapshot(
+        [...shells, askingChild].filter(
+          (thread) => thread.lineage.rootThreadId === options.familyOf,
+        ),
+      );
+    }
+    const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
+    shellRequests.push(threadIds);
+    const requested = shells.filter((thread) => threadIds.includes(thread.id));
+    return {
+      ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
+      archivedThreads:
+        options?.location === "active"
+          ? []
+          : requested.filter((thread) => thread.archivedAt !== null),
+    };
+  };
   const service = layerOrchestratorMcp({
     wrapThreads: (real) =>
       ThreadManagementService.ThreadManagementService.of({
@@ -5411,21 +5434,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
                 (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
             ),
           ),
-        readShellSnapshot: (options) => {
-          const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
-          shellRequests.push(threadIds);
-          const requested = shells.filter((thread) => threadIds.includes(thread.id));
-          // As the store does, archived shells come back in `archivedThreads`.
-          return Effect.succeed(
-            Effect.succeed({
-              ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
-              archivedThreads:
-                options?.location === "active"
-                  ? []
-                  : requested.filter((thread) => thread.archivedAt !== null),
-            }),
-          );
-        },
+        getShellSnapshot: (options) => Effect.succeed(snapshotFor(options)),
+        readShellSnapshot: (options) => Effect.succeed(Effect.succeed(snapshotFor(options))),
         getThreadRecords: (threadId) =>
           Effect.succeed({
             runs:
@@ -5458,16 +5468,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
                   ]
                 : [],
           } as never),
-        readShellSnapshot: (options) =>
-          Effect.succeed(
-            Effect.succeed(
-              makeShellSnapshot(
-                [...shells, askingChild].filter(
-                  (thread) => thread.lineage.rootThreadId === options?.familyOf,
-                ),
-              ),
-            ),
-          ),
       }),
     wrapProjects: (real) =>
       ProjectService.ProjectService.of({

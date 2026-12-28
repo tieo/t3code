@@ -508,10 +508,12 @@ const make = Effect.gen(function* () {
     const byId = new Map<ProjectId, ProjectListRow>();
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: { readonly projects: ReadonlyArray<ProjectListRow>; readonly nextCursor: number | null } =
-        yield* forwarding
-          .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
-          .pipe(Effect.mapError(fromRemote));
+      const page: {
+        readonly projects: ReadonlyArray<ProjectListRow>;
+        readonly nextCursor: number | null;
+      } = yield* forwarding
+        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
+        .pipe(Effect.mapError(fromRemote));
       for (const project of page.projects) byId.set(project.id, project);
       cursor = page.nextCursor;
     }

@@ -17941,19 +17941,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    let updatedRun =
-      command.modelSelection === undefined
-        ? queuedRun
-        : {
-            ...editedModelPick(
-              projection,
-              queuedRun,
-              command.modelSelection,
-              command.modelPickBasis,
-            ),
-            modelSelection,
-            providerInstanceId: modelSelection.instanceId,
-          };
+    let updatedRun = queuedRun;
+    if (command.modelSelection !== undefined) {
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+        messageIds: runs.map((run) => run.userMessageId),
+        messageRoles: ["user"],
+      });
+      updatedRun = {
+        ...editedModelPick(
+          { thread: projection.thread, runs, messages },
+          queuedRun,
+          command.modelSelection,
+          command.modelPickBasis,
+        ),
+        modelSelection,
+        providerInstanceId: modelSelection.instanceId,
+      };
+    }
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({
