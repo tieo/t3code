@@ -5402,14 +5402,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     deliveries: RestartDeliveries,
   ) {
     const queue = yield* projectionStore.getHeldQueuedRuns(threadId);
-    if (
-      !queue.some((run) => run.queueHoldReason === "restart") ||
-      queue.some((run) => run.queueHoldReason !== "restart" && run.queueHoldReason !== "usageLimit")
-    )
-      return;
+    // Release the restart-held subset only: other holds (failure, stop) keep their own
+    // release paths, and a mixed queue must not wedge the restart holds behind them.
+    const held = queue.filter((run) => run.queueHoldReason === "restart");
+    if (held.length === 0) return;
     // A usage limit outranks the restart: what the provider did not get waits on the seat too.
     const limited = queue.some((run) => run.queueHoldReason === "usageLimit");
-    const held = queue.filter((run) => run.queueHoldReason === "restart");
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "messages", "providerThreads", "nodes", "attempts", "turnItems"],
@@ -23873,9 +23871,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       withoutParentSpan,
       Effect.forkIn(layerScope),
     );
+    // Self-release: once every decision settles, replay the queued-run sweep so holds
+    // whose releasing end-event was skipped (or deferred to a continuation) heal here
+    // instead of orphaning behind a newer run forever. The sweep is idempotent and
+    // keeps restart holds while a decision is still pending.
+    const sweepQueuedRuns = resumeQueuedRuns.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to resume queued runs after restart recovery", { cause }),
+      ),
+    );
+    yield* Fiber.await(deciding).pipe(Effect.andThen(sweepQueuedRuns), Effect.forkIn(layerScope));
     yield* Fiber.await(deciding).pipe(
       Effect.timeoutOption((yield* RestartDeliveryTiming).startupWait),
     );
+    yield* sweepQueuedRuns;
     yield* projectionStore.getRecoveryThreadIds("subagent-results").pipe(
       Effect.tap((threadIds) =>
         Effect.annotateCurrentSpan("recovery.subagentResultThreads", threadIds.length),
