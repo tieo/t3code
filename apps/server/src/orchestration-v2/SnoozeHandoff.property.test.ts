@@ -467,16 +467,19 @@ it.effect("enforces Inv-1..Inv-5 across random snooze, run, and handoff sequence
   }),
 );
 
-it.effect("startup migration repairs ghost departed rows and running-thread snoozes", () =>
+it.effect("startup repair clears stale snoozes and preserves a queued backup inbox", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
 
     const ghostId = ThreadId.make("thread:ghost-departed");
     const activeId = ThreadId.make("thread:active-snoozed");
+    const queuedId = ThreadId.make("thread:queued-snoozed");
+    const backupId = ThreadId.make("thread:backup-snoozed");
+    const mixedId = ThreadId.make("thread:mixed-snoozed");
     const projectId = ProjectId.make("project:startup-migration");
 
-    for (const threadId of [ghostId, activeId]) {
+    for (const threadId of [ghostId, activeId, queuedId, backupId, mixedId]) {
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make(`create:${threadId}`),
@@ -493,18 +496,49 @@ it.effect("startup migration repairs ghost departed rows and running-thread snoo
       });
     }
 
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`run:${activeId}`),
-      threadId: activeId,
-      messageId: MessageId.make(`msg:${activeId}`),
-      text: "Active work",
-      attachments: [],
-      modelSelection,
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "web",
-    });
+    for (const threadId of [backupId, mixedId]) {
+      yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`snooze:${threadId}`),
+        threadId,
+        snoozedUntil: FUTURE_SNOOZE_ISO,
+        snoozeReason: "Standing backup inbox",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`park:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`message:park:${threadId}`),
+        text: "Held mail for the linked thread",
+        attachments: [],
+        dispatchMode: { type: "hold_in_queue", reason: "backup" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    const beforeRestart = yield* orchestrator.getThreadProjection(backupId);
+    assert.isNotNull(beforeRestart.thread.snoozedUntil);
+
+    for (const threadId of [activeId, queuedId, mixedId]) {
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`run:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`msg:${threadId}`),
+        text: "Active work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs
+      SET status = 'queued', payload_json = json_set(payload_json, '$.status', 'queued')
+      WHERE thread_id IN (${queuedId}, ${mixedId})
+        AND json_extract(payload_json, '$.queueHoldReason') IS NOT 'backup'
+    `;
 
     // Inject legacy pre-Stage-1 corrupted rows directly into SQLite.
     yield* sql`
@@ -539,7 +573,7 @@ it.effect("startup migration repairs ghost departed rows and running-thread snoo
             '$.snoozeReason', 'legacy running snooze',
             '$.snoozeWakesOnRequest', json('false')
           )
-      WHERE thread_id = ${activeId}
+      WHERE thread_id IN (${activeId}, ${queuedId}, ${mixedId})
     `;
 
     // Re-initialize ProjectionStore against the same SQLite handle to trigger startup repair.
@@ -569,9 +603,31 @@ it.effect("startup migration repairs ghost departed rows and running-thread snoo
       (yield* repairedStore.listActiveShellIndex()).some((entry) => entry.id === ghostId),
     );
 
-    const repairedActive = yield* repairedStore.getThread(activeId);
-    assert.isNull(repairedActive.snoozedUntil);
-    assert.isNull(repairedActive.snoozedAt);
-    assert.isUndefined(repairedActive.snoozeWakesOnRequest);
+    for (const threadId of [activeId, queuedId, mixedId]) {
+      const repaired = yield* repairedStore.getThread(threadId);
+      assert.isNull(repaired.snoozedUntil);
+      assert.isNull(repaired.snoozedAt);
+      assert.isUndefined(repaired.snoozeWakesOnRequest);
+    }
+
+    const mixed = yield* repairedStore.getThreadProjection(mixedId);
+    assert.deepEqual(
+      mixed.runs.map((run) => [run.status, run.queueHoldReason]),
+      [
+        ["queued", "backup"],
+        ["queued", undefined],
+      ],
+    );
+
+    const backup = yield* repairedStore.getThreadProjection(backupId);
+    assert.deepEqual(backup.thread.snoozedUntil, beforeRestart.thread.snoozedUntil);
+    assert.deepEqual(backup.thread.snoozedAt, beforeRestart.thread.snoozedAt);
+    assert.equal(backup.thread.snoozeReason, "Standing backup inbox");
+    assert.equal(backup.thread.snoozeWakesOnRequest, beforeRestart.thread.snoozeWakesOnRequest);
+    assert.lengthOf(backup.runs, 1);
+    assert.equal(backup.runs[0]?.status, "queued");
+    assert.equal(backup.runs[0]?.queueHoldReason, "backup");
+    assert.isNull(backup.runs[0]?.startedAt);
+    assert.isEmpty(backup.providerTurns);
   }).pipe(Effect.provide(makeLayer())),
 );

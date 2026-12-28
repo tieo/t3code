@@ -3579,7 +3579,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     );
 
     // Startup repair for Inv-1 and Inv-3: settle/archive ghost departed rows and clear snooze
-    // on any thread that currently holds a running or queued run.
+    // on any thread with an active run or a queued run other than parked backup mail.
     yield* sql`
       UPDATE orchestration_v2_projection_threads
       SET
@@ -3635,6 +3635,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT 1 FROM orchestration_v2_projection_runs r
           WHERE r.thread_id = orchestration_v2_projection_threads.thread_id
             AND r.status IN ('preparing', 'queued', 'starting', 'running')
+            AND (
+              r.status <> 'queued'
+              OR CASE WHEN json_valid(r.payload_json)
+                THEN json_extract(r.payload_json, '$.queueHoldReason')
+              END IS NOT 'backup'
+            )
         )
     `.pipe(
       Effect.catch((cause) =>
