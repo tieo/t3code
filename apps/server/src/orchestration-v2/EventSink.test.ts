@@ -1,3 +1,4 @@
+import { makeStartRetryItem } from "./StartRetry.ts";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -2289,6 +2290,34 @@ it.effect("reports a failure a thread shows to the error intake", () => {
       "Thread created with approval-required",
       "Workspace preparation failed: Failed to read Git process exit code.",
     ]);
+    const runId = RunId.make("run:provider-start-crash");
+    const startCrash = {
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      ordinal: 3,
+      failure: {
+        class: "unknown" as const,
+        message:
+          "The provider session could not be opened: the provider process exited with code 1.",
+        code: "process_exited",
+        retryable: true,
+      },
+      startedAt: now,
+      now,
+    };
+    for (const attempt of [1, 2]) {
+      yield* sink.write({
+        events: [
+          turnItemUpdatedEvent(
+            `event:start-crash:${attempt}`,
+            makeStartRetryItem({ ...startCrash, attempt, status: "running" }),
+          ),
+        ],
+      });
+    }
     // A spent allowance is the seat's state, shown in the thread, and no fault of the app.
     // state:agent.session=quota-refused,running
     for (const [index, driver] of ["codex", "claudeAgent", "cursor", "antigravity"].entries()) {
@@ -2327,6 +2356,8 @@ it.effect("reports a failure a thread shows to the error intake", () => {
     expect(reports.map((report) => report.message)).toEqual([
       "Thread created with approval-required",
       "Workspace preparation failed: Failed to read Git process exit code.",
+      startCrash.failure.message,
     ]);
+    expect(reports.at(-1)?.fingerprint).toEqual(["provider-start-process-exited"]);
   }).pipe(Effect.provide(layer.pipe(Layer.provide(reporting))));
 });

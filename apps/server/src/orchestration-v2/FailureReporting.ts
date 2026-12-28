@@ -1,6 +1,7 @@
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import type { ErrorReport } from "@t3tools/shared/errorReporting";
 import * as DateTime from "effect/DateTime";
+import { asStartRetryItem } from "./StartRetry.ts";
 
 /** Older failures are history being copied or replayed, not something that just happened. */
 const HISTORY_AGE_MS = 60 * 60 * 1000;
@@ -47,7 +48,27 @@ export function makeFailureReports() {
       }
       if (event.type !== "turn-item.updated" || !recent(event)) continue;
       const item = event.payload;
-      // A scheduled retry is not a failure yet; the item fails if the retries run out.
+      const startRetry = asStartRetryItem(item);
+      if (
+        startRetry?.status === "running" &&
+        startRetry.retry.attempt === 1 &&
+        startRetry.failure.code === "process_exited" &&
+        startRetry.failure.class !== "usage_limit"
+      ) {
+        reports.push({
+          kind: "provider-start-process-exited",
+          level: "error",
+          message: startRetry.failure.message,
+          fingerprint: ["provider-start-process-exited"],
+          tags: {
+            thread: event.threadId,
+            ...(event.providerInstanceId === undefined
+              ? {}
+              : { providerInstance: event.providerInstanceId }),
+          },
+        });
+      }
+      // Other scheduled retries are reported if the item fails.
       const failure =
         item.type === "error" && !(item.retry !== undefined && item.status !== "failed")
           ? item.failure
