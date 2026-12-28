@@ -1,3 +1,4 @@
+import { CardsButton } from "./CardsScreen";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -945,6 +946,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList
+                ListHeaderComponent={CardsButton}
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}
@@ -1016,6 +1018,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList
+                ListHeaderComponent={CardsButton}
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}

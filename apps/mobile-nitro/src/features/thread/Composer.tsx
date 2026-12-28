@@ -1,3 +1,4 @@
+import { CardsButton } from "./CardsScreen.tsx";
 import { modelSelectionSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -220,7 +221,7 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
-import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
+import { StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
@@ -2059,16 +2060,7 @@ export const Composer = memo(function Composer(props: {
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
-      {props.run?.userInput ? (
-        <PendingUserInputCard
-          key={props.run.userInput.requestId}
-          threadRef={props.threadRef}
-          request={props.run.userInput}
-          canOperate={canOperate}
-          onStop={onStop}
-          composerShowsStop={showStop}
-        />
-      ) : null}
+      {props.run?.userInput ? <CardsButton scope={props.threadRef} /> : null}
       {queuedEdit === null ? null : (
         <View
           layout={{

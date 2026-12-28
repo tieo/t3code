@@ -1105,9 +1105,6 @@ export function NewTaskDraftScreen(props: {
         activePendingApprovals={[]}
         respondingApprovalId={null}
         activePendingUserInput={null}
-        activePendingUserInputDrafts={{}}
-        activePendingUserInputAnswers={null}
-        respondingUserInputId={null}
         connectionStateLabel={connectionState}
         activeThreadBusy={false}
         canStopThread={false}
@@ -1140,10 +1137,6 @@ export function NewTaskDraftScreen(props: {
         onReconnectEnvironment={() => onReconnectEnvironment(selectedProject.environmentId)}
         canSwitchThreadProvider
         onRespondToApproval={async () => {}}
-        onSelectUserInputOption={() => {}}
-        onChangeUserInputCustomAnswer={() => {}}
-        onSubmitUserInput={async () => {}}
-        onDismissUserInput={async () => {}}
       />
     </>
   );

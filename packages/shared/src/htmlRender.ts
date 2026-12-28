@@ -13,6 +13,7 @@ import {
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
   SELECTION_METHOD,
+  VISUAL_ZOOM_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
   INERT_LINKS_FRAGMENT_KEY,
@@ -32,6 +33,8 @@ import { graphemeCutIndex } from "./String.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
 export const HTML_RENDER_MIN_HEIGHT = 80;
+// Leave room to scroll past the interactive frame to the answers on a phone.
+export const DECISION_PREVIEW_MAX_HEIGHT = 360;
 export const HTML_RENDER_MAX_HEIGHT = 2000;
 // A client fits the frame to the live page up to this height. It only stops a
 // page that grows with its frame, since vh units are rejected at publish.
@@ -772,6 +775,10 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
 
 export const HTML_RENDER_SELECTION_PARAM = "t3-selection";
 export const HTML_RENDER_SELECTION_SCRIPT = `<script>${selection}</script>`;
+export { VISUAL_ZOOM_METHOD };
+export function htmlRenderNativeZoomScript(move: string, nested: boolean) {
+  return `window.postMessage(${JSON.stringify({ method: VISUAL_ZOOM_METHOD, move, nested })},"*");true;`;
+}
 export const HTML_RENDER_NATIVE_SELECTION_SCRIPT = `${selection}true;`;
 
 export function readHtmlRenderSelection(data: unknown) {

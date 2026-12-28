@@ -202,6 +202,7 @@
     "./icon-search": "./src/iconSearch.ts",
     "./thread-group-editor": "./src/threadGroupEditor.ts",
     "./state/thread-groups": "./src/state/threadGroups.ts",
+    "./state/attention-deck": "./src/state/attentionDeck.ts",
     "./state/thread-list": "./src/state/threadList.ts",
     "./state/thread-selection": "./src/state/threadSelection.ts",
     "./state/thread-status": "./src/state/threadStatus.ts",

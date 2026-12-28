@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   HTML_RENDER_COLUMN_WIDTH,
+  VISUAL_ZOOM_METHOD,
   htmlRenderFitHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
@@ -27,8 +28,14 @@ export function HtmlRenderDialog(props: {
 }) {
   const gt = useGT();
   const { title } = props.htmlRender;
+  const [zoomable, setZoomable] = useState(false);
   const [zoom, setZoom] = useState(1);
   const previewRef = useRef<HTMLIFrameElement>(null);
+  function changeZoom(scale: number) {
+    if (zoomable) {
+      previewRef.current?.contentWindow?.postMessage({ method: VISUAL_ZOOM_METHOD, scale }, "*");
+    } else setZoom(scale);
+  }
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   // A callback ref, since the popup can mount after this component's first commit.
   const measureBox = (box: HTMLDivElement) => {
@@ -68,8 +75,7 @@ export function HtmlRenderDialog(props: {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
     onClose();
   };
-  // Zoom divides the page's layout width, so the page reflows to fill the card
-  // at every level, and the frame is as tall as the page so only the card scrolls.
+  // Older servers omit the gesture bridge. Keep layout zoom as their fallback.
   const height = htmlRenderFitHeight(props.htmlRender, width / zoom, contentHeight);
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
@@ -106,17 +112,29 @@ export function HtmlRenderDialog(props: {
                 : "max-h-[calc(100dvh-8rem)] rounded-lg p-4 shadow-2xl ring-1 ring-border/70",
             )}
           >
-            <div ref={measureBox}>
-              <div className="relative" style={{ zoom, height }}>
+            <div
+              ref={measureBox}
+              className={
+                zoomable ? (isFullscreen ? "h-full" : "h-[calc(100dvh-10rem)]") : undefined
+              }
+            >
+              <div className="relative h-full" style={zoomable ? undefined : { zoom, height }}>
                 <HtmlRenderDocument
+                  zoomable="visual"
+                  onZoom={(value) => {
+                    setZoomable(true);
+                    setZoom(value);
+                  }}
                   key={props.src}
                   frameRef={previewRef}
                   src={props.src}
                   title={title}
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
-                  awaitingHeight={contentHeight === undefined}
-                  onContentHeight={(height) => setContentHeight(height)}
+                  awaitingHeight={!zoomable && contentHeight === undefined}
+                  onContentHeight={(height) => {
+                    if (!zoomable) setContentHeight(height);
+                  }}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                   onCite={props.onCite}
                   onAskInSideChat={props.onAskInSideChat}
@@ -141,7 +159,7 @@ export function HtmlRenderDialog(props: {
                 size="icon-sm"
                 variant="overlay"
                 disabled={zoom === 0.5}
-                onClick={() => setZoom((value) => value - 0.25)}
+                onClick={() => changeZoom(zoom - 0.25)}
               >
                 <MinusIcon />
               </Button>
@@ -149,7 +167,7 @@ export function HtmlRenderDialog(props: {
                 aria-label={gt`Reset zoom`}
                 size="sm"
                 variant="overlay"
-                onClick={() => setZoom(1)}
+                onClick={() => changeZoom(1)}
               >
                 {Math.round(zoom * 100)}%
               </Button>
@@ -157,8 +175,8 @@ export function HtmlRenderDialog(props: {
                 aria-label={gt`Zoom in`}
                 size="icon-sm"
                 variant="overlay"
-                disabled={zoom === 2}
-                onClick={() => setZoom((value) => value + 0.25)}
+                disabled={zoom === (zoomable ? 5 : 2)}
+                onClick={() => changeZoom(zoom + 0.25)}
               >
                 <PlusIcon />
               </Button>

@@ -9,8 +9,10 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  htmlRenderNativeZoomScript,
   readHtmlRenderSelection,
   htmlRenderFileName,
+  DECISION_PREVIEW_MAX_HEIGHT,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -43,10 +45,6 @@ const ACTION_ROW_HEIGHT = Platform.OS === "android" ? 48 : 32;
 const FULL_SCREEN_GUTTER = 16;
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
-
-// apps/mobile's HtmlRenderWebView: an inline frame reports whether its page overflows, and only
-// then takes scroll gestures from the timeline.
-const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
 
 type Overflow = { readonly x: boolean; readonly y: boolean };
 
@@ -145,7 +143,10 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
+        injectedScript={
+          HTML_RENDER_NATIVE_SELECTION_SCRIPT +
+          htmlRenderNativeZoomScript(m(msg("Move")), props.nested)
+        }
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -302,6 +303,7 @@ function PageUnavailable(props: { readonly onReload: () => void }) {
 
 /** apps/mobile's ThreadHtmlRender: the page at its measured height, with a full-screen button. */
 export function TimelineHtmlRender(props: {
+  readonly decision?: boolean;
   readonly citeItemId: TurnItemId | undefined;
   readonly canQuote: boolean;
   readonly environmentId: EnvironmentId;
@@ -313,7 +315,8 @@ export function TimelineHtmlRender(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const width = useTimelineEmbedWidth();
   const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, width);
+  const measured = htmlRenderFrameHeight(props.render, width);
+  const height = props.decision ? Math.min(DECISION_PREVIEW_MAX_HEIGHT, measured) : measured;
   const resource = htmlRenderResource(attachmentId, title);
   const page = useHtmlRenderPage(props.environmentId, resource);
   const open = () =>
@@ -324,11 +327,12 @@ export function TimelineHtmlRender(props: {
       attachmentId,
       title,
     });
+  const expandSize = Platform.OS === "android" ? 40 : 28;
   const expand = (
     <View
       layout={{
-        width: 28,
-        height: 28,
+        width: expandSize,
+        height: expandSize,
         alignItems: "center",
         justifyContent: "center",
         borderWidth: 1,
@@ -336,10 +340,14 @@ export function TimelineHtmlRender(props: {
       style={{
         background: themeColorWithAlpha(theme.card, 0.8),
         borderColor: themeColorWithAlpha(theme.border, 0.6),
-        cornerRadius: 14,
+        cornerRadius: expandSize / 2,
       }}
     >
-      <Icon name="arrow.up.left.and.arrow.down.right" size={12} color={theme.iconSubtle} />
+      <Icon
+        name="arrow.up.left.and.arrow.down.right"
+        size={Platform.OS === "android" ? 20 : 12}
+        color={theme.iconSubtle}
+      />
     </View>
   );
   return (

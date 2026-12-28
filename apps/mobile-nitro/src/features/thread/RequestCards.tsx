@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   buildPendingUserInputAnswers,
   decisionRecommendation,
-  pendingQuestionPage,
+  nextMissingQuestion,
   isPendingUserInputOptionSelected,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import {
@@ -19,7 +19,6 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 import { msg, plural, part as gtPart } from "gt-i18n";
-import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -36,15 +35,11 @@ import {
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useBottomInset } from "../../ui/bottomInsets.ts";
-import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { useScreenSize } from "./embedWidth.ts";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -325,125 +320,34 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
   );
 }
 
-/**
- * apps/mobile's PendingUserInputCard: the agent's questions with their options and a written
- * answer, collapsible to a bar so the thread stays readable while the user thinks.
- */
 export function PendingUserInputCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
   readonly canOperate: boolean;
-  readonly onStop: (() => void) | null;
-  readonly composerShowsStop: boolean;
+  readonly questionIndex: number;
+  readonly onQuestion: (index: number) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { request } = props;
-  const [collapsed, setCollapsed] = useState(false);
-  const [index, setIndex] = useState(0);
-  const { visible, page } = pendingQuestionPage(request.questions, index);
+  const visible = request.questions.slice(props.questionIndex, props.questionIndex + 1);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
-  const stop = props.onStop ? (
-    <View
-      layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-      style={collapsed ? undefined : { background: theme.dangerBackground, cornerRadius: 22 }}
-    >
-      <Icon name="stop.fill" size={13} color={theme.danger} />
-      {props.canOperate ? <StopOverlay onStop={props.onStop} /> : null}
-    </View>
-  ) : null;
-
-  if (collapsed) {
-    const count = request.questions.length;
-    return (
-      <View
-        layout={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }}
-      >
-        <View
-          layout={{ flexShrink: 1 }}
-          style={
-            isLiquidGlassSupported ? undefined : { background: theme.groupedCard, cornerRadius: 22 }
-          }
-        >
-          <GlassSurface
-            cornerRadius={22}
-            interactive
-            layout={{
-              height: 44,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingLeft: 12,
-              paddingRight: 12,
-            }}
-          >
-            <Text
-              fontSize={13}
-              fontWeight="medium"
-              color={theme.foreground}
-              layout={{ flexShrink: 1 }}
-            >
-              {m(
-                msg`${plural({ count }, { one: gtPart`${{ count }} question`, other: gtPart`${{ count }} questions` })}`,
-              )}
-            </Text>
-            <Icon name="chevron.up" size={12} color={theme.icon} />
-          </GlassSurface>
-          <MenuOverlay
-            items={[]}
-            onSelect={NOOP_SELECT}
-            accessibilityTitle={m(
-              msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
-            )}
-            onPress={() => setCollapsed(false)}
-          />
-        </View>
-        {props.composerShowsStop ? null : stop}
-      </View>
-    );
-  }
-
+  const missing = nextMissingQuestion(request.questions, drafts, props.questionIndex);
   return (
-    <ScreenBoundCard>
+    <View layout={{ flex: 1, gap: 8 }}>
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
-      {page ? (
-        <View
-          layout={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
-        >
-          <Button
-            compact
-            tone="text"
-            label={m(msg("Previous"))}
-            disabled={page.index === 0}
-            onPress={() => setIndex(page.index - 1)}
-          />
-          <Text
-            fontSize={15}
-            fontWeight="medium"
-            color={theme.foreground}
-          >{`${page.index + 1} / ${page.count}`}</Text>
-          <Button
-            compact
-            tone="text"
-            label={m(msg("Next"))}
-            disabled={page.index + 1 === page.count}
-            onPress={() => setIndex(page.index + 1)}
-          />
-        </View>
-      ) : null}
       <ScrollView
-        key={page?.index}
         contentInsetAdjustmentBehavior="never"
         isNestedScrollingEnabled
-        layout={{ flex: undefined, flexShrink: 1 }}
+        layout={{ flex: 1 }}
       >
         <ScrollViewContent layout={{ gap: 10 }}>
           {visible.map((question) => {
@@ -453,7 +357,9 @@ export function PendingUserInputCard(props: {
             return (
               <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
                 <MessageMarkdown threadRef={props.threadRef} text={question.question} />
-                {question.header.trim() && question.header.trim() !== question.question.trim() ? (
+                {!question.decision &&
+                question.header.trim() &&
+                question.header.trim() !== question.question.trim() ? (
                   <Text fontSize={14} fontWeight="medium" color={theme.secondary}>
                     {question.header}
                   </Text>
@@ -463,6 +369,7 @@ export function PendingUserInputCard(props: {
                 ) : null}
                 {question.decision?.htmlRender ? (
                   <TimelineHtmlRender
+                    decision
                     key={question.decision.htmlRender.attachmentId}
                     canQuote={false}
                     citeItemId={undefined}
@@ -470,21 +377,6 @@ export function PendingUserInputCard(props: {
                     threadId={props.threadRef.threadId}
                     render={question.decision.htmlRender}
                   />
-                ) : null}
-                {recommendation ? (
-                  <View layout={{ gap: 3 }}>
-                    <Text
-                      fontSize={15}
-                      fontWeight="medium"
-                      color={theme.foreground}
-                      numberOfLines={0}
-                    >
-                      {`${recommendation.label}  ${m(msg`Recommended ${{ percent: recommendation.confidence }} %`)}`}
-                    </Text>
-                    <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={0}>
-                      {recommendation.reason}
-                    </Text>
-                  </View>
                 ) : null}
                 {hint ? (
                   <Text fontSize={14} color={theme.secondary}>
@@ -498,9 +390,14 @@ export function PendingUserInputCard(props: {
                     const description =
                       option.description !== option.label ? option.description : undefined;
                     const title = [option.label, description].filter(Boolean).join(", ");
+                    const isRecommendation =
+                      recommendation !== undefined && index + 1 === recommendation.choice;
+                    const accessibleTitle = isRecommendation
+                      ? `${title}, ${m(msg`Recommended ${{ percent: recommendation.confidence }} %`)}`
+                      : title;
                     const selection = selected
-                      ? m(msg`${{ title }} (selected)`)
-                      : m(msg`${{ title }} (not selected)`);
+                      ? m(msg`${{ title: accessibleTitle }} (selected)`)
+                      : m(msg`${{ title: accessibleTitle }} (not selected)`);
                     return (
                       <View key={value}>
                         <View
@@ -517,9 +414,33 @@ export function PendingUserInputCard(props: {
                           style={{ opacity: disabled ? 0.45 : 1 }}
                         >
                           <View layout={{ flex: 1, gap: 2 }}>
-                            <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
-                              {question.decision ? `${index + 1}. ${option.label}` : option.label}
-                            </Text>
+                            <View
+                              layout={{
+                                flexDirection: "row",
+                                flexWrap: "wrap",
+                                alignItems: "center",
+                                gap: 8,
+                              }}
+                            >
+                              <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
+                                {question.decision ? `${index + 1}. ${option.label}` : option.label}
+                              </Text>
+                              {isRecommendation ? (
+                                <View
+                                  layout={{
+                                    paddingLeft: 6,
+                                    paddingRight: 6,
+                                    paddingTop: 2,
+                                    paddingBottom: 2,
+                                  }}
+                                  style={{ background: theme.subtle, cornerRadius: 6 }}
+                                >
+                                  <Text fontSize={12} fontWeight="bold" color={theme.primaryText}>
+                                    {`${recommendation.confidence} %`}
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
                             {description ? (
                               <Text
                                 fontSize={14}
@@ -528,6 +449,16 @@ export function PendingUserInputCard(props: {
                                 numberOfLines={0}
                               >
                                 {description}
+                              </Text>
+                            ) : null}
+                            {isRecommendation ? (
+                              <Text
+                                fontSize={14}
+                                lineHeight={20}
+                                color={theme.secondary}
+                                numberOfLines={0}
+                              >
+                                {recommendation.reason}
                               </Text>
                             ) : null}
                           </View>
@@ -595,30 +526,25 @@ export function PendingUserInputCard(props: {
         </ScrollViewContent>
       </ScrollView>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <View
-          layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-          style={{ background: theme.subtle, cornerRadius: 22 }}
-        >
-          <Icon name="chevron.down" size={16} color={theme.icon} />
-          <MenuOverlay
-            items={[]}
-            onSelect={NOOP_SELECT}
-            accessibilityTitle={m(msg("Collapse user input"))}
-            onPress={() => setCollapsed(true)}
-          />
-        </View>
         <View layout={{ flex: 1 }}>
           <Button
             label={
-              request.questions.length === 1 ? m(msg("Submit answer")) : m(msg("Submit answers"))
+              missing !== null && missing !== props.questionIndex
+                ? m(msg("Next question"))
+                : request.questions.length === 1
+                  ? m(msg("Submit answer"))
+                  : m(msg("Submit answers"))
             }
             fullWidth
             tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
-            onPress={() => void submitUserInput(props.threadRef, request)}
+            disabled={!props.canOperate || disabled || missing === props.questionIndex}
+            onPress={() =>
+              missing === null
+                ? void submitUserInput(props.threadRef, request)
+                : props.onQuestion(missing)
+            }
           />
         </View>
-        {stop}
       </View>
       {request.dismissible ? (
         <Button
@@ -634,30 +560,6 @@ export function PendingUserInputCard(props: {
           {m(msg("This connection cannot submit answers."))}
         </Text>
       )}
-    </ScreenBoundCard>
-  );
-}
-
-// The composer pill at its largest, its bottom gutter, and the gaps around the card.
-const COMPOSER_RESERVE = 96;
-const MIN_CARD_HEIGHT = 200;
-
-/**
- * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
- * here so the nav bar's per-frame minimize animation re-renders only this wrapper.
- */
-function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
-  const theme = useTheme();
-  const { height } = useScreenSize();
-  const insets = useSafeArea("top");
-  const bottomInset = useBottomInset();
-  const maxHeight = Math.max(MIN_CARD_HEIGHT, height - insets.top - bottomInset - COMPOSER_RESERVE);
-  return (
-    <View
-      layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}
-      style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
-    >
-      {props.children}
     </View>
   );
 }

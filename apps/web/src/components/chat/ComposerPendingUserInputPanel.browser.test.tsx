@@ -73,9 +73,15 @@ it("keeps a decision draft answerable while its visual is unavailable", async ()
   );
   await using screen = await render(view(false));
   await expect.element(screen.getByText("The phone and web client share a release.")).toBeVisible();
-  await expect.element(screen.getByText(/Recommended 85/)).toBeVisible();
   expect(screen.container.querySelector("iframe")).toBeNull();
   const option = screen.getByRole("button", { name: /Incremental/ });
+  await expect.element(option.getByText("85 %")).toBeVisible();
+  await expect.element(screen.getByRole("img", { name: "Recommended 85 %" })).toBeVisible();
+  await expect.element(option.getByText("One module can be rolled back.")).toBeVisible();
+  expect(option.element().textContent?.match(/Incremental/g)).toHaveLength(1);
+  expect(
+    screen.getByRole("button", { name: /All at once/ }).element().querySelector('[role="img"]'),
+  ).toBeNull();
   using _timers = fakeTimers();
   await option.click();
   expect(toggle).toHaveBeenCalledWith("question", "Incremental");
@@ -88,7 +94,7 @@ it("keeps a decision draft answerable while its visual is unavailable", async ()
   await expect
     .element(screen.getByRole("button", { name: /Incremental/ }))
     .toHaveAttribute("aria-pressed", "true");
-  await expect.element(screen.getByText(/Recommended 85/)).toBeVisible();
+  await expect.element(screen.getByRole("img", { name: "Recommended 85 %" })).toBeVisible();
 });
 
 function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
