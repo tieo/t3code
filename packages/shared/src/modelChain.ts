@@ -76,10 +76,12 @@ export function configureSeatRefusal(input: {
   readonly toInstanceId: string;
   readonly toModel: string;
   readonly seatGroupOf: (instanceId: string) => string | undefined;
-  readonly targetModels?: ReadonlyArray<{
-    readonly slug: string;
-    readonly aliases?: ReadonlyArray<string>;
-  }>;
+  readonly targetModels?:
+    | ReadonlyArray<{
+        readonly slug: string;
+        readonly aliases?: ReadonlyArray<string> | undefined;
+      }>
+    | undefined;
 }): string | null {
   const fromGroup = input.seatGroupOf(input.fromInstanceId);
   const toGroup = input.seatGroupOf(input.toInstanceId);
