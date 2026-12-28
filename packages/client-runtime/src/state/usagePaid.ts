@@ -13,21 +13,42 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** A running period without an end renews monthly. */
 const OPEN_PERIOD_DAYS = 365 / 12;
 
-/** Every paid account once, from the newest answer of each server that reports it. */
+/**
+ * Every paid account once, from the most complete answer any server reports.
+ * Partial ledgers make newest-wins drop complete periods; never merge periods
+ * across snapshots, overlapping partitions would double-count in providerFees.
+ */
 export function collectAccountFees(
   sources: Iterable<Pick<UsageLimitSourceSnapshot, "checkedAt" | "fees">>,
 ): readonly AccountFees[] {
-  const newest = new Map<string, { readonly checkedAt: number; readonly fees: AccountFees }>();
+  const score = (account: AccountFees): readonly [number, number] => [
+    account.periods.length,
+    account.periods.reduce((sum, period) => sum + period.amount, 0),
+  ];
+  const best = new Map<
+    string,
+    {
+      readonly checkedAt: number;
+      readonly fees: AccountFees;
+      readonly score: readonly [number, number];
+    }
+  >();
   for (const { checkedAt, fees } of sources) {
     const at = Date.parse(checkedAt) || 0;
     for (const account of fees ?? []) {
       const key = `${account.driver}\u0000${account.account}`;
-      const held = newest.get(key);
-      if (held === undefined || held.checkedAt < at)
-        newest.set(key, { checkedAt: at, fees: account });
+      const held = best.get(key);
+      const next = score(account);
+      if (
+        held === undefined ||
+        next[0] > held.score[0] ||
+        (next[0] === held.score[0] &&
+          (next[1] > held.score[1] || (next[1] === held.score[1] && held.checkedAt < at)))
+      )
+        best.set(key, { checkedAt: at, fees: account, score: next });
     }
   }
-  return [...newest.values()].map(({ fees }) => fees);
+  return [...best.values()].map(({ fees }) => fees);
 }
 
 /** Usage names Claude Code by its model family, drivers by the agent. */
