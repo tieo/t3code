@@ -204,6 +204,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 settings set",
   "t3 job",
   "t3 job run",
+  "t3 job list",
   "t3 job stop",
   "t3 export",
   "t3 export turns",
