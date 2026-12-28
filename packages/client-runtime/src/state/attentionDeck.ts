@@ -3,7 +3,8 @@ import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
-import type { EnvironmentThreadShell } from "./models.ts";
+import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import type { EnvironmentThreadShell, EnvironmentThreadStructure } from "./models.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 
@@ -16,6 +17,7 @@ export interface AttentionCard extends ScopedThreadRef {
   readonly kind: "question" | "approval" | "input" | "result" | "failure" | "plan" | "guest";
   readonly requestId: RuntimeRequestId | null;
   readonly questionIndex: number;
+  readonly guest?: { message: ThreadGuestMessage; name: string | null };
   readonly requests: PendingThreadRequests | null;
 }
 
@@ -29,6 +31,9 @@ export function attentionDeck(
   read: (ref: ScopedThreadRef) => PendingThreadRequests | null,
   now: string,
   scope?: ScopedThreadRef,
+  readGuest?: (
+    ref: ScopedThreadRef,
+  ) => Pick<ThreadGuestShare, "guestName" | "messages"> | null | undefined,
 ): AttentionDeck {
   const items: AttentionCard[] = [];
   const seen = new Set<string>();
@@ -45,7 +50,14 @@ export function attentionDeck(
     // A turn asking for a reply also sets hasPendingUserInput without a runtime request.
     const pending =
       thread.hasPendingApprovals || source.pendingRuntimeRequest?.kind === "user_input";
-    if (!pending && !thread.hasPendingUserInput && thread.settledOverride === "settled") continue;
+    if (
+      !pending &&
+      !thread.hasPendingUserInput &&
+      !thread.pendingGuestMessageCount &&
+      !thread.hasActionableProposedPlan &&
+      thread.settledOverride === "settled"
+    )
+      continue;
     const requests = pending ? read({ environmentId, threadId }) : null;
     if (pending && !requests) loading = true;
     const snoozed = effectiveSnoozed(thread, { now });
@@ -55,12 +67,13 @@ export function attentionDeck(
       requestId: RuntimeRequestId | null = null,
       questionIndex = 0,
       questionId?: string,
+      guest?: AttentionCard["guest"],
     ) => {
       const key = JSON.stringify([
         environmentId,
         threadId,
         kind,
-        requestId ?? latestRun?.runId,
+        guest?.message.id ?? requestId ?? latestRun?.runId,
         questionId,
       ]);
       if (seen.has(key)) return;
@@ -77,6 +90,7 @@ export function attentionDeck(
         requestId,
         questionIndex,
         requests,
+        ...(guest ? { guest } : {}),
       });
     };
     for (const request of requests?.userInputs ?? []) {
@@ -93,7 +107,20 @@ export function attentionDeck(
     const preview = source.latestVisibleMessage?.text ?? thread.title;
     const waits = thread.pendingBackgroundTasks.filter((task) => task.needsUserAction);
     for (const task of waits) add("input", task.description ?? preview, null, 0, task.taskId);
-    if (thread.pendingGuestMessageCount) add("guest", preview);
+    if (thread.pendingGuestMessageCount) {
+      const share = readGuest?.({ environmentId, threadId });
+      const messages = share?.messages.filter((message) => message.status === "pending") ?? [];
+      if (messages.length < thread.pendingGuestMessageCount) loading = true;
+      for (const message of messages)
+        add(
+          "guest",
+          message.text || message.attachments?.[0]?.name || thread.title,
+          null,
+          0,
+          undefined,
+          { message, name: share?.guestName ?? null },
+        );
+    }
     if (thread.hasActionableProposedPlan) add("plan", preview);
     if (thread.settledOverride === "settled") continue;
     if (
@@ -122,6 +149,7 @@ export function attentionDeck(
 export function createAttentionDeckAtom(input: {
   readonly threadShellsAtom: Atom.Atom<readonly EnvironmentThreadShell[]>;
   readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
+  readonly quietThreadAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadStructure | null>;
   readonly scope?: ScopedThreadRef;
 }) {
   return Atom.make((get) =>
@@ -130,6 +158,7 @@ export function createAttentionDeckAtom(input: {
       (ref) => get(input.pendingRequestsAtom(ref)),
       DateTime.formatIso(DateTime.nowUnsafe()),
       input.scope,
+      (ref) => get(input.quietThreadAtom(ref))?.projection.thread.guestShare,
     ),
   ).pipe(Atom.setIdleTTL(0), Atom.withLabel("attention-deck"));
 }
@@ -138,13 +167,23 @@ export function attentionPage(
   deck: AttentionDeck,
   key: string | null,
   snoozed: boolean,
-  previousIndex = 0,
+  previous?: AttentionDeck,
 ) {
   const items = deck.items.filter((item) => item.snoozed === snoozed);
-  const found = items.findIndex((item) => item.key === key);
-  // A resolved card leaves its successor at the same position. Keep the current
-  // question pinned by id when a different thread adds an earlier card.
-  const index = found >= 0 ? found : Math.max(0, Math.min(previousIndex, items.length - 1));
+  let index = items.findIndex((item) => item.key === key);
+  // A single answer can retire a whole request. Follow the first surviving
+  // successor, then fall back to the nearest surviving predecessor.
+  if (index < 0 && key && previous) {
+    const before = previous.items;
+    const at = before.findIndex((item) => item.key === key);
+    if (at >= 0) {
+      const indices = new Map(items.map((item, i) => [item.key, i]));
+      for (let i = at + 1; i < before.length && index < 0; i++)
+        index = indices.get(before[i]!.key) ?? -1;
+      for (let i = at - 1; i >= 0 && index < 0; i--) index = indices.get(before[i]!.key) ?? -1;
+    }
+  }
+  index = Math.max(0, index);
   return {
     items,
     index,

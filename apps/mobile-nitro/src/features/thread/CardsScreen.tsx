@@ -1,3 +1,4 @@
+import { GuestMessageContent } from "./Timeline.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   attentionPage,
@@ -56,6 +57,7 @@ export function CardsScreen() {
     () =>
       createAttentionDeckAtom({
         threadShellsAtom: environmentThreadShells.threadShellsAtom,
+        quietThreadAtom: environmentThreadDetails.quietThreadAtom,
         pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
         ...(scope ? { scope } : {}),
       }),
@@ -66,15 +68,10 @@ export function CardsScreen() {
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
   const [replies, setReplies] = useState<Record<string, string>>({});
-  const [position, setPosition] = useState(0);
-  const { card, items, index, snoozedCount } = attentionPage(
-    deck,
-    key,
-    snoozed,
-    key ? position : 0,
-  );
+  const [previous, setPrevious] = useState(deck);
+  const { card, items, index, snoozedCount } = attentionPage(deck, key, snoozed, previous);
   if (card && !deck.loading && card.key !== key) setKey(card.key);
-  if (index !== position && !deck.loading) setPosition(index);
+  if (deck !== previous && !deck.loading) setPrevious(deck);
   const [expanded, setExpanded] = useState(false);
   const select = (i: number) => setKey(items.at(i % items.length)?.key ?? null);
   const canOperate = useEnvironmentScope(
@@ -217,7 +214,13 @@ export function CardsScreen() {
             ) : (
               <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
                 <ScrollViewContent layout={{ gap: 12 }}>
-                  {card.kind === "approval" && approval ? (
+                  {card.guest ? (
+                    <GuestMessageContent
+                      threadRef={card}
+                      guestName={card.guest.name ?? m(msg("Guest"))}
+                      message={card.guest.message}
+                    />
+                  ) : card.kind === "approval" && approval ? (
                     <PendingApprovalCard
                       threadRef={card}
                       approval={approval}
@@ -250,9 +253,6 @@ export function CardsScreen() {
                     onPress={() => void snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)}
                   />
                 ) : null)}
-              {canOperate && (card.kind === "failure" || card.kind === "result") ? (
-                <Button label={m(msg("Settle"))} onPress={() => void settleThread(card.thread)} />
-              ) : null}
             </View>
           </KeyboardInset>
         </>
@@ -321,6 +321,13 @@ function Reply({
         disabled={!reply.trim() || sending || !canOperate}
         onPress={() => void send()}
       />
+      {canOperate && (card.kind === "failure" || card.kind === "result") ? (
+        <Button
+          label={m(msg("Settle"))}
+          disabled={sending || !!reply.trim()}
+          onPress={() => void settleThread(card.thread)}
+        />
+      ) : null}
       {error ? (
         <Text fontSize={14} color={theme.danger}>
           {m(msg("Could not send message"))}
