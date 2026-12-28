@@ -7452,7 +7452,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       apiErrorStatus: 400,
       terminalReason: "api_error" as const,
       expected: "Claude Code: Credit balance is too low",
-      expectedClass: "provider_error" as const,
+      expectedClass: "seat_unavailable" as const,
       expectedCode: "api_error_400",
     },
     {

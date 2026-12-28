@@ -394,23 +394,34 @@ export function useThreadComposerState(input: {
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
+  const providers = serverConfig?.providers;
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
   const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
-  const handoffSelection = isModelSelectionUnavailable(
-    serverConfig,
-    modelSelection,
-    selectedThread?.projectId ?? null,
-  )
-    ? null
-    : modelSelection;
-  const providers = serverConfig?.providers;
+  const draftModelSelection = selectedDraft.modelSelection;
+  const pendingModelSelection = selectedThread?.pendingModelSelection;
+  const projectId = selectedThread?.projectId ?? null;
   const freshContext = selectedDraft.freshContext === true;
   const selectPendingHandoff = useMemo(
-    () => (structure: ThreadStructure | null) =>
-      resolvePendingHandoff(structure, handoffSelection, providers ?? [], freshContext),
-    [handoffSelection, providers, freshContext],
+    () => (structure: ThreadStructure | null) => {
+      const selection =
+        draftModelSelection ??
+        structure?.thread.pendingModelSelection ??
+        pendingModelSelection ??
+        threadModelSelection;
+      return isModelSelectionUnavailable(serverConfig, selection, projectId)
+        ? null
+        : resolvePendingHandoff(structure, selection, serverConfig?.providers ?? [], freshContext);
+    },
+    [
+      draftModelSelection,
+      pendingModelSelection,
+      threadModelSelection,
+      serverConfig,
+      projectId,
+      freshContext,
+    ],
   );
   const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
@@ -1200,7 +1211,6 @@ export function useThreadComposerState(input: {
       text,
       restoreToDraft: false,
       attachments: [],
-      modelSelection,
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,

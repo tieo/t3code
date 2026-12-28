@@ -385,7 +385,7 @@ function makeSubcommandEntries(
     {
       name: "triage",
       description:
-        "Investigate a T3 Code problem on this machine with Claude Code, Codex, or Antigravity, and help file a good issue.",
+        "Investigate a T3 Code problem on this machine with a local coding agent, and help file a good issue.",
       load: () => import("./cli/triage.ts").then((m) => m.triageCommand),
     },
     cloudEnabled

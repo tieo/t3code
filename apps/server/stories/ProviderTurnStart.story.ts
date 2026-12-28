@@ -9,6 +9,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { START_BREAKER_RETRY_DELAY_MS } from "../src/orchestration-v2/hostHealth.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -401,7 +402,14 @@ describe("Regressions: Provider turn startup", () => {
         recovers
           ? Story.turnStarts(thread, /Earlier constraints[\s\S]*Continue here/)
           : [
-              ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
+              ...retryDelays.slice(0, 3).flatMap((delay, index) => [
+                Story.advance(delay),
+                // Three failed starts open the circuit breaker before the next retry.
+                ...(index === 2
+                  ? [Story.advance(Duration.millis(START_BREAKER_RETRY_DELAY_MS))]
+                  : []),
+                ...resume,
+              ]),
               Story.runs(thread, ["failed"]),
               Story.projection(thread, ({ providerThreads }) => {
                 assert.deepEqual(

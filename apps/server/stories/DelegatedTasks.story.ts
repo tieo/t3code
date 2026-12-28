@@ -524,8 +524,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(child, "one more note"),
         Story.emit(Provider.assistantMessage(child, "NOTED")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /NOTED/),
-        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
 
         Story.reconcile("startup"),
         Story.turnStarts(child, /build/),
@@ -536,7 +535,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           );
         }),
         Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.backgroundTasks(child, [])),
         Story.emit(Provider.turnCompleted(child)),
+        Story.advance("10 seconds"),
         Story.turnStarts(parent, /FINAL/),
         Story.emit(Provider.turnCompleted(parent)),
       );
@@ -577,8 +578,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(child, /one more note/),
         Story.emit(Provider.assistantMessage(child, "NOTED")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /NOTED/),
-        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
 
         Story.reconcile("startup"),
         Story.turnStarts(child, /build/),
@@ -588,7 +588,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           assert.deepEqual(rerun.outputSchema, first);
         }),
         Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.backgroundTasks(child, [])),
         Story.emit(Provider.turnCompleted(child)),
+        Story.advance("10 seconds"),
         Story.turnStarts(parent, /FINAL/),
         Story.emit(Provider.turnCompleted(parent)),
       );
@@ -937,6 +939,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
         Story.emit(Provider.turnCompleted(child)),
 
+        ...(release === "sibling-finishes" ? [Story.advance("10 seconds")] : []),
         ...refuseWake,
         Story.advance("5 seconds"),
         ...(release === "refusal-clears"

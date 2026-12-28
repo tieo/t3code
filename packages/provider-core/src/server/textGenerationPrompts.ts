@@ -551,6 +551,10 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
   const titleFields = {
     title: Schema.String,
     needsRefinement: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+    // Required for strict structured output, with a default for previously recorded replies.
+    verdict: Schema.Literals(["fit", "unfit"]).pipe(
+      Schema.withDecodingDefault(Effect.succeed("unfit")),
+    ),
   };
   if (input.previousTitle === undefined) {
     return { prompt, outputSchema: Schema.Struct(titleFields) };
@@ -560,12 +564,6 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
     outputSchema: Schema.Struct({
       ...titleFields,
       declined: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-      // Required in the JSON schema: Codex strict output rejects schemas that omit a
-      // property from required. A reply without a verdict decodes as "unfit", i.e. the
-      // returned title stands, as an absent verdict meant before.
-      verdict: Schema.Literals(["fit", "unfit"]).pipe(
-        Schema.withDecodingDefault(Effect.succeed("unfit")),
-      ),
     }),
   };
 }

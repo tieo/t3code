@@ -1311,13 +1311,14 @@ describe("Working section beta", () => {
     lastError: null,
     updatedAt: NOW,
   };
-  const finishedAt = (id: string, completedAt: string) =>
-    makeThread({
+  const finishedAt = (id: string, completedAt: string) => {
+    const runId = RunId.make(`run-${id}`);
+    const thread = makeThread({
       id: ThreadId.make(id),
       title: id,
       createdAt: "2026-06-01T00:00:00.000Z",
       latestRun: {
-        runId: RunId.make(`run-${id}`),
+        runId,
         status: "completed",
         requestedAt: "2026-06-01T00:00:00.000Z",
         startedAt: "2026-06-01T00:00:00.000Z",
@@ -1325,6 +1326,14 @@ describe("Working section beta", () => {
         assistantMessageId: null,
       },
     });
+    return {
+      ...thread,
+      source: {
+        ...thread.source,
+        attention: { kind: "result" as const, runId, sourceRunId: runId },
+      },
+    };
+  };
   const threads = [
     finishedAt("finished-early", "2026-06-01T01:00:00.000Z"),
     finishedAt("finished-late", "2026-06-01T03:00:00.000Z"),

@@ -1035,6 +1035,7 @@ describe("delegated limit recovery sweep", () => {
                 Effect.map((ended) => (ended ? [] : (options.jobs ?? []))),
               ),
             getLimitRecoveryCandidates: () => Effect.succeed(options.recoveries ?? []),
+            getThreadsWithPullRequests: () => Effect.succeed([]),
             hasRunInterruptRequest: () => Effect.succeed(options.hasRunInterruptRequest ?? false),
             getThreadRecords: () => Effect.succeed({ messages: options.messages ?? [] }),
           } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),

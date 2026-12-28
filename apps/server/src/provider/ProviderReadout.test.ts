@@ -52,6 +52,11 @@ it.effect("reports the home each instance really uses on this host beside the co
         claudeAgent: { credentialScope: "per-home", acceptsHome: true, nativeSignIn: "supported" },
         cursor: { credentialScope: "per-instance", acceptsHome: false, nativeSignIn: "supported" },
         fx: { credentialScope: "shared", acceptsHome: false, nativeSignIn: "unsupported" },
+        githubCopilot: {
+          credentialScope: "unknown",
+          acceptsHome: false,
+          nativeSignIn: "unsupported",
+        },
         opencode: { credentialScope: "shared", acceptsHome: false, nativeSignIn: "unsupported" },
         antigravity: {
           credentialScope: "per-instance",

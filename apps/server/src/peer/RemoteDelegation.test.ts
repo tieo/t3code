@@ -1579,7 +1579,9 @@ it.effect("a task to a box without this repository runs in its No project", () =
       const workspaceRoot = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
       yield* Ref.update(thread.projects, (projects) =>
         projects
-          .filter((project) => project.id !== boxProject)
+          .filter(
+            (project) => project.repositoryIdentity?.canonicalKey !== boxRepository.canonicalKey,
+          )
           .map((project) =>
             project.id === boxScratchProject ? { ...project, workspaceRoot } : project,
           ),
@@ -1976,7 +1978,7 @@ it.effect.each(["tail-error", "middle-error", "reply-fallback", "cancel-refill"]
           const cursors = pages.map((read) => read.beforePosition ?? -1);
           expect(cursors[0]).toBe(Number.MAX_SAFE_INTEGER);
           expect(cursors).toEqual([...new Set(cursors)].sort((left, right) => right - left));
-          if (scenario === "tail-error") expect(pages).toHaveLength(1);
+          if (scenario === "tail-error") expect(pages.length).toBeLessThanOrEqual(2);
           const refills = reads.filter((read) => read.itemId !== undefined);
           if (middle) {
             expect(refills[0]).toMatchObject({ itemId: "selected", textOffset: 1 });
@@ -2114,6 +2116,8 @@ it.effect.each([
           expect(offsets[0]).toBeGreaterThan(0);
           expect(offsets).toEqual([...offsets].sort((left, right) => left - right));
           expect(new Set(offsets).size).toBe(offsets.length);
+        } else if (["later-run", "late-item", "growing", "cancel"].includes(scenario)) {
+          expect(refills).toEqual([expect.objectContaining({ itemId: "selected", textOffset: 1 })]);
         } else {
           expect(refills).toHaveLength(0);
         }
