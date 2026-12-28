@@ -2511,6 +2511,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         ...(reportContextPrefix === undefined ? {} : { recordsContextPrefix: "fresh" as const }),
         providerSession: session,
         events: Stream.fromQueue(events),
+        canResumeAfterRestart: true,
         backgroundTasksEndWithProcess: true,
         // A running workflow or a held Muse turn keeps the host: idle release must wait.
         hasPendingBackgroundWork: Effect.sync(

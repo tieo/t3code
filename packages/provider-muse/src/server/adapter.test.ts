@@ -987,6 +987,7 @@ describe("MuseAdapter", () => {
       });
       const { harness, thread } = yield* openMuse(fake, { initialNativeThreadId: "saved-session" });
       const resumed = yield* fake.takeCall("session/resume");
+      assert.isTrue(harness.session.canResumeAfterRestart);
       assert.strictEqual(resumed.params.sessionId, "saved-session");
       yield* harness.awaitEventOf(
         "provider_session.updated",
@@ -1008,6 +1009,7 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  // state:svc.lifecycle=running,killed
   it.effect.each([
     { resume: true, label: "resumes the saved session" },
     { resume: false, label: "starts a fresh session" },

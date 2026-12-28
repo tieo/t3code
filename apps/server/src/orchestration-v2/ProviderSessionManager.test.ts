@@ -2057,6 +2057,12 @@ it.effect.each([
   },
   { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
   {
+    resume: "restart resume without turn resume",
+    supportsNativeResume: false,
+    canResumeAfterRestart: true,
+    minutes: 2,
+  },
+  {
     resume: "turn resume but no restart resume",
     supportsNativeResume: true,
     canResumeAfterRestart: false,
