@@ -828,6 +828,7 @@ export const make = Effect.gen(function* () {
               runId,
               completedAtMs: DateTime.toEpochMillis(thread.latestRunCompletedAt),
               human: thread.humanPrompt,
+              hasHumanParticipation: thread.hasHumanParticipation,
               text: thread.latestAssistantTextTail ?? "",
               hasOutput: thread.hasReviewOutput === true && thread.latestRunQuiet !== true,
               declaration: thread.attentionDeclaration,

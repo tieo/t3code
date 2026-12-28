@@ -69,6 +69,7 @@ export function decideThreadAttention(input: {
   readonly runId: RunId;
   readonly completedAtMs?: number;
   readonly human: boolean;
+  readonly hasHumanParticipation?: boolean | undefined;
   readonly text: string;
   readonly hasOutput: boolean;
   readonly declaration?: typeof ThreadAttentionDeclaration.Type | undefined;
@@ -123,6 +124,11 @@ export function decideThreadAttention(input: {
 
   if (vote === "result") {
     if (receipt) return current("maybe");
+    // Purely automated agent-launched threads without human participation collapse into
+    // Maybe unless they produced review output (attachments/HTML) or ask for input.
+    if (input.hasHumanParticipation === false && !human && !input.hasOutput) {
+      return current("maybe");
+    }
     if (declaredSummary) return current("result", declaredSummary);
     if (human || input.hasOutput) return current("result");
     return current("maybe");
