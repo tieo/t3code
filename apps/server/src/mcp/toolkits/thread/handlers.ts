@@ -384,6 +384,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             modelSelection: thread.modelSelection,
             pendingModelSelection: thread.pendingModelSelection ?? null,
             compactWindowTokens: compactWindowTokens ?? null,
+            compactWindowSupported: yield* compactWindowSupported(thread.modelSelection.instanceId),
             message: "Compaction window saved.",
           };
         }
@@ -429,6 +430,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             compactWindowTokens === undefined
               ? (thread.compactWindowTokens ?? null)
               : compactWindowTokens,
+          compactWindowSupported: yield* compactWindowSupported(activeModelSelection.instanceId),
           status: pending ? ("pending" as const) : ("applied" as const),
           modelSelection: activeModelSelection,
           pendingModelSelection,
