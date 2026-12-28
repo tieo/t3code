@@ -496,6 +496,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
   t3_job_start: tool(["Start", "Starting", "Started", "a background job"], "schedule-run"),
+  t3_job_list: tool(["List", "Listing", "Listed", "background jobs"], "schedule-list"),
   t3_job_stop: tool(["Stop", "Stopping", "Stopped", "a background job"], "task-cancel"),
   t3_thread_activity: tool(["Read", "Reading", "Read", "thread activity"], "thread-read"),
   t3_provider_add: tool(["Add", "Adding", "Added", "a provider instance"], "environment-update"),

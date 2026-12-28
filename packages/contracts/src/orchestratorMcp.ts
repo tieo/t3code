@@ -1531,7 +1531,43 @@ export const OrchestratorMcpJobStartResult = Schema.Struct({
 });
 export type OrchestratorMcpJobStartResult = typeof OrchestratorMcpJobStartResult.Type;
 
-export const OrchestratorMcpJobStopInput = Schema.Struct({ jobId: T3JobId });
+export const T3JobStatus = Schema.Literals([
+  "running",
+  "exited",
+  "failed",
+  "timed_out",
+  "stopped",
+  "lost",
+]);
+export type T3JobStatus = typeof T3JobStatus.Type;
+
+export const OrchestratorMcpJobListInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: Schema.optional(ThreadId),
+  statuses: Schema.optional(Schema.Array(T3JobStatus).check(Schema.isMaxLength(6))),
+  limit: Schema.optional(clampedPositiveInt(100)),
+});
+export type OrchestratorMcpJobListInput = typeof OrchestratorMcpJobListInput.Type;
+
+const OrchestratorMcpJobListItem = Schema.Struct({
+  jobId: T3JobId,
+  label: Schema.NullOr(Schema.String),
+  threadId: ThreadId,
+  status: T3JobStatus,
+  startedAt: IsoDateTime,
+  endedAt: Schema.NullOr(IsoDateTime),
+  exitCode: Schema.NullOr(Schema.Int),
+  outputPath: TrimmedNonEmptyString,
+});
+export const OrchestratorMcpJobListResult = Schema.Struct({
+  jobs: Schema.Array(OrchestratorMcpJobListItem),
+});
+export type OrchestratorMcpJobListResult = typeof OrchestratorMcpJobListResult.Type;
+
+export const OrchestratorMcpJobStopInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  jobId: T3JobId,
+});
 export type OrchestratorMcpJobStopInput = typeof OrchestratorMcpJobStopInput.Type;
 
 export const OrchestratorMcpJobStopResult = Schema.Struct({
