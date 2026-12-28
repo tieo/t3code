@@ -7911,11 +7911,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: ATTENTION_TURN_CHANGED_MESSAGE,
         });
       }
-      if (command.attention && thread.attention?.runId === command.attention.runId) return;
+      if (
+        command.attention &&
+        thread.attention?.runId === command.attention.runId &&
+        (thread.attentionFeedback?.move.runId === command.attention.runId ||
+          (thread.attention.kind === command.attention.kind &&
+            thread.attention.sourceRunId === command.attention.sourceRunId &&
+            thread.attention.summary === command.attention.summary))
+      )
+        return;
       if (
         declaration &&
         thread.attentionDeclaration?.runId === declaration.runId &&
-        thread.attentionDeclaration.vote === declaration.vote
+        thread.attentionDeclaration.vote === declaration.vote &&
+        thread.attentionDeclaration.summary === declaration.summary
       )
         return;
     }

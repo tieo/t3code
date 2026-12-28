@@ -22,6 +22,7 @@ import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-lab
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
 import {
+  CircleCheckIcon,
   CircleDashedIcon,
   CircleStopIcon,
   GitBranchIcon,
@@ -42,6 +43,29 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+export function attentionSummaryNowItem(
+  attention: {
+    readonly kind: "input" | "result";
+    readonly label: Parameters<MessageResolver>[0];
+    readonly summary: string;
+  } | null,
+  resolve: MessageResolver = mSource,
+): ThreadNowItem | null {
+  if (attention === null) return null;
+  return {
+    id: `thread-attention:${attention.kind}`,
+    icon:
+      attention.kind === "input" ? (
+        <MessageCircleIcon className="text-info-foreground" />
+      ) : (
+        <CircleCheckIcon className="text-muted-foreground" />
+      ),
+    title: resolve(attention.label),
+    description: attention.summary,
+    wrap: true,
+  };
+}
 
 export function extensionStatusBannerItem(
   statuses: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>,

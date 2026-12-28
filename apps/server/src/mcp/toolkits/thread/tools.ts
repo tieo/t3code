@@ -302,8 +302,11 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 const ThreadAttentionTool = Tool.make("t3_thread_attention", {
   ...commandTool,
   description:
-    "Declare what this turn leaves for the human before your final reply. input: their action is needed. result: a new answer, change or deliverable to inspect. nothing: routine traffic, duplicate or agent work. A declaration never answers an open request.",
-  parameters: Schema.Struct({ vote: ThreadAttentionVote }),
+    "Declare what this thread now leaves for the human before your final reply. input: the human must answer or act (requires standalone `summary` of the exact question or action; prefer `ask_decision` for decisions). result: a new answer, change, or deliverable for the human to read or inspect (requires standalone `summary` of what changed or is ready). nothing: routine traffic, agent relays, waits on other sessions, or work with nothing for the human now (clears any earlier non-card input/result). A declaration never answers an open request.",
+  parameters: Schema.Struct({
+    vote: ThreadAttentionVote,
+    summary: Schema.optional(Schema.String),
+  }),
   success: Schema.Struct({ runId: RunId }),
 })
   .annotate(Tool.Readonly, true)

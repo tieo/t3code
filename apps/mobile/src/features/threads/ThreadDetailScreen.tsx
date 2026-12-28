@@ -225,6 +225,8 @@ import {
   appendAcceptedThreadMessages,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
+import { activeThreadAttentionSummary } from "@t3tools/client-runtime/state/thread-status";
+import { AppText as Text } from "../../components/ui/AppText";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -2256,7 +2258,30 @@ function ThreadDetailBody(
                           />
                         ) : null}
                       </Animated.View>
-                    ) : null}
+                    ) : (
+                      (() => {
+                        const attentionSummary = activeThreadAttentionSummary(props.selectedThread);
+                        if (attentionSummary === null) return null;
+                        return (
+                          <View className="shrink-0 px-4 pb-2">
+                            <View className="gap-1 rounded-2xl border border-border-subtle bg-card-alt px-3.5 py-2.5">
+                              <Text
+                                className={
+                                  attentionSummary.kind === "input"
+                                    ? "font-t3-bold text-2xs text-accent-foreground"
+                                    : "font-t3-bold text-2xs text-foreground-muted"
+                                }
+                              >
+                                {messages(attentionSummary.label)}
+                              </Text>
+                              <Text className="font-sans text-xs leading-normal text-foreground">
+                                {attentionSummary.summary}
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })()
+                    )}
                   </ComposerPanels>
                 </View>
 

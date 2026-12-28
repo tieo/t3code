@@ -39,6 +39,8 @@ export interface ThreadNowItem {
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
   readonly details?: ReactNode;
+  /** Wrap long standalone summaries across lines instead of clipping them to one row. */
+  readonly wrap?: boolean;
 }
 
 /** Matches ThreadStatusLine, so every line at the end of the timeline reads as one family. */
@@ -79,7 +81,10 @@ function ThreadNowLine({
         >
           <span
             aria-hidden
-            className="flex size-3.5 shrink-0 self-center items-center justify-center"
+            className={cn(
+              "flex size-3.5 shrink-0 items-center justify-center",
+              item.wrap ? "mt-0.5 self-start" : "self-center",
+            )}
           >
             {item.icon}
           </span>
@@ -88,7 +93,7 @@ function ThreadNowLine({
             role={announce ? "alert" : undefined}
             dir="auto"
             ref={textRef}
-            className="min-w-0 truncate"
+            className={cn("min-w-0", item.wrap ? "whitespace-normal wrap-break-word" : "truncate")}
           >
             {item.title}
             {item.description ? (

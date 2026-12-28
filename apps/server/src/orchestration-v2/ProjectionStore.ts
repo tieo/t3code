@@ -2893,10 +2893,12 @@ function shellAttention(
     declaration.vote === "result"
   )
     return thread.attention;
+  const inputWithSummary = declaration.vote === "input" && declaration.summary?.trim();
   return {
     runId,
     sourceRunId: runId,
-    kind: declaration.vote === "input" ? "input" : "unclassified",
+    kind: inputWithSummary ? "input" : "unclassified",
+    ...(inputWithSummary ? { summary: inputWithSummary } : {}),
   };
 }
 
