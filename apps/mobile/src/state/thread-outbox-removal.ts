@@ -16,11 +16,7 @@ import {
 async function cleanUpRemovedMessages(
   removedMessages: ReadonlyArray<QueuedThreadMessage>,
 ): Promise<void> {
-  // Dynamic import: a static import of ./threads cycles back through
-  // state/server and state/session into connection/runtime while that module
-  // is still initializing, so its eager session atoms saw an undefined
-  // runtime in the release bundle. Removal runs after startup, when both
-  // modules are initialized, so the held-backup cancel fires unchanged.
+  // Load threads after startup so its session import cannot cycle through runtime initialization.
   const heldBackups = removedMessages.flatMap((message) =>
     message.heldBackup ? [message.heldBackup] : [],
   );
