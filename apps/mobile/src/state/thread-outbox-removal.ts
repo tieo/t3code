@@ -1,8 +1,10 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { appAtomRegistry } from "./atom-registry";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
+import { threadEnvironment } from "./threads";
 import {
   clearComposerDraft,
   composerDraftsAtom,
@@ -15,6 +17,19 @@ import {
 async function cleanUpRemovedMessages(
   removedMessages: ReadonlyArray<QueuedThreadMessage>,
 ): Promise<void> {
+  for (const message of removedMessages) {
+    const held = message.heldBackup;
+    if (!held) continue;
+    void runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.cancelQueuedMessage,
+      {
+        environmentId: held.environmentId,
+        input: { threadId: held.threadId, messageId: held.messageId },
+      },
+      { reportFailure: false },
+    );
+  }
   const attachments: Array<Parameters<typeof scheduleUnusedComposerAttachmentCleanup>[0][number]> =
     removedMessages.flatMap((message) => message.attachments);
   const removedCreations = removedMessages.filter((message) => message.creation !== undefined);

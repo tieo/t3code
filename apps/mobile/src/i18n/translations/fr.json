@@ -8266,6 +8266,7 @@
   ],
   "fb3e47fd490abb12": "Effacer la recherche de fils",
   "fb555d221dba261b": [["count", "plural", { "one": ["Touchez deux fois pour afficher ", ["count"], " appel d’outil."], "other": ["Touchez deux fois pour afficher ", ["count"], " appels d’outils."] }]],
+  "fb668323efd5a7f3": "Held at backup inbox",
   "fb66d39aaa1fec32": ["Ouvrir la discussion annexe ", ["title"], ", approbation requise"],
   "fb761922741fe1c4": "Délai dépassé pour la désinscription de l’appareil mobile du relais.",
   "fb7f161a96a63695": "Chargement du diff…",

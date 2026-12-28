@@ -7999,6 +7999,7 @@
   ],
   "fb3e47fd490abb12": "Rensa trådsökningen",
   "fb555d221dba261b": [["count", "plural", { "one": ["Dubbeltryck för att visa ", ["count"], " verktygsanrop."], "other": ["Dubbeltryck för att visa ", ["count"], " verktygsanrop."] }]],
+  "fb668323efd5a7f3": "Held at backup inbox",
   "fb66d39aaa1fec32": ["Öppna sidochatten ", ["title"], ", behöver godkännande"],
   "fb761922741fe1c4": "Tidsgränsen nåddes vid avregistrering av mobil enhet hos reläet.",
   "fb7f161a96a63695": "Läser in diff…",

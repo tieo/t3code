@@ -7317,6 +7317,7 @@
   "fb3d7fe2ca54e8d6": [["status", "select", { "completed": "已重新排序排队运行", "declined": "已拒绝重新排序排队运行", "failed": "重新排序排队运行失败", "inProgress": "正在重新排序排队运行", "other": "正在重新排序排队运行", "stopped": "已停止重新排序排队运行" }]],
   "fb3e47fd490abb12": "清除会话搜索",
   "fb555d221dba261b": [["count", "plural", { "other": ["轻点两下以显示 ", ["count"], " 个工具调用。"] }]],
+  "fb668323efd5a7f3": "Held at backup inbox",
   "fb66d39aaa1fec32": ["打开侧聊 ", ["title"], "，需要批准"],
   "fb761922741fe1c4": "中继注销移动设备超时。",
   "fb7f161a96a63695": "正在加载差异…",

@@ -11025,7 +11025,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Idle compaction gives the agent no turn in which to keep its thread open again.
     if (
       projection.thread.settledOverride !== null &&
-      command.idleCompaction !== "beforeCacheExpires"
+      command.idleCompaction !== "beforeCacheExpires" &&
+      command.dispatchMode.type !== "hold_in_queue"
     ) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
@@ -11052,7 +11053,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // Inv-1: Any message dispatch (user or wake/automatic) that schedules or starts a run
     // atomically wakes the thread so a running or queued thread never stays snoozed.
-    if (projection.thread.snoozedUntil != null) {
+    if (projection.thread.snoozedUntil != null && command.dispatchMode.type !== "hold_in_queue") {
       const now = yield* DateTime.now;
       const thread = withSnoozeWake(
         {
@@ -11105,6 +11106,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
     if (
       !isNativeMaintenanceCommand(command) &&
+      command.dispatchMode.type !== "hold_in_queue" &&
       (seedsUntitledThread ||
         (command.createdBy === "user" &&
           // A draft opened by `/compact` is titled after it, so only a chosen title stays here.
@@ -11818,11 +11820,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       collectingJobResultsBehind ??
       queuedAhead;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
+    const holdingInQueue = dispatchMode.type === "hold_in_queue";
     const startsOrQueuesRun =
+      holdingInQueue ||
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    const shouldQueue = holdingInQueue || (queueBehindRun !== undefined && startsOrQueuesRun);
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -11871,7 +11875,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
     const heldRunsToRelease = new Set(
-      ((sentByUserFromClient && !options?.preserveQueueHold) || replacesFailedSeat) &&
+      !holdingInQueue &&
+        ((sentByUserFromClient && !options?.preserveQueueHold) || replacesFailedSeat) &&
         startsOrQueuesRun &&
         !worktreeSetupUnresolved &&
         limitedRunToQueueBehind === undefined
@@ -11879,6 +11884,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (run) =>
               run.status === "queued" &&
               run.queueHeld === true &&
+              run.queueHoldReason !== "backup" &&
               (sentByUserFromClient || run.queueHoldReason === "failure"),
           )
         : [],
@@ -11982,7 +11988,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.providerThreads.find(
               (candidate) => candidate.id === queueBehindRun.providerThreadId,
             ));
-      if (queueProviderThread === undefined) {
+      if (queueProviderThread === undefined && !holdingInQueue) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -11995,15 +12001,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const now = yield* DateTime.now;
       const ordinal = nextRunOrdinal(projection);
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
-      const targetProviderThread = freshContext
-        ? undefined
-        : modelSelection.instanceId === queueProviderThread.providerInstanceId
-          ? queueProviderThread
-          : rootProviderThreadsForProvider(
-              projection,
-              modelSelection.instanceId,
-              yield* readProviderThreadsRetiredByCompaction(projection),
-            )[0];
+      const targetProviderThread =
+        freshContext || queueProviderThread === undefined
+          ? undefined
+          : modelSelection.instanceId === queueProviderThread.providerInstanceId
+            ? queueProviderThread
+            : rootProviderThreadsForProvider(
+                projection,
+                modelSelection.instanceId,
+                yield* readProviderThreadsRetiredByCompaction(projection),
+              )[0];
       const queuedAdapter = yield* providerAdapters
         .get(modelSelection.instanceId)
         .pipe(mapDispatchError(command));
@@ -12134,33 +12141,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate) => candidate.queueHeld === true && candidate.queueHoldReason !== undefined,
       )?.queueHoldReason;
       const queuedHoldFields =
-        worktreeMissingRun !== undefined
-          ? { queueHeld: true as const, queueHoldReason: "failure" as const, queueHeldAt: now }
-          : failedRunToQueueBehind !== undefined
-            ? {
-                queueHeld: true as const,
-                queueHoldReason: failedRunToQueueBehind.reason,
-                queueHeldAt: now,
-              }
-            : // A steer the restart cut off waits behind whatever the restart resumes, and startup
-              // recovery or that resumed run's completion releases it; the provider's history
-              // already said it never got the steer, or could not say.
-              steerFollowUpSource?.status === "cancelled" &&
-                command.steerFollowUpAfterRestart === true
-              ? { queueHeld: true as const, queueHoldReason: "restart" as const, queueHeldAt: now }
-              : stoppedFollowUp ||
-                  (heldRunsToRelease.size === 0 &&
-                    queueIsHeld &&
-                    !skipsInheritedHold &&
-                    queuedRunStop?.skipsHeldQueue !== true)
+        dispatchMode.type === "hold_in_queue"
+          ? { queueHeld: true as const, queueHoldReason: dispatchMode.reason, queueHeldAt: now }
+          : worktreeMissingRun !== undefined
+            ? { queueHeld: true as const, queueHoldReason: "failure" as const, queueHeldAt: now }
+            : failedRunToQueueBehind !== undefined
+              ? {
+                  queueHeld: true as const,
+                  queueHoldReason: failedRunToQueueBehind.reason,
+                  queueHeldAt: now,
+                }
+              : // A steer the restart cut off waits behind whatever the restart resumes, and startup
+                // recovery or that resumed run's completion releases it; the provider's history
+                // already said it never got the steer, or could not say.
+                steerFollowUpSource?.status === "cancelled" &&
+                  command.steerFollowUpAfterRestart === true
                 ? {
                     queueHeld: true as const,
-                    ...(carriedHoldReason === undefined
-                      ? {}
-                      : { queueHoldReason: carriedHoldReason }),
+                    queueHoldReason: "restart" as const,
                     queueHeldAt: now,
                   }
-                : {};
+                : stoppedFollowUp ||
+                    (heldRunsToRelease.size === 0 &&
+                      queueIsHeld &&
+                      !skipsInheritedHold &&
+                      queuedRunStop?.skipsHeldQueue !== true)
+                  ? {
+                      queueHeld: true as const,
+                      ...(carriedHoldReason === undefined
+                        ? {}
+                        : { queueHoldReason: carriedHoldReason }),
+                      queueHeldAt: now,
+                    }
+                  : {};
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,
@@ -17801,7 +17814,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return "has a running turn";
       }
-      if (projection.runs.some((run) => run.status === "queued")) {
+      if (
+        projection.runs.some((run) => run.status === "queued" && run.queueHoldReason !== "backup")
+      ) {
         return "has a queued run";
       }
       if (
