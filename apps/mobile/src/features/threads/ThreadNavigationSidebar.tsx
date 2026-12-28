@@ -1,4 +1,4 @@
-import { CardsButton } from "./CardsScreen";
+import { CardsButton } from "./CardsButton";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {

@@ -227,7 +227,7 @@ import {
 } from "./pending-thread-feed";
 import { activeThreadAttentionSummary } from "@t3tools/client-runtime/state/thread-status";
 import { AppText as Text } from "../../components/ui/AppText";
-import { CardsButton } from "./CardsScreen";
+import { CardsButton } from "./CardsButton";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";

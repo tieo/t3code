@@ -34,18 +34,6 @@ import { PendingApprovalCard } from "./PendingApprovalCard";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
-export function CardsButton(props: { readonly scope?: ScopedThreadRef }) {
-  const gt = useGT();
-  const navigation = useNavigation();
-  return (
-    <Button
-      label={gt`Cards`}
-      icon="square.grid.2x2"
-      onPress={() => navigation.navigate("Cards", props.scope ? { scope: props.scope } : {})}
-    />
-  );
-}
-
 export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadRef }>) {
   const navigation = useNavigation();
   const gt = useGT();

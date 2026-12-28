@@ -1,4 +1,4 @@
-import { CardsButton } from "../threads/CardsScreen";
+import { CardsButton } from "../threads/CardsButton";
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
