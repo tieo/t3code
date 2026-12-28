@@ -1,3 +1,6 @@
+import { GuestPendingMessages } from "./GuestShareControls";
+import { ExpandedImageDialog } from "./ExpandedImageDialog";
+import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -56,21 +59,17 @@ export default function AttentionDeckDialog({
     () =>
       createAttentionDeckAtom({
         threadShellsAtom: environmentThreadShells.threadShellsAtom,
+        quietThreadAtom: environmentThreadDetails.quietThreadAtom,
         pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
         ...(environmentId && threadId ? { scope: { environmentId, threadId } } : {}),
       }),
     [environmentId, threadId],
   );
   const deck = useAtomValue(atom);
-  const [position, setPosition] = useState(0);
-  const { card, items, index, snoozedCount } = attentionPage(
-    deck,
-    selected,
-    snoozed,
-    selected ? position : 0,
-  );
+  const [previous, setPrevious] = useState(deck);
+  const { card, items, index, snoozedCount } = attentionPage(deck, selected, snoozed, previous);
   if (card && !deck.loading && card.key !== selected) setSelected(card.key);
-  if (index !== position && !deck.loading) setPosition(index);
+  if (deck !== previous && !deck.loading) setPrevious(deck);
   const choose = (item: AttentionCard | undefined) => {
     if (item) {
       setSelected(item.key);
@@ -238,6 +237,7 @@ function CardDetail({
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const { settleThread, snoozeThread, unsnoozeThread } = useThreadActions();
   const startTurn = useOrchestrationCommand(startComposerTurn);
+  const [image, setImage] = useState<ExpandedImagePreview | null>(null);
   const [sending, setSending] = useState(false);
   const promptRef = useRef("");
   const composerRef = useRef(null);
@@ -351,6 +351,17 @@ function CardDetail({
               onAdvance={handlers.onAdvanceActivePendingUserInput}
               onDismiss={handlers.onDismissUserInput}
             />
+          ) : card.guest ? (
+            <>
+              <GuestPendingMessages
+                threadRef={ref}
+                messageId={card.guest.message.id}
+                onImageExpand={setImage}
+              />
+              {image ? (
+                <ExpandedImageDialog preview={image} onClose={() => setImage(null)} />
+              ) : null}
+            </>
           ) : approval ? (
             <ApprovalCard
               approval={approval}
@@ -370,63 +381,65 @@ function CardDetail({
           )}
         </div>
       </div>
-      <div className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-end gap-2">
-          {question && question.allowCustomAnswer !== false ? (
-            <div className="min-w-48 flex-1">
-              <Textarea
-                rows={2}
-                placeholder={gt`Your answer`}
-                aria-label={gt`Your answer`}
-                disabled={disabled}
-                value={draft.activePendingProgress?.customAnswer ?? ""}
-                onChange={(event) =>
-                  handlers.onChangeActivePendingUserInputCustomAnswer(
-                    question.id,
-                    event.target.value,
-                  )
-                }
-              />
-            </div>
-          ) : null}
-          {question ? (
-            <Button
-              disabled={
-                disabled ||
-                missing === questionIndex ||
-                (!draft.activePendingResolvedAnswers && missing === null)
-              }
-              onClick={handlers.onAdvanceActivePendingUserInput}
-            >
-              {missing === null ? gt`Submit answers` : gt`Next question`}
-            </Button>
-          ) : (
-            <>
-              <div className="min-w-40 flex-1">
+      {card.guest ? null : (
+        <div className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-end gap-2">
+            {question && question.allowCustomAnswer !== false ? (
+              <div className="min-w-48 flex-1">
                 <Textarea
                   rows={2}
-                  placeholder={gt`Reply`}
-                  aria-label={gt`Reply`}
-                  value={reply}
-                  disabled={!allowed || sending}
-                  onChange={(event) => onReply(event.target.value)}
+                  placeholder={gt`Your answer`}
+                  aria-label={gt`Your answer`}
+                  disabled={disabled}
+                  value={draft.activePendingProgress?.customAnswer ?? ""}
+                  onChange={(event) =>
+                    handlers.onChangeActivePendingUserInputCustomAnswer(
+                      question.id,
+                      event.target.value,
+                    )
+                  }
                 />
               </div>
+            ) : null}
+            {question ? (
               <Button
-                disabled={!allowed || sending || !reply.trim()}
-                onClick={() => void send()}
-              >{gt`Send`}</Button>
-              {card.kind === "result" || card.kind === "failure" ? (
+                disabled={
+                  disabled ||
+                  missing === questionIndex ||
+                  (!draft.activePendingResolvedAnswers && missing === null)
+                }
+                onClick={handlers.onAdvanceActivePendingUserInput}
+              >
+                {missing === null ? gt`Submit answers` : gt`Next question`}
+              </Button>
+            ) : (
+              <>
+                <div className="min-w-40 flex-1">
+                  <Textarea
+                    rows={2}
+                    placeholder={gt`Reply`}
+                    aria-label={gt`Reply`}
+                    value={reply}
+                    disabled={!allowed || sending}
+                    onChange={(event) => onReply(event.target.value)}
+                  />
+                </div>
                 <Button
-                  variant="outline"
-                  disabled={!allowed || !!reply.trim()}
-                  onClick={() => void triage("settle")}
-                >{gt`Settle`}</Button>
-              ) : null}
-            </>
-          )}
+                  disabled={!allowed || sending || !reply.trim()}
+                  onClick={() => void send()}
+                >{gt`Send`}</Button>
+                {card.kind === "result" || card.kind === "failure" ? (
+                  <Button
+                    variant="outline"
+                    disabled={!allowed || sending || !!reply.trim()}
+                    onClick={() => void triage("settle")}
+                  >{gt`Settle`}</Button>
+                ) : null}
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

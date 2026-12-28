@@ -2313,6 +2313,16 @@ export function PendingGuestMessageRow(props: {
   readonly message: ThreadGuestMessage;
 }) {
   const { threadRef } = useActions();
+  return <GuestMessageContent {...props} threadRef={threadRef} />;
+}
+export function GuestMessageContent({
+  threadRef,
+  ...props
+}: {
+  threadRef: ScopedThreadRef;
+  guestName: string;
+  message: ThreadGuestMessage;
+}) {
   // Inside the pending bubble's 14 pt padding and 1 pt border.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40 - 30);
   return (

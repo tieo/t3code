@@ -1,3 +1,6 @@
+import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar";
+import { MessageAttachmentList } from "./ThreadFeed";
+import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -13,7 +16,7 @@ import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppBar } from "../../components/ui/AppBar";
@@ -52,6 +55,7 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
     () =>
       createAttentionDeckAtom({
         threadShellsAtom: environmentThreadShells.threadShellsAtom,
+        quietThreadAtom: environmentThreadDetails.quietThreadAtom,
         pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
         ...route.params,
       }),
@@ -61,15 +65,10 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
   const [replies, setReplies] = useState<Record<string, string>>({});
-  const [position, setPosition] = useState(0);
-  const { card, items, index, snoozedCount } = attentionPage(
-    deck,
-    key,
-    snoozed,
-    key ? position : 0,
-  );
+  const [previous, setPrevious] = useState(deck);
+  const { card, items, index, snoozedCount } = attentionPage(deck, key, snoozed, previous);
   if (card && !deck.loading && card.key !== key) setKey(card.key);
-  if (index !== position && !deck.loading) setPosition(index);
+  if (deck !== previous && !deck.loading) setPrevious(deck);
   const [expanded, setExpanded] = useState(false);
   const openThread = useOpenLinkedThread();
   const select = (i: number) => setKey(items.at(i % items.length)?.key ?? null);
@@ -205,6 +204,7 @@ function CardBody({
   const body = useAtomValue(
     useMemo(() => createAttentionTextAtom(card, environmentThreadDetails), [card]),
   );
+  const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(false);
   const send = async () => {
@@ -253,7 +253,25 @@ function CardBody({
           keyboardShouldPersistTaps="handled"
           contentContainerClassName="gap-3"
         >
-          {card.kind === "approval" && approval ? (
+          {card.guest ? (
+            <>
+              <ThreadGuestPendingMessage
+                threadRef={card}
+                guestName={card.guest.name ?? gt`Guest`}
+                message={card.guest.message}
+                bubbleMaxWidth="100%"
+                renderAttachments={(attachments) => (
+                  <MessageAttachmentList
+                    attachments={attachments}
+                    environmentId={card.environmentId}
+                    onPressPreview={setPreview}
+                    onPlaybackStart={Keyboard.dismiss}
+                  />
+                )}
+              />
+              <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
+            </>
+          ) : card.kind === "approval" && approval ? (
             <PendingApprovalCard
               environmentId={card.environmentId}
               canOperateThread={canOperate}
@@ -294,7 +312,11 @@ function CardBody({
             />
           ) : null}
           {card.kind === "failure" || card.kind === "result" ? (
-            <Button label={gt`Settle`} onPress={() => void actions.settleThread(card.thread)} />
+            <Button
+              disabled={sending || !!reply.trim()}
+              label={gt`Settle`}
+              onPress={() => void actions.settleThread(card.thread)}
+            />
           ) : null}
         </View>
       ) : null}

@@ -2,6 +2,7 @@ import { attentionDeck, attentionPage } from "./attentionDeck.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
+  GuestMessageId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -699,9 +700,23 @@ it("counts every question across requests and environments without duplicating a
   expect(read).toHaveBeenCalledTimes(2);
   expect(deck.items.map((item) => item.questionIndex)).toEqual([0, 1, 0, 0, 1, 0]);
   expect(new Set(deck.items.map((item) => item.key)).size).toBe(6);
-  expect(attentionPage(deck, deck.items[4]!.key, false, 1).index).toBe(4);
-  expect(attentionPage(deck, "removed", false, 2).index).toBe(2);
-  expect(attentionPage(deck, "removed", false, 6).index).toBe(5);
+  expect(attentionPage(deck, deck.items[4]!.key, false).index).toBe(4);
+  const batch = attentionDeck(
+    [shell],
+    () => ({ approvals: [], userInputs: [request("sizes", 4), request("more", 4)] }),
+    thread.createdAt,
+  );
+  const remaining = { items: batch.items.slice(4), loading: false };
+  expect(attentionPage(remaining, batch.items[3]!.key, false, batch).card).toBe(batch.items[4]);
+  expect(attentionPage(remaining, batch.items[7]!.key, false, batch).index).toBe(3);
+  expect(
+    attentionPage(
+      { ...remaining, items: remaining.items.slice(0, 2) },
+      batch.items[7]!.key,
+      false,
+      batch,
+    ).index,
+  ).toBe(1);
   expect(
     attentionDeck(rows, read, thread.createdAt, {
       threadId: shell.id,
@@ -732,4 +747,36 @@ it("includes a request for a reply without a runtime question and leaves routine
   expect(read).not.toHaveBeenCalled();
   expect(deck.items.map((item) => item.kind)).toEqual(["input"]);
   expect(deck.loading).toBe(false);
+});
+
+it("shows each pending guest message even on a settled thread", () => {
+  const thread = {
+    ...presentThreadShell(EnvironmentId.make("local"), v2ThreadShell),
+    pendingGuestMessageCount: 2,
+    settledOverride: "settled" as const,
+  };
+  const messages = (["pending", "sent", "pending"] as const).map((status, i) => ({
+    status,
+    text: "Guest " + i,
+    id: GuestMessageId.make("message-" + i),
+    submittedAt: thread.createdAt,
+  }));
+  const deck = attentionDeck(
+    [thread],
+    () => null,
+    thread.createdAt,
+    undefined,
+    () => ({ guestName: "Guest", messages }),
+  );
+  expect(deck.loading).toBe(false);
+  expect(deck.items.map((item) => item.guest?.message.id)).toEqual(["message-0", "message-2"]);
+  expect(
+    attentionDeck(
+      [thread],
+      () => null,
+      thread.createdAt,
+      undefined,
+      () => null,
+    ).loading,
+  ).toBe(true);
 });
