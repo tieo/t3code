@@ -56,7 +56,6 @@ import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { useWrappedUnopened } from "../../state/wrappedNotice.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import type { UsageRoutes } from "../../routes.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
