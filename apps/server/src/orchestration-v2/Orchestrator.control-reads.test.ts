@@ -6669,3 +6669,532 @@ it.effect(
       ),
     ),
 );
+
+// state:agent.session=idle,running
+it.effect(
+  "reconciles stale provider-native subagents on later run completion while preserving live background waits",
+  () => {
+    let backgroundBusy = true;
+    const observedProbeOptions: Array<{ readonly includeSubagents?: boolean } | undefined> = [];
+    const probeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+      ...adapter,
+      openSession: (input) =>
+        Effect.gen(function* () {
+          const openedAt = yield* DateTime.now;
+          return {
+            instanceId,
+            driver: adapter.driver,
+            providerSessionId: input.providerSessionId,
+            providerSession: {
+              id: input.providerSessionId,
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              status: "ready" as const,
+              cwd: process.cwd(),
+              model: modelSelection.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: openedAt,
+              updatedAt: openedAt,
+              lastError: null,
+            },
+            events: Stream.never,
+            hasPendingBackgroundWorkForThread: (_providerThread, options) =>
+              Effect.sync(() => {
+                observedProbeOptions.push(options);
+                return backgroundBusy;
+              }),
+            ensureThread: () => Effect.die("unused"),
+            resumeThread: () => Effect.die("unused"),
+            readThreadSnapshot: () => Effect.die("unused"),
+            rollbackThread: () => Effect.die("unused"),
+            forkThread: () => Effect.die("unused"),
+            startTurn: () => Effect.die("unused"),
+            steerTurn: () => Effect.die("unused"),
+            interruptTurn: () => Effect.die("unused"),
+            respondToRuntimeRequest: () => Effect.die("unused"),
+            close: () => Effect.void,
+          };
+        }),
+    };
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const sessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const earlier = DateTime.subtract(now, { minutes: 5 });
+      const threadId = ThreadId.make("thread:stale-native-reconcile");
+      const childThreadId = ThreadId.make("thread:stale-native-child");
+      const sessionId = ProviderSessionId.make("session:stale-native-reconcile");
+      const providerThreadId = ProviderThreadId.make("provider-thread:stale-native-reconcile");
+      const run1Id = RunId.make("run:stale-native:1");
+      const run2Id = RunId.make("run:stale-native:2");
+      const run1NodeId = NodeId.make("node:stale-native:root:1");
+      const staleNativeId = NodeId.make("node:stale-native:subagent:1");
+      const appOwnedId = NodeId.make("node:stale-native:app-owned:1");
+      const currentRunNativeId = NodeId.make("node:stale-native:current-run:3");
+      const importedRunlessId = NodeId.make("node:stale-native:runless:0");
+      const childRootNodeId = NodeId.make("node:stale-native:child-root");
+      const childTurnId = ProviderTurnId.make("provider-turn:stale-native:child");
+      const run1TurnId = ProviderTurnId.make("provider-turn:stale-native:1");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:stale-native-parent"),
+        threadId,
+        projectId: ProjectId.make("project:stale-native"),
+        title: "Stale native parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:stale-native-child"),
+        threadId: childThreadId,
+        projectId: ProjectId.make("project:stale-native"),
+        title: "Stale native child",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "provider",
+      });
+
+      const opened = yield* sessionManager.open({
+        threadId,
+        providerSessionId: sessionId,
+        modelSelection,
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        },
+      });
+      const providerThread = {
+        id: providerThreadId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: sessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: {
+          driver: adapter.driver,
+          nativeId: "native:stale-native-reconcile",
+          strength: "strong" as const,
+        },
+        nativeConversationHeadRef: null,
+        status: "idle" as const,
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        pendingBackgroundTasks: [],
+        createdAt: earlier,
+        updatedAt: earlier,
+      };
+      const baseRun = {
+        threadId,
+        providerInstanceId: instanceId,
+        providerThreadId,
+        modelSelection,
+        activeAttemptId: null,
+        requestedAt: earlier,
+        startedAt: earlier,
+        completedAt: earlier,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const run2 = {
+        ...baseRun,
+        id: run2Id,
+        ordinal: 2,
+        userMessageId: MessageId.make("msg:stale-native:2"),
+        rootNodeId: NodeId.make("node:stale-native:root:2"),
+        status: "running" as const,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("stale-native:session"),
+            type: "provider-session.attached",
+            threadId,
+            occurredAt: earlier,
+            payload: opened.providerSession,
+          },
+          {
+            id: EventId.make("stale-native:pt"),
+            type: "provider-thread.updated",
+            threadId,
+            providerInstanceId: instanceId,
+            occurredAt: earlier,
+            payload: providerThread,
+          },
+          {
+            id: EventId.make("stale-native:run1"),
+            type: "run.updated",
+            threadId,
+            runId: run1Id,
+            providerInstanceId: instanceId,
+            occurredAt: earlier,
+            payload: {
+              ...baseRun,
+              id: run1Id,
+              ordinal: 1,
+              userMessageId: MessageId.make("msg:stale-native:1"),
+              rootNodeId: run1NodeId,
+              status: "completed",
+            },
+          },
+          {
+            id: EventId.make("stale-native:run2"),
+            type: "run.updated",
+            threadId,
+            runId: run2Id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: run2,
+          },
+          {
+            id: EventId.make("stale-native:node:1"),
+            type: "node.updated",
+            threadId,
+            runId: run1Id,
+            nodeId: staleNativeId,
+            providerInstanceId: instanceId,
+            occurredAt: earlier,
+            payload: {
+              id: staleNativeId,
+              threadId,
+              runId: run1Id,
+              parentNodeId: run1NodeId,
+              rootNodeId: run1NodeId,
+              kind: "subagent",
+              status: "running",
+              countsForRun: false,
+              providerThreadId,
+              providerTurnId: run1TurnId,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: earlier,
+              completedAt: null,
+            },
+          },
+          {
+            id: EventId.make("stale-native:subagent:1"),
+            type: "subagent.updated",
+            threadId,
+            runId: run1Id,
+            nodeId: staleNativeId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            occurredAt: earlier,
+            payload: {
+              id: staleNativeId,
+              threadId,
+              runId: run1Id,
+              parentNodeId: run1NodeId,
+              origin: "provider_native",
+              createdBy: "agent",
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId,
+              nativeTaskRef: null,
+              prompt: "check cause c1",
+              title: "Cause c1",
+              model: null,
+              status: "running",
+              result: null,
+              startedAt: earlier,
+              completedAt: null,
+              updatedAt: earlier,
+            },
+          },
+          {
+            id: EventId.make("stale-native:item:1"),
+            type: "turn-item.updated",
+            threadId,
+            runId: run1Id,
+            nodeId: staleNativeId,
+            providerInstanceId: instanceId,
+            occurredAt: earlier,
+            payload: {
+              id: TurnItemId.make("turn-item:stale-native:1"),
+              type: "subagent",
+              threadId,
+              runId: run1Id,
+              nodeId: staleNativeId,
+              subagentId: staleNativeId,
+              origin: "provider_native",
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              providerThreadId,
+              providerTurnId: run1TurnId,
+              childThreadId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              prompt: "check cause c1",
+              title: "Cause c1",
+              status: "running",
+              result: null,
+              startedAt: earlier,
+              completedAt: null,
+              updatedAt: earlier,
+            },
+          },
+          {
+            id: EventId.make("stale-native:child-root-node"),
+            type: "node.updated",
+            threadId: childThreadId,
+            nodeId: childRootNodeId,
+            providerInstanceId: instanceId,
+            occurredAt: earlier,
+            payload: {
+              id: childRootNodeId,
+              threadId: childThreadId,
+              runId: null,
+              parentNodeId: null,
+              rootNodeId: childRootNodeId,
+              kind: "root_turn",
+              status: "running",
+              countsForRun: false,
+              providerThreadId: null,
+              providerTurnId: childTurnId,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: earlier,
+              completedAt: null,
+            },
+          },
+          {
+            id: EventId.make("stale-native:app-owned:1"),
+            type: "subagent.updated",
+            threadId,
+            runId: run1Id,
+            nodeId: appOwnedId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            occurredAt: earlier,
+            payload: {
+              id: appOwnedId,
+              threadId,
+              runId: run1Id,
+              parentNodeId: run1NodeId,
+              origin: "app_owned",
+              createdBy: "agent",
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "delegated child",
+              title: "Delegated",
+              model: null,
+              status: "running",
+              result: null,
+              startedAt: earlier,
+              completedAt: null,
+              updatedAt: earlier,
+            },
+          },
+          {
+            id: EventId.make("stale-native:runless:0"),
+            type: "subagent.updated",
+            threadId,
+            nodeId: importedRunlessId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            occurredAt: earlier,
+            payload: {
+              id: importedRunlessId,
+              threadId,
+              runId: null,
+              parentNodeId: run1NodeId,
+              origin: "provider_native",
+              createdBy: "agent",
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "imported native",
+              title: "Cause c4",
+              model: null,
+              status: "running",
+              result: null,
+              startedAt: earlier,
+              completedAt: null,
+              updatedAt: earlier,
+            },
+          },
+        ],
+      });
+
+      // Queue turn 3 behind turn 2 so its transition to starting proves run 2's handler finished.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("stale-native:queue-3"),
+        threadId,
+        messageId: MessageId.make("msg:stale-native:3"),
+        text: "turn 3",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queuedRun3 = (yield* projections.getThreadProjection(threadId)).runs.find(
+        (r) => r.status === "queued",
+      )!;
+      const run3Id = queuedRun3.id;
+
+      // Turn 2 completes while the live session still reports background subagent work: preserve.
+      const beforeRun2End = yield* eventSink.latestSequence({ threadId });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("stale-native:run2-done"),
+            type: "run.updated",
+            threadId,
+            runId: run2Id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: { ...run2, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({ threadId, afterSequence: beforeRun2End, eventType: "run.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === run3Id &&
+              event.payload.status === "starting",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      assert.isTrue(observedProbeOptions.some((opts) => opts?.includeSubagents === true));
+      const whileBusy = yield* projections.getThreadProjection(threadId);
+      assert.equal(whileBusy.subagents.find((s) => s.id === staleNativeId)?.status, "running");
+      assert.equal(whileBusy.subagents.find((s) => s.id === importedRunlessId)?.status, "running");
+
+      // Attach a native subagent owned by run 3 itself, then finish run 3 with no live work.
+      const run3Started = whileBusy.runs.find((r) => r.id === run3Id)!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("stale-native:current-run:3"),
+            type: "subagent.updated",
+            threadId,
+            runId: run3Id,
+            nodeId: currentRunNativeId,
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: currentRunNativeId,
+              threadId,
+              runId: run3Id,
+              parentNodeId: run3Started.rootNodeId!,
+              origin: "provider_native",
+              createdBy: "agent",
+              driver: adapter.driver,
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "just launched in run 3",
+              title: "Current run task",
+              model: null,
+              status: "running",
+              result: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+
+      backgroundBusy = false;
+      const beforeRun3End = yield* eventSink.latestSequence({ threadId });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("stale-native:run3-done"),
+            type: "run.updated",
+            threadId,
+            runId: run3Id,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: { ...run3Started, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({ threadId, afterSequence: beforeRun3End, eventType: "subagent.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "subagent.updated" &&
+              event.payload.id === staleNativeId &&
+              event.payload.status === "interrupted",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+
+      const afterClear = yield* projections.getThreadProjection(threadId);
+      assert.equal(afterClear.subagents.find((s) => s.id === staleNativeId)?.status, "interrupted");
+      assert.equal(afterClear.nodes.find((n) => n.id === staleNativeId)?.status, "interrupted");
+      assert.equal(
+        afterClear.turnItems.find(
+          (item) => item.type === "subagent" && item.subagentId === staleNativeId,
+        )?.status,
+        "interrupted",
+      );
+      assert.equal(
+        afterClear.subagents.find((s) => s.id === importedRunlessId)?.status,
+        "interrupted",
+      );
+      assert.equal(afterClear.subagents.find((s) => s.id === appOwnedId)?.status, "running");
+      assert.equal(
+        afterClear.subagents.find((s) => s.id === currentRunNativeId)?.status,
+        "running",
+      );
+
+      const childAfter = yield* projections.getThreadProjection(childThreadId);
+      assert.equal(childAfter.nodes.find((n) => n.id === childRootNodeId)?.status, "interrupted");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerDatabase,
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(layerDatabase),
+          ),
+          EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "stale-native-reconcile" },
+            ProviderAdapterRegistry.layerFromAdapters([probeAdapter]),
+            { databaseLayer: layerDatabase, runEffectWorker: false },
+          ),
+        ),
+      ),
+    );
+  },
+);

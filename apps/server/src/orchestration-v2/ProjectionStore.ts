@@ -1811,8 +1811,13 @@ export function emptyProjection<
   };
 }
 
-const isSnoozeBlockingRunStatus = (status: OrchestrationV2Run["status"]): boolean =>
-  status === "preparing" || status === "queued" || status === "starting" || status === "running";
+const isSnoozeBlockingRun = (
+  run: Pick<OrchestrationV2Run, "status" | "queueHoldReason">,
+): boolean =>
+  run.status === "preparing" ||
+  run.status === "starting" ||
+  run.status === "running" ||
+  (run.status === "queued" && run.queueHoldReason !== "backup");
 
 const clearThreadSnooze = (
   thread: OrchestrationV2AppThread,
@@ -1916,9 +1921,9 @@ export function applyToProjection(
     case "run.created":
     case "run.updated": {
       const previousRun = base.runs.find((run) => run.id === event.payload.id);
-      // Inv-1: Any preparing, queued, starting, or running run atomically clears thread snooze.
+      // Inv-1: Any preparing, starting, running, or non-backup queued run atomically clears snooze.
       const clearsSnooze =
-        isSnoozeBlockingRunStatus(event.payload.status) &&
+        isSnoozeBlockingRun(event.payload) &&
         (base.thread.snoozedUntil != null ||
           base.thread.snoozedAt != null ||
           base.thread.snoozeWakesOnRequest !== undefined);
@@ -4123,8 +4128,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "run.updated": {
               const payloadJson = yield* encodeRunPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
-              // Inv-1: Any preparing, queued, starting, or running run atomically clears thread snooze.
-              if (isSnoozeBlockingRunStatus(event.payload.status)) {
+              // Inv-1: Any preparing, starting, running, or non-backup queued run atomically clears snooze.
+              if (isSnoozeBlockingRun(event.payload)) {
                 const wakeAt = DateTime.formatIso(event.occurredAt);
                 writes.push(sql`
               UPDATE orchestration_v2_projection_threads

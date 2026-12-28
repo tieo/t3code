@@ -8235,6 +8235,7 @@
   ],
   "fb3e47fd490abb12": "Borrar búsqueda de hilos",
   "fb555d221dba261b": [["count", "plural", { "one": ["Toca dos veces para mostrar ", ["count"], " llamada a herramienta."], "other": ["Toca dos veces para mostrar ", ["count"], " llamadas a herramientas."] }]],
+  "fb668323efd5a7f3": "Held at backup inbox",
   "fb66d39aaa1fec32": ["Abrir el chat lateral ", ["title"], ", necesita aprobación"],
   "fb761922741fe1c4": "Se agotó el tiempo de la baja del dispositivo móvil en el relay.",
   "fb7f161a96a63695": "Cargando el diff…",
