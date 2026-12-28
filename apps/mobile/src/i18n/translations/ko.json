@@ -7541,6 +7541,7 @@
   "fb3d7fe2ca54e8d6": [["status", "select", { "completed": "대기 중인 실행 순서 변경 완료", "declined": "대기 중인 실행 순서 변경 거부됨", "failed": "대기 중인 실행 순서 변경 실패", "inProgress": "대기 중인 실행 순서 변경 중", "other": "대기 중인 실행 순서 변경 중", "stopped": "대기 중인 실행 순서 변경 중지됨" }]],
   "fb3e47fd490abb12": "스레드 검색어 지우기",
   "fb555d221dba261b": [["count", "plural", { "other": ["두 번 탭하여 도구 호출 ", ["count"], "개를 표시합니다."] }]],
+  "fb668323efd5a7f3": "Held at backup inbox",
   "fb66d39aaa1fec32": ["사이드 채팅 ", ["title"], " 열기, 승인 필요"],
   "fb761922741fe1c4": "릴레이 모바일 기기 등록 해제 시간이 초과되었습니다.",
   "fb7f161a96a63695": "변경 사항을 불러오는 중…",

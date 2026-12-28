@@ -7759,6 +7759,7 @@
   "fb3d7fe2ca54e8d6": [["status", "select", { "completed": "Reordered a queued run", "declined": "Declined to reorder a queued run", "failed": "Failed to reorder a queued run", "inProgress": "Reordering a queued run", "other": "Reordering a queued run", "stopped": "Stopped reordering a queued run" }]],
   "fb3e47fd490abb12": "Clear thread search",
   "fb555d221dba261b": [["count", "plural", { "one": ["Double tap to show ", ["count"], " tool call."], "other": ["Double tap to show ", ["count"], " tool calls."] }]],
+  "fb668323efd5a7f3": "Held at backup inbox",
   "fb66d39aaa1fec32": ["Open side chat ", ["title"], ", needs approval"],
   "fb761922741fe1c4": "Relay mobile device unregistration timed out.",
   "fb7f161a96a63695": "Loading diff…",

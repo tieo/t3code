@@ -9,11 +9,14 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
+  backupComposerMessage,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  resolveDeclaredBackupInboxes,
+  threadNeedsBackup,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -29,6 +32,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -138,7 +142,12 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { randomUUID } from "../../platform/native.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
@@ -154,7 +163,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { environmentThreadShells, sendMessage, threadEnvironment } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -166,7 +175,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { notice, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
@@ -1487,6 +1496,88 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
+    let heldBackup: {
+      readonly environmentId: typeof environmentId;
+      readonly threadId: typeof props.threadRef.threadId;
+      readonly messageId: MessageId;
+      readonly destination: string;
+    } | null = null;
+    const threadShell = appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom(props.threadRef),
+    );
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    const sourcePresentation = presentations.get(environmentId);
+    if (
+      (!connected || threadNeedsBackup(threadShell)) &&
+      threadCommand &&
+      !freshContext &&
+      references.length === 0 &&
+      mergedRecords.length === 0 &&
+      !sourcePresentation?.connection.awaitingApproval
+    ) {
+      const backup = backupComposerMessage({
+        source: props.threadRef,
+        text: reviewComments.text,
+        inboxes: resolveDeclaredBackupInboxes(
+          picks.config?.settings.messageBackupInboxes,
+          Array.from(
+            presentations.values(),
+            (entry) => entry.serverConfig?.settings.messageBackupInboxes,
+          ),
+        ),
+        read: (ref) => {
+          const target = presentations.get(ref.environmentId);
+          if (
+            target?.connection.phase !== "connected" ||
+            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+          ) {
+            return null;
+          }
+          return {
+            shell: appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)),
+            label: target.entry.target.label,
+            inboxes: target.serverConfig?.settings.messageBackupInboxes,
+          };
+        },
+      });
+      if (backup) {
+        const heldMessageId = MessageId.make(randomUUID());
+        const heldResult = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.startTurn,
+          {
+            environmentId: backup.ref.environmentId,
+            input: {
+              threadId: backup.ref.threadId,
+              message: {
+                messageId: heldMessageId,
+                role: "user",
+                text: backup.text,
+                attachments: [],
+              },
+              runtimeMode: backup.shell.runtimeMode,
+              interactionMode: backup.shell.interactionMode,
+              dispatchMode: "hold_backup",
+            },
+          },
+          { reportFailure: false },
+        );
+        if (heldResult._tag !== "Failure") {
+          heldBackup = {
+            environmentId: backup.ref.environmentId,
+            threadId: backup.ref.threadId,
+            messageId: heldMessageId,
+            destination: backup.destination,
+          };
+          if (connected) {
+            notice(heldBackup.destination, m(msg("Held at backup inbox")));
+            reviewComments.commit();
+            settle(null);
+            return;
+          }
+        }
+      }
+    }
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1512,7 +1603,21 @@ export const Composer = memo(function Composer(props: {
     }
     if (failure !== null) {
       setSentOverSuggestion(composerKey, null);
+      if (heldBackup) {
+        notice(heldBackup.destination, m(msg("Held at backup inbox")));
+      }
     } else {
+      if (heldBackup) {
+        void runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.cancelQueuedMessage,
+          {
+            environmentId: heldBackup.environmentId,
+            input: { threadId: heldBackup.threadId, messageId: heldBackup.messageId },
+          },
+          { reportFailure: false },
+        );
+      }
       reviewComments.commit();
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.

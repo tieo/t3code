@@ -8386,6 +8386,7 @@
   ],
   "fb3e47fd490abb12": "Thread-Suche leeren",
   "fb555d221dba261b": [["count", "plural", { "one": ["Doppeltippen, um ", ["count"], " Tool-Aufruf anzuzeigen."], "other": ["Doppeltippen, um ", ["count"], " Tool-Aufrufe anzuzeigen."] }]],
+  "fb668323efd5a7f3": "Held at backup inbox",
   "fb66d39aaa1fec32": ["Nebenchat ", ["title"], " öffnen, Genehmigung erforderlich"],
   "fb761922741fe1c4": "Zeitüberschreitung beim Abmelden des Mobilgeräts vom Relay.",
   "fb7f161a96a63695": "Diff wird geladen…",
