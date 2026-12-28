@@ -190,7 +190,9 @@ function selectSuites(names, receipt, fingerprint, changes, ci) {
     return names;
 
   const packages = ci.readWorkspace();
-  const tested = new Set(packages.filter((pkg) => pkg.hasTest).map((pkg) => pkg.name));
+  const tested = new Set(
+    packages.filter((pkg) => pkg.hasTest || pkg.name === "@t3tools/web").map((pkg) => pkg.name),
+  );
   if (!names.every((name) => tested.has(name))) return names;
   const paths = changes(receipt.sha);
   if (!Array.isArray(paths) || paths.some((path) => !path || /[\r\n]/.test(path))) return names;
