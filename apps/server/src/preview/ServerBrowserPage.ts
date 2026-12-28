@@ -980,7 +980,8 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
         ) {
           throw cause;
         }
-        if (changed) await new Promise((resolve) => setTimeout(resolve, PAGE_CHANGED_RETRY_DELAY_MS));
+        if (changed)
+          await new Promise((resolve) => setTimeout(resolve, PAGE_CHANGED_RETRY_DELAY_MS));
       }
     }
   })();
