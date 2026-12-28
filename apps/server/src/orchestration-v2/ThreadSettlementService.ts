@@ -732,10 +732,17 @@ export const make = Effect.gen(function* () {
               previous: thread.attention,
               feedback: thread.attentionFeedback,
             });
-            if (attention.runId !== thread.attention?.runId) {
+            const sameAttention =
+              thread.attention?.runId === attention.runId &&
+              thread.attention.kind === attention.kind &&
+              thread.attention.sourceRunId === attention.sourceRunId &&
+              thread.attention.summary === attention.summary;
+            if (!sameAttention) {
               yield* orchestrator.dispatch({
                 type: "thread.metadata.update",
-                commandId: CommandId.make(`server:turn-attention:${runId}`),
+                commandId: CommandId.make(
+                  `server:turn-attention:${runId}:${attention.kind}:${attention.summary ? "1" : "0"}`,
+                ),
                 threadId: id,
                 attention,
               });

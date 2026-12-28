@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
-import { hasUnseenCompletion } from "./threadStatus.ts";
+import { activeThreadAttentionSummary, hasUnseenCompletion } from "./threadStatus.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
@@ -110,6 +110,113 @@ it("collapses uncertain turns without losing search, selection, a new run or ope
     expect(visible.items).toHaveLength(1);
     expect(visible.maybeCount ?? 0).toBe(0);
   }
+});
+
+// state:agent.session=interrupted,running
+it("collapses unclassified completions and seat failures into Maybe, keeping results and genuine failures listed", () => {
+  const runId = RunId.make("maybe-run");
+  const base = {
+    ...active!,
+    group: null,
+    remoteWorking: false,
+    hasPendingUserInput: false,
+    hasPendingApprovals: false,
+    hasActionableProposedPlan: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+  };
+  const withRun = (status: "completed" | "failed" | "cancelled", extra: object = {}) => ({
+    ...base,
+    runtime: null,
+    source: { ...base.source, pendingRuntimeRequest: null },
+    latestRun: {
+      runId,
+      status,
+      requestedAt: NOW,
+      startedAt: NOW,
+      completedAt: NOW,
+      assistantMessageId: null,
+    },
+    ...extra,
+  });
+  const unclassified = withRun("completed", {
+    source: {
+      ...base.source,
+      pendingRuntimeRequest: null,
+      attention: { kind: "unclassified" as const, runId, sourceRunId: runId },
+    },
+  });
+  const neverClassified = withRun("completed", {
+    source: { ...base.source, pendingRuntimeRequest: null, attention: undefined },
+  });
+  const limited = {
+    ...withRun("failed"),
+    runtime: {
+      status: "failed" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: null,
+      lastError: "out of usage",
+      lastErrorClass: "usage_limit" as const,
+      updatedAt: NOW,
+    },
+  };
+  const noSeat = {
+    ...limited,
+    runtime: { ...limited.runtime, lastErrorClass: "seat_unavailable" as const },
+  };
+  const stopped = withRun("cancelled");
+  const input = {
+    environmentId: null,
+    now: NOW,
+    searchQuery: "",
+    isWorking: () => false,
+  };
+  const collapsed = buildThreadListItems({
+    ...input,
+    threads: [unclassified, neverClassified, limited, noSeat, stopped],
+  });
+  expect(collapsed.items).toHaveLength(0);
+  expect(collapsed.maybeCount).toBe(5);
+  expect(buildThreadListRowItems({ ...collapsed, pendingTasks: [] })).toMatchObject([
+    { type: "list-maybe-shelf", count: 5, expanded: false },
+  ]);
+
+  const result = withRun("completed", {
+    source: {
+      ...base.source,
+      pendingRuntimeRequest: null,
+      attention: { kind: "result" as const, runId, sourceRunId: runId },
+    },
+  });
+  const genuine = {
+    ...withRun("failed"),
+    runtime: { ...limited.runtime, lastErrorClass: "provider_error" as const },
+  };
+  const kept = buildThreadListItems({ ...input, threads: [result, genuine] });
+  expect(kept.items).toHaveLength(2);
+  expect(kept.maybeCount ?? 0).toBe(0);
+
+  const withInputSummary = withRun("completed", {
+    source: {
+      ...base.source,
+      pendingRuntimeRequest: null,
+      attention: {
+        kind: "input" as const,
+        runId,
+        sourceRunId: runId,
+        summary: "Choose A, B, or C for redacting old keys on the build host.",
+      },
+    },
+  });
+  expect(activeThreadAttentionSummary(withInputSummary)).toMatchObject({
+    kind: "input",
+    summary: "Choose A, B, or C for redacting old keys on the build host.",
+  });
+  expect(activeThreadAttentionSummary(unclassified)).toBeNull();
+  expect(
+    activeThreadAttentionSummary({ ...withInputSummary, settledOverride: "settled" }),
+  ).toBeNull();
 });
 
 it("offers the matching pin action in the title menu only for eligible threads", () => {
