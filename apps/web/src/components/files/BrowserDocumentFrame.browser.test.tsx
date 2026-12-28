@@ -158,7 +158,17 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
     expect(onClose).not.toHaveBeenCalled();
 
+    const fullscreen = document.fullscreenElement;
+    const exited = vi.fn();
+    document.addEventListener(
+      "fullscreenchange",
+      () => {
+        if (!document.fullscreenElement) exited();
+      },
+      { signal: listener.signal },
+    );
     await userEvent.keyboard("{Escape}");
+    if (fullscreen) await vi.waitFor(() => expect(exited).toHaveBeenCalled());
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
