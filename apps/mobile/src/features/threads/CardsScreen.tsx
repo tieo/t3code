@@ -6,7 +6,6 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import {
   attentionCardLabel,
   attentionPage,
-  createAttentionDeckAtom,
   createAttentionTextAtom,
   type AttentionCard,
 } from "@t3tools/client-runtime/state/attention-deck";
@@ -28,7 +27,8 @@ import { uuidv4 } from "../../lib/uuid";
 import { useEnvironmentScope } from "../../state/session";
 import { useProject } from "../../state/entities";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { cardsDeckAtom } from "../../state/attention-deck";
+import { environmentThreadDetails } from "../../state/threads";
 import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { PendingApprovalCard } from "./PendingApprovalCard";
@@ -40,17 +40,8 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   const gt = useGT();
   const { bottom } = useSafeAreaInsets();
   const keyboard = useKeyboardState((s) => s.isVisible);
-  const atom = useMemo(
-    () =>
-      createAttentionDeckAtom({
-        threadShellsAtom: environmentThreadShells.threadShellsAtom,
-        quietThreadAtom: environmentThreadDetails.quietThreadAtom,
-        pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
-        ...route.params,
-      }),
-    [route.params],
-  );
-  const deck = useAtomValue(atom);
+  const scope = route.params?.scope;
+  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
   const [replies, setReplies] = useState<Record<string, string>>({});

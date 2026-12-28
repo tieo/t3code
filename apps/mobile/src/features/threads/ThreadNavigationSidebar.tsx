@@ -1046,7 +1046,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList
-                ListHeaderComponent={CardsButton}
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}

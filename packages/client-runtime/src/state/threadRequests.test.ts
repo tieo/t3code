@@ -1,4 +1,9 @@
-import { attentionCardLabel, attentionDeck, attentionPage } from "./attentionDeck.ts";
+import {
+  attentionCardLabel,
+  attentionDeck,
+  attentionPage,
+  createAttentionCountAtom,
+} from "./attentionDeck.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
@@ -697,6 +702,20 @@ it("counts every question across requests and environments without duplicating a
     },
   ];
   const deck = attentionDeck(rows, read, thread.createdAt);
+  const source = Atom.make(deck);
+  const count = createAttentionCountAtom(source);
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(count);
+  expect(registry.get(count)).toBe(6);
+  const snoozed = { ...deck.items[0]!, snoozed: true };
+  registry.set(source, { items: [snoozed, deck.items[1]!], loading: false });
+  expect(registry.get(count)).toBe(1);
+  registry.set(source, { items: [snoozed], loading: false });
+  expect(registry.get(count)).toBe(0);
+  registry.set(source, { items: [], loading: true });
+  expect(registry.get(count)).toBeNull();
+  unmount();
+  registry.dispose();
   expect(read).toHaveBeenCalledTimes(2);
   expect(deck.items.map((item) => item.questionIndex)).toEqual([0, 1, 0, 0, 1, 0]);
   expect(new Set(deck.items.map((item) => item.key)).size).toBe(6);

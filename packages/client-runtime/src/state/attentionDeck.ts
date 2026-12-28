@@ -157,7 +157,7 @@ export function attentionDeck(
   return { items, loading };
 }
 
-// Subscribe only while the deck is mounted. A shell summarizes just the first request.
+// A shell summarizes just the first request, so the toolbar and the deck need the same data.
 export function createAttentionDeckAtom(input: {
   readonly threadShellsAtom: Atom.Atom<readonly EnvironmentThreadShell[]>;
   readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
@@ -173,6 +173,13 @@ export function createAttentionDeckAtom(input: {
       (ref) => get(input.quietThreadAtom(ref))?.projection.thread.guestShare,
     ),
   ).pipe(Atom.setIdleTTL(0), Atom.withLabel("attention-deck"));
+}
+
+export function createAttentionCountAtom(deckAtom: Atom.Atom<AttentionDeck>) {
+  return Atom.make((get) => {
+    const deck = get(deckAtom);
+    return deck.loading ? null : attentionPage(deck, null, false).items.length;
+  }).pipe(Atom.setIdleTTL(0));
 }
 
 export function attentionPage(
