@@ -149,7 +149,7 @@ describe("pruning resolved user input drafts", () => {
 
 describe("returning unsent answers", () => {
   it("takes only the typed answers of the unanswered requests on that thread", () => {
-    const drafts = {
+    const drafts: Parameters<typeof unsentCustomAnswers>[0] = {
       [userInputDraftKey("env", "thread", "stopped")]: {
         color: { customAnswer: "  Deep teal " },
         size: { selectedOptionValues: ["Large"] },
@@ -746,6 +746,25 @@ it("includes a request for a reply without a runtime question and leaves routine
   const deck = attentionDeck([shell, routine], read, shell.createdAt);
   expect(read).not.toHaveBeenCalled();
   expect(deck.items.map((item) => item.kind)).toEqual(["input"]);
+  const mixed = attentionDeck(
+    [{ ...shell, pendingGuestMessageCount: 1 }],
+    read,
+    shell.createdAt,
+    undefined,
+    () => ({
+      guestName: null,
+      messages: [
+        {
+          id: GuestMessageId.make("guest"),
+          text: "Please check",
+          submittedAt: shell.createdAt,
+          status: "pending",
+        },
+      ],
+    }),
+  );
+  expect(mixed.items.map((item) => item.kind)).toEqual(["guest", "input"]);
+  expect(mixed.loading).toBe(false);
   expect(deck.loading).toBe(false);
 });
 
