@@ -209,6 +209,7 @@ const STOPPING_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
+const HANDOVER_SCOPE_BATCH_SIZE = 64;
 // A user manager re-executing (each home-manager switch does) refuses its bus for about
 // 2 s, and systemd-run then fails the launch before the agent starts.
 const MANAGER_WAIT_INTERVAL = "250 millis";
@@ -1118,17 +1119,46 @@ export const make = Effect.gen(function* () {
 
   const listHandedOver: AgentScopeShape["handedOver"] = Effect.gen(function* () {
     if (found === undefined) return [];
+    const entries = [...handedOver.values()];
     const listed: Array<HandedOverScope> = [];
-    for (const entry of handedOver.values()) {
-      const state = yield* readScope(found.systemctl, entry.unit);
-      // A loaded host can time systemctl out; that read says nothing about the work.
-      const ended =
-        state !== undefined &&
-        (state.loadState === "not-found" ||
-          state.activeState === "inactive" ||
-          state.activeState === "failed" ||
-          state.populated === false);
-      listed.push({ ...entry, ended });
+    for (let offset = 0; offset < entries.length; offset += HANDOVER_SCOPE_BATCH_SIZE) {
+      const batch = entries.slice(offset, offset + HANDOVER_SCOPE_BATCH_SIZE);
+      const shown = yield* run(found.systemctl, [
+        "--user",
+        "show",
+        "--property=Id,LoadState,ActiveState,ControlGroup",
+        "--",
+        ...batch.map(({ unit }) => unit),
+      ]);
+      const states = new Map<string, Map<string, string>>();
+      if (
+        shown._tag === "Some" &&
+        shown.value.code === 0 &&
+        !shown.value.timedOut &&
+        !shown.value.stdoutTruncated
+      ) {
+        for (const block of shown.value.stdout.split(/\n\n+/)) {
+          const values = parseKeyValues(block);
+          const id = values.get("Id");
+          if (id !== undefined) states.set(id, values);
+        }
+      }
+      for (const entry of batch) {
+        // Missing output or a timed-out systemctl read cannot prove that work ended.
+        const state = states.get(entry.unit);
+        const loadState = state?.get("LoadState");
+        const activeState = state?.get("ActiveState");
+        const controlGroup = state?.get("ControlGroup");
+        const cgroupEvents = controlGroup
+          ? yield* readCgroupFile(controlGroup, "cgroup.events")
+          : "";
+        const ended =
+          loadState === "not-found" ||
+          activeState === "inactive" ||
+          activeState === "failed" ||
+          parseCgroupCounter(cgroupEvents, "populated") === 0;
+        listed.push({ ...entry, ended });
+      }
     }
     return listed;
   });

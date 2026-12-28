@@ -126,12 +126,20 @@ const withFakeSystemd = <A, E>(
           }
           if (verb === "reset-failed") units.delete(unit);
           if (verb !== "show") return output("");
-          const state = units.get(unit);
+          const unitsToShow = args.includes("--") ? args.slice(args.indexOf("--") + 1) : [unit];
           return output(
-            state === undefined
-              ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"
-              : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
-                  `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
+            unitsToShow
+              .map((id) => {
+                const state = units.get(id);
+                return (
+                  `Id=${id}\n` +
+                  (state === undefined
+                    ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"
+                    : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
+                      `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`)
+                );
+              })
+              .join("\n"),
           );
         }).pipe(
           Effect.tap(() => Deferred.succeed(firstCall, undefined)),
@@ -691,8 +699,10 @@ describe("AgentScope service", () => {
     ),
   );
 
+  // state:svc.peer=answers,never-answers
   it.effect("keeps background work a stopping server handed over, and stops the rest", () => {
     const kept = "t3code-claude-aaaaaaaa.scope";
+    const alsoKept = "t3code-claude-dddddddd.scope";
     const empty = "t3code-claude-cccccccc.scope";
     const other = "t3code-codex-bbbbbbbb.scope";
     const populate = (cgroupRoot: string, group: string, populated: boolean) => {
@@ -711,7 +721,23 @@ describe("AgentScope service", () => {
             result: "success",
             controlGroup: `/slice/${kept}`,
           });
+          units.set(alsoKept, {
+            activeState: "active",
+            result: "success",
+            controlGroup: `/slice/${alsoKept}`,
+          });
+          const beforeList = calls.length;
           const handedOver = yield* scope.handedOver;
+          expect(calls.slice(beforeList).filter(([, verb]) => verb === "show")).toEqual([
+            [
+              "--user",
+              "show",
+              "--property=Id,LoadState,ActiveState,ControlGroup",
+              "--",
+              kept,
+              alsoKept,
+            ],
+          ]);
           expect(handedOver).toEqual([
             {
               unit: kept,
@@ -719,17 +745,24 @@ describe("AgentScope service", () => {
               ended: false,
               processes: [{ command: "sleep 600", outputPath: "/tmp/out" }],
             },
+            {
+              unit: alsoKept,
+              threadId: "thread-a",
+              ended: false,
+              processes: [{ command: "sleep 600", outputPath: "/tmp/out" }],
+            },
           ]);
           // A show that fails, as when a loaded host times systemctl out, is no proof it ended.
           failingVerbs.add("show");
-          expect((yield* scope.handedOver).map((entry) => entry.ended)).toEqual([false]);
+          expect((yield* scope.handedOver).map((entry) => entry.ended)).toEqual([false, false]);
           failingVerbs.delete("show");
           units.delete(kept);
-          expect((yield* scope.handedOver).map((entry) => entry.ended)).toEqual([true]);
+          expect((yield* scope.handedOver).map((entry) => entry.ended)).toEqual([true, false]);
           // A handed-over scope is not stopped when its next owner closes.
           yield* scope.stop(kept);
           expect(stopsOf(calls)).toHaveLength(1);
           yield* scope.settleHandedOver(kept, false);
+          yield* scope.settleHandedOver(alsoKept, false);
           expect(yield* scope.handedOver).toEqual([]);
           expect(NodeFS.existsSync(NodePath.join(stateDir, HANDOVER_FILE))).toBe(false);
         }),
@@ -743,11 +776,12 @@ describe("AgentScope service", () => {
           populate(cgroupRoot, "/slice", true);
           populate(cgroupRoot, `/slice/${kept}`, true);
           populate(cgroupRoot, `/slice/${empty}`, false);
+          populate(cgroupRoot, `/slice/${alsoKept}`, true);
           populate(cgroupRoot, `/slice/${other}`, true);
           NodeFS.writeFileSync(
             NodePath.join(stateDir, HANDOVER_FILE),
             JSON.stringify(
-              [kept, empty].map((unit) => ({
+              [kept, empty, alsoKept].map((unit) => ({
                 unit,
                 threadId: "thread-a",
                 processes: [{ command: "sleep 600", outputPath: "/tmp/out" }],
