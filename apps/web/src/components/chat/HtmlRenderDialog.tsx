@@ -9,6 +9,7 @@ import { useGT } from "gt-react";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { textDirection } from "~/textDirection";
 
@@ -50,12 +51,21 @@ export function HtmlRenderDialog(props: {
   const enteredFullscreen = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const { onClose } = props;
+  const closing = useRef(false);
+  const close = useStableCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    if (box && document.fullscreenElement === box) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+    onClose();
+  });
   // Expand is a real fullscreen: the card itself fills the screen where the
   // Fullscreen API is available, and the dialog becomes the fallback shell.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the state mirrors the browser's fullscreenchange event, which no render input holds
   useEffect(() => {
     if (!box || typeof box.requestFullscreen !== "function") return;
-    if (!enteredFullscreen.current)
+    if (!enteredFullscreen.current && !closing.current)
       box.requestFullscreen().then(
         () => {
           enteredFullscreen.current = true;
@@ -66,15 +76,11 @@ export function HtmlRenderDialog(props: {
       const active = document.fullscreenElement === box;
       setIsFullscreen(active);
       // Leaving fullscreen by Esc closes the preview, like the dialog's own Esc.
-      if (!active && enteredFullscreen.current) onClose();
+      if (!active && enteredFullscreen.current) close();
     };
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
-  }, [box, onClose]);
-  const close = () => {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
-    onClose();
-  };
+  }, [box, close]);
   // Older servers omit the gesture bridge. Keep layout zoom as their fallback.
   const height = htmlRenderFitHeight(props.htmlRender, width / zoom, contentHeight);
   return (
@@ -138,7 +144,7 @@ export function HtmlRenderDialog(props: {
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                   onCite={props.onCite}
                   onAskInSideChat={props.onAskInSideChat}
-                  onSelectionHandled={props.onClose}
+                  onSelectionHandled={close}
                   onUnhandledEscape={close}
                 />
               </div>
