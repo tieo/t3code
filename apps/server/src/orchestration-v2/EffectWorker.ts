@@ -257,6 +257,9 @@ export const layerExecutorWithOptions = (
     const pressureDeferrals = yield* Ref.make(
       new Map<string, { consecutive: number; sinceMs: number; reported: boolean }>(),
     );
+    const wakeDeferrals = yield* Ref.make(
+      new Map<string, { consecutive: number; sinceMs: number; reported: boolean }>(),
+    );
     // A turn is "starting" both while deferred and while the provider connects.
     // Reserve only admitted starts, until the durable running write takes over.
     const admitting = yield* Semaphore.make(1);
@@ -638,6 +641,26 @@ export const layerExecutorWithOptions = (
             cpus: health.cpus,
             loadPerCpu: health.loadPerCpu,
           });
+          // Same run-visible deferral as the pressure gate: without it a paced
+          // wake sits in `starting` with no reason or next-try time shown.
+          const wakeEntry = yield* Ref.modify(wakeDeferrals, (counts) => {
+            const prior = counts.get(effect.id);
+            const entry = {
+              consecutive: (prior?.consecutive ?? 0) + 1,
+              sinceMs: prior?.sinceMs ?? nowMs,
+              reported: prior?.reported ?? false,
+            };
+            const updated = new Map(counts);
+            updated.set(effect.id, entry);
+            return [entry, updated] as const;
+          });
+          yield* writeStartDeferral(
+            effect,
+            runId,
+            admission.reason,
+            severeDeferral,
+            wakeEntry.consecutive,
+          );
           return yield* new OrchestrationEffectExecutionError({
             effectId: effect.id,
             effectType: effect.request.type,
@@ -649,6 +672,15 @@ export const layerExecutorWithOptions = (
             deferred: true,
           });
         }
+        // Admitted past the wake caps: drop any wake deferral streak and its
+        // run-visible deferral, mirroring the pressure gate's clear.
+        yield* Ref.update(wakeDeferrals, (counts) => {
+          if (!counts.has(effect.id)) return counts;
+          const updated = new Map(counts);
+          updated.delete(effect.id);
+          return updated;
+        });
+        yield* clearStartDeferral(effect, runId);
       }
       const releaseWakeSlot = automaticWake
         ? Ref.update(wakeLimiter, releaseWakeBurstSlot)

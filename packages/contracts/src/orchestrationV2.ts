@@ -1062,6 +1062,9 @@ export const OrchestrationV2StartDeferralReason = Schema.Literals([
   "pressure_hold",
   "local_turn_limit",
   "capacity_unavailable",
+  "sender_thread_cap",
+  "concurrency_cap",
+  "rate_cap",
 ]);
 export type OrchestrationV2StartDeferralReason = typeof OrchestrationV2StartDeferralReason.Type;
 

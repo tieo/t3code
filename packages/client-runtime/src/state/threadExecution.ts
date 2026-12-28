@@ -203,6 +203,12 @@ function startDeferralReasonText(
       return "local turn limit";
     case "capacity_unavailable":
       return "capacity check";
+    case "sender_thread_cap":
+      return "wake pacing";
+    case "concurrency_cap":
+      return "wake concurrency";
+    case "rate_cap":
+      return "wake rate limit";
   }
 }
 

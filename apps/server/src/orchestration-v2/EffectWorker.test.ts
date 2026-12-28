@@ -41,6 +41,7 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import { classifyHostHealth } from "./hostHealth.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -1062,6 +1063,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const started = yield* Ref.make<ReadonlyArray<{ threadId: ThreadId; runId: RunId }>>([]);
+      const sinkEvents = yield* Ref.make<
+        ReadonlyArray<{
+          readonly type: string;
+          readonly runId?: RunId;
+          readonly payload: { readonly startDeferral?: { readonly reason: string } };
+        }>
+      >([]);
       const orchestratorThreadId = ThreadId.make("mcp:c357b71b-34a7-4ae1-96df-8319a87ea3f1");
       const currentHealth = yield* Ref.make(classifyHostHealth(15, 12)); // 1.25 load/core (> 1.0)
       const running = new Set<RunId>();
@@ -1132,12 +1140,20 @@ it.effect(
             ...projectionStore,
             getRunningRunIds: () => Effect.sync(() => [...running]),
             getRun: (_targetThreadId, targetRunId) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 const requestedAt =
                   targetRunId === agedRunId ? agedRequestedAt : requestedAtByRun.get(targetRunId);
-                return requestedAt === undefined
-                  ? undefined
-                  : ({ requestedAt, status: "starting" } as never);
+                if (requestedAt === undefined) return undefined;
+                // Overlay the latest deferral event, as the real projection would.
+                const events = yield* Ref.get(sinkEvents);
+                const latestDeferralEvent = [...events]
+                  .reverse()
+                  .find((event) => event.runId === targetRunId && event.type === "run.updated");
+                return {
+                  requestedAt,
+                  status: "starting",
+                  startDeferral: latestDeferralEvent?.payload.startDeferral,
+                } as never;
               }),
             getRunMessage: (_threadId, targetRunId) =>
               Effect.succeed(messagesByRun.get(targetRunId) as never),
@@ -1189,7 +1205,24 @@ it.effect(
       // Starts that never answer keep their wake slots taken.
       const hanging = new Map<RunId, Deferred.Deferred<void>>();
       const requestedAtByRun = new Map<RunId, DateTime.Utc>();
+      // Wake targets read as starting runs (age ~0) so deferral writes apply.
+      const wakeSeededAt = yield* DateTime.now;
+      for (const entry of targetThreads) requestedAtByRun.set(entry.runId, wakeSeededAt);
       let healthSnapshot = classifyHostHealth(15, 12);
+      const layerSinkCapture = Layer.effect(
+        EventSink.EventSinkV2,
+        Effect.gen(function* () {
+          const real = yield* EventSink.EventSinkV2;
+          return EventSink.EventSinkV2.of({
+            ...real,
+            write: (input: Parameters<EventSink.EventSinkV2Shape["write"]>[0]) =>
+              Ref.update(sinkEvents, (existing) => [
+                ...existing,
+                ...(input.events as unknown as (typeof existing)[number][]),
+              ]).pipe(Effect.andThen(real.write(input))),
+          });
+        }),
+      ).pipe(Layer.provide(baseRuntime));
       const layerExecutor = Layer.fresh(
         EffectWorker.layerExecutorWithOptions({
           readHostHealth: () => healthSnapshot,
@@ -1203,6 +1236,7 @@ it.effect(
           Layer.mergeAll(
             baseRuntime,
             layerProjection,
+            layerSinkCapture,
             Layer.succeed(
               ProviderTurnStartService.ProviderTurnStartServiceV2,
               ProviderTurnStartService.ProviderTurnStartServiceV2.of({
@@ -1278,6 +1312,19 @@ it.effect(
           assert.equal(deferredFourth.value.status, "pending");
           assert.equal(deferredFourth.value.attemptCount, 0);
         }
+        // A paced wake shows why it waits, like a pressure deferral does.
+        const fourthTarget = targetThreads[3];
+        assert.isTrue(fourthTarget !== undefined);
+        if (fourthTarget !== undefined) {
+          const fourthEvents = (yield* Ref.get(sinkEvents)).filter(
+            (event) => event.runId === fourthTarget.runId,
+          );
+          assert.isTrue(
+            fourthEvents.some(
+              (event) => event.payload.startDeferral?.reason === "sender_thread_cap",
+            ),
+          );
+        }
 
         // Host pressure never defers a direct human message: the person must not wait
         // behind a pacing signal meant for discretionary starts.
@@ -1311,6 +1358,24 @@ it.effect(
             ...targetThreads.slice(3).map((entry) => entry.threadId),
           ],
         );
+        // Admission clears the wake deferral the paced run showed while waiting.
+        if (fourthTarget !== undefined) {
+          const fourthEvents = (yield* Ref.get(sinkEvents)).filter(
+            (event) => event.runId === fourthTarget.runId,
+          );
+          const deferralIndex = fourthEvents.findIndex(
+            (event) => event.payload.startDeferral?.reason === "sender_thread_cap",
+          );
+          assert.isTrue(deferralIndex >= 0);
+          assert.isTrue(
+            fourthEvents
+              .slice(deferralIndex + 1)
+              .some(
+                (event) =>
+                  event.type === "run.updated" && event.payload.startDeferral === undefined,
+              ),
+          );
+        }
         // A loaded host with ten running turns must leave all ten new starts pending.
         healthSnapshot = classifyHostHealth(44, 12);
         while (running.size < 10) running.add(RunId.make(`run:active-${running.size}`));
