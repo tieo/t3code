@@ -13,7 +13,14 @@ const {
 } = selection;
 
 const packages = readWorkspace();
-const names = packages.filter((pkg) => pkg.hasTest).map((pkg) => pkg.name);
+const names = packages
+  .filter(
+    (pkg) =>
+      (pkg.hasTest || pkg.name === "@t3tools/web") &&
+      pkg.name !== "@t3tools/monorepo" &&
+      pkg.name !== "@t3tools/evals",
+  )
+  .map((pkg) => pkg.name);
 const evidence = { sha: "a".repeat(40), fingerprint: "b".repeat(64), passed: names };
 const web = "apps/web/src/components/zen/ZenView.tsx";
 function plan(paths, receipt = evidence, workspace = packages) {
