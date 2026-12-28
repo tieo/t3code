@@ -24,7 +24,7 @@ const REFRESH_BACKOFF_MS = 5 * 60_000;
  * Separate quota buckets (such as Antigravity's Gemini vs 3p Claude/GPT pools, or
  * model/provider-scoped windows that do not overlap `model`) stay independent.
  */
-export function seatLimitAppliesToModel(
+function seatLimitAppliesToModel(
   seat: Pick<ServerProvider, "driver" | "models" | "usageLimits">,
   limitedModel: string,
   model: string,

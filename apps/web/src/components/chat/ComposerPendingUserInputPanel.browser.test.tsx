@@ -345,8 +345,10 @@ it("marks only the decision visual that widens the composer card", async () => {
 
 // state:ui.viewport=narrow,wide
 it("takes the full available height at a phone viewport with a five-question decision stack", async () => {
-  const longContext = Array.from({ length: 24 }, () =>
-    "A long decision context paragraph that keeps going so the card needs its full height and scrolls internally when the content outgrows it.",
+  const longContext = Array.from(
+    { length: 24 },
+    () =>
+      "A long decision context paragraph that keeps going so the card needs its full height and scrolls internally when the content outgrows it.",
   ).join("\n\n");
   const fiveQuestions: PendingUserInput = {
     ...prompt,
