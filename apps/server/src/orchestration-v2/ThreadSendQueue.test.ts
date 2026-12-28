@@ -398,3 +398,60 @@ it.effect("drains restart holds in order when the completion listener missed the
     assert.equal(runs.find((run) => run.id === second.run.id)?.status, "queued");
   }).pipe(Effect.provide(layerTest)),
 );
+
+// state:agent.session=idle,running
+it.effect(
+  "hold_in_queue stores backup mail held on an idle thread without starting a turn and cancels cleanly",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:send-queue:backup-inbox");
+      yield* createThread(threadId);
+      const now = yield* DateTime.now;
+      yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make(`snooze:${threadId}`),
+        threadId,
+        snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
+        snoozeReason: "Standing backup inbox",
+      });
+      const messageId = MessageId.make(`message:${threadId}:held-1`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`hold:${threadId}:1`),
+        threadId,
+        messageId,
+        text: "Held mail for the linked thread",
+        attachments: [],
+        dispatchMode: { type: "hold_in_queue", reason: "backup" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const afterHold = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(afterHold.runs.length, 1);
+      const heldRun = afterHold.runs[0]!;
+      assert.equal(heldRun.status, "queued");
+      assert.equal(heldRun.queueHeld, true);
+      assert.equal(heldRun.queueHoldReason, "backup");
+      assert.equal(heldRun.userMessageId, messageId);
+      assert.isNotNull(afterHold.thread.snoozedUntil);
+
+      // Automatic queue sweeps must never start held backup mail.
+      yield* orchestrator.resumeQueuedRuns;
+      yield* orchestrator.startQueuedRuns(threadId);
+      const afterSweep = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(afterSweep.runs[0]?.status, "queued");
+      assert.equal(afterSweep.runs[0]?.queueHoldReason, "backup");
+
+      // Forwarding to the intended thread cancels the held copy cleanly.
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`cancel:${threadId}:1`),
+        threadId,
+        runId: heldRun.id,
+      });
+      const afterCancel = yield* orchestrator.getThreadProjection(threadId);
+      assert.isEmpty(afterCancel.runs.filter((run) => run.status === "queued"));
+    }).pipe(Effect.provide(layerTest)),
+);

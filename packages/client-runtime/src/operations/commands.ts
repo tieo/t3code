@@ -236,7 +236,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
-  readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
+  readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start" | "hold_backup";
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
@@ -1036,9 +1036,11 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   }
 
   const dispatchMode =
-    requestedMode === "queue"
-      ? ({ type: "queue_after_active" } as const)
-      : ({ type: "start_immediately" } as const);
+    requestedMode === "hold_backup"
+      ? ({ type: "hold_in_queue", reason: "backup" } as const)
+      : requestedMode === "queue"
+        ? ({ type: "queue_after_active" } as const)
+        : ({ type: "start_immediately" } as const);
   return yield* dispatchConfirmed(
     {
       type: "message.dispatch",
@@ -1064,7 +1066,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+      ...(requestedMode !== "queue" && requestedMode !== "hold_backup"
+        ? { deliveryIntent: requestedMode }
+        : {}),
       dispatchMode,
     },
     resend,
@@ -1380,6 +1384,25 @@ export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,
+  });
+});
+
+export interface CancelQueuedMessageInput extends ThreadCommandInput {
+  readonly messageId: MessageId;
+}
+
+/** Cancels a queued run by its user message id without requiring the thread detail to be open locally. */
+export const cancelQueuedMessage = Effect.fn("EnvironmentCommands.cancelQueuedMessage")(function* (
+  input: CancelQueuedMessageInput,
+) {
+  const projection = yield* getProjection(input.threadId, { fields: ["runs"] });
+  const queued = projection.runs.find(
+    (run) => run.userMessageId === input.messageId && run.status === "queued",
+  );
+  if (queued === undefined) return;
+  return yield* cancelQueuedRun({
+    threadId: input.threadId,
+    runId: queued.id,
   });
 });
 

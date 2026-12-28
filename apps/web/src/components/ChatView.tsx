@@ -109,7 +109,11 @@ import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { offlineQueuedComposerSendBannerItem } from "./chat/ComposerOfflineQueuedSendBanner";
-import { cancelOfflineComposerSend, useOfflineQueuedComposerSend } from "./chat/offlineQueuedSend";
+import {
+  cancelOfflineComposerSend,
+  getOfflineQueuedComposerSend,
+  useOfflineQueuedComposerSend,
+} from "./chat/offlineQueuedSend";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
   cancelHeldComposerSend,
@@ -3183,7 +3187,19 @@ export default function ChatView(props: ChatViewProps) {
   });
   const offlineQueuedSend = useOfflineQueuedComposerSend(composerDraftTargetKey);
   const cancelOfflineQueuedSendStable = useStableCallback(() => {
+    const held = getOfflineQueuedComposerSend(composerDraftTargetKey)?.heldBackup;
     cancelOfflineComposerSend(composerDraftTargetKey);
+    if (held) {
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.cancelQueuedMessage,
+        {
+          environmentId: held.environmentId,
+          input: { threadId: held.threadId, messageId: held.messageId },
+        },
+        { reportFailure: false },
+      );
+    }
     focusComposerStable();
   });
   const toggleKeepFullHistory = () => {
@@ -3330,7 +3346,10 @@ export default function ChatView(props: ChatViewProps) {
       offlineQueuedSend !== null
         ? [
             offlineQueuedComposerSendBannerItem(
-              { onCancel: cancelOfflineQueuedSendStable },
+              {
+                onCancel: cancelOfflineQueuedSendStable,
+                heldDestination: offlineQueuedSend.heldBackup?.destination,
+              },
               messages,
             ),
           ]

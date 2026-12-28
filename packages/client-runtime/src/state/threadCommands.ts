@@ -34,6 +34,7 @@ import {
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,
+  cancelQueuedMessage,
   cancelQueuedRun,
   confirmSideChatTurn,
   deleteThread,
@@ -330,6 +331,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     resumeThreadQueue: threadCommand("resume-queue", resumeThreadQueue),
     stopThreadQueueRetry: threadCommand("stop-queue-retry", stopThreadQueueRetry),
     promoteQueuedRun: threadCommand("promote-queued-run", promoteQueuedRun),
+    cancelQueuedMessage: threadCommand("cancel-queued-message", cancelQueuedMessage),
     cancelQueuedRun: threadCommand("cancel-queued-run", cancelQueuedRun),
     reorderQueuedRun: threadCommand("reorder-queued-run", reorderQueuedRun),
     retryWorkspacePreparation: threadCommand(

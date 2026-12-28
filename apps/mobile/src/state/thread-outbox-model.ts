@@ -83,6 +83,13 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
   sourceDraftKey: Schema.optional(Schema.String),
+  heldBackup: Schema.optional(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      messageId: MessageId,
+    }),
+  ),
   createdAt: IsoDateTime,
 });
 
@@ -129,6 +136,12 @@ export interface QueuedThreadMessage {
   readonly creation?: QueuedThreadCreation;
   /** The new-task draft this was sent from, so a relaunch can drop a copy the kill left on disk. */
   readonly sourceDraftKey?: string;
+  /** Held copy in another environment's backup inbox; cancelled on delivery or removal. */
+  readonly heldBackup?: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+  };
   readonly createdAt: string;
 }
 

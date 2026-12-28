@@ -1054,6 +1054,7 @@ export const OrchestrationV2QueueHoldReason = Schema.Literals([
   "stop",
   "failure",
   "usageLimit",
+  "backup",
 ]);
 export type OrchestrationV2QueueHoldReason = typeof OrchestrationV2QueueHoldReason.Type;
 
@@ -4435,6 +4436,7 @@ export const OrchestrationV2Command = Schema.Union([
       Schema.Struct({ type: Schema.Literal("steer_active"), targetRunId: RunId }),
       Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }),
       Schema.Struct({ type: Schema.Literal("queue_after_active") }),
+      Schema.Struct({ type: Schema.Literal("hold_in_queue"), reason: Schema.Literal("backup") }),
       Schema.Struct({ type: Schema.Literal("start_immediately") }),
     ]),
   }),

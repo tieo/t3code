@@ -1,11 +1,15 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 
+import type { EnvironmentThreadShell } from "./models.ts";
 import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 
 export const FORK_UNAVAILABLE = msg("Cannot fork from the last response.");
@@ -86,4 +90,103 @@ export function composerRunsDraftLocally(input: {
     (input.fork && isForkComposerCommand(commandText)) ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
+}
+
+/**
+ * True when the thread's runtime is wedged or seat/network-blocked so a send
+ * would sit behind a run that cannot take it. Busy alone uses steer/queue.
+ */
+export function threadNeedsBackup(
+  shell: EnvironmentThreadShell | null | undefined,
+  now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
+) {
+  const runtime = shell?.runtime;
+  if (runtime?.status === "starting" && shell) {
+    // Match EffectWorker's outer start timeout using this run's own start time.
+    const started =
+      shell.latestRun?.runId === runtime.activeRunId
+        ? (shell.latestRun.startedAt ?? runtime.updatedAt)
+        : runtime.updatedAt;
+    return now - Date.parse(started) >= 150_000;
+  }
+  return (
+    runtime?.status === "failed" &&
+    runtime.providerInstanceId === shell?.modelSelection.instanceId &&
+    (runtime.lastErrorClass === "seat_unavailable" ||
+      runtime.lastErrorClass === "network" ||
+      runtime.lastErrorClass === "transport_error" ||
+      (runtime.lastErrorClass === "usage_limit" &&
+        runtime.usageLimitResetAt != null &&
+        Date.parse(runtime.usageLimitResetAt) > now))
+  );
+}
+
+/** Prefix on backup copies so anyone opening the inbox sees it is held mail, not a prompt. */
+export const HELD_MAIL_HEADER =
+  "Held mail for the linked thread: hold it and forward it there. Do not answer it.";
+
+/**
+ * Falls back to other connected environments' declared backup inboxes when the
+ * source environment is unreachable before its config loaded.
+ */
+export function resolveDeclaredBackupInboxes(
+  sourceInboxes: readonly ScopedThreadRef[] | undefined,
+  fallbackLists: Iterable<readonly ScopedThreadRef[] | undefined>,
+): readonly ScopedThreadRef[] {
+  if (sourceInboxes && sourceInboxes.length > 0) return sourceInboxes;
+  const seen = new Set<string>();
+  const merged: ScopedThreadRef[] = [];
+  for (const list of fallbackLists) {
+    for (const ref of list ?? []) {
+      const key = `${ref.environmentId}:${ref.threadId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(ref);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Pick a declared, reciprocal backup inbox on another environment to hold a copy
+ * while the original thread cannot take the message.
+ */
+export function backupComposerMessage(input: {
+  readonly source: ScopedThreadRef;
+  readonly text: string;
+  readonly inboxes: readonly ScopedThreadRef[] | undefined;
+  readonly read: (ref: ScopedThreadRef) => {
+    readonly inboxes: readonly ScopedThreadRef[] | undefined;
+    readonly shell: EnvironmentThreadShell | null;
+    readonly label: string;
+  } | null;
+  readonly now?: number;
+}) {
+  if (!input.text.trim() || input.text.trimStart().startsWith("/")) return null;
+  for (const ref of input.inboxes ?? []) {
+    if (ref.environmentId === input.source.environmentId) continue;
+    const target = input.read(ref);
+    const shell = target?.shell;
+    if (
+      !shell ||
+      threadNeedsBackup(shell, input.now) ||
+      shell.archivedAt !== null ||
+      shell.handoff !== null ||
+      shell.hasPendingApprovals ||
+      shell.hasPendingUserInput ||
+      shell.environmentId !== ref.environmentId ||
+      shell.id !== ref.threadId ||
+      !target.inboxes?.some(
+        (entry) => entry.environmentId === ref.environmentId && entry.threadId === ref.threadId,
+      )
+    )
+      continue;
+    return {
+      ref,
+      shell,
+      destination: `${target.label} / ${shell.title}`,
+      text: `${HELD_MAIL_HEADER}\n\n${formatThreadLink(input.source)}\n\n${input.text}`,
+    };
+  }
+  return null;
 }

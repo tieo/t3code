@@ -18,6 +18,11 @@ import {
 } from "@t3tools/contracts/providerPolicy";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  backupComposerMessage,
+  resolveDeclaredBackupInboxes,
+  threadNeedsBackup,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
@@ -148,11 +153,13 @@ import {
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
-import { queuedMessagePickBasis } from "./thread-outbox-model";
+import { queuedMessagePickBasis, type QueuedThreadMessage } from "./thread-outbox-model";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { readThreadShell } from "./entities";
+import { environmentPresentations } from "./presentation";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -306,6 +313,9 @@ export function useThreadComposerState(input: {
   });
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
     label: "edit queued message",
+    reportFailure: false,
+  });
+  const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
@@ -984,6 +994,77 @@ export function useThreadComposerState(input: {
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
+    let heldBackup: QueuedThreadMessage["heldBackup"];
+    let heldDestination: string | null = null;
+    if (
+      (selectedEnvironmentRuntime?.connectionState !== "connected" ||
+        (!draft.modelSelection && threadNeedsBackup(selectedThreadShell))) &&
+      !selectedEnvironmentRuntime?.connectionAwaitingApproval &&
+      beforeDispatch === undefined &&
+      !freshContext &&
+      attachments.length === 0 &&
+      !draft.context?.records.length
+    ) {
+      const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+      const backup = backupComposerMessage({
+        source: {
+          environmentId: selectedThreadShell.environmentId,
+          threadId: selectedThreadShell.id,
+        },
+        text,
+        inboxes: resolveDeclaredBackupInboxes(
+          serverConfig?.settings.messageBackupInboxes,
+          Array.from(
+            presentations.values(),
+            (entry) => entry.serverConfig?.settings.messageBackupInboxes,
+          ),
+        ),
+        read: (ref) => {
+          const target = presentations.get(ref.environmentId);
+          if (
+            target?.connection.phase !== "connected" ||
+            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+          ) {
+            return null;
+          }
+          const shell = readThreadShell(ref);
+          if (!shell) return null;
+          return {
+            shell,
+            label: target.entry.target.label,
+            inboxes: target.serverConfig?.settings.messageBackupInboxes,
+          };
+        },
+      });
+      if (backup) {
+        const heldMetadata = makeQueuedMessageMetadata();
+        const heldMessageId = MessageId.make(heldMetadata.messageId);
+        const heldResult = await startThreadTurn({
+          environmentId: backup.ref.environmentId,
+          input: {
+            commandId: CommandId.make(heldMetadata.commandId),
+            threadId: backup.ref.threadId,
+            message: {
+              messageId: heldMessageId,
+              role: "user",
+              text: backup.text,
+              attachments: [],
+            },
+            runtimeMode: backup.shell.runtimeMode,
+            interactionMode: backup.shell.interactionMode,
+            dispatchMode: "hold_backup",
+          },
+        });
+        if (heldResult._tag !== "Failure") {
+          heldBackup = {
+            environmentId: backup.ref.environmentId,
+            threadId: backup.ref.threadId,
+            messageId: heldMessageId,
+          };
+          heldDestination = backup.destination;
+        }
+      }
+    }
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({
@@ -1015,12 +1096,16 @@ export function useThreadComposerState(input: {
           ? {}
           : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
+      ...(heldBackup ? { heldBackup } : {}),
       createdAt: metadata.createdAt,
     });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
+        if (heldDestination) {
+          Dialog.notice(heldDestination, resolve(msg("Held at backup inbox")));
+        }
         // A toggle made while this send was in flight belongs to the next message.
         if (keptFullHistory) setKeepFullHistory(threadKey, false);
         // The outbox now holds the message; a kill before the debounced save would bring the draft back.

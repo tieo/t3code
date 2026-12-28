@@ -85,7 +85,8 @@ import {
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
-import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import { threadNeedsBackup } from "@t3tools/client-runtime/state/composer-dispatch";
+import { threadEnvironment, environmentThreadShells, threadFamilies } from "./threads";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
@@ -1451,6 +1452,14 @@ export function createThreadOutboxDelivery(): {
       return { _tag: "Backoff", messageId };
     }
     if (deliveryAction === "send" && !operableEnvironments.has(nextQueuedMessage.environmentId)) {
+      return { _tag: "Wait" };
+    }
+    if (
+      deliveryAction === "send" &&
+      nextQueuedMessage.heldBackup !== undefined &&
+      thread !== undefined &&
+      threadNeedsBackup(thread)
+    ) {
       return { _tag: "Wait" };
     }
     const dispatchStep = resolveThreadOutboxDispatchStep({
