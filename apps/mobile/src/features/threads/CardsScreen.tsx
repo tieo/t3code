@@ -118,7 +118,10 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
                     ? "w-[49%] rounded-lg border border-primary bg-primary/10 px-2 py-3"
                     : "w-[49%] rounded-lg bg-card-alt px-2 py-3"
                 }
-                onPress={() => setKey(item.key)}
+                onPress={() => {
+                  setKey(item.key);
+                  setExpanded(false);
+                }}
               >
                 <Text textRole="footnote" numberOfLines={1}>
                   {item.kind === "question" ? item.preview : item.title}

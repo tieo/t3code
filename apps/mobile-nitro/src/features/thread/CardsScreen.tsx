@@ -159,7 +159,10 @@ export function CardsScreen() {
                         cornerRadius: 8,
                         borderColor: entry === card ? theme.primaryText : theme.border,
                       }}
-                      onPress={() => setKey(entry.key)}
+                      onPress={() => {
+                        setKey(entry.key);
+                        setExpanded(false);
+                      }}
                     >
                       <Text
                         fontSize={13}
