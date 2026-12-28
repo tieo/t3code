@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { migrateModelChain } from "./modelChain.ts";
+import { configureSeatRefusal, migrateModelChain } from "./modelChain.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -187,5 +187,77 @@ describe("model chain patches", () => {
         "gemini-neon",
       ]);
     });
+  });
+});
+
+// The 2026-12-27 seat-separation shape: a work thread reconfigured onto the
+// personal muse seat (and onto muse-ember under the claudeAgent seat) after
+// the work Claude seat exhausted.
+// state:svc.capacity=room,memory-full
+describe("configure seat refusal", () => {
+  const workClaude = ProviderInstanceId.make("claudeWork");
+  const muse = ProviderInstanceId.make("muse");
+  const claudeAgentSeat = ProviderInstanceId.make("claudeAgent");
+  const groups: Record<string, string | undefined> = {
+    [workClaude]: "work",
+    [muse]: "personal",
+  };
+  const seatGroupOf = (instanceId: string) => groups[instanceId];
+
+  it("refuses moving a work thread to the personal muse seat", () => {
+    expect(
+      configureSeatRefusal({
+        fromInstanceId: workClaude,
+        toInstanceId: muse,
+        toModel: "muse-ember-1.1",
+        seatGroupOf,
+        targetModels: [{ slug: "muse-ember-1.1" }],
+      }),
+    ).toMatch(/seat group/);
+  });
+
+  it("refuses an ungrouped imported seat moving to a grouped seat", () => {
+    expect(
+      configureSeatRefusal({
+        fromInstanceId: claudeAgentSeat,
+        toInstanceId: muse,
+        toModel: "muse-ember-1.1",
+        seatGroupOf,
+        targetModels: [{ slug: "muse-ember-1.1" }],
+      }),
+    ).toMatch(/ungrouped/);
+  });
+
+  it("refuses a model the target seat does not offer", () => {
+    expect(
+      configureSeatRefusal({
+        fromInstanceId: claudeAgentSeat,
+        toInstanceId: claudeAgentSeat,
+        toModel: "muse-ember-1.1",
+        seatGroupOf,
+        targetModels: [{ slug: "claude-sonnet" }],
+      }),
+    ).toMatch(/does not offer/);
+  });
+
+  it("allows same-group reconfigures and seats that have not listed models", () => {
+    expect(
+      configureSeatRefusal({
+        fromInstanceId: workClaude,
+        toInstanceId: workClaude,
+        toModel: "claude-opus",
+        seatGroupOf,
+        targetModels: [{ slug: "claude-opus" }, { slug: "claude-sonnet" }],
+      }),
+    ).toBeNull();
+    expect(
+      configureSeatRefusal({
+        fromInstanceId: workClaude,
+        toInstanceId: workClaude,
+        toModel: "claude-opus",
+        seatGroupOf,
+        targetModels: [],
+      }),
+    ).toBeNull();
   });
 });

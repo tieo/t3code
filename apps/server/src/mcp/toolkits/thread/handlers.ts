@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
+import { configureSeatRefusal } from "@t3tools/shared/modelChain";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -35,6 +36,7 @@ import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedT
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -390,6 +392,30 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const registry = yield* ProviderRegistry.ProviderRegistry;
         yield* OrchestrationMcp.refuseSignedOut(registry, modelSelection.instanceId);
         const providers = yield* registry.getProviders;
+        // An explicit configure must not move a thread across seat groups or onto a
+        // model its seat does not offer; the chain walks refuse the same crossings.
+        const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (settings !== null) {
+          const refusal = configureSeatRefusal({
+            fromInstanceId: thread.modelSelection.instanceId,
+            toInstanceId: modelSelection.instanceId,
+            toModel: modelSelection.model,
+            seatGroupOf: (instanceId) =>
+              settings.providerInstances[instanceId as keyof typeof settings.providerInstances]
+                ?.seatGroup,
+            targetModels: providers.find(
+              (provider) => provider.instanceId === modelSelection.instanceId,
+            )?.models,
+          });
+          if (refusal !== null) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: refusal,
+            });
+          }
+        }
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
           picked: modelSelection.options,
