@@ -35,6 +35,7 @@ import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageInt
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as AgentSessionImporter from "../../../project/AgentSessionImporter.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as CheckoutRevision from "../../../project/CheckoutRevision.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -239,6 +240,7 @@ const agentProjectRow = ({
   title,
   workspaceRoot,
   repositoryIdentity,
+  checkoutReady,
   trackedFolders,
   pinnedAt,
   archivedAt,
@@ -246,6 +248,7 @@ const agentProjectRow = ({
   id,
   title,
   workspaceRoot,
+  ...(checkoutReady === undefined ? {} : { checkoutReady }),
   ...(repositoryIdentity == null
     ? {}
     : { repositoryIdentity: { canonicalKey: repositoryIdentity.canonicalKey } }),
@@ -775,6 +778,24 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      if (
+        !replaying &&
+        input.requiredCheckoutRevision !== undefined &&
+        (project === undefined ||
+          !(
+            strategy?.type === "root" ||
+            (strategy?.type === "worktree" &&
+              strategy.baseRef === input.requiredCheckoutRevision &&
+              strategy.startFromOrigin === false)
+          ) ||
+          (project.trackedFolders?.length ?? 0) > 0 ||
+          !(yield* CheckoutRevision.ready(project.workspaceRoot, input.requiredCheckoutRevision)))
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message: "The project has no clean checkout containing the required revision.",
+        });
+      }
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -1065,9 +1086,25 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const page = yield* projects
           .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
           .pipe(Effect.mapError(unavailable));
-        if (scope.thread !== undefined)
-          return { ...page, projects: page.projects.map(agentProjectRow) };
-        return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+        const checkout = input.checkout;
+        const rows =
+          checkout === undefined
+            ? page.projects
+            : yield* Effect.forEach(
+                page.projects,
+                (project) =>
+                  project.repositoryIdentity?.canonicalKey === checkout.repositoryKey
+                    ? Effect.map(
+                        project.archivedAt == null && (project.trackedFolders?.length ?? 0) === 0
+                          ? CheckoutRevision.ready(project.workspaceRoot, checkout.revision)
+                          : Effect.succeed(false),
+                        (checkoutReady) => ({ ...project, checkoutReady }),
+                      )
+                    : Effect.succeed(project),
+                { concurrency: 2 },
+              );
+        if (scope.thread !== undefined) return { ...page, projects: rows.map(agentProjectRow) };
+        return { ...page, projects: rows.map(yield* withSavedProjectSettings) };
       }),
     ),
     (_input, _environmentId, listed) =>

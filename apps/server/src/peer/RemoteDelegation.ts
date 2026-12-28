@@ -1,5 +1,6 @@
 import {
   CommandId,
+  GitRefName,
   MessageId,
   NodeId,
   RuntimeRequestId,
@@ -62,6 +63,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as CheckoutRevision from "../project/CheckoutRevision.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import {
@@ -279,6 +282,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -321,10 +325,25 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     parentProjectId: ProjectId,
     requested: ProjectId | undefined,
+    automatic: boolean,
+    parentWorktreePath: string | null | undefined,
   ) {
-    if (requested !== undefined) return requested;
+    if (requested !== undefined) return { projectId: requested, revision: undefined };
     const { here, key } = yield* repositoryOf(parentProjectId);
-    if (key === undefined) return SCRATCH;
+    if (key === undefined) return { projectId: SCRATCH, revision: undefined };
+    const cwd = parentWorktreePath ?? here?.workspaceRoot;
+    const revision =
+      automatic && cwd !== undefined
+        ? yield* CheckoutRevision.head(cwd).pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+          )
+        : undefined;
+    if (automatic && revision === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "provider_unavailable",
+        message: "The source checkout revision could not be verified.",
+      });
+    }
     const rows: Array<ProjectListRow> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
@@ -332,18 +351,30 @@ const make = Effect.gen(function* () {
         yield* forwarding.call(scope, ProjectToolkit.tools.t3_project_list, environmentId, {
           cursor,
           limit: 100,
+          ...(revision === undefined ? {} : { checkout: { repositoryKey: key, revision } }),
         });
       rows.push(...listed.projects);
       cursor = listed.nextCursor;
     }
-    const matches = projectsWithRepository(rows, key);
-    if (matches.length === 0) return SCRATCH;
-    if (matches.length === 1) return matches[0]!.id;
+    const matches = projectsWithRepository(rows, key).filter(
+      (project) => revision === undefined || project.checkoutReady === true,
+    );
+    if (matches.length === 0) {
+      if (revision !== undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message:
+            "That environment has no verified clean checkout containing the source revision.",
+        });
+      }
+      return { projectId: SCRATCH, revision };
+    }
+    if (matches.length === 1) return { projectId: matches[0]!.id, revision };
     if (here !== undefined) {
       const byTitle = matches.filter((project) => project.title === here.title);
-      if (byTitle.length === 1) return byTitle[0]!.id;
+      if (byTitle.length === 1) return { projectId: byTitle[0]!.id, revision };
       const byRoot = matches.filter((project) => project.workspaceRoot === here.workspaceRoot);
-      if (byRoot.length === 1) return byRoot[0]!.id;
+      if (byRoot.length === 1) return { projectId: byRoot[0]!.id, revision };
     }
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
@@ -475,11 +506,13 @@ const make = Effect.gen(function* () {
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
           : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
-      const projectId = yield* resolveRemoteProject(
+      const { projectId, revision } = yield* resolveRemoteProject(
         scope,
         target.environmentId,
         parent.thread.projectId,
         target.projectId,
+        automatic,
+        parent.thread.worktreePath,
       );
       // Moved on its own, a task of a repository must not land in No project there.
       if (
@@ -505,7 +538,8 @@ const make = Effect.gen(function* () {
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
-          // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
+          ...(revision === undefined ? {} : { requiredCheckoutRevision: revision }),
+          // Automatic placement branches from the source revision verified on the peer.
           // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
           // No project gives each thread its own folder, with no repository to branch, and
           // scratch:true picks its own project and folder, so no strategy rides along there.
@@ -514,7 +548,13 @@ const make = Effect.gen(function* () {
             : {
                 workspaceStrategy:
                   input.isolation === "worktree"
-                    ? { type: "worktree" as const, startFromOrigin: true }
+                    ? revision === undefined
+                      ? { type: "worktree" as const, startFromOrigin: true }
+                      : {
+                          type: "worktree" as const,
+                          baseRef: GitRefName.make(revision),
+                          startFromOrigin: false,
+                        }
                     : { type: "root" as const },
               }),
           message: task,

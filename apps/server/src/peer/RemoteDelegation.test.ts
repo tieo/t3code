@@ -939,6 +939,7 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  sourceWorkspaceRoot?: string,
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -970,6 +971,7 @@ const makeLaptop = (
       id: ProjectId.make("project:laptop"),
       title: "app",
       workspaceRoot: "/home/me/app",
+      ...(sourceWorkspaceRoot === undefined ? {} : { workspaceRoot: sourceWorkspaceRoot }),
       // A cold enrichment cache: the project itself reports no identity yet.
       repositoryIdentity: null,
       defaultModelSelection: null,
@@ -1022,7 +1024,7 @@ const makeLaptop = (
                 RepositoryIdentityResolver.RepositoryIdentityResolver.of({
                   ...real,
                   resolve: (cwd) =>
-                    Effect.succeed(cwd === "/home/me/app" ? laptopRepoIdentity : null),
+                    Effect.succeed(cwd === laptopProject.workspaceRoot ? laptopRepoIdentity : null),
                 }),
               ),
             ),
@@ -1272,6 +1274,7 @@ const setupDelegation = (options?: {
   readonly parentModelSelection?: ModelSelection;
   readonly startRemote?: boolean;
   readonly box?: BoxOptions;
+  readonly sourceWorkspaceRoot?: string;
 }) =>
   Effect.gen(function* () {
     const thread = yield* makeBoxThread;
@@ -1280,7 +1283,13 @@ const setupDelegation = (options?: {
       ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
     >([]);
     const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-    const a = yield* makeLaptop(database, offers);
+    const a = yield* makeLaptop(
+      database,
+      offers,
+      undefined,
+      Effect.void,
+      options?.sourceWorkspaceRoot,
+    );
     if (options?.startRemote) yield* a.remote.start();
     yield* linkTo(a.links, b, options?.access ?? "full-access");
     yield* seedParent(a, options?.parentModelSelection);
@@ -1346,7 +1355,7 @@ it.effect(
             caller,
             {
               task: "Check the build",
-              target: { environmentId: box.environmentId },
+              target: { environmentId: box.environmentId, projectId: boxProject },
               clientRequestId: "seat-refusal",
             },
             true,
@@ -3013,6 +3022,75 @@ it.effect("delegations stay in the peer project root unless worktree isolation i
         type: "worktree",
         startFromOrigin: true,
       });
+    }),
+  ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
+);
+
+it.effect("automatic placement skips a stale sibling and refuses a dirty mirror", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const source = yield* fs.makeTempDirectoryScoped();
+      const stale = yield* fs.makeTempDirectoryScoped();
+      const healthy = yield* fs.makeTempDirectoryScoped();
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        spawner
+          .exitCode(ChildProcess.make("git", [...args], { cwd }))
+          .pipe(Effect.tap((code) => Effect.sync(() => expect(code).toBe(0))));
+      const commit = (subject: string) =>
+        git(source, [
+          "-c",
+          "user.email=test@example.com",
+          "-c",
+          "user.name=Test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          subject,
+        ]);
+      yield* git(source, ["init", "-b", "main"]);
+      yield* commit("Old revision");
+      yield* git(stale, ["clone", "--no-local", source, "."]);
+      yield* commit("Required revision");
+      yield* git(healthy, ["clone", "--no-local", source, "."]);
+
+      const { thread, a } = yield* setupDelegation({
+        sourceWorkspaceRoot: source,
+        box: { workspaceRoot: stale },
+      });
+      const mirror = ProjectId.make("project:clean-mirror");
+      yield* Ref.update(thread.projects, (projects) => [
+        ...projects,
+        {
+          ...projects.find((project) => project.id === boxProject)!,
+          id: mirror,
+          title: "Mirror",
+          workspaceRoot: healthy,
+        },
+      ]);
+      yield* Ref.set(thread.runless, true);
+      const caller = yield* McpInvocationContext.requireThreadScope(parentScope, "delegate_task");
+      const launch = (clientRequestId: string) =>
+        a.remote.delegate(
+          caller,
+          {
+            task: "Review the current source.",
+            target: { environmentId: box.environmentId },
+            clientRequestId,
+          },
+          true,
+        );
+
+      yield* launch("use-clean-mirror");
+      expect(yield* Ref.get(thread.launchedIn)).toBe(mirror);
+      yield* Ref.set(thread.launchedIn, null);
+      yield* fs.writeFileString(healthy + "/local-only.txt", "local work");
+      expect(yield* Effect.result(launch("refuse-dirty-mirror"))).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "provider_unavailable" },
+      });
+      expect(yield* Ref.get(thread.launchedIn)).toBeNull();
     }),
   ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
 );

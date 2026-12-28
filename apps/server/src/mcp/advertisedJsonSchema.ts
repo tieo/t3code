@@ -7,6 +7,8 @@ declare module "effect/Schema" {
     interface Annotations {
       /** On an optional tool parameter: `null` means something other than omitting it, so advertise it. */
       readonly advertiseNull?: boolean | undefined;
+      /** Optional peer protocol fields are decoded on the wire and omitted from agent schemas. */
+      readonly peerProtocol?: boolean | undefined;
     }
   }
 }
@@ -168,7 +170,23 @@ const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
   const keepsNull = new Set(advertiseNullPaths(tool.parametersSchema.ast));
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
-    typeof Tool.getJsonSchema
-  >;
+  const schema = Tool.getJsonSchema(tool);
+  const encoded = SchemaAST.toEncoded(tool.parametersSchema.ast);
+  const hidden = SchemaAST.isObjects(encoded)
+    ? new Set(
+        encoded.propertySignatures
+          .filter(({ type }) => type.context?.annotations?.peerProtocol === true)
+          .map(({ name }) => String(name)),
+      )
+    : new Set<string>();
+  const advertised =
+    hidden.size > 0 && Predicate.isObject(schema.properties)
+      ? {
+          ...schema,
+          properties: Object.fromEntries(
+            Object.entries(schema.properties).filter(([name]) => !hidden.has(name)),
+          ),
+        }
+      : schema;
+  return compact(advertised, false, keepsNull) as ReturnType<typeof Tool.getJsonSchema>;
 };

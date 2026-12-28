@@ -53,6 +53,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
+import { CheckoutRevision } from "../../../project/CheckoutRevision.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
@@ -79,6 +80,7 @@ const shared = {
  */
 const ProjectListRow = Schema.Struct({
   ...Project.fields,
+  checkoutReady: Schema.optional(Schema.Boolean),
   repositoryIdentity: Schema.optional(
     Schema.NullOr(RepositoryIdentity.mapFields(Struct.mapPick(["locator"], Schema.optional))),
   ),
@@ -96,11 +98,18 @@ const ProjectListRow = Schema.Struct({
 export type ProjectListRow = typeof ProjectListRow.Type;
 const ProjectListTool = Tool.make("t3_project_list", {
   ...shared,
+  dependencies: [...shared.dependencies, GitVcsDriver.GitVcsDriver],
   description: "List projects. Pages can shift.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
+    checkout: Schema.optional(
+      Schema.Struct({
+        repositoryKey: RepositoryIdentity.fields.canonicalKey,
+        revision: CheckoutRevision,
+      }),
+    ).annotateKey({ peerProtocol: true }),
   }),
   success: Schema.Struct({
     projects: Schema.Array(ProjectListRow),
@@ -275,6 +284,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    requiredCheckoutRevision: Schema.optional(CheckoutRevision).annotateKey({ peerProtocol: true }),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   }),
