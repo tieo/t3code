@@ -6,6 +6,7 @@ import { MuseSettings } from "./settings.ts";
 export const museClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("muse"),
   label: "Muse Code",
+  terminalLogin: { binary: "muse", args: ["login"] },
   modelFamilies: ["Muse "],
   settingsSchema: MuseSettings,
   icon: {

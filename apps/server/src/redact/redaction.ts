@@ -161,6 +161,15 @@ const quote = (identifier: string) => `"${identifier.replaceAll('"', '""')}"`;
  * Rewrites the text and blob values that hold a value, then drops the old pages. Works on bytes,
  * since a JavaScript string round trip truncates at NUL and replaces invalid UTF-8.
  */
+const sqliteSidecarSuffixes = ["-wal", "-shm", "-journal"];
+
+function databaseContains(path: string, needles: ReadonlyArray<Buffer>): boolean {
+  return ["", ...sqliteSidecarSuffixes].some((suffix) => {
+    const file = path + suffix;
+    return NodeFS.existsSync(file) && fileContains(file, needles);
+  });
+}
+
 function redactDatabase(path: string, values: ReadonlyArray<string>): number {
   const needles = secretForms(values).map((form) => Buffer.from(form));
   const db = new NodeSqlite.DatabaseSync(path, { enableForeignKeyConstraints: false });
@@ -179,13 +188,25 @@ function redactDatabase(path: string, values: ReadonlyArray<string>): number {
       .prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table'")
       .all() as Array<{ name: string; sql: string | null }>;
     const virtual = tables.filter((table) => /^CREATE VIRTUAL TABLE/i.test(table.sql ?? ""));
+    const storedFts = new Set(
+      virtual
+        .filter(
+          ({ name, sql }) =>
+            /\bUSING\s+fts5\s*\(/i.test(sql ?? "") &&
+            tables.some((table) => table.name === `${name}_content`),
+        )
+        .map(({ name }) => name),
+    );
     let changed = 0;
     db.exec("BEGIN IMMEDIATE");
     for (const { name } of tables) {
-      // Full-text indexes are rebuilt from their source rows, never edited.
-      if (virtual.some((table) => name === table.name || name.startsWith(`${table.name}_`))) {
+      // Internal-content FTS stores transcript text itself. Other indexes are rebuilt from their
+      // source rows, and SQLite maintains the shadow tables when the virtual table is updated.
+      if (
+        !storedFts.has(name) &&
+        virtual.some((table) => name === table.name || name.startsWith(`${table.name}_`))
+      )
         continue;
-      }
       if (name.startsWith("sqlite_")) continue;
       const columns = db.prepare(`PRAGMA table_info(${quote(name)})`).all() as Array<{
         name: string;
@@ -206,7 +227,7 @@ function redactDatabase(path: string, values: ReadonlyArray<string>): number {
     }
     db.exec("COMMIT");
     // Another program's database is left alone unless it holds a value, live or in freed pages.
-    if (changed === 0 && !fileContains(path, needles)) return 0;
+    if (changed === 0 && !databaseContains(path, needles)) return 0;
     for (const table of virtual) {
       try {
         db.exec(`INSERT INTO ${quote(table.name)}(${quote(table.name)}) VALUES ('rebuild')`);
@@ -271,7 +292,13 @@ export function redactPaths(input: {
         if (code !== "ENOENT") report.remaining.push(`${path} (${code})`);
       }
     };
-    for (const root of input.roots) enter(NodePath.resolve(root), 0);
+    for (const root of input.roots) {
+      const resolved = NodePath.resolve(root);
+      enter(resolved, 0);
+      if (NodeFS.existsSync(resolved) && NodeFS.statSync(resolved).isFile()) {
+        for (const suffix of sqliteSidecarSuffixes) enter(resolved + suffix, 0);
+      }
+    }
   };
 
   walk((path) => {
@@ -287,27 +314,6 @@ export function redactPaths(input: {
     if (redactFile(path, needles, false)) report.remaining.push(path);
   });
   return report;
-}
-
-// Only variables that name a provider's own folder: JAVA_HOME or ANDROID_HOME hold no transcripts.
-const HOME_VARIABLES = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"]);
-
-/** Provider home folders that settings.json names, for transcripts outside the defaults. */
-export function providerHomesFromSettings(settings: unknown): ReadonlyArray<string> {
-  const homes = new Set<string>();
-  const visit = (node: unknown) => {
-    if (typeof node !== "object" || node === null) return;
-    const record = node as Record<string, unknown>;
-    for (const [key, value] of Object.entries(record)) {
-      if (typeof value === "string" && value !== "") {
-        if (key === "homePath" || key === "shadowHomePath") homes.add(value);
-        if (key === "value" && HOME_VARIABLES.has(String(record["name"]))) homes.add(value);
-      }
-      visit(value);
-    }
-  };
-  visit(settings);
-  return [...homes];
 }
 
 const CONTENT_KEYS = new Set(["text", "output", "input", "result", "command", "prompt", "diff"]);

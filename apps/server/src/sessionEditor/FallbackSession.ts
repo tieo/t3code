@@ -1,3 +1,4 @@
+// provider-specific: antigravity, muse and opencode are handled by the fallback route, which leaves their native stores untouched
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffByteCap,
@@ -14,6 +15,9 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts/orchestrationV2";
 
 /** Providers whose own history file the editor rewrites. Every other provider goes through the fallback. */
+// Antigravity stores serialized trajectory steps. Muse retained frames and rewind catalogs
+// validate content hashes and byte offsets. OpenCode v2 replays events into its message tables.
+// The fallback keeps these stores intact when the editor cannot update their native invariants.
 const IN_PLACE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "pi"]);
 
 export type ChangeRoute = "in_place" | "fallback";

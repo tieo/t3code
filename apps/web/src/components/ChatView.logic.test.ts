@@ -1,3 +1,4 @@
+import { getProviderSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { deriveThreadPendingBackgroundTasks } from "@t3tools/client-runtime/state/thread-execution";
@@ -69,7 +70,6 @@ import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
-  getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -381,7 +381,7 @@ describe("resolveComposerProviderSelection", () => {
 
     expect(selection.selectedProviderEntry?.instanceId).toBe(signedOutEntry.instanceId);
     expect(
-      getAntigravitySendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
+      getProviderSendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
     ).toBe("Sign in to Antigravity in provider settings before sending.");
   });
 

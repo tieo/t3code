@@ -95,6 +95,29 @@ describe("mobile model options", () => {
     }
   });
 
+  it.each(["unknown", "unauthenticated"] as const)(
+    "uses sign-in state %s for a selected Codex model",
+    (status) => {
+      const instanceId = ProviderInstanceId.make("codex");
+      const config = {
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            installed: true,
+            enabled: true,
+            status: "ready",
+            auth: { status },
+            models: [],
+          },
+        ],
+      } as unknown as ServerConfig;
+      expect(isModelSelectionUnavailable(config, { instanceId, model: "gpt-6" }, null)).toBe(
+        status === "unauthenticated",
+      );
+    },
+  );
+
   it("reuses options for the same config and rebuilds them for a pushed one", () => {
     const provider = {
       instanceId: "codex",

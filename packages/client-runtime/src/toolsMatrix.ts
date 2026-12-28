@@ -1,3 +1,4 @@
+import { providerClients } from "./providerClients.ts";
 import {
   type AgentMcpServer,
   type AgentMcpServers,
@@ -739,19 +740,16 @@ const agentLock = (environment: ToolsEnvironment, projectSelected: boolean): Too
   scopeLock(projectSelected) ??
   managedLock(environment, "disabledAgentMcpServers");
 
-/**
- * Whether T3 can keep agents from loading their own copy. Only Claude, Codex and Copilot sessions
- * apply the switch, and Codex splits config keys on every dot, so it can't name a server with one.
- */
 const canTurnCopyOff = ({ settings }: ToolsEnvironment, copy: AgentMcpServer) =>
   settings !== null &&
   !isT3McpServer(settings, copy.name) &&
-  copy.sources.some(
-    ({ driver }) =>
-      driver === "claudeAgent" ||
-      driver === "githubCopilot" ||
-      (driver === "codex" && !copy.name.includes(".")),
-  );
+  copy.sources.some(({ driver, canDisable }) => {
+    const legacy = providerClients.get(driver)?.legacyNativeMcpDisable;
+    return (
+      canDisable ??
+      (legacy === "any-name" || (legacy === "dotless-name" && !copy.name.includes(".")))
+    );
+  });
 
 export type ToolAction =
   | "sign-in"

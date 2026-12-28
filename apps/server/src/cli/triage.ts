@@ -1,9 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- hands the user's terminal to a spawned agent CLI and prompts through readline
+// provider-specific: every triage agent comes from the shared vendor table; only opencode needs a version probe for its mini model command
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadlinePromises from "node:readline/promises";
 
+import { vendorCliInstallDrivers, vendorCliInstaller } from "@t3tools/shared/vendorCliInstall";
+import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isCommandAvailable, resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -25,7 +28,7 @@ import { interactiveStdin } from "./consoleStdin.ts";
 import { resolveCliCommand, resolveHostCliHint } from "./invocation.ts";
 
 interface TriageAgent {
-  readonly id: "claude" | "codex" | "antigravity";
+  readonly id: string;
   readonly command: string;
   readonly label: string;
   readonly stateDirEnv: string;
@@ -33,30 +36,10 @@ interface TriageAgent {
   readonly promptArgs?: ReadonlyArray<string>;
 }
 
-const TRIAGE_AGENTS: ReadonlyArray<TriageAgent> = [
-  {
-    id: "claude",
-    command: "claude",
-    label: "Claude Code",
-    stateDirEnv: "CLAUDE_CONFIG_DIR",
-    defaultStateDir: ".claude",
-  },
-  {
-    id: "codex",
-    command: "codex",
-    label: "Codex",
-    stateDirEnv: "CODEX_HOME",
-    defaultStateDir: ".codex",
-  },
-  {
-    id: "antigravity",
-    command: "agy",
-    label: "Antigravity",
-    stateDirEnv: "GEMINI_HOME",
-    defaultStateDir: ".gemini",
-    promptArgs: ["--prompt-interactive"],
-  },
-];
+const TRIAGE_AGENTS: ReadonlyArray<TriageAgent> = vendorCliInstallDrivers.map((driver) => {
+  const definition = vendorCliInstaller(driver)!;
+  return { ...definition.triage, command: definition.binary, label: definition.label };
+});
 
 const resolveAgentStateDir = (agent: TriageAgent) =>
   process.env[agent.stateDirEnv]?.trim() || NodePath.join(NodeOS.homedir(), agent.defaultStateDir);
@@ -124,17 +107,38 @@ export const pickAgent = <Agent extends { readonly id: string; readonly label: s
     }
   });
 
+/** OpenCode 2 accepts a model in its interactive mini command; OpenCode 1 accepts it at root. */
+const openCodeModelPrefix = Effect.fn("triage.openCodeModelPrefix")(function* (
+  command: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  const version = yield* resolveSpawnCommand(command, ["--version"], { env: environment });
+  return yield* Effect.promise(
+    (signal) =>
+      new Promise<ReadonlyArray<string>>((resolve) => {
+        NodeChildProcess.execFile(
+          version.command,
+          [...version.args],
+          { env: environment, shell: version.shell, signal, timeout: 5000, windowsHide: true },
+          (error, stdout) => resolve(!error && /\bv?2\./.test(stdout.trim()) ? ["mini"] : []),
+        );
+      }),
+  );
+});
+
 const runInteractiveSession = Effect.fn("triage.runInteractiveSession")(function* (input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly shell: boolean;
   readonly cwd: string;
+  readonly environment: NodeJS.ProcessEnv;
 }) {
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
   return yield* Effect.callback<number, TriageAgentSpawnError>((resume) => {
     const child = NodeChildProcess.spawn(input.command, [...input.args], {
       cwd: input.cwd,
+      env: input.environment,
       // The Windows desktop launcher supplies terminal input through the reopened console.
       stdio: [interactiveStdin(), "inherit", "inherit"],
       shell: input.shell,
@@ -182,7 +186,10 @@ const describeTriageFiles = (session: {
   `  ${session.contextFilePath}`,
 ];
 
-const agentFlag = Flag.Literals("agent", ["claude", "codex", "antigravity"]).pipe(
+const agentFlag = Flag.Literals(
+  "agent",
+  TRIAGE_AGENTS.map(({ id }) => id),
+).pipe(
   Flag.withDescription("Agent CLI to use. Default: ask when multiple are installed."),
   Flag.optional,
 );
@@ -198,7 +205,7 @@ export const triageCommand = Command.make("triage", {
   model: modelFlag,
 }).pipe(
   Command.withDescription(
-    "Investigate a T3 Code problem on this machine with Claude Code, Codex, or Antigravity, and help file a good issue.",
+    "Investigate a T3 Code problem on this machine with a local coding agent, and help file a good issue.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -219,9 +226,10 @@ export const triageCommand = Command.make("triage", {
         server: yield* describeServerProcess(paths.serverRuntimeStatePath),
       });
 
+      const environment = yield* withVendorCliInstallPath(yield* HostProcess.Environment);
       const installed: Array<TriageAgent> = [];
       for (const agent of TRIAGE_AGENTS) {
-        if (yield* isCommandAvailable(agent.command)) {
+        if (yield* isCommandAvailable(agent.command, { env: environment })) {
           installed.push(agent);
         }
       }
@@ -276,7 +284,7 @@ export const triageCommand = Command.make("triage", {
       if (selected === undefined) {
         yield* Console.log(
           [
-            "No supported agent CLI (claude, codex, agy) was found on this machine.",
+            `No supported agent CLI (${TRIAGE_AGENTS.map(({ command }) => command).join(", ")}) was found on this machine.`,
             "",
             ...describeTriageFiles(session),
             "",
@@ -293,15 +301,20 @@ export const triageCommand = Command.make("triage", {
       const onPath =
         (yield* HostProcess.Platform) === "win32"
           ? null
-          : yield* resolveCommandPath(selected.command);
+          : yield* resolveCommandPath(selected.command, { env: environment });
       const command = onPath === null ? selected.command : NodePath.resolve(onPath);
-      const spawnSpec = yield* resolveSpawnCommand(command, [
-        ...(model === undefined ? [] : ["--model", model]),
-        ...(selected.promptArgs ?? []),
-        launchPrompt,
-      ]);
+      const modelArgs = model === undefined ? [] : ["--model", model];
+      const prefix =
+        selected.id === "opencode" && model !== undefined
+          ? yield* openCodeModelPrefix(command, environment)
+          : [];
+      const spawnSpec = yield* resolveSpawnCommand(
+        command,
+        [...prefix, ...modelArgs, ...(selected.promptArgs ?? []), launchPrompt],
+        { env: environment },
+      );
       yield* Console.log(`Starting ${selected.label}. It will ask what went wrong.\n`);
-      const exitCode = yield* runInteractiveSession({ ...spawnSpec, cwd: sessionDir });
+      const exitCode = yield* runInteractiveSession({ ...spawnSpec, cwd: sessionDir, environment });
       if (exitCode !== 0) {
         process.exitCode = exitCode;
         yield* Console.log(

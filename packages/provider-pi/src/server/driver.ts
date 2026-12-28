@@ -79,6 +79,13 @@ const withInstanceIdentity =
 
 export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv> = {
   driverKind: DRIVER_KIND,
+  globalRules: (_, environment) => [
+    `${environment.PI_CODING_AGENT_DIR?.trim() || "~/.pi/agent"}/AGENTS.md`,
+  ],
+  localStorage: {
+    defaults: [".pi"],
+    locations: [{ variable: "PI_CODING_AGENT_DIR" }, { variable: "PI_CODING_AGENT_SESSION_DIR" }],
+  },
   metadata: {
     displayName: "Pi",
     supportsMultipleInstances: true,

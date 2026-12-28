@@ -207,20 +207,24 @@ describe("withVendorCliInstallPath", () => {
     {
       label: "appends them after the user's entries",
       path: "/usr/bin",
-      expected: "/usr/bin:/home/ada/.local/bin",
+      expected: "/usr/bin:/fixture/profile/.local/bin:/fixture/profile/.opencode/bin",
     },
     {
       label: "keeps an entry the user already has",
-      path: "/home/ada/.local/bin/:/usr/bin",
-      expected: "/home/ada/.local/bin/:/usr/bin",
+      path: "/fixture/profile/.local/bin/:/usr/bin",
+      expected: "/fixture/profile/.local/bin/:/usr/bin:/fixture/profile/.opencode/bin",
     },
     // An empty POSIX PATH entry means the working directory, so it stays.
-    { label: "keeps an empty PATH entry", path: "", expected: ":/home/ada/.local/bin" },
+    {
+      label: "keeps an empty PATH entry",
+      path: "",
+      expected: ":/fixture/profile/.local/bin:/fixture/profile/.opencode/bin",
+    },
     {
       label: "follows the instance's HOME, where its installer writes",
       path: "/usr/bin",
-      home: "/srv/work",
-      expected: "/usr/bin:/srv/work/.local/bin",
+      home: "/fixture/instance",
+      expected: "/usr/bin:/fixture/instance/.local/bin:/fixture/instance/.opencode/bin",
     },
   ])("puts vendor CLI install folders on PATH: $label", ({ path, home, expected }) =>
     Effect.gen(function* () {
@@ -229,7 +233,7 @@ describe("withVendorCliInstallPath", () => {
       // No PATH means the platform default; adding one would hide it.
       expect(yield* withVendorCliInstallPath({})).toEqual({});
     }).pipe(
-      Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
+      Effect.provideService(HostProcess.HomeDirectory, "/fixture/profile"),
       Effect.provideService(HostProcess.Platform, "linux"),
     ),
   );
@@ -243,7 +247,7 @@ describe("withVendorCliInstallPath", () => {
           LOCALAPPDATA: "D:\\Local",
         }),
       ).toEqual({
-        Path: "C:\\Windows;c:\\users\\ada\\.local\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin",
+        Path: "C:\\Windows;c:\\users\\ada\\.local\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin;D:\\Local\\Programs\\muse",
         USERPROFILE: "C:\\Users\\ada",
         LOCALAPPDATA: "D:\\Local",
       });

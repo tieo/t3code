@@ -60,3 +60,6 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;
+
+// OpenCode 2 policies interpret wildcard patterns, so advertise only exact literal server names.
+export const canDisableOpenCodeMcpServer = (name: string) => /^[\w.-]+$/.test(name);

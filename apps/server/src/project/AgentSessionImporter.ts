@@ -553,8 +553,9 @@ const make = Effect.gen(function* () {
               runtimeMode,
               status: "stopped",
               lastSeenAt: thread.updatedAt,
-              resumeCursor:
-                thread.source === "claudeAgent"
+              resumeCursor: outcome.resumeFromHistory
+                ? null
+                : thread.source === "claudeAgent"
                   ? { threadId, resume: thread.providerSessionId }
                   : { threadId: nativeThreadId },
               runtimePayload: { cwd },
@@ -706,11 +707,9 @@ const make = Effect.gen(function* () {
           providerSessionId: null,
           appThreadId: threadId,
           ownerNodeId: null,
-          nativeThreadRef: {
-            driver,
-            nativeId: nativeThreadId,
-            strength: "strong",
-          },
+          nativeThreadRef: outcome.resumeFromHistory
+            ? null
+            : { driver, nativeId: nativeThreadId, strength: "strong" },
           nativeConversationHeadRef: null,
           status: "idle",
           firstRunOrdinal: null,
@@ -1014,9 +1013,8 @@ export const repairSessionThreads = Effect.fn("AgentSessionImporter.repairSessio
         })}
       `;
     const held = yield* projections.listNativeSessionThreads();
-    const sessions = Map.groupBy(
-      held,
-      (thread) => `${thread.driver}\0${thread.scopeInstanceId ?? ""}\0${thread.sessionId}`,
+    const sessions = Map.groupBy(held, (thread) =>
+      JSON.stringify([thread.driver, thread.scopeInstanceId ?? "", thread.sessionId]),
     );
     let archivedCount = 0;
     let reportedCount = 0;

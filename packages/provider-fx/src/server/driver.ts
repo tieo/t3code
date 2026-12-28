@@ -100,6 +100,7 @@ export type FxDriverEnv =
 
 export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
   driverKind: FX_DRIVER_KIND,
+  localStorage: { defaults: [".fx"], locations: [{ variable: "FX_HOME" }] },
   metadata: {
     displayName: "fx",
     supportsMultipleInstances: true,

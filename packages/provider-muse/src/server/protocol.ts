@@ -83,6 +83,11 @@ export const MuseSessionResult = Schema.Struct({
   ),
 });
 export const MuseTurnStartResult = Schema.Struct({ turnId: NonEmptyString });
+/** A goal verb names a turn only when it woke one or was admitted into a running one. */
+export const MuseGoalResult = Schema.Struct({ turnId: Schema.optional(NonEmptyString) });
+export const MuseGoalChanged = Schema.Struct({
+  goal: Schema.NullOr(Schema.Struct({ objective: NonEmptyString, status: Schema.String })),
+});
 
 export const MuseApproval = Schema.Struct({
   approvalId: NonEmptyString,

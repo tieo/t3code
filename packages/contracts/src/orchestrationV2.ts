@@ -1,3 +1,4 @@
+// provider-specific: the stop list is exactly the adapters implementing stopSubagent; antigravity's adapter has none, so its native children cannot be stopped alone
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
@@ -1375,7 +1376,13 @@ export function orchestrationV2SubagentDisplayStatus(
   return subagent.status === "idle" && subagent.parked === true ? "waiting" : subagent.status;
 }
 
-const NATIVE_SUBAGENT_STOP_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "githubCopilot"]);
+const NATIVE_SUBAGENT_STOP_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "githubCopilot",
+  "codex",
+  "muse",
+  "opencode",
+]);
 
 /** Whether the agent that started this subagent can stop it alone, leaving its own turn running. */
 export const canStopNativeSubagent = (

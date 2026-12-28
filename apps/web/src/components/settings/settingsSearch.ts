@@ -1,3 +1,4 @@
+// provider-specific: provider search resolves through PROVIDER_SEARCH_TERMS built from PROVIDER_DISPLAY_NAMES for every driver; remaining strings are per-setting keywords naming the providers each feature applies to
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";

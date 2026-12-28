@@ -13,7 +13,8 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -33,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -225,6 +227,70 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect.each([
+  { id: "gemini-session", initiallyStarted: ["claude-sonnet"] },
+  { id: "account", initiallyStarted: [] },
+])(
+  "scopes delegation holds to the allowance that was exhausted ($id)",
+  ({ id, initiallyStarted }) => {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const resetAt = DateTime.formatIso(DateTime.makeUnsafe(60_000));
+    const checkedAt = DateTime.formatIso(DateTime.makeUnsafe(1));
+    const models = ["gemini-pro", "claude-sonnet"];
+    const provider: ServerProvider = {
+      instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [{ id, label: id, kind: "session", usedPercent: 100, resetsAt: resetAt }],
+      },
+    };
+    return Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      yield* launches.observe(instanceId, {
+        resetAt,
+        updatedAt: yield* DateTime.now,
+        model: models[0]!,
+      });
+      const started: string[] = [];
+      const slot = { capacity: 2, release: Effect.void };
+      const batch = yield* Effect.forEach(
+        models,
+        (model) =>
+          Effect.gen(function* () {
+            const attempt = RunAttemptId.make(model);
+            const { valid } = yield* launches.acquire(instanceId, threadId, attempt, slot, model);
+            assert.isTrue(yield* valid);
+            started.push(model);
+            yield* launches.finish(attempt, true);
+          }).pipe(Effect.scoped),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkScoped);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, initiallyStarted);
+      yield* TestClock.adjust("4 minutes");
+      yield* Fiber.join(batch);
+      assert.deepEqual([...started].sort(), [...models].sort());
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(ProviderInstanceRegistry.layerEmpty),
+          Layer.provide(ProviderRegistryMock.layer([provider])),
+        ),
+      ),
+    );
+  },
 );
 
 const lockedIndexMessage =

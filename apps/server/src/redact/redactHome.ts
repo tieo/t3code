@@ -13,25 +13,52 @@ import type { ServerDerivedPaths } from "../config.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import { EVENT_LOG_REDACTED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import { providerHomesFromSettings, redactPaths } from "./redaction.ts";
+import { configuredStoragePaths } from "@t3tools/provider-core/server/localStorage";
+import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
+import { redactPaths } from "./redaction.ts";
 
-/** Where each provider keeps its transcripts and prompt history by default, under the user's home. */
-const DEFAULT_PROVIDER_PATHS = [
-  ".claude",
-  ".claude.json",
-  ".codex",
-  ".local/share/opencode",
-  ".local/state/opencode",
-  ".config/opencode",
-  ".cache/claude-cli-nodejs",
-  ".local/share/muse",
-  ".cursor",
-  ".grok",
-  ".kiro",
-  ".pi",
-  ".gemini",
-];
-const PROVIDER_HOME_VARIABLES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"];
+const storageDefinitions = BUILT_IN_DRIVERS.flatMap(({ driverKind, localStorage }) =>
+  localStorage ? [{ driverKind, localStorage }] : [],
+);
+
+function configuredHomes(settings: unknown, home: string, environment: NodeJS.ProcessEnv) {
+  const paths = new Set<string>();
+  const visit = (node: unknown) => {
+    if (typeof node !== "object" || node === null) return;
+    const record = node as Record<string, unknown>;
+    if (Array.isArray(record.environment)) {
+      const configured = { ...environment };
+      for (const entry of record.environment) {
+        if (typeof entry?.name !== "string") continue;
+        configured[entry.name] = typeof entry.value === "string" ? entry.value : undefined;
+      }
+      for (const { driverKind, localStorage } of storageDefinitions) {
+        if (record.driver !== undefined && record.driver !== driverKind) continue;
+        const configuredHome = configured.HOME || configured.USERPROFILE;
+        const instanceHome = configuredHome
+          ? NodePath.resolve(configuredHome.replace(/^~(?=$|[\\/])/, home))
+          : home;
+        if (typeof environment.HOME !== "string" || instanceHome !== environment.HOME) {
+          for (const path of localStorage.defaults) paths.add(NodePath.join(instanceHome, path));
+        }
+        for (const path of configuredStoragePaths(
+          localStorage,
+          configured,
+          instanceHome,
+          NodePath.resolve,
+        ))
+          paths.add(path);
+      }
+    }
+    for (const [key, value] of Object.entries(record)) {
+      if ((key === "homePath" || key === "shadowHomePath") && typeof value === "string" && value)
+        paths.add(value);
+      visit(value);
+    }
+  };
+  visit(settings);
+  return paths;
+}
 
 const decodeSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -50,15 +77,16 @@ export const redactionRoots = Effect.fn("Redaction.roots")(function* (input: {
     : {};
   return {
     roots: [
-      input.baseDir,
-      input.paths.stateDir,
-      ...DEFAULT_PROVIDER_PATHS.map((path) => NodePath.join(userHome, path)),
-      ...PROVIDER_HOME_VARIABLES.flatMap((name) => environment[name] || []).map(expand),
-      ...providerHomesFromSettings(settings).map(expand),
-      ...["XDG_DATA_HOME", "XDG_STATE_HOME"].flatMap((name) =>
-        environment[name] ? [NodePath.join(expand(environment[name]), "opencode")] : [],
-      ),
-      ...input.also.map(expand),
+      ...new Set([
+        input.baseDir,
+        input.paths.stateDir,
+        ...storageDefinitions.flatMap(({ localStorage }) => [
+          ...localStorage.defaults.map((path) => NodePath.join(userHome, path)),
+          ...configuredStoragePaths(localStorage, environment, userHome, NodePath.resolve),
+        ]),
+        ...[...configuredHomes(settings, userHome, environment)].map(expand),
+        ...input.also.map(expand),
+      ]),
     ],
     // Checkouts hold the user's own code, and the secret store holds credentials on purpose.
     skip: [input.paths.worktreesDir, input.paths.worktreeCheckoutCacheDir, input.paths.secretsDir],

@@ -2785,6 +2785,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    /** Settled calls, so a late Stop can report how each one ended. */
+    const settledCalls = new Map<string, SubagentCall>();
     const settleCall: (
       call: SubagentCall,
       status: OrchestrationV2Subagent["status"],
@@ -2795,6 +2797,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       call.completedAt = yield* DateTime.now;
       if (result !== undefined) call.result = result;
       call.state.calls.delete(call.toolId);
+      settledCalls.set(call.nativeId, call);
       const child = call.child;
       if (child !== undefined) {
         for (const nested of Array.from(child.calls.values())) {
@@ -6903,6 +6906,70 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           ),
       ),
+      stopSubagent: Effect.fn("OpenCode2Adapter.stopSubagent")(function* (input) {
+        const protocolError = (detail: string, payload?: unknown) =>
+          new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: OPENCODE_PROVIDER,
+            detail,
+            ...(payload === undefined ? {} : { payload }),
+          });
+        const root = threads.get(yield* sessionIdOf(input.providerThread));
+        const call =
+          root === undefined
+            ? undefined
+            : (runningCalls(root).find((each) => each.nativeId === input.nativeTaskId) ??
+              settledCalls.get(input.nativeTaskId));
+        if (root === undefined || call === undefined || !sessionsOf(root).includes(call.state)) {
+          return yield* protocolError("OpenCode subagent is unknown to this session");
+        }
+        if (
+          input.requestedAt !== undefined &&
+          DateTime.toEpochMillis(call.startedAt) > DateTime.toEpochMillis(input.requestedAt)
+        )
+          return;
+        const ended = () =>
+          call.completedAt === null || isOrchestrationV2WorkActive(call.status)
+            ? undefined
+            : ({
+                status:
+                  call.status === "completed" || call.status === "failed"
+                    ? call.status
+                    : "cancelled",
+                completedAt: call.completedAt,
+                result: call.result,
+              } satisfies ProviderAdapter.ProviderAdapterSubagentOutcome);
+        const before = ended();
+        if (before !== undefined) return before;
+        const child = call.child;
+        if (child === undefined) {
+          return yield* protocolError("OpenCode has not named this subagent's session yet");
+        }
+        // Marked first: the child's end can arrive before the reply does.
+        call.state.stoppedChildren.add(child.sessionId);
+        const reply = yield* client.session
+          .interrupt({ sessionID: Session.ID.make(child.sessionId) })
+          .pipe(
+            Effect.timeout(INTERRUPT_TIMEOUT),
+            Effect.tapError(() =>
+              Effect.sync(() => call.state.stoppedChildren.delete(child.sessionId)),
+            ),
+            Effect.mapError((cause) => protocolError("OpenCode did not stop the subagent", cause)),
+          );
+        if (!reply.interrupted) {
+          if (ended() !== undefined) return ended();
+          call.state.stoppedChildren.delete(child.sessionId);
+          return yield* protocolError("OpenCode found nothing running in this subagent");
+        }
+        call.stopped = true;
+        // A foreground call settles with its child's turn; a background one only reports later.
+        if (call.background) {
+          yield* lock.withPermit(
+            Effect.forEach(callsAttachedTo(child), (each) => settleCall(each, "interrupted"), {
+              discard: true,
+            }),
+          );
+        }
+      }),
       interruptTurn: Effect.fn("OpenCode2Adapter.interruptTurn")(
         function* (interruptInput) {
           const sessionId = yield* sessionIdOf(interruptInput.providerThread);

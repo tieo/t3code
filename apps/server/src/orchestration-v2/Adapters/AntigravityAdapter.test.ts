@@ -4299,3 +4299,37 @@ describe("AntigravityAdapter cwd resume", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapter compactWindowTokens", () => {
+  it.effect(
+    "restarts the ACP runtime with AGY_CLI_AUTO_COMPACT_OVERRIDE when compactWindowTokens changes and keeps it across unchanged turns",
+    () =>
+      Effect.gen(function* () {
+        const seenOverrides: Array<string | undefined> = [];
+        const agy = yield* openAgyHarness({
+          enableContinuation: false,
+          runtime: (_index, runtimeInput) => {
+            seenOverrides.push(runtimeInput.processEnvironment?.AGY_CLI_AUTO_COMPACT_OVERRIDE);
+            return {};
+          },
+        });
+
+        assert.deepEqual(seenOverrides, [undefined]);
+        assert.equal(agy.spawnCount(), 1);
+
+        const first = yield* agy.thread.turn("first turn", { compactWindowTokens: 666_000 });
+        assert.equal(first.terminal.status, "completed");
+        assert.deepEqual(seenOverrides, [undefined, "666000"]);
+        assert.equal(agy.spawnCount(), 2);
+
+        const second = yield* agy.thread.turn("second turn", { compactWindowTokens: 666_000 });
+        assert.equal(second.terminal.status, "completed");
+        assert.equal(agy.spawnCount(), 2);
+
+        const third = yield* agy.thread.turn("third turn", { compactWindowTokens: null });
+        assert.equal(third.terminal.status, "completed");
+        assert.deepEqual(seenOverrides, [undefined, "666000", undefined]);
+        assert.equal(agy.spawnCount(), 3);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});

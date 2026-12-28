@@ -1,3 +1,8 @@
+// provider-specific: antigravity instances are separate Google profiles and its catalog is only the antigravity-default alias, unlike other drivers' interchangeable instances
+import {
+  providerSendBlock,
+  modelSelectionSendBlockReason,
+} from "@t3tools/client-runtime/provider-status";
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
@@ -12,7 +17,10 @@ import { type ModelCapabilities, PROVIDER_DISPLAY_NAMES } from "@t3tools/contrac
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  type ServerConfig as T3ServerConfig,
+} from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
@@ -210,14 +218,11 @@ export function isModelSelectionUnavailable(
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
-  return (
-    driver === "antigravity" &&
-    (!provider ||
-      !provider.installed ||
-      provider.auth.status === "unauthenticated" ||
-      provider.availability === "unavailable" ||
-      !findSelectedModel(provider, selection.model))
-  );
+  // An account that is set up but that the server lists no provider for cannot take a message.
+  if (!provider && driver) {
+    return true;
+  }
+  return providerSendBlock(provider, selection.model) !== null;
 }
 
 export function describeUnavailableModelSelection(
@@ -251,10 +256,10 @@ export function describeUnavailableModelSelection(
         detail: m(msg("Turn it back on from web or desktop, or choose another model.")),
       }
     : {
-        title: m(msg`${{ provider: "Antigravity" }} model unavailable`),
-        detail: m(
-          msg`Set up ${{ provider: "Antigravity" }} on web or desktop, or choose another model.`,
-        ),
+        title: m(msg("Model unavailable")),
+        detail:
+          modelSelectionSendBlockReason(config, selection, m) ??
+          m(msg("Model unavailable. Open model settings.")),
       };
 }
 
@@ -476,7 +481,7 @@ function computeModelOptions(
       !isProviderEnabledForProject(config, provider, projectId) ||
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
-      (provider.driver === "antigravity" && provider.availability === "unavailable")
+      !isProviderAvailable(provider)
     ) {
       continue;
     }

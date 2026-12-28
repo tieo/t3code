@@ -1,4 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { modelSelectionSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -1118,7 +1119,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
         {modelUnavailable ? (
           <Button
-            label={gt`Model unavailable. Open model settings.`}
+            label={
+              modelSelectionSendBlockReason(workspaceConfig, currentModelSelection, messages) ??
+              gt`Model unavailable. Open model settings.`
+            }
             tone="text"
             onPress={openSettings}
           />

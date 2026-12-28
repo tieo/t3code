@@ -3745,7 +3745,6 @@
   "47e42af053fd291e": ["Turno ", ["count"]],
   "47f95f4de9ad6ad4": "Hilo creado",
   "47fc369e9a4a7dd4": "Acceso total al disco",
-  "47fd65cf7c3ce204": "Elige un modelo de Antigravity antes de enviar.",
   "480022a9b9a61408": "Este enlace terminó o no es válido",
   "480646ceb98c7163": "Cerrar",
   "4806c59a46feca45": [["count", "plural", { "one": "día activo", "other": "días activos" }]],
@@ -4339,7 +4338,6 @@
   "53a7e2c8c19a08f3": "Quitar",
   "53aa3165c34a2082": "Copiar comando",
   "53ae361d4ac01e63": "Empieza con los archivos expandidos o contraídos al abrir diffs o la pestaña Código de una pull request.",
-  "53bacacd1fa6358a": "Inicia sesión en Antigravity en los ajustes del proveedor antes de enviar.",
   "53bd5713144c647c": "Rama base",
   "53d1365efb943e75": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en T3 Connect para usar enlaces de invitado.",
   "53d25c6a8148e181": "No se pudo quitar t3",
@@ -5217,6 +5215,7 @@
   "64d6b4cc5c1ce06f": "Emuladores de Android",
   "64de9ca9d84bb8cb": "Un vínculo llega a una máquina y termina ahí.",
   "64e05c99a5b244fa": "Recordatorios",
+  "64e4cfb51a198acb": ["Inicia sesión en ", ["name"], " en los ajustes del proveedor antes de enviar."],
   "64e950d19d0040cd": "No se pudo renderizar el diagrama.",
   "64f07bc30640ed5c": "Los mensajes de commit y los títulos y descripciones de las pull requests siguen el historial de cada proyecto.",
   "64f2986f50b22a79": "Preparando el modelo de voz…",
@@ -5780,6 +5779,7 @@
   "6f09460a39aa7994": "Los datos usan un secreto de otro entorno. Añade el proveedor aquí por separado.",
   "6f0b47519a5e3916": "El reenvío de puertos necesita la app de escritorio.",
   "6f0e108a57a89d78": "Pull requests no disponibles",
+  "6f1476efa01a2152": ["Actualiza los modelos de ", ["name"], " en los ajustes del proveedor antes de enviar."],
   "6f176bfd1cc995af": "Proveedor",
   "6f1987ad33d55517": ["Saturación y brillo de ", ["label"]],
   "6f1c7414253a4eeb": "Quitando de resueltos...",
@@ -6831,6 +6831,7 @@
       }
     ]
   ],
+  "83b03a3d35a0fa8f": ["Elige un modelo para ", ["name"], " antes de enviar."],
   "83be7aade7ff6360": "Sesión iniciada",
   "83c37cddd0c83e83": "Nivel de entrada del micrófono",
   "83c414f0c86928ae": "Tu escritorio no admite la captura automática. En su lugar, elegirás la ventana que capturar.",
@@ -7082,7 +7083,6 @@
       }
     ]
   ],
-  "88d8ce135f11e28b": "Instala Antigravity en los ajustes del proveedor antes de enviar.",
   "88e1a60a5763ae49": "pulsar",
   "88e63f144acff25e": "Dejar de leer",
   "88e95224b094fc59": ["Este modelo no está disponible en ", ["environment"], ". Selecciona ese entorno para elegir su modelo por separado."],
@@ -9361,7 +9361,6 @@
   "b26e42117423d690": "Reintentando en",
   "b270daa51cf1d73d": ["Quitar de ", ["environment"]],
   "b288326dbc315f0e": ["En ", ["labels"]],
-  "b298e5b4f45ba80f": "Ni Claude, Codex, Grok Build, GitHub Copilot, Kiro, Antigravity ni fx nombran ninguno en su configuración.",
   "b29e1856c4aab31f": "Esta máquina",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29ec552c308203a": "T3 Code cierra la sesión a menos que otra configuración la use.",
@@ -9383,7 +9382,6 @@
   "b2e5cee0a962b3a5": [["count", "plural", { "one": [["formatted"], " respuesta"], "other": [["formatted"], " respuestas"] }]],
   "b2e781a16a10fab0": "Memoria residente",
   "b2ee4206eda4da66": "Mostrar u ocultar el panel derecho",
-  "b2ef3cadd5361b90": "Ese modelo de Antigravity ya no está disponible. Elige otro modelo.",
   "b2f37d684858e49f": "No se pudo exportar la clave pública DPoP.",
   "b2f4351a8bff7cff": [
     [
@@ -10874,7 +10872,6 @@
   "cee760b7b971a842": [["status", "select", { "completed": "Envió un mensaje", "declined": "Se rechazó enviar un mensaje", "failed": "No se pudo enviar un mensaje", "inProgress": "Enviando un mensaje", "other": "Enviando un mensaje", "stopped": "Se dejó de enviar un mensaje" }]],
   "cee91d3bcc035e5b": [["count", "plural", { "=1": "No se enviará el contexto de terminal caducado", "other": "No se enviarán los contextos de terminal caducados" }]],
   "cee9ef2f56b8a6fe": "Búsqueda en el proyecto: alternar",
-  "ceedf38fa845ab44": "Actualiza los modelos de Antigravity en los ajustes del proveedor antes de enviar.",
   "ceeec3aac269c31b": "Accesible desde cualquier lugar",
   "cef3a9cf24a5aa9a": "Cerebro",
   "cef63eba7dc7839b": "Brote",
@@ -11318,6 +11315,7 @@
   "d6d84e82fcee7616": ["No se pudo preparar el checkout de la ", ["term", "select", { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }]],
   "d6e16bc660376879": ["Ejecutando · ", ["label"]],
   "d6e51caf0bf1df54": "Guardado",
+  "d6e9e66d0f4035a7": ["Instala ", ["name"], " en los ajustes del proveedor antes de enviar."],
   "d6ea3e6e3cae3dbb": "Vincular una máquina",
   "d6f4fc131b68cf58": "Restablecer el prefijo de ramas al valor predeterminado",
   "d6fd95d65cb98387": "Micrófono desconectado",
@@ -13175,6 +13173,7 @@
   "fb0ed973eddc882d": "Edita o pulsa Esc para cancelar",
   "fb12178a63351b29": "Models, in order",
   "fb1e0a1a9e287b2d": "Requiere inicio de sesión",
+  "fb1f7e0e493fc560": ["Ese modelo ya no está disponible para ", ["name"], ". Elige otro modelo."],
   "fb297f2e39e7f83f": "Conectado o ya disponible localmente en cada entorno seleccionado.",
   "fb333d76045b519b": "Este dispositivo ya no está disponible. Ábrelo de nuevo para continuar.",
   "fb3692e31c480e22": "Grabar audio",

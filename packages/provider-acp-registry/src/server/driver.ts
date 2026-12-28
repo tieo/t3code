@@ -661,6 +661,7 @@ export type AcpRegistryDriverEnv =
 
 export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
   driverKind: DRIVER_KIND,
+  localStorage: { defaults: [".grok"], locations: [{ variable: "GROK_HOME" }] },
   metadata: {
     displayName: "ACP Registry",
     snapshotOmitsDisplayName: true,

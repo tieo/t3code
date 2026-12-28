@@ -6896,6 +6896,75 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("stops one of two running subagents and leaves the other and the parent", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-stop-one-subagent",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.forEach(
+              ["a", "b"],
+              (name) =>
+                controller.emitSubagentStarted({
+                  parentThreadId: threadId,
+                  parentTurnId: turnId,
+                  childThreadId: `child-${name}`,
+                  childTurnId: `child-turn-${name}`,
+                }),
+              { discard: true },
+            ),
+          onRequest: (method, params, _controller, fallback) =>
+            method === "turn/interrupt" && (params as { threadId?: string }).threadId === "child-b"
+              ? Effect.fail(
+                  new CodexError.CodexAppServerRequestError({
+                    code: -32000,
+                    errorMessage: "no",
+                  }),
+                )
+              : fallback(),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+        },
+      });
+      yield* thread.startTurn("Spawn two.");
+      yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.nativeTurnRef?.nativeId === "child-turn-b",
+      );
+      const running = harness.subagents().filter((s) => s.status === "running");
+      const byChild = (name: string) =>
+        running.findLast((s) => s.nativeTaskRef?.nativeId?.includes(`child-${name}`))!;
+      const stop = (name: string) =>
+        harness.session.stopSubagent!({
+          providerThread: thread.currentProviderThread(),
+          nativeTaskId: byChild(name).nativeTaskRef!.nativeId!,
+        });
+      const interrupted = () =>
+        controller
+          .requests()
+          .filter((r) => r.method === "turn/interrupt")
+          .map((r) => (r.params as { threadId: string }).threadId);
+
+      yield* stop("a");
+      assert.deepEqual(interrupted(), ["child-a"]);
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "interrupted");
+      // A second press finds the child ended and reports that, without a second request.
+      const again = yield* stop("a");
+      assert.equal(again?.status, "cancelled");
+      assert.deepEqual(interrupted(), ["child-a"]);
+
+      // A rejected request is an error, and the child it named is not shown as stopped.
+      assert.strictEqual((yield* Effect.exit(stop("b")))._tag, "Failure");
+      assert.isFalse(
+        harness
+          .subagents()
+          .some(
+            (s) => s.nativeTaskRef?.nativeId?.includes("child-b") && s.status === "interrupted",
+          ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["activity", "spawn", "activity then spawn"] as const)(
     "creates a child from %s without inheriting the parent's effort",
     (source) =>

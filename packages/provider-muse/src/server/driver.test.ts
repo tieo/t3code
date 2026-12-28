@@ -106,30 +106,34 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         const hosts: ReturnType<typeof nativeHost>[] = [];
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         let allowance: string | undefined;
-        using spawn = vi.spyOn(spawner, "spawn").mockImplementation((command) =>
-          Effect.succeed(
+        let signedOut = false;
+        using spawn = vi.spyOn(spawner, "spawn").mockImplementation((command) => {
+          const isUsage = "args" in command && command.args.includes("usage");
+          const code = ChildProcessSpawner.ExitCode(isUsage && signedOut ? 1 : 0);
+          return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              exitCode: Effect.succeed(code),
+              exitStatus: Effect.succeed({ _tag: "Exited", code }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
               stdin: Sink.drain,
               stdout: Stream.encodeText(
-                Stream.make(
-                  "args" in command && command.args.includes("usage") && allowance !== undefined
-                    ? allowance
-                    : "muse 1.0.3-R2198.1",
-                ),
+                Stream.make(isUsage && allowance !== undefined ? allowance : "muse 1.0.3-R2198.1"),
               ),
-              stderr: Stream.empty,
+              stderr:
+                isUsage && signedOut
+                  ? Stream.encodeText(
+                      Stream.make("muse usage: not logged in: run `muse login` first"),
+                    )
+                  : Stream.empty,
               all: Stream.empty,
               getInputFd: () => Sink.drain,
               getOutputFd: () => Stream.empty,
             }),
-          ),
-        );
+          );
+        });
         const createHost: typeof sdk.createMuseSdkHost = async () => {
           const fake = nativeHost("testuser-home/.muse");
           hosts.push(fake);
@@ -153,6 +157,9 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         expect((yield* instance.snapshot.getSnapshot).status).toBe("ready");
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
         expect((yield* instance.snapshot.getSnapshot).auth.status).toBe("unknown");
+        signedOut = true;
+        expect((yield* instance.snapshot.refresh).auth.status).toBe("unauthenticated");
+        signedOut = false;
         const window = { usedPercent: 1, resetsAtMs: 1791447761610 };
         allowance = JSON.stringify({ allowance: { window, weekly: window } });
         expect((yield* instance.snapshot.refresh).auth.status).toBe("authenticated");

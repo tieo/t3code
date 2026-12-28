@@ -203,6 +203,7 @@ const threadConfigureWriteResult = Schema.Struct({
   status: Schema.Literals(["applied", "pending"]),
   modelSelection: ModelSelection,
   compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
+  compactWindowSupported: Schema.optional(Schema.NullOr(Schema.Boolean)),
   pendingModelSelection: Schema.NullOr(ModelSelection),
   message: Schema.String,
 });

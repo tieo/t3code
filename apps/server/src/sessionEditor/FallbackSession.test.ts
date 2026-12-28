@@ -43,6 +43,8 @@ it.effect("routes Claude in place and other providers by the fallback", () =>
     assert.equal(changeRoute("claudeAgent"), "in_place");
     assert.equal(changeRoute("acp"), "fallback");
     assert.equal(changeRoute("muse"), "fallback");
+    assert.equal(changeRoute("antigravity"), "fallback");
+    assert.equal(changeRoute("opencode"), "fallback");
   }),
 );
 
