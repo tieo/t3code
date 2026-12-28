@@ -995,9 +995,8 @@ export const repairSessionThreads = Effect.fn("AgentSessionImporter.repairSessio
         })}
       `;
     const held = yield* projections.listNativeSessionThreads();
-    const sessions = Map.groupBy(
-      held,
-      (thread) => `${thread.driver}\0${thread.scopeInstanceId ?? ""}\0${thread.sessionId}`,
+    const sessions = Map.groupBy(held, (thread) =>
+      JSON.stringify([thread.driver, thread.scopeInstanceId ?? "", thread.sessionId]),
     );
     let archivedCount = 0;
     let reportedCount = 0;
