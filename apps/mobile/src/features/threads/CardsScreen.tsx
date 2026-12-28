@@ -4,6 +4,7 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  attentionCardLabel,
   attentionPage,
   createAttentionDeckAtom,
   createAttentionTextAtom,
@@ -124,7 +125,7 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
                 }}
               >
                 <Text textRole="footnote" numberOfLines={1}>
-                  {item.kind === "question" ? item.preview : item.title}
+                  {attentionCardLabel(item)}
                 </Text>
               </Pressable>
             ))}

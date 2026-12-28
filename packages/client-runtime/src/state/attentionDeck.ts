@@ -7,6 +7,7 @@ import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/gu
 import type { EnvironmentThreadShell, EnvironmentThreadStructure } from "./models.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+import { activeThreadAttentionSummary } from "./threadStatus.ts";
 
 export interface AttentionCard extends ScopedThreadRef {
   readonly thread: EnvironmentThreadShell;
@@ -24,6 +25,17 @@ export interface AttentionCard extends ScopedThreadRef {
 export interface AttentionDeck {
   readonly items: readonly AttentionCard[];
   readonly loading: boolean;
+}
+
+export function attentionCardLabel(card: AttentionCard) {
+  switch (card.kind) {
+    case "question":
+    case "input":
+    case "result":
+      return card.preview || card.title;
+    default:
+      return card.title;
+  }
 }
 
 export function attentionDeck(
@@ -130,7 +142,8 @@ export function attentionDeck(
     ) {
       add("failure", thread.runtime?.lastError ?? preview);
     } else if (source.attention && source.attention.runId === latestRun?.runId) {
-      if (source.attention.kind === "result") add("result", preview);
+      const attentionPreview = activeThreadAttentionSummary(thread)?.summary ?? preview;
+      if (source.attention.kind === "result") add("result", attentionPreview);
       if (
         source.attention.kind === "input" &&
         latestRun.status === "completed" &&
@@ -138,7 +151,7 @@ export function attentionDeck(
         waits.length === 0 &&
         !thread.hasActionableProposedPlan
       )
-        add("input", preview);
+        add("input", attentionPreview);
     }
   }
   return { items, loading };

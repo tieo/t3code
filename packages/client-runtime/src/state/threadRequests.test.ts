@@ -1,4 +1,4 @@
-import { attentionDeck, attentionPage } from "./attentionDeck.ts";
+import { attentionCardLabel, attentionDeck, attentionPage } from "./attentionDeck.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
@@ -736,7 +736,7 @@ it("includes a request for a reply without a runtime question and leaves routine
     status: "completed",
     latestRunId: runId,
     latestRunCompletedAt: v2Now,
-    attention: { kind: "input", runId, sourceRunId: runId },
+    attention: { kind: "input", runId, sourceRunId: runId, summary: "Choose the clock size." },
   });
   const read = vi.fn(() => null);
   const routine = {
@@ -746,6 +746,17 @@ it("includes a request for a reply without a runtime question and leaves routine
   const deck = attentionDeck([shell, routine], read, shell.createdAt);
   expect(read).not.toHaveBeenCalled();
   expect(deck.items.map((item) => item.kind)).toEqual(["input"]);
+  expect(deck.items[0]?.preview).toBe("Choose the clock size.");
+  expect(deck.items.map(attentionCardLabel)).toEqual(["Choose the clock size."]);
+  const result = { kind: "result" as const, runId, sourceRunId: runId };
+  const resultPreview = (summary?: string) =>
+    attentionDeck(
+      [{ ...shell, source: { ...shell.source, attention: { ...result, summary } } }],
+      read,
+      shell.createdAt,
+    ).items[0]?.preview;
+  expect(resultPreview("Clock preview ready.")).toBe("Clock preview ready.");
+  expect(resultPreview()).toBe(shell.title);
   const mixed = attentionDeck(
     [{ ...shell, pendingGuestMessageCount: 1 }],
     read,
