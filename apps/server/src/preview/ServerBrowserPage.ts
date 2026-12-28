@@ -269,11 +269,21 @@ const CATCH_UP_LIMIT_MS = 2_000;
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text.
 const DOTTED_SCRIPT = rawAsset("preview/maskedText.raw.js");
 
+const PAGE_CHANGED_MESSAGE =
+  "The page changed while capturing its snapshot. Take another snapshot.";
+
 const pageChanged = () =>
   new ServerBrowserOperationError({
     tag: "PreviewAutomationExecutionError",
-    message: "The page changed while capturing its snapshot. Take another snapshot.",
+    message: PAGE_CHANGED_MESSAGE,
   });
+
+const isPageChanged = (cause: unknown) =>
+  isServerBrowserOperationError(cause) && cause.message === PAGE_CHANGED_MESSAGE;
+
+// A page still settling after navigation changes under successive captures; brief pauses
+// let it stabilise instead of spending the whole deadline on discarded captures.
+const PAGE_CHANGED_RETRY_DELAY_MS = 50;
 
 type SnapshotStage = typeof PreviewAutomationSnapshotStage.Type;
 
@@ -953,13 +963,27 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
-    Date.now() < deadline &&
-    snapshotTurns.get(input.page) === turn &&
-    !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, metadataOnly)
-      : Promise.reject(cause),
-  );
+  // A page that changes under capture (still navigating after open) may spoil several
+  // captures in a row, so keep retrying those until the deadline instead of once.
+  const captured = (async () => {
+    let retriesLeft = 1;
+    for (;;) {
+      try {
+        return await capture(input, deadline, stages, metadataOnly);
+      } catch (cause) {
+        const changed = isPageChanged(cause);
+        if (
+          Date.now() >= deadline ||
+          snapshotTurns.get(input.page) !== turn ||
+          (cause instanceof Error && cause.message === VALUE_TOO_LONG) ||
+          (!changed && retriesLeft-- <= 0)
+        ) {
+          throw cause;
+        }
+        if (changed) await new Promise((resolve) => setTimeout(resolve, PAGE_CHANGED_RETRY_DELAY_MS));
+      }
+    }
+  })();
   try {
     return await Promise.race([captured, expired]);
   } catch (cause) {

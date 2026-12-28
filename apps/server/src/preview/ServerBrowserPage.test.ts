@@ -80,6 +80,90 @@ describe("snapshot deadline diagnostics", () => {
       detail: { timeoutMs: 10_000, pendingStages: ["metrics"] },
     });
   });
+
+  // A page still navigating after open spoils successive captures; the snapshot
+  // should keep retrying page-changed captures until the page stabilises or the
+  // deadline passes, instead of failing after a single retry.
+  const navigatingSnapshot = async (options: {
+    readonly navigations: number;
+    readonly advanceMs: number;
+  }) => {
+    vi.useFakeTimers();
+    try {
+      const frame = {};
+      const navigated = new Set<(frame: unknown) => void>();
+      let ariaCalls = 0;
+      const page = {
+        viewportSize: () => ({ width: 1280, height: 800 }),
+        mainFrame: () => frame,
+        frames: () => [frame],
+        on: (event: string, handler: (frame: unknown) => void) => {
+          if (event === "framenavigated") navigated.add(handler);
+        },
+        evaluate: async () => ({
+          url: "http://127.0.0.1/",
+          title: "",
+          loading: false,
+          visibleText: "",
+        }),
+        ariaSnapshot: async () => {
+          ariaCalls++;
+          if (ariaCalls <= options.navigations) {
+            for (const handler of navigated) handler(frame);
+          }
+          return `- button "Go" [ref=e1]`;
+        },
+      } as unknown as Page;
+      const cdp = {
+        send: async (method: string) => {
+          // 1x1 transparent PNG, so the full-snapshot path can size it.
+          if (method === "Page.captureScreenshot")
+            return {
+              data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+            };
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method === "Runtime.evaluate") return { result: { value: [] } };
+          throw new Error(`Unexpected command: ${method}`);
+        },
+      } as unknown as CDPSession;
+      const captured = ServerBrowserPage.snapshot({
+        page,
+        cdp,
+        renderScale: 1,
+        consoleEntries: [],
+        networkEntries: [],
+        actionTimeline: [],
+      }).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(options.advanceMs);
+      return { result: await captured, ariaCalls };
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("captures once a navigating page stabilises within the deadline", async () => {
+    const { result, ariaCalls } = await navigatingSnapshot({
+      navigations: 2,
+      advanceMs: 10_000,
+    });
+    expect(ariaCalls).toBe(3);
+    expect(result).toMatchObject({
+      url: "http://127.0.0.1/",
+      accessibilityTree: expect.stringContaining(`button "Go"`),
+    });
+  });
+
+  it("still refuses a page that never stabilises, without hanging", async () => {
+    const { result, ariaCalls } = await navigatingSnapshot({
+      navigations: Number.POSITIVE_INFINITY,
+      advanceMs: 10_000,
+    });
+    expect(ariaCalls).toBeGreaterThan(3);
+    expect(result).toMatchObject({
+      tag: expect.stringMatching(/PreviewAutomation(Execution|Timeout)Error/),
+    });
+  });
 });
 
 describe("server browser capture deadlines", () => {
