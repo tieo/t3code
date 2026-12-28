@@ -122,7 +122,7 @@ export function threadNeedsBackup(
 }
 
 /** Prefix on backup copies so anyone opening the inbox sees it is held mail, not a prompt. */
-export const HELD_MAIL_HEADER =
+const HELD_MAIL_HEADER =
   "Held mail for the linked thread: hold it and forward it there. Do not answer it.";
 
 /**
