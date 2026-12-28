@@ -5,6 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type AttentionCard,
+  type AttentionDeck,
   attentionPage,
   createAttentionDeckAtom,
   createAttentionTextAtom,
@@ -16,7 +17,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, ListIcon } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useThreadActions } from "~/hooks/useThreadActions";
@@ -46,6 +47,17 @@ export default function AttentionDeckDialog({
   scope?: ScopedThreadRef;
   onClose: () => void;
 }) {
+  const atom = createAttentionDeckAtom({
+    threadShellsAtom: environmentThreadShells.threadShellsAtom,
+    quietThreadAtom: environmentThreadDetails.quietThreadAtom,
+    pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+    ...(scope ? { scope } : {}),
+  });
+  const deck = useAtomValue(atom);
+  return <AttentionDeckView deck={deck} onClose={onClose} />;
+}
+
+export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onClose: () => void }) {
   const gt = useGT();
   const navigate = useNavigate();
   const [selected, setSelected] = useState<string | null>(null);
@@ -53,19 +65,6 @@ export default function AttentionDeckDialog({
   const wide = useMediaQuery("lg");
   const [list, setList] = useState(false);
   const [replies, setReplies] = useState<Record<string, string>>({});
-  const environmentId = scope?.environmentId;
-  const threadId = scope?.threadId;
-  const atom = useMemo(
-    () =>
-      createAttentionDeckAtom({
-        threadShellsAtom: environmentThreadShells.threadShellsAtom,
-        quietThreadAtom: environmentThreadDetails.quietThreadAtom,
-        pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
-        ...(environmentId && threadId ? { scope: { environmentId, threadId } } : {}),
-      }),
-    [environmentId, threadId],
-  );
-  const deck = useAtomValue(atom);
   const [previous, setPrevious] = useState(deck);
   const { card, items, index, snoozedCount } = attentionPage(deck, selected, snoozed, previous);
   if (card && !deck.loading && card.key !== selected) setSelected(card.key);
@@ -93,7 +92,8 @@ export default function AttentionDeckDialog({
       }}
     >
       <DialogPopup variant="fullscreen" bottomStickOnMobile={false} showCloseButton={false}>
-        <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <div className="shrink-0 pt-safe" />
+        <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
           <Button
             size="icon-sm"
             variant="ghost"
@@ -209,6 +209,7 @@ export default function AttentionDeckDialog({
             )}
           </div>
         </div>
+        <div className="shrink-0 pb-safe" />
       </DialogPopup>
     </Dialog>
   );
@@ -230,14 +231,13 @@ function CardDetail({
   const gt = useGT();
   const { thread, environmentId, threadId, questionIndex, requests, requestId } = card;
   const ref = { environmentId, threadId };
-  const text = useAtomValue(
-    useMemo(() => createAttentionTextAtom(card, environmentThreadDetails), [card]),
-  );
+  const text = useAtomValue(createAttentionTextAtom(card, environmentThreadDetails));
   const supportsQuestionAttachments = useEnvironment(environmentId)?.serverConfig != null;
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const { settleThread, snoozeThread, unsnoozeThread } = useThreadActions();
   const startTurn = useOrchestrationCommand(startComposerTurn);
   const [image, setImage] = useState<ExpandedImagePreview | null>(null);
+  const [now] = useState(() => new Date().toISOString());
   const [sending, setSending] = useState(false);
   const promptRef = useRef("");
   const composerRef = useRef(null);
@@ -294,9 +294,14 @@ function CardDetail({
         },
       });
       if (result._tag === "Success") onReply("");
-    } finally {
-      setSending(false);
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update thread`,
+        description: String(error),
+      });
     }
+    setSending(false);
   };
   const triage = async (action: "settle" | "snooze" | "wake") => {
     const result = await (action === "settle"
@@ -314,7 +319,7 @@ function CardDetail({
           type="button"
           className="min-w-0 flex-1 truncate text-start text-sm font-medium hover:underline"
           dir="auto"
-          title={gt`Open thread`}
+          aria-label={`${gt`Open thread`} ${thread.title}`}
           onClick={onOpen}
         >
           {thread.title}
@@ -326,7 +331,7 @@ function CardDetail({
             disabled={!allowed}
             onClick={() => void triage("wake")}
           >{gt`Unsnooze`}</Button>
-        ) : canSnooze(thread, { now: new Date().toISOString() }) ? (
+        ) : canSnooze(thread, { now }) ? (
           <Button
             size="sm"
             variant="ghost"
@@ -335,7 +340,7 @@ function CardDetail({
           >{gt`Snooze thread`}</Button>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         <div className="mx-auto w-full min-w-0 max-w-5xl px-3 py-4 wrap-anywhere sm:px-6">
           {input && question ? (
             <ComposerPendingUserInputPanel
@@ -382,7 +387,7 @@ function CardDetail({
         </div>
       </div>
       {card.guest ? null : (
-        <div className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="border-t p-3">
           <div className="mx-auto flex max-w-5xl flex-wrap items-end gap-2">
             {question && question.allowCustomAnswer !== false ? (
               <div className="min-w-48 flex-1">

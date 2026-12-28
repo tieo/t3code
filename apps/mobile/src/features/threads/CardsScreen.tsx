@@ -215,9 +215,8 @@ function CardBody({
       onReply("");
     } catch {
       setError(true);
-    } finally {
-      setSending(false);
     }
+    setSending(false);
   };
   return (
     <>
