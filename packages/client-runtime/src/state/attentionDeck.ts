@@ -182,6 +182,17 @@ export function createAttentionCountAtom(deckAtom: Atom.Atom<AttentionDeck>) {
   }).pipe(Atom.setIdleTTL(0));
 }
 
+export function createCardsAtoms(
+  sources: Omit<Parameters<typeof createAttentionDeckAtom>[0], "scope">,
+) {
+  const globalDeck = createAttentionDeckAtom(sources);
+  return {
+    cardsCountAtom: createAttentionCountAtom(globalDeck),
+    cardsDeckAtom: (scope?: ScopedThreadRef) =>
+      scope ? createAttentionDeckAtom({ ...sources, scope }) : globalDeck,
+  };
+}
+
 export function attentionPage(
   deck: AttentionDeck,
   key: string | null,

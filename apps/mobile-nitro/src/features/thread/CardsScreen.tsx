@@ -1,9 +1,9 @@
+import { cardsDeckAtom } from "../../state/attention-deck.ts";
 import { GuestMessageContent } from "./Timeline.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   attentionCardLabel,
   attentionPage,
-  createAttentionDeckAtom,
   createAttentionTextAtom,
   type AttentionCard,
 } from "@t3tools/client-runtime/state/attention-deck";
@@ -18,11 +18,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  sendMessage,
-} from "../../state/threads.ts";
+import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -54,17 +50,7 @@ export function CardsScreen() {
   const theme = useTheme();
   const insets = useSafeArea("top", "left", "right");
   const bottom = useBottomInset();
-  const atom = useMemo(
-    () =>
-      createAttentionDeckAtom({
-        threadShellsAtom: environmentThreadShells.threadShellsAtom,
-        quietThreadAtom: environmentThreadDetails.quietThreadAtom,
-        pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
-        ...(scope ? { scope } : {}),
-      }),
-    [scope],
-  );
-  const deck = useAtomValue(atom);
+  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
   const [now] = useState(() => new Date().toISOString());
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
