@@ -381,11 +381,11 @@ it("runs the whole suite a changed setup file reaches, and every suite for the r
     expect.stringMatching(/^--maxWorkers=\d+$/),
     "packages/web/",
   ]);
-  // Only the affected app's catalogs are checked, from that app.
-  expect(project.calls().filter(({ args }) => args[1] === "gt")).toEqual([
+  // The workspace wrapper checks only the affected app's catalogs.
+  expect(project.calls().filter(({ args }) => args[1] === "i18n:check")).toEqual([
     {
-      args: ["exec", "gt", "generate", "--check"],
-      cwd: NodePath.join(project.root, "packages/web"),
+      args: ["run", "i18n:check", "apps/web"],
+      cwd: project.root,
     },
   ]);
   expect(result.stdout).toContain(

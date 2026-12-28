@@ -4,7 +4,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { appAtomRegistry } from "./atom-registry";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
-import { threadEnvironment } from "./threads";
 import {
   clearComposerDraft,
   composerDraftsAtom,
@@ -20,6 +19,7 @@ async function cleanUpRemovedMessages(
   for (const message of removedMessages) {
     const held = message.heldBackup;
     if (!held) continue;
+    const { threadEnvironment } = await import("./threads");
     void runAtomCommand(
       appAtomRegistry,
       threadEnvironment.cancelQueuedMessage,
