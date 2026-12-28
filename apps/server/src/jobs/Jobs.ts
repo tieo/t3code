@@ -35,6 +35,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 import { forkParked } from "../serverActivation.ts";
+import { withJobRegistration } from "../workspace/workspaceLease.ts";
 import {
   JOB_FILES,
   type JobRunnerRecord,
@@ -101,6 +102,17 @@ interface JobRow {
   readonly receipt_only_on_success: number;
 }
 
+interface ListedJob {
+  readonly jobId: T3JobId;
+  readonly label: string | null;
+  readonly threadId: ThreadId;
+  readonly status: JobState;
+  readonly startedAt: string;
+  readonly endedAt: string | null;
+  readonly exitCode: number | null;
+  readonly outputPath: string;
+}
+
 export interface JobsShape {
   readonly releases?: Stream.Stream<ThreadId>;
   readonly start: (input: {
@@ -125,6 +137,12 @@ export interface JobsShape {
     },
     JobsError
   >;
+  /** Lists active and recent jobs, running first and newest first within each group. */
+  readonly list: (input?: {
+    readonly threadId?: ThreadId | undefined;
+    readonly statuses?: ReadonlyArray<JobState> | undefined;
+    readonly limit?: number | undefined;
+  }) => Effect.Effect<{ readonly jobs: ReadonlyArray<ListedJob> }, JobsError>;
   /** Ends a running job without waking its thread. */
   readonly stop: (input: {
     readonly threadId: ThreadId | undefined;
@@ -141,7 +159,12 @@ const unavailable = () =>
 
 /** The server provides the real one; other hosts of the toolkit, such as tests, get refusals. */
 export const Jobs = Context.Reference<JobsShape>("t3/jobs/Jobs", {
-  defaultValue: () => ({ start: unavailable, stop: unavailable, sweep: Effect.void }),
+  defaultValue: () => ({
+    start: unavailable,
+    list: unavailable,
+    stop: unavailable,
+    sweep: Effect.void,
+  }),
 });
 
 const readJson = <A>(path: string): A | undefined => {
@@ -349,14 +372,19 @@ const make = Effect.gen(function* () {
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
-    if (
-      !NodePath.isAbsolute(input.cwd) ||
-      !NodeFS.statSync(input.cwd, { throwIfNoEntry: false })?.isDirectory()
-    )
-      return yield* new JobsError({
-        reason: "invalid",
-        detail: `cwd must be an existing absolute directory; ${input.cwd} is not.`,
-      });
+    const validateCwd = Effect.try({
+      try: () => {
+        if (!NodePath.isAbsolute(input.cwd) || !NodeFS.statSync(input.cwd).isDirectory()) {
+          throw new Error("Not an absolute directory");
+        }
+      },
+      catch: () =>
+        new JobsError({
+          reason: "invalid",
+          detail: `cwd must be an existing absolute directory; ${input.cwd} is not.`,
+        }),
+    });
+    yield* validateCwd;
     if (input.allowRemoteCaller !== true) {
       const thread = yield* projections
         .findThread(input.threadId)
@@ -506,13 +534,15 @@ const make = Effect.gen(function* () {
       survivesRestart: true,
     });
     const initialWake = input.allowRemoteCaller === true ? "none" : "pending";
-    yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
+    const record =
+      sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
         max_run_ms, created_at, wake, receipt_only_on_success)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
         ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, ${initialWake},
         ${input.receiptOnlyOnSuccess === true ? 1 : 0})`.pipe(
-      Effect.mapError(storageError("record")),
-    );
+        Effect.mapError(storageError("record")),
+      );
+    yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
     yield* Effect.try({
       try: () => {
         const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
@@ -548,6 +578,40 @@ const make = Effect.gen(function* () {
       Effect.map((rows) => rows[0]),
       Effect.mapError(storageError("read")),
     );
+
+  const list: JobsShape["list"] = Effect.fn("Jobs.list")(function* (input) {
+    const limit = Math.min(100, Math.max(1, input?.limit ?? 50));
+    const statuses =
+      input?.statuses !== undefined && input.statuses.length > 0 ? input.statuses : undefined;
+    const predicates = [
+      ...(input?.threadId === undefined ? [] : [sql`thread_id = ${input.threadId}`]),
+      ...(statuses === undefined ? [] : [sql.in("state", statuses)]),
+    ];
+    const rows = yield* (
+      predicates.length === 0
+        ? sql<JobRow>`
+            SELECT * FROM t3_jobs
+            ORDER BY CASE WHEN state = 'running' THEN 0 ELSE 1 END ASC, created_at DESC, rowid DESC
+            LIMIT ${limit}`
+        : sql<JobRow>`
+            SELECT * FROM t3_jobs
+            WHERE ${sql.and(predicates)}
+            ORDER BY CASE WHEN state = 'running' THEN 0 ELSE 1 END ASC, created_at DESC, rowid DESC
+            LIMIT ${limit}`
+    ).pipe(Effect.mapError(storageError("list")));
+    return {
+      jobs: rows.map((row) => ({
+        jobId: row.job_id as T3JobId,
+        label: row.label,
+        threadId: ThreadId.make(row.thread_id),
+        status: row.state,
+        startedAt: row.created_at,
+        endedAt: row.ended_at,
+        exitCode: row.exit_code,
+        outputPath: NodePath.join(row.dir, JOB_FILES.output),
+      })),
+    };
+  });
 
   /**
    * Asks the runner to stop through a file it watches, and stops its systemd scope, which takes
@@ -759,6 +823,7 @@ const make = Effect.gen(function* () {
     if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null)
       return yield* agentScope.settleHandedOver(kept.unit, true);
     if (!kept.ended) return;
+    if (kept.processes.length === 0) return yield* agentScope.settleHandedOver(kept.unit, false);
     const text = handedOverWakeText(kept);
     const sent = yield* Effect.exit(
       threads.dispatch({
@@ -846,7 +911,7 @@ const make = Effect.gen(function* () {
     forkParked,
   );
 
-  return { start, stop, sweep, releases: Stream.fromPubSub(releases) } satisfies JobsShape;
+  return { start, list, stop, sweep, releases: Stream.fromPubSub(releases) } satisfies JobsShape;
 });
 
 export const layer = Layer.effect(Jobs, make);

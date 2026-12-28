@@ -159,6 +159,12 @@ const handlers = {
         .pipe(Effect.mapError(jobFailure));
     }),
   ),
+  t3_job_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      yield* readCaller();
+      return yield* (yield* Jobs.Jobs).list(input).pipe(Effect.mapError(jobFailure));
+    }),
+  ),
   t3_job_stop: McpToolAccess.writesOwnerWork("stop commands on this machine", (input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

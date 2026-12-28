@@ -29,6 +29,8 @@ import {
 import {
   launchModelSelection,
   locateThreadFederated,
+  runtimeModeFromFlag,
+  RUNTIME_MODE_FLAG_VALUES,
   readLatestMessages,
   resolveProject,
   threadCommand,
@@ -93,38 +95,65 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
     };
     const subagent = { ...item("child"), parentThreadId: "root", relationshipToParent: "subagent" };
-    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "list",
-      "--project",
-      projectId,
-      "--json",
-      "--base-dir",
-      baseDir,
-    ]).pipe(
-      provideToolSession((tool, args) => {
-        if (tool === "t3_project_list")
-          return Effect.succeed({
-            structuredContent: {
-              projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
-              nextCursor: null,
-            },
-          });
-        if (tool === "t3_thread_list") {
-          const all = args.includeSubagents ? [root, subagent, delegated] : [root];
-          const cursor = Number(args.cursor);
-          return Effect.succeed({
-            structuredContent: {
-              projectId,
-              currentThreadId: null,
-              threads: all.slice(cursor, cursor + 2),
-              nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
-              total: all.length,
-            },
-          });
-        }
-        return Effect.die(`unexpected ${tool} call`);
-      }),
-    );
+    const calls: unknown[] = [];
+    const list = (filters: ReadonlyArray<string>) =>
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "list",
+        "--project",
+        projectId,
+        ...filters,
+        "--json",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        provideToolSession((tool, args) => {
+          if (tool === "t3_project_list")
+            return Effect.succeed({
+              structuredContent: {
+                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+                nextCursor: null,
+              },
+            });
+          if (tool === "t3_thread_list") {
+            calls.push(args);
+            const all = args.includeSubagents ? [root, subagent, delegated] : [root];
+            const cursor = Number(args.cursor);
+            return Effect.succeed({
+              structuredContent: {
+                projectId,
+                currentThreadId: null,
+                threads: all.slice(cursor, cursor + 2),
+                nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
+                total: all.length,
+              },
+            });
+          }
+          return Effect.die(`unexpected ${tool} call`);
+        }),
+      );
+    const since = "2099-01-01T00:00:00Z";
+    const provider = "claudeAgent";
+    for (const [flags, expected] of [
+      [[], {}],
+      [["--provider", provider], { providerInstanceId: provider }],
+      [["--updated-since", since], { updatedSince: since }],
+      [
+        ["--provider", provider, "--updated-since", since],
+        { providerInstanceId: provider, updatedSince: since },
+      ],
+    ] as const) {
+      yield* list(flags);
+      assert.deepStrictEqual(
+        calls.splice(0),
+        [0, 2].map((cursor) => ({
+          projectId,
+          ...expected,
+          includeSubagents: true,
+          limit: 100,
+          cursor,
+        })),
+      );
+    }
     const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
       threadId: string;
     }>;
@@ -898,6 +927,20 @@ it.effect("start sends each --option as a typed model option", () =>
     });
   }),
 );
+
+// state:svc.lifecycle=running,upgraded-over-old-data
+it("runtimeModeFromFlag names each mode, passes an unnamed flag through, and refuses other words", () => {
+  assert.deepStrictEqual(RUNTIME_MODE_FLAG_VALUES, [
+    "approval-required",
+    "auto-accept-edits",
+    "auto",
+    "full-access",
+  ]);
+  for (const mode of RUNTIME_MODE_FLAG_VALUES) assert.equal(runtimeModeFromFlag(Option.some(mode)), mode);
+  assert.equal(runtimeModeFromFlag(Option.none()), undefined);
+  assert.equal(runtimeModeFromFlag(Option.some("inherit")), null);
+  assert.equal(runtimeModeFromFlag(Option.some("everything")), null);
+});
 
 it.effect("configure sets the model, then prints what the thread now uses", () =>
   Effect.gen(function* () {

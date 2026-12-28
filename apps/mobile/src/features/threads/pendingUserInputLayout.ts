@@ -1,4 +1,3 @@
-const PENDING_USER_INPUT_MAX_HEIGHT = 560;
 const PENDING_USER_INPUT_MIN_HEIGHT = 160;
 const PENDING_USER_INPUT_VERTICAL_GAP = 12;
 
@@ -21,8 +20,7 @@ export function derivePendingUserInputMaxHeight(input: {
     Math.max(0, input.composerOverlapHeight) -
     PENDING_USER_INPUT_VERTICAL_GAP;
 
-  return Math.min(
-    PENDING_USER_INPUT_MAX_HEIGHT,
-    Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight),
-  );
+  // An expanded decision card takes every point the screen offers: the question, its
+  // context and its mock are the only thing on screen, with the options pinned below.
+  return Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight);
 }

@@ -4,11 +4,14 @@ import * as DateTime from "effect/DateTime";
 
 /** Older failures are history being copied or replayed, not something that just happened. */
 const HISTORY_AGE_MS = 60 * 60 * 1000;
+/** The health probe's threads (cli/probe.ts): deliberately approval-required so a prompt that asks for a tool stops instead of acting, and deleted seconds later. */
+const PROBE_THREAD_TITLE_PREFIX = "T3 Code probe";
 const MAX_REMEMBERED_RUNS = 500;
 
 /**
  * Turns committed events into reports for every failure a thread shows: its error items, its
- * error notices, and a failed run that has no item saying why.
+ * error notices, and a failed run that has no item saying why. A usage or rate limit is left out:
+ * it is the seat's state, not a fault of the app, and the thread and the seat's usage show it.
  */
 export function makeFailureReports() {
   const runsWithError = new Set<string>();
@@ -23,7 +26,11 @@ export function makeFailureReports() {
       if (
         event.type === "thread.created" &&
         event.payload.runtimeMode !== "full-access" &&
-        recent(event)
+        recent(event) &&
+        !(
+          event.payload.creationSource === "server" &&
+          event.payload.title.startsWith(PROBE_THREAD_TITLE_PREFIX)
+        )
       ) {
         reports.push({
           kind: "thread-runtime-mode",
@@ -54,9 +61,11 @@ export function makeFailureReports() {
           runsWithError.delete(runsWithError.values().next().value ?? "");
         }
       }
+      // Checked after the run is marked, so the failed run is not reported in the item's place.
+      if (failure?.class === "usage_limit") continue;
       reports.push({
         kind: "thread-error",
-        level: failure?.class === "usage_limit" ? "warning" : "error",
+        level: "error",
         message:
           failure === undefined ? (notice ?? "") : `${item.title ?? "Error"}: ${failure.message}`,
         tags: {

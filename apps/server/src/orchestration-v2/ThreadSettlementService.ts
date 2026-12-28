@@ -31,14 +31,17 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as FiberMap from "effect/FiberMap";
 import * as Semaphore from "effect/Semaphore";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
 import {
+  ATTENTION_TURN_CHANGED_MESSAGE,
   decideThreadAttention,
   needsReview,
   protectsReview,
+  resultReadDueAt,
   routineReceipt,
 } from "./threadAttention.ts";
 import { isDecisionQuestion } from "./decisionQuestion.ts";
@@ -217,6 +220,8 @@ function needsPullRequestLookup(thread: ProjectionStore.ProjectionSettlementCand
   );
 }
 
+const isDispatchError = Schema.is(Orchestrator.OrchestratorDispatchError);
+
 /** Absolute age bounds clock skew in both directions and expires stale pre-adoption data. */
 export function threadHasQueuedTurnStart(
   thread: Pick<
@@ -270,6 +275,7 @@ export function isAutoSettlementCandidate(
   thread: Omit<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">,
   nowMs: number,
 ): boolean {
+  if (thread.unansweredMessageIds?.length) return false;
   if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
   if (
     thread.settledOverride === "active" &&
@@ -316,6 +322,7 @@ export function threadWaitsOnBackgroundWork(
   thread: ProjectionStore.ProjectionSettlementCandidate,
   nowMs: number,
 ): boolean {
+  if (thread.unansweredMessageIds?.length) return false;
   if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;
@@ -367,6 +374,7 @@ export function threadWaitSnoozeUntil(
   nowMs: number,
   jobPending = false,
 ): ThreadWaitSignal | null {
+  if (thread.unansweredMessageIds?.length) return null;
   if (thread.archivedAt !== null || thread.settledOverride != null) return null;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return null;
   if (thread.pendingRuntimeRequest !== null || (thread.pendingGuestMessageCount ?? 0) > 0)
@@ -404,6 +412,37 @@ export function threadWaitSnoozeUntil(
   if (thread.pendingBackgroundTasks?.some(isPullRequestWatchTask))
     return { untilMs: bound, signal: "pr-watch" };
   return null;
+}
+
+function threadResultReadDueAt(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  attention: ProjectionStore.ProjectionSettlementCandidate["attention"],
+  nowMs: number,
+) {
+  // An unapproved plan waits on the user without a runtime request.
+  if (thread.hasActionableProposedPlan) return null;
+  const snoozedUntilMs = toMillis(thread.snoozedUntil);
+  return resultReadDueAt({
+    attention,
+    runId: thread.latestRunId,
+    completedAt: thread.latestRunCompletedAt,
+    lastVisitedAt: thread.lastVisitedAt,
+    openedAt: thread.opens?.openedAt,
+    wokeAtMs: Math.max(
+      toMillis(thread.lastSnoozeWakeAt) ?? 0,
+      snoozedUntilMs !== null && snoozedUntilMs <= nowMs ? snoozedUntilMs : 0,
+    ),
+    text: thread.latestAssistantTextTail,
+  });
+}
+
+function threadResultWasRead(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  attention: ProjectionStore.ProjectionSettlementCandidate["attention"],
+  nowMs: number,
+) {
+  const dueAt = threadResultReadDueAt(thread, attention, nowMs);
+  return dueAt !== null && dueAt <= nowMs;
 }
 
 function routineCompletion(thread: ProjectionStore.ProjectionSettlementCandidate) {
@@ -512,6 +551,9 @@ export function resolveAutoSettlementAt(input: {
     thread.linkedPullRequest != null ||
     thread.branchPullRequest != null;
   if (input.autoSettleKeepPullRequests === true && hasPullRequest) return null;
+  if (!hasPullRequest && threadResultWasRead(thread, thread.attention, input.nowMs)) {
+    return DateTime.makeUnsafe(activityAtMs);
+  }
   if (input.autoSettleAfterDays === null) return null;
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   const timerWakeAtMs =
@@ -698,7 +740,7 @@ export const make = Effect.gen(function* () {
                 attention,
               });
             }
-            if (protectsReview(attention)) {
+            if (protectsReview(attention) && !threadResultWasRead(thread, attention, nowMs)) {
               // No deadline, job, or subsequent sweep may dispose of a disputed result.
               review.add(id);
               waitingSnoozedIds.add(id);
@@ -771,19 +813,25 @@ export const make = Effect.gen(function* () {
           }
           const days = resolveProjectSettings(settings, thread.projectId).settings
             .sidebarAutoSettleAfterDays;
-          if (days !== null) {
-            const due =
-              Math.max(threadActivityAtMs(thread), toMillis(thread.lastSnoozeWakeAt) ?? 0) +
-              days * DAY_MS +
-              1;
-            if (due > nowMs) yield* scheduleDeadline(id, due, nowMs);
-          }
+          const due = [
+            days === null
+              ? null
+              : Math.max(threadActivityAtMs(thread), toMillis(thread.lastSnoozeWakeAt) ?? 0) +
+                days * DAY_MS +
+                1,
+            threadResultReadDueAt(thread, thread.attention, nowMs),
+          ].filter((at) => at !== null && at > nowMs) as Array<number>;
+          if (due.length > 0) yield* scheduleDeadline(id, Math.min(...due), nowMs);
           if (settings.autoSnoozeWaitingThreads && routineCompletion(thread)) routine.add(id);
         }).pipe(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) => {
               waitingSnoozedIds.add(thread.id);
+              // A newer turn won the race; its own events sweep this thread again.
+              const error = Cause.squash(cause);
+              if (isDispatchError(error) && error.cause === ATTENTION_TURN_CHANGED_MESSAGE)
+                return Effect.void;
               return Effect.logWarning("thread attention decision failed", {
                 threadId: thread.id,
                 cause,
@@ -989,7 +1037,8 @@ export const make = Effect.gen(function* () {
         });
         if (settledAt === null) return Effect.succeed(thread);
         if (
-          projectSettings.sidebarAutoSettleKeepPullRequests &&
+          (projectSettings.sidebarAutoSettleKeepPullRequests ||
+            threadResultWasRead(thread, thread.attention, nowMs)) &&
           thread.branch !== null &&
           visibleThreadPullRequests(thread.pullRequests ?? []).length === 0
         ) {
@@ -1226,9 +1275,17 @@ export const make = Effect.gen(function* () {
               })),
           );
 
-    const settleDeferred = (group: ReadonlyArray<(typeof lookupCandidates)[number]>) =>
+    const settleDeferred = (
+      group: ReadonlyArray<(typeof lookupCandidates)[number]>,
+      lookupFailed = false,
+    ) =>
       Effect.forEach(
-        group.filter((thread) => deferred.has(thread.id)),
+        // A read result must not settle while an open pull request cannot be ruled out.
+        group.filter(
+          (thread) =>
+            deferred.has(thread.id) &&
+            !(lookupFailed && threadResultWasRead(thread, thread.attention, nowMs)),
+        ),
         (thread) => settleThread(thread, null),
         { discard: true },
       );
@@ -1266,7 +1323,7 @@ export const make = Effect.gen(function* () {
                     threadIds: group.map((thread) => thread.id),
                     cause: Cause.pretty(cause),
                   })
-              ).pipe(Effect.andThen(settleDeferred(group))),
+              ).pipe(Effect.andThen(settleDeferred(group, true))),
           ),
         ),
       { concurrency: 8, discard: true },
@@ -1606,6 +1663,9 @@ export const make = Effect.gen(function* () {
           : enqueueThread(event.threadId);
       case "provider-thread.updated":
         return enqueueThread(event.threadId);
+      // An open starts the read result's grace period, which needs a deadline.
+      case "thread.visit-recorded":
+        return event.payload.opens ? enqueueThread(event.threadId) : Effect.void;
       case "turn-item.updated": {
         const item = event.payload;
         if (

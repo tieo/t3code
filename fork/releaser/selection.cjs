@@ -190,7 +190,9 @@ function selectSuites(names, receipt, fingerprint, changes, ci) {
     return names;
 
   const packages = ci.readWorkspace();
-  const tested = new Set(packages.filter((pkg) => pkg.hasTest).map((pkg) => pkg.name));
+  const tested = new Set(
+    packages.filter((pkg) => pkg.hasTest || pkg.name === "@t3tools/web").map((pkg) => pkg.name),
+  );
   if (!names.every((name) => tested.has(name))) return names;
   const paths = changes(receipt.sha);
   if (!Array.isArray(paths) || paths.some((path) => !path || /[\r\n]/.test(path))) return names;
@@ -274,44 +276,80 @@ function reusableAndroid(text, sha, buildPrefix, apkPrefix) {
 }
 
 /**
- * A release step's memory ask in GiB from heavy-queue's records of its last runs on the build host:
- * a quarter above the highest peak, in half GiB steps, held at what the batch slice holds. The
- * fallback stands until two runs carry a peak. Labels once carried the commit, so both count.
+ * True when a heavy-queue record died at its cgroup memory cap, so its peakGB was truncated by
+ * the limit rather than measuring what the workload actually needed.
  */
-function stepMem(records, kind, fallback, ceiling = Number.POSITIVE_INFINITY) {
+function hitMemoryLimit(record) {
+  if (record?.oomScope === "job") return true;
+  return (
+    typeof record?.memoryLimitGiB === "number" &&
+    record.memoryLimitGiB > 0 &&
+    typeof record.peakGB === "number" &&
+    record.peakGB >= record.memoryLimitGiB * 0.95 &&
+    record.code !== 0
+  );
+}
+
+/**
+ * Release step memory ask in GiB: 1.25x the highest recent peak (half-GiB steps), capped by the
+ * batch slice ceiling. A run killed at its cgroup cap escalates to at least fallback or 1.25x cap.
+ */
+function stepMem(
+  records,
+  kind,
+  fallback,
+  ceiling = Number.POSITIVE_INFINITY,
+  windowSize = STEP_RUNS,
+) {
   const label = `fork-${kind}`;
-  const peaks = records
+  const matched = records
     .filter(
       (record) =>
         (record.label === label || record.label?.startsWith(`${label}-`)) &&
         typeof record.peakGB === "number",
     )
-    .slice(-STEP_RUNS)
-    .map((record) => record.peakGB);
-  const wanted = peaks.length < 2 ? fallback : Math.ceil(Math.max(...peaks) * 1.25 * 2) / 2;
-  return Math.min(wanted, ceiling);
+    .slice(-windowSize);
+  const capped = matched.filter(hitMemoryLimit);
+  if (matched.length < 2 && capped.length === 0) return Math.min(fallback, ceiling);
+  const needs = matched.map((record) => {
+    const base = Math.ceil(record.peakGB * 1.25 * 2) / 2;
+    if (!hitMemoryLimit(record)) return base;
+    const hitCap = Math.max(record.memoryLimitGiB ?? 0, record.peakGB);
+    return Math.max(fallback, Math.ceil(hitCap * 1.25 * 2) / 2);
+  });
+  return Math.min(Math.max(...needs), ceiling);
 }
 const STEP_RUNS = 5;
+// Small single-file releases peak under 2 GiB while multi-package runs (knip + type-aware lint +
+// tests) peak at 8 to 9.3 GiB. Keep a longer window and an 8 GiB floor (12 GiB cgroup cap in
+// heavy-queue) so a streak of tiny releases cannot starve the next code release into OOM.
+const CHECKS_RUNS = 10;
+const CHECK_MEM_FLOOR = 8;
 
 /**
- * The checks step's ask: measured fork-checks peaks when at least two runs
- * carry one (a quarter above the highest), else the recorded asks, else the
- * fallback. Historical asks alone never hold the ask up: an old worst-case
- * reservation once kept 16 GiB asked while the hardware sat idle behind it.
+ * Checks step ask: measured peaks when >=2 runs (or a cap-hit) exist, else recorded asks or
+ * fallback, floored at CHECK_MEM_FLOOR (capped by ceiling) so tiny-diff streaks cannot cause OOM.
  */
-function checksMemAsk(records, asked, fallback, ceiling = Number.POSITIVE_INFINITY) {
+function checksMemAsk(
+  records,
+  asked,
+  fallback,
+  ceiling = Number.POSITIVE_INFINITY,
+  floor = CHECK_MEM_FLOOR,
+) {
   const peaks = records.filter(
     (record) =>
       (record.label === "fork-checks" || record.label?.startsWith("fork-checks-")) &&
       typeof record.peakGB === "number",
   );
-  const wanted =
-    peaks.length >= 2
-      ? stepMem(records, "checks", fallback, ceiling)
+  const hasCapHit = peaks.slice(-CHECKS_RUNS).some(hitMemoryLimit);
+  const measured =
+    peaks.length >= 2 || hasCapHit
+      ? stepMem(records, "checks", fallback, ceiling, CHECKS_RUNS)
       : asked.length > 0
         ? Math.max(...asked)
         : fallback;
-  return Math.min(wanted, ceiling);
+  return Math.min(Math.max(measured, floor), ceiling);
 }
 
 /**

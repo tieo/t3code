@@ -67,6 +67,7 @@ import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
+import { recoverAbandonedIndexLock } from "./vcs/gitIndexLock.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
@@ -75,7 +76,7 @@ import {
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
+import { withCleanupLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
@@ -135,7 +136,7 @@ const KEPT_REASON_CATEGORIES: ReadonlyArray<readonly [string, RegExp]> = [
   ["local-files", /local files|ignored files/],
   ["open-terminal", /terminal/],
   ["settle-script-queued", /settle script/],
-  ["running", /running or has pending work|session is still open/],
+  ["running", /running or has pending work|session is still open|running background job/],
   ["not-settled-yet", /^(settled moments ago|inactive for|settled for|not settled)/],
   ["deletion-pending", /deletion is still pending/],
   ["shared", /^shared by/],
@@ -1019,14 +1020,15 @@ const make = Effect.gen(function* () {
     if (paths === null) return true;
     const [index, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
     if (!index || states.length !== operations.length) return true;
-    if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
-      return yield* failure(
-        "Git index is locked. Status will resume when the index lock is removed.",
-      );
     // Even on a branch, a paused merge can have clean status and hold edits only in its autostash.
     for (const state of states) {
       if (yield* fs.exists(path.resolve(cwd, state))) return true;
     }
+    const lockPath = `${path.resolve(cwd, index)}.lock`;
+    if ((yield* fs.exists(lockPath)) && !(yield* recoverAbandonedIndexLock(lockPath, cwd)))
+      return yield* failure(
+        "Git index is locked. Status will resume when the index lock is removed.",
+      );
     // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
     const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
     if (head === null) return true;
@@ -1804,6 +1806,27 @@ const make = Effect.gen(function* () {
       }
       return false;
     });
+    const runningJobDirectories = Effect.fnUntraced(function* () {
+      // The jobs service creates its table on startup, after migrations.
+      const table =
+        yield* sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 't3_jobs'`.pipe(
+          NodeSqliteClient.readOnly,
+        );
+      if (table.length === 0) return [];
+      return yield* sql<{
+        cwd: string;
+      }>`SELECT DISTINCT cwd FROM t3_jobs WHERE state = 'running'`.pipe(NodeSqliteClient.readOnly);
+    });
+    const jobDirectories = yield* runningJobDirectories();
+    const hasRunningJob = Effect.fnUntraced(function* (
+      paths: ReadonlyArray<string>,
+      fresh: boolean,
+    ) {
+      for (const job of fresh ? yield* runningJobDirectories() : jobDirectories) {
+        if (yield* occupies(paths, job.cwd)) return true;
+      }
+      return false;
+    });
     const hasTerminal = Effect.fnUntraced(function* (worktreePaths: ReadonlyArray<string>) {
       for (const terminal of yield* terminals.listMetadata) {
         if (terminal.status !== "starting" && terminal.status !== "running") continue;
@@ -1930,6 +1953,8 @@ const make = Effect.gen(function* () {
         if (thread.branch === null && !scratch) return keep("thread has no branch");
         if (group.some((member) => member.branch !== thread.branch))
           return keep("a subagent thread's branch differs from this worktree's branch");
+        if (yield* hasRunningJob(guardedPaths, false))
+          return keep(waitForStop("running background job"));
         if (yield* hasTerminal(guardedPaths)) return keep(waitForStop("open terminal"));
         if (members.some((member) => pendingSettleScripts.has(member.id)))
           return keep(waitForStop("settle script is queued"));
@@ -2008,6 +2033,8 @@ const make = Effect.gen(function* () {
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
           const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
+          if (fresh && (yield* hasRunningJob(guardedPaths, true)))
+            return waitForStop("running background job");
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
           const latestThreadIds = fresh
             ? latest.map((binding) => binding.threadId)
@@ -2118,8 +2145,9 @@ const make = Effect.gen(function* () {
           if (blocked !== null) return keep(blocked);
           const inspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
           if (inspection.reason !== null) return keep(inspection.reason);
-          return yield* withWorkspaceLease(
+          return yield* withCleanupLease(
             worktreePath,
+            guardedPath,
             Effect.gen(function* () {
               // Walked again under the lease: a repository deleted with the folder is gone for good.
               const finalInspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
@@ -2156,8 +2184,9 @@ const make = Effect.gen(function* () {
         ) {
           const blockedTaskFolder = yield* blockedSinceCheck(false);
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
-          return yield* withWorkspaceLease(
+          return yield* withCleanupLease(
             worktreePath,
+            guardedPath,
             Effect.gen(function* () {
               const blockedSinceLease = yield* blockedSinceCheck(true);
               if (blockedSinceLease !== null) return keep(blockedSinceLease);
@@ -2513,8 +2542,9 @@ const make = Effect.gen(function* () {
         const inspection = yield* measureWorktree(worktreePath, true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
-        yield* withWorkspaceLease(
+        yield* withCleanupLease(
           worktreePath,
+          guardedPath,
           Effect.gen(function* () {
             const pathReason = yield* worktreePathReason(worktreePath);
             if (pathReason !== null) return keep(pathReason);

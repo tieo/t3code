@@ -171,9 +171,16 @@ export const memoryNeed = (
     if (measured && measured.length > 0) return Math.max(...measured);
     const parts = /^check \((.+)\)$/.exec(kind)?.[1]?.split(" + ") ?? [];
     if (parts.length < 2) return defaultPeakGiB(kind) * GiB;
-    return (
-      Math.max(...parts.map((dir) => estimateKind(`check (${dir})`))) +
-      (parts.length - 1) * PER_FURTHER_PACKAGE_BYTES
+    const largest = Math.max(...parts.map((dir) => estimateKind(`check (${dir})`)));
+    // Shared types make the per-package increment overstate broad changes.
+    // Bound only the extrapolation. A measured package or combination always wins.
+    const workspace = Math.max(
+      defaultPeakGiB("check (workspace)") * GiB,
+      estimateKind("check (workspace)"),
+    );
+    return Math.min(
+      largest + (parts.length - 1) * PER_FURTHER_PACKAGE_BYTES,
+      Math.max(largest, workspace),
     );
   };
   // A step that spans several kinds, such as one check over two packages, needs the most.

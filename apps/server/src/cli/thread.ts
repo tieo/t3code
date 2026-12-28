@@ -23,10 +23,12 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   type OrchestratorMcpQueueEntry,
+  type OrchestratorMcpRuntimeMode,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
+  type OrchestratorMcpModelSwitch,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProjectTrackedFolders } from "@t3tools/contracts/project";
@@ -309,6 +311,8 @@ export const withEnvironment = (tools: ThreadTools, environmentId: string): Thre
       tool.startsWith("t3_thread_") ||
         tool.startsWith("t3_project_") ||
         tool.startsWith("t3_provider") ||
+        tool === "t3_job_list" ||
+        tool === "t3_job_stop" ||
         tool === "t3_pending_request" ||
         tool === "t3_queue"
         ? { ...args, environmentId }
@@ -1057,6 +1061,13 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
   }
 });
 
+const modelSwitchLine = (modelSwitch: OrchestratorMcpModelSwitch) => {
+  const selectionName = (selection: ModelSelection) => `${selection.instanceId}/${selection.model}`;
+  return modelSwitch.reason === "model_list"
+    ? `Started on ${selectionName(modelSwitch.to)} from the model list · recorded on ${selectionName(modelSwitch.from)}`
+    : `${selectionName(modelSwitch.from)} was out of usage · ran on ${selectionName(modelSwitch.to)}`;
+};
+
 /**
  * With --json the result always reaches stdout, so a script keeps the thread
  * id even when the run fails.
@@ -1115,6 +1126,25 @@ const titleFromMessage = (message: string) => {
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
   return `${graphemePrefix(firstLine, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 };
+
+export const RUNTIME_MODE_FLAG_VALUES = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+
+/** The --runtime-mode value as a launch mode: undefined when not named, null when it names no mode. */
+export const runtimeModeFromFlag = (
+  value: Option.Option<string>,
+): OrchestratorMcpRuntimeMode | undefined | null =>
+  Option.match(value, {
+    onNone: () => undefined,
+    onSome: (mode) =>
+      (RUNTIME_MODE_FLAG_VALUES as readonly string[]).includes(mode)
+        ? (mode as OrchestratorMcpRuntimeMode)
+        : null,
+  });
 
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
 const launchTitle = (title: Option.Option<string>, message: string) =>
@@ -1285,8 +1315,8 @@ const threadListCommand = Command.make("list", {
           ? { allProjects: true }
           : { projectId: (yield* resolveProject(tools, flags.project)).id };
         const filters = {
-          ...(Option.isSome(flags.provider) ? { providerInstanceId: flags.provider } : {}),
-          ...(Option.isSome(flags.updatedSince) ? { updatedSince: flags.updatedSince } : {}),
+          ...(Option.isSome(flags.provider) ? { providerInstanceId: flags.provider.value } : {}),
+          ...(Option.isSome(flags.updatedSince) ? { updatedSince: flags.updatedSince.value } : {}),
           ...(flags.queued ? { queued: true } : {}),
           ...(flags.queueInfo ? { includeQueueInfo: true } : {}),
           ...(flags.counts ? { includeCounts: true } : {}),
@@ -1403,6 +1433,12 @@ const threadStartCommand = Command.make("start", {
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
   ),
+  runtimeMode: Flag.String("runtime-mode").pipe(
+    Flag.withDescription(
+      "Runtime mode for the new thread: approval-required, auto-accept-edits, auto, or full-access. Defaults to the project's default mode.",
+    ),
+    Flag.optional,
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1413,6 +1449,11 @@ const threadStartCommand = Command.make("start", {
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
       const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
+      const runtimeMode = runtimeModeFromFlag(flags.runtimeMode);
+      if (runtimeMode === null)
+        return yield* new ThreadUsageError({
+          detail: `--runtime-mode must be one of: ${RUNTIME_MODE_FLAG_VALUES.join(", ")}.`,
+        });
       const modelSelection = yield* launchModelSelection(flags);
       const launch = launchTitle(flags.title, message);
       const title = yield* decodeTitle(launch.title).pipe(
@@ -1432,6 +1473,7 @@ const threadStartCommand = Command.make("start", {
               ...output,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(modelSelection === undefined ? {} : { modelSelection }),
+              ...(runtimeMode === undefined ? {} : { runtimeMode }),
             },
             ThreadLaunchResult,
           );
@@ -1481,6 +1523,7 @@ export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
         createdBy: item.createdBy,
         creationSource: item.creationSource,
         senderThreadId: item.senderThreadId ?? null,
+        ...(item.modelSwitch === undefined ? {} : { modelSwitch: item.modelSwitch }),
         text,
       })),
     ),
@@ -1687,6 +1730,9 @@ const threadSendCommand = Command.make("send", {
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
+            if (!flags.json && sent.modelSwitch !== undefined) {
+              yield* Console.log(modelSwitchLine(sent.modelSwitch));
+            }
             return yield* finishRun(targetTools, {
               threadId,
               runId: sent.runId,
@@ -1694,15 +1740,20 @@ const threadSendCommand = Command.make("send", {
               followWakes,
             });
           }
-          yield* flags.json
-            ? printJson(sent)
-            : Console.log(
-                sent.delivery === "queued"
-                  ? sent.queuePosition == null
-                    ? "Queued."
-                    : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
-                  : "Sent.",
-              );
+          if (flags.json) {
+            yield* printJson(sent);
+          } else {
+            yield* Console.log(
+              sent.delivery === "queued"
+                ? sent.queuePosition == null
+                  ? "Queued."
+                  : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
+                : "Sent.",
+            );
+            if (sent.modelSwitch !== undefined) {
+              yield* Console.log(modelSwitchLine(sent.modelSwitch));
+            }
+          }
         }),
       );
     }).pipe(reportThreadErrors),

@@ -137,6 +137,17 @@ it("backs off consecutive pressure deferrals exponentially to a cap", () => {
   assert.equal(delay(7), 192_000);
   assert.equal(delay(8), EffectWorker.PRESSURE_DEFERRAL_MAX_MS);
   assert.equal(delay(50), EffectWorker.PRESSURE_DEFERRAL_MAX_MS);
+  const retry = EffectWorker.startRetryBeforeExemption;
+  const age = 594_000;
+  for (const reason of ["sender_thread_cap", "rate_cap", "pressure_hold"] as const) {
+    assert.equal(retry(reason, delay(8), age), 6_000);
+    assert.equal(retry(reason, delay(1), age), 3_000);
+  }
+  assert.equal(retry("local_turn_limit", delay(8), 1_794_000), 6_000);
+  assert.equal(retry("local_turn_limit", delay(8), age), delay(8));
+  assert.equal(retry("concurrency_cap", delay(8), age), delay(8));
+  assert.equal(retry("capacity_unavailable", delay(8), age), delay(8));
+  assert.equal(retry("rate_cap", delay(8), undefined), delay(8));
 });
 
 it.effect(
@@ -723,7 +734,7 @@ const staleAttemptId = RunAttemptId.make("run-attempt:stale-start");
 const staleRootNodeId = NodeId.make("node:stale-start");
 
 function staleStartEffect(updatedAt?: string) {
-  const timestamp = DateTime.formatIso(DateTime.makeUnsafe(0));
+  const timestamp = DateTime.formatIso(DateTime.makeUnsafe(-Duration.toMillis(Duration.hours(1))));
   return {
     id: "effect:stale-start",
     commandId: CommandId.make("command:stale-start"),
@@ -755,6 +766,7 @@ function sweepLayer(input: {
   readonly terminalized: Ref.Ref<ReadonlyArray<string>>;
   readonly refreshed?: Ref.Ref<ReadonlyArray<string>>;
   readonly updatedAt?: string;
+  readonly refreshSucceeded?: boolean;
 }) {
   return Layer.mergeAll(
     Layer.succeed(EffectOutbox.EffectOutboxV2, {
@@ -765,7 +777,7 @@ function sweepLayer(input: {
         input.refreshed === undefined
           ? Effect.succeed(false)
           : Ref.update(input.refreshed, (existing) => [...existing, effectId]).pipe(
-              Effect.as(true),
+              Effect.as(input.refreshSucceeded ?? true),
             ),
     } as never),
     Layer.succeed(ProjectionStore.ProjectionStoreV2, {
@@ -837,25 +849,28 @@ it.effect("sweeping requeues a stale start that is still cycling through deferra
     const terminalized = yield* Ref.make<ReadonlyArray<string>>([]);
     const refreshed = yield* Ref.make<ReadonlyArray<string>>([]);
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    yield* EffectWorker.sweepStaleStarts.pipe(
-      Effect.provide(
-        sweepLayer({
-          run: {
-            status: "starting",
-            activeAttemptId: staleAttemptId,
-            rootNodeId: staleRootNodeId,
-          },
-          attempt: { id: staleAttemptId, status: "pending", providerTurnId: null },
-          failed,
-          terminalized,
-          refreshed,
-          updatedAt,
-        }),
-      ),
-    );
+    for (const refreshSucceeded of [true, false]) {
+      yield* EffectWorker.sweepStaleStarts.pipe(
+        Effect.provide(
+          sweepLayer({
+            run: {
+              status: "starting",
+              activeAttemptId: staleAttemptId,
+              rootNodeId: staleRootNodeId,
+            },
+            attempt: { id: staleAttemptId, status: "pending", providerTurnId: null },
+            failed,
+            terminalized,
+            refreshed,
+            refreshSucceeded,
+            updatedAt,
+          }),
+        ),
+      );
+    }
     assert.deepEqual(yield* Ref.get(failed), []);
     assert.deepEqual(yield* Ref.get(terminalized), []);
-    assert.deepEqual(yield* Ref.get(refreshed), ["effect:stale-start"]);
+    assert.deepEqual(yield* Ref.get(refreshed), ["effect:stale-start", "effect:stale-start"]);
   }),
 );
 
@@ -1116,11 +1131,13 @@ it.effect(
             ...projectionStore,
             getRunningRunIds: () => Effect.sync(() => [...running]),
             getRun: (_targetThreadId, targetRunId) =>
-              Effect.succeed(
-                targetRunId === agedRunId
-                  ? ({ requestedAt: agedRequestedAt, status: "starting" } as never)
-                  : undefined,
-              ),
+              Effect.sync(() => {
+                const requestedAt =
+                  targetRunId === agedRunId ? agedRequestedAt : requestedAtByRun.get(targetRunId);
+                return requestedAt === undefined
+                  ? undefined
+                  : ({ requestedAt, status: "starting" } as never);
+              }),
             getRunMessage: (_threadId, targetRunId) =>
               Effect.succeed(messagesByRun.get(targetRunId) as never),
             getThreadShell: (targetThreadId) =>
@@ -1159,6 +1176,9 @@ it.effect(
       const agedRunId = RunId.make("run:aged-start");
       messagesByRun.set(agedRunId, { createdBy: "agent" });
       let agedRequestedAt = DateTime.makeUnsafe(0);
+      // Starts that never answer keep their wake slots taken.
+      const hanging = new Map<RunId, Deferred.Deferred<void>>();
+      const requestedAtByRun = new Map<RunId, DateTime.Utc>();
       let healthSnapshot = classifyHostHealth(15, 12);
       const layerExecutor = Layer.fresh(
         EffectWorker.layerExecutorWithOptions({
@@ -1177,7 +1197,15 @@ it.effect(
                   Ref.update(started, (existing) => [
                     ...existing,
                     { threadId: startedThreadId, runId: startedRunId },
-                  ]).pipe(Effect.tap(() => Effect.sync(() => running.add(startedRunId)))),
+                  ]).pipe(
+                    Effect.tap(() => Effect.sync(() => running.add(startedRunId))),
+                    Effect.tap(() => {
+                      const taken = hanging.get(startedRunId);
+                      return taken === undefined
+                        ? Effect.void
+                        : Deferred.succeed(taken, undefined).pipe(Effect.andThen(Effect.never));
+                    }),
+                  ),
                 failStartingRun: () => Effect.void,
                 recordStartRetry: () => Effect.succeed({ attempt: 1 }),
               }),
@@ -1396,6 +1424,52 @@ it.effect(
         const quietPending = Option.getOrThrow(yield* outbox.get("effect:quiet"));
         assert.equal(quietPending.status, "pending");
         assert.equal(quietPending.attemptCount, 0);
+
+        // state:svc.capacity=room,cpu-loaded
+        // Both severe-load wake slots are held. A wake requested 11 minutes ago
+        // still waits for one; after 30 minutes it starts anyway.
+        healthSnapshot = classifyHostHealth(44, 12);
+        running.clear();
+        // Past the rate window of the starts above.
+        yield* TestClock.adjust(Duration.seconds(66));
+        const wake = Effect.fnUntraced(function* (name: string, ageMinutes: number) {
+          const runId = RunId.make(`run:${name}`);
+          messagesByRun.set(runId, { createdBy: "agent" });
+          requestedAtByRun.set(
+            runId,
+            DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - ageMinutes * 60_000),
+          );
+          yield* outbox.enqueue([
+            {
+              id: `effect:${name}`,
+              threadId: ThreadId.make(`thread:${name}`),
+              commandId: CommandId.make(`command:${name}`),
+              request: { type: "provider-turn.start", runId },
+            },
+          ]);
+          return runId;
+        });
+        // A single runOnce can claim an older pending effect first, so keep
+        // forking workers until each hanging start has taken its slot.
+        const awaitTaken = Effect.fnUntraced(function* (taken: Deferred.Deferred<void>) {
+          for (let attempts = 0; attempts < 50; attempts++) {
+            if (yield* Deferred.isDone(taken)) return;
+            yield* Effect.forkChild(worker.runOnce());
+            yield* TestClock.adjust(Duration.millis(1));
+          }
+        });
+        for (const name of ["slot-1", "slot-2"]) {
+          const taken = yield* Deferred.make<void>();
+          hanging.set(yield* wake(name, 0), taken);
+          yield* awaitTaken(taken);
+          assert.isTrue(yield* Deferred.isDone(taken));
+        }
+        const recent = yield* wake("waited-11-minutes", 11);
+        yield* worker.drain(5);
+        assert.isFalse(running.has(recent));
+        const overdue = yield* wake("waited-31-minutes", 31);
+        yield* worker.drain(5);
+        assert.isTrue(running.has(overdue));
       }).pipe(Effect.provide(layerEnv));
     }),
 );

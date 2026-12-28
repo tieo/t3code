@@ -69,6 +69,7 @@ import {
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
   type OrchestratorMcpThreadTimelineItem,
+  type OrchestratorMcpModelSwitch,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
@@ -97,6 +98,7 @@ import {
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   getProviderOptionCurrentValue,
+  modelSelectionsEqual,
   selectableProviderOptionChoices,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
@@ -133,6 +135,7 @@ import { selectApprovedReader } from "./approvedReader.ts";
 import { modelUsageState, seatRunsRuntimeMode } from "@t3tools/shared/usageLimits";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Semaphore from "effect/Semaphore";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -216,6 +219,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { delegationBlocker } from "../peer/delegationBlocker.ts";
 import { placementSeatGroup } from "../scheduling/ClusterPlacement.ts";
 import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 
@@ -1256,6 +1260,9 @@ function listItemFromShell(
     ...threadPullRequests(shell.pullRequests),
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs, childAsks),
+    ...(shell.unansweredMessageIds == null
+      ? {}
+      : { unansweredMessageIds: shell.unansweredMessageIds }),
     pinned: shell.pinnedAt != null,
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...threadBackgroundWork(shell),
@@ -1423,6 +1430,9 @@ function threadDetail(
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs, childAsks),
+    ...(shell.unansweredMessageIds == null
+      ? {}
+      : { unansweredMessageIds: shell.unansweredMessageIds }),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...(backgroundWork.blockedOnThreadWait ? { blockedOnThreadWait: true } : {}),
@@ -1623,6 +1633,16 @@ function commandPage(
   };
 }
 
+const modelSwitchOf = (input: {
+  readonly from: ModelSelection;
+  readonly to: ModelSelection;
+  readonly reason?: "model_list" | "stale_pick" | undefined;
+}): OrchestratorMcpModelSwitch => ({
+  from: input.from,
+  to: input.to,
+  reason: input.reason ?? "out_of_usage",
+});
+
 function timelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
@@ -1672,6 +1692,9 @@ function timelineItem(input: {
       ? { seatUnavailable: true as const }
       : {}),
     ...(operation === undefined ? {} : { fileOperation: operation }),
+    ...(activity.type === "user_message" && activity.fullPick !== undefined
+      ? { modelSwitch: modelSwitchOf(activity.fullPick) }
+      : {}),
     status: input.row.item.status,
     title: input.row.item.title,
     ...(description === undefined
@@ -1794,6 +1817,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
+  const fileSystem = yield* FileSystem.FileSystem;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
@@ -2199,6 +2223,24 @@ const make = Effect.gen(function* () {
           ),
           Effect.orElseSucceed(() => undefined),
         );
+
+  /** Why this delegation's files keep it on this machine; undefined when a peer can take it. */
+  const localOnlyReason = Effect.fn("OrchestratorMcpService.localOnlyReason")(function* (
+    callerScope: McpInvocationScope,
+    task: OrchestratorMcpDelegateTaskInput,
+  ) {
+    const { parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+    const project = yield* projects.getById(parent.thread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return yield* delegationBlocker({
+      task,
+      cwd: parent.thread.worktreePath ?? project?.workspaceRoot,
+      trackedFolders: (project?.trackedFolders?.length ?? 0) > 0,
+      git: gitDriver,
+    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+  });
 
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],
@@ -3809,7 +3851,8 @@ const make = Effect.gen(function* () {
         );
       if (requested !== undefined)
         return yield* resultFor((yield* delegateThere(requested)).taskId);
-      if (input.target?.environmentId === undefined && input.target?.projectId === undefined) {
+      // Naming this environment picks no machine, so placement still applies.
+      if (input.target?.projectId === undefined) {
         // A retry after a load or authentication change still owns its first task.
         const existingKey = input.clientRequestId;
         if (existingKey !== undefined) {
@@ -3837,7 +3880,16 @@ const make = Effect.gen(function* () {
             seatId === undefined ? undefined : settings.providerInstances[seatId]?.seatGroup,
             seatId,
           );
-          if (seatGroup !== undefined) {
+          const blocker =
+            seatGroup === undefined
+              ? "seat_group_unknown"
+              : yield* localOnlyReason(callerScope, input);
+          if (blocker !== undefined) {
+            yield* Effect.logInfo("Delegation stays local", {
+              reason: blocker,
+              threadId: caller.thread.threadId,
+            });
+          } else if (seatGroup !== undefined) {
             const workload = {
               kind: "subagent",
               weight: input.role === "implementation" || input.role === "test" ? "heavy" : "light",
@@ -3854,6 +3906,11 @@ const make = Effect.gen(function* () {
             );
             if (remote !== undefined) return yield* resultFor(remote.taskId);
           }
+        } else {
+          yield* Effect.logInfo("Delegation stays local", {
+            reason: Option.isNone(scheduler) ? "no_scheduler" : "handoff_not_auto_accepted",
+            threadId: caller.thread.threadId,
+          });
         }
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
@@ -5146,6 +5203,27 @@ const make = Effect.gen(function* () {
         ...(result.read === undefined ? {} : { read: result.read }),
         ...(result.queuePosition === undefined ? {} : { queuePosition: result.queuePosition }),
         ...(result.queueLength === undefined ? {} : { queueLength: result.queueLength }),
+        ...(result.run.userMessageId === messageId && result.run.fullModelPick !== undefined
+          ? {
+              modelSwitch: modelSwitchOf({
+                from: result.run.fullModelPick,
+                to: result.run.modelSelection,
+                ...(result.run.fullModelPickReason === undefined
+                  ? {}
+                  : { reason: result.run.fullModelPickReason }),
+              }),
+            }
+          : result.run.userMessageId === messageId &&
+              result.run.ignoredModelPick !== undefined &&
+              !modelSelectionsEqual(result.run.ignoredModelPick, result.run.modelSelection)
+            ? {
+                modelSwitch: modelSwitchOf({
+                  from: result.run.ignoredModelPick,
+                  to: result.run.modelSelection,
+                  reason: "stale_pick",
+                }),
+              }
+            : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
@@ -5383,6 +5461,7 @@ export const layer: Layer.Layer<
   | Digest.Digest
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
+  | FileSystem.FileSystem
   | GitVcsDriver.GitVcsDriver
   | ProviderRegistry.ProviderRegistry
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2

@@ -41,6 +41,8 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
+  OrchestratorMcpJobListInput,
+  OrchestratorMcpJobListResult,
   OrchestratorMcpJobStartInput,
   OrchestratorMcpJobStartResult,
   OrchestratorMcpJobStopInput,
@@ -201,6 +203,20 @@ const JobStartTool = Tool.make("t3_job_start", {
   .annotate(Tool.Title, "Run a T3 job")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
+
+const JobListTool = Tool.make("t3_job_list", {
+  description:
+    "List active and recent T3 jobs (running first, then newest). Filter by `threadId` or `statuses`.",
+  parameters: OrchestratorMcpJobListInput,
+  success: OrchestratorMcpJobListResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Jobs.Jobs],
+})
+  .annotate(Tool.Title, "List T3 jobs")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 const JobStopTool = Tool.make("t3_job_stop", {
   description: "Stop a T3 job by `jobId`. It does not wake the thread.",
@@ -458,6 +474,7 @@ export const OrchestratorToolkit = Toolkit.make(
   WorkflowStopTool,
   BackgroundWaitTool,
   JobStartTool,
+  JobListTool,
   JobStopTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,

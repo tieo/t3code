@@ -389,6 +389,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunStartedAt"
   | "latestRunCompletedAt"
   | "attention"
+  | "unansweredMessageIds"
   | "latestRunQuiet"
   | "latestUserMessageAt"
   | "status"
@@ -407,6 +408,9 @@ export type ProjectionSettlementCandidate = Pick<
     OrchestrationV2AppThread,
     "lastSnoozeWakeAt" | "attentionDeclaration" | "attentionFeedback"
   > & {
+    readonly lastVisitedAt?: OrchestrationV2AppThread["lastVisitedAt"] | undefined;
+    readonly opens?: OrchestrationV2AppThread["opens"] | undefined;
+    readonly hasActionableProposedPlan?: boolean;
     readonly humanPrompt?: boolean;
     /**
      * Whether a human participated: the thread was created by a user, a user-authored message
@@ -1078,6 +1082,11 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
     ProjectionStoreV2Error
   >;
+  readonly shouldBatchDelegatedCompletion: (
+    threadId: ThreadId,
+    runId: RunId,
+    taskId: NodeId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -2113,6 +2122,7 @@ type ShellThreadRow = {
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
+  readonly unanswered_json: string;
   readonly latest_run_quiet_tools_json: string | null;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -2166,8 +2176,10 @@ type SettlementThreadRow = Pick<
   | "latest_run_requested_at"
   | "latest_run_started_at"
   | "latest_run_completed_at"
+  | "unanswered_json"
   | "latest_run_quiet_tools_json"
   | "latest_user_message_at"
+  | "has_actionable_proposed_plan"
 > & {
   readonly latest_resuming_message_at: string | null;
   readonly latest_run_queue_held: number | null;
@@ -2354,6 +2366,8 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   historyOrigin: fields.historyOrigin,
   snoozeWakesOnRequest: fields.snoozeWakesOnRequest,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
+  lastVisitedAt: fields.lastVisitedAt,
+  opens: fields.opens,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 
@@ -3234,6 +3248,15 @@ function isToolReply(item: { readonly toolName: string | null; readonly output?:
   return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
 }
 
+// Ordering inside json_group_array allocates a temporary B-tree for every thread in the sweep.
+const decodeFailedPrompts = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.Int, MessageId]))),
+);
+const decodeUnanswered = (json: string) =>
+  decodeFailedPrompts(json).pipe(
+    Effect.map((rows) => rows.toSorted(([a], [b]) => a - b).map(([, id]) => id)),
+  );
+
 const decodeQuietRunTools = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Array(Schema.Struct({ toolName: Schema.NullOr(Schema.String), output: Schema.Unknown })),
@@ -3274,6 +3297,7 @@ type ShellThreadState = {
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
+  readonly unansweredMessageIds?: ReadonlyArray<MessageId> | undefined;
   readonly latestRunQuiet: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -3369,6 +3393,7 @@ function shellFromState(input: {
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
+    unansweredMessageIds: input.state.unansweredMessageIds,
     latestRunQuiet: input.state.latestRunQuiet,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -11253,6 +11278,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
         Effect.mapError(controlReadError(threadId)),
       );
+    const shouldBatchDelegatedCompletion: ProjectionStoreV2Shape["shouldBatchDelegatedCompletion"] =
+      Effect.fn("ProjectionStore.shouldBatchDelegatedCompletion")((threadId, runId, taskId) =>
+        sql`SELECT 1
+        WHERE EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+          WHERE subagent_id = ${taskId} AND thread_id = ${threadId} AND run_id = ${runId}
+            AND status = 'completed' AND json_extract(payload_json, '$.completionWake') = 'always'
+        ) AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+            INDEXED BY orchestration_v2_projection_subagents_settled_idx
+          WHERE thread_id = ${threadId} AND run_id = ${runId} AND origin = 'app_owned'
+            AND status IN ('idle', 'pending', 'running', 'waiting')
+        )`.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(controlReadError(threadId)),
+        ),
+      );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -14152,6 +14194,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    // A later successful turn may be unrelated. Only a response on this run or a
+    // replacement human request with the same content retires the failed prompt.
+    const unansweredMessages = sql`(
+      SELECT json_group_array(json_array(f.ordinal, m.message_id))
+      FROM orchestration_v2_projection_runs f
+      JOIN orchestration_v2_projection_messages m
+        ON m.message_id = json_extract(f.payload_json, '$.userMessageId')
+        AND m.run_id = f.run_id
+      WHERE f.thread_id = t.thread_id AND f.status = 'failed'
+        AND COALESCE(f.completed_at, f.requested_at) > COALESCE(json_extract(t.payload_json, '$.dismissedFailuresThrough'), '')
+        AND m.role = 'user' AND m.streaming = 0
+        AND json_extract(m.payload_json, '$.createdBy') = 'user'
+        AND json_extract(m.payload_json, '$.creationSource') IN ('web', 'mobile')
+        AND (trim(json_extract(m.payload_json, '$.text')) <> '' OR json_array_length(m.payload_json, '$.attachments') > 0)
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages a
+          WHERE a.run_id = f.run_id AND a.role = 'assistant' AND a.streaming = 0
+            AND (trim(json_extract(a.payload_json, '$.text')) <> '' OR json_array_length(a.payload_json, '$.attachments') > 0)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages n
+          WHERE n.thread_id = m.thread_id AND n.created_at > m.created_at AND n.role = 'user'
+            AND n.streaming = 0 AND json_extract(n.payload_json, '$.createdBy') = 'user'
+            AND json_extract(n.payload_json, '$.creationSource') IN ('web', 'mobile')
+            AND trim(json_extract(n.payload_json, '$.text')) = trim(json_extract(m.payload_json, '$.text'))
+            AND json_extract(n.payload_json, '$.attachments') IS json_extract(m.payload_json, '$.attachments')
+        )
+    )`;
+
     // Mirrors isQuietRunForShell up to the tool check, which quietRunFromToolsJson finishes.
     // NULL when the run is not a quiet candidate, else a JSON array of its possible tool replies.
     // A sent message or rendered page always sets inline_work_output, and the markers keep
@@ -14296,6 +14367,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
+              ${unansweredMessages} AS unanswered_json,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
@@ -14789,6 +14861,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
+              ${unansweredMessages} AS unanswered_json,
               json_extract(r.payload_json, '$.queueHeld') AS latest_run_queue_held,
               json_extract(r.payload_json, '$.queueHoldReason') AS latest_run_queue_hold_reason,
               json_extract(r.payload_json, '$.queueRetryAt') AS latest_run_queue_retry_at,
@@ -14843,6 +14916,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ) THEN 1
                 ELSE 0
               END AS has_human_participation,
+              EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_plans plan
+                WHERE plan.thread_id = t.thread_id
+                  AND plan.kind = 'proposed_plan'
+                  AND plan.status = 'active'
+              ) AS has_actionable_proposed_plan,
               EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs queued
                 WHERE queued.thread_id = t.thread_id AND queued.status = 'queued'
@@ -15022,6 +15102,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   humanPrompt: row.human_prompt === 1,
                   hasReviewOutput: row.has_review_output === 1,
                   hasQueuedRun: row.has_queued_run === 1,
+                  hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
                   hasHumanParticipation: row.has_human_participation === 1,
                   ...(thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
                   status,
@@ -15038,6 +15119,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_run_completed_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
+                  unansweredMessageIds:
+                    row.unanswered_json === "[]"
+                      ? undefined
+                      : yield* decodeUnanswered(row.unanswered_json),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
                   ...(row.latest_run_queue_held === 1 ? { latestRunQueueHeld: true } : {}),
                   ...(row.latest_run_queue_hold_reason === "restart" ||
@@ -15354,6 +15439,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
+          unansweredMessageIds:
+            row.unanswered_json === "[]" ? undefined : yield* decodeUnanswered(row.unanswered_json),
           latestRunQuiet,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
@@ -16509,6 +16596,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listIdleAppOwnedChildThreadIds: readOnReader(listIdleAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
+      shouldBatchDelegatedCompletion: readOnReader(shouldBatchDelegatedCompletion),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getThreadJobHolds: readOnReader(getThreadJobHolds),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

@@ -339,13 +339,27 @@ export function partitionThreadList<T extends PartitionableThread>(
         checkWorking(thread),
     });
     const attention = thread.source?.attention;
+    // Nothing above asks the user for anything, so the row collapses instead of sitting in the
+    // main list: maybe/routine receipts, a completion nobody classified (or one the server left
+    // unclassified), a usage-limit or seat failure that recovers without the user, and a
+    // cancelled run. A later classification, request or run moves it back out on its own.
+    const collapsesToMaybe =
+      (attention != null &&
+        (attention.kind === "maybe" || attention.kind === "routine") &&
+        thread.latestRun?.status === "completed" &&
+        thread.latestRun.runId === attention.runId) ||
+      (thread.latestRun?.status === "completed" &&
+        (attention == null ||
+          (attention.kind === "unclassified" && thread.latestRun.runId === attention.runId))) ||
+      (thread.latestRun?.status === "failed" &&
+        (thread.runtime?.lastErrorClass === "usage_limit" ||
+          thread.runtime?.lastErrorClass === "seat_unavailable")) ||
+      thread.latestRun?.status === "cancelled";
     if (
       section === "active" &&
       !thread.group &&
       thread.settledOverride == null &&
-      (attention?.kind === "maybe" || attention?.kind === "routine") &&
-      thread.latestRun?.status === "completed" &&
-      thread.latestRun.runId === attention.runId &&
+      collapsesToMaybe &&
       !thread.source?.pendingRuntimeRequest &&
       !needsAction &&
       !queuedThreadKeys?.has(key) &&

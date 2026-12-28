@@ -194,8 +194,20 @@ export const placeDelegate = Effect.fn("RemoteDelegation.placeDelegate")(functio
   launch: (id: EnvironmentId) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>,
 ) {
   let candidates = nodes;
+  const refused: Record<string, string> = {};
+  const choose = (from: ReadonlyArray<HostNodeSnapshot>, at: number) =>
+    chooseHost(workload, from, at, (id, reason) => {
+      refused[id] = reason;
+    });
+  const stayLocal = (reason: string) =>
+    Effect.logInfo("Delegation stays local", {
+      reason,
+      refused,
+      seatId: workload.seatId,
+      peers: nodes.length - 1,
+    }).pipe(Effect.as(undefined));
   while (true) {
-    const decision = chooseHost(workload, candidates, yield* Clock.currentTimeMillis);
+    const decision = choose(candidates, yield* Clock.currentTimeMillis);
     if (decision.kind === "queue") {
       // Capacity may defer a local start. It cannot authorize a different account.
       const here = candidates.filter((node) => node.environmentId === workload.currentHostId);
@@ -203,7 +215,7 @@ export const placeDelegate = Effect.fn("RemoteDelegation.placeDelegate")(functio
         here.length &&
         chooseHost(workload, here, yield* Clock.currentTimeMillis).kind !== "reject"
       )
-        return undefined;
+        return yield* stayLocal(decision.reason);
       return yield* new OrchestratorMcpFailure({
         code: "provider_unavailable",
         message: "No authenticated host is currently available for delegation.",
@@ -215,7 +227,7 @@ export const placeDelegate = Effect.fn("RemoteDelegation.placeDelegate")(functio
         message: `Cluster placement rejected delegated task (${decision.reason}).`,
       });
     }
-    if (decision.environmentId === workload.currentHostId) return undefined;
+    if (decision.environmentId === workload.currentHostId) return yield* stayLocal(decision.reason);
     const result = yield* Effect.result(launch(decision.environmentId));
     if (result._tag === "Success") return result.success;
     if (result.failure.code !== "provider_unavailable") return yield* result.failure;
@@ -224,6 +236,7 @@ export const placeDelegate = Effect.fn("RemoteDelegation.placeDelegate")(functio
       seatId: workload.seatId,
       reason: result.failure.message,
     });
+    refused[decision.environmentId] = result.failure.message;
     candidates = candidates.filter((node) => node.environmentId !== decision.environmentId);
     if (!candidates.length) return yield* result.failure;
   }
@@ -282,18 +295,8 @@ const make = Effect.gen(function* () {
       .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
       .pipe(Effect.map(({ thread, subagents }) => ({ thread, task: subagents[0] })));
 
-  /**
-   * The peer's project with this thread's repository, or the one the caller named.
-   * Without one there, the task runs in the peer's No project, as a thread with no repository does.
-   */
-  const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
-    scope: ThreadScope,
-    environmentId: EnvironmentId,
-    parentProjectId: ProjectId,
-    requested: ProjectId | undefined,
-  ) {
-    if (requested !== undefined) return requested;
-    const here = yield* projects.getById(parentProjectId).pipe(
+  const repositoryOf = Effect.fn("RemoteDelegation.repositoryOf")(function* (id: ProjectId) {
+    const here = yield* projects.getById(id).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
@@ -305,6 +308,21 @@ const make = Effect.gen(function* () {
         : (yield* repositoryIdentities
             .resolve(here.workspaceRoot)
             .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
+    return { here, key };
+  });
+
+  /**
+   * The peer's project with this thread's repository, or the one the caller named.
+   * Without one there, the task runs in the peer's No project, as a thread with no repository does.
+   */
+  const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    parentProjectId: ProjectId,
+    requested: ProjectId | undefined,
+  ) {
+    if (requested !== undefined) return requested;
+    const { here, key } = yield* repositoryOf(parentProjectId);
     if (key === undefined) return SCRATCH;
     const matches: Array<{
       readonly id: ProjectId;
@@ -467,6 +485,17 @@ const make = Effect.gen(function* () {
         parent.thread.projectId,
         target.projectId,
       );
+      // Moved on its own, a task of a repository must not land in No project there.
+      if (
+        automatic &&
+        projectId === SCRATCH &&
+        (yield* repositoryOf(parent.thread.projectId)).key !== undefined
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message: "That environment has no project for this repository.",
+        });
+      }
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.

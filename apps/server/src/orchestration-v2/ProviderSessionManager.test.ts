@@ -2105,6 +2105,8 @@ it.effect.each([
           );
           yield* runtime.resumeThread({ providerThread: makeProviderThread(thread) });
         }
+        const subscription = yield* runtime.subscribeEvents!();
+        const drained = yield* subscription.events.pipe(Stream.runDrain, Effect.forkScoped);
         yield* TestClock.adjust(minutes * 60_000 - 1_000);
         assert.isTrue(yield* manager.isLive(providerSessionId));
         // A settlement sweep must not renew the session's idle timer.
@@ -2119,6 +2121,7 @@ it.effect.each([
         }
         yield* TestClock.adjust("1 second");
         assert.isFalse(yield* manager.isLive(providerSessionId));
+        yield* Fiber.join(drained);
       }).pipe(
         Effect.provide(
           layerTest({

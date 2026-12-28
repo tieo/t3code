@@ -526,6 +526,7 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
+  unansweredMessageIds: Schema.optional(Schema.Array(MessageId)),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
   /** A question or approval waits on an answer. Absent from linked environments that predate it. */
   waitingForInput: Schema.optional(Schema.Boolean),
@@ -687,6 +688,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
+  unansweredMessageIds: Schema.optional(Schema.Array(MessageId)),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -706,6 +708,14 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
+/** A send that left its picked model: `from` read full (or followed the model list), `to` ran the turn. */
+export const OrchestratorMcpModelSwitch = Schema.Struct({
+  from: ModelSelection,
+  to: ModelSelection,
+  reason: Schema.Literals(["out_of_usage", "model_list", "stale_pick"]),
+});
+export type OrchestratorMcpModelSwitch = typeof OrchestratorMcpModelSwitch.Type;
+
 export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   position: NonNegativeInt,
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
@@ -720,6 +730,8 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   type: Schema.String,
   fileOperation: Schema.optional(OrchestrationV2FileOperation),
   seatUnavailable: Schema.optional(Schema.Literal(true)),
+  /** On a user message whose turn left its picked model, the model it ran on instead. */
+  modelSwitch: Schema.optional(OrchestratorMcpModelSwitch),
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),
   /** A provider description appears on the first text page only. */
@@ -783,6 +795,8 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   /** Messages waiting in the thread's queue after this send. Absent from older servers. */
   queueLength: Schema.optional(NonNegativeInt),
+  /** Set when this message started a run that left its picked model: out of usage, the model list, or a lapsed pick. */
+  modelSwitch: Schema.optional(OrchestratorMcpModelSwitch),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
@@ -1517,7 +1531,43 @@ export const OrchestratorMcpJobStartResult = Schema.Struct({
 });
 export type OrchestratorMcpJobStartResult = typeof OrchestratorMcpJobStartResult.Type;
 
-export const OrchestratorMcpJobStopInput = Schema.Struct({ jobId: T3JobId });
+export const T3JobStatus = Schema.Literals([
+  "running",
+  "exited",
+  "failed",
+  "timed_out",
+  "stopped",
+  "lost",
+]);
+export type T3JobStatus = typeof T3JobStatus.Type;
+
+export const OrchestratorMcpJobListInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: Schema.optional(ThreadId),
+  statuses: Schema.optional(Schema.Array(T3JobStatus).check(Schema.isMaxLength(6))),
+  limit: Schema.optional(clampedPositiveInt(100)),
+});
+export type OrchestratorMcpJobListInput = typeof OrchestratorMcpJobListInput.Type;
+
+const OrchestratorMcpJobListItem = Schema.Struct({
+  jobId: T3JobId,
+  label: Schema.NullOr(Schema.String),
+  threadId: ThreadId,
+  status: T3JobStatus,
+  startedAt: IsoDateTime,
+  endedAt: Schema.NullOr(IsoDateTime),
+  exitCode: Schema.NullOr(Schema.Int),
+  outputPath: TrimmedNonEmptyString,
+});
+export const OrchestratorMcpJobListResult = Schema.Struct({
+  jobs: Schema.Array(OrchestratorMcpJobListItem),
+});
+export type OrchestratorMcpJobListResult = typeof OrchestratorMcpJobListResult.Type;
+
+export const OrchestratorMcpJobStopInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  jobId: T3JobId,
+});
 export type OrchestratorMcpJobStopInput = typeof OrchestratorMcpJobStopInput.Type;
 
 export const OrchestratorMcpJobStopResult = Schema.Struct({

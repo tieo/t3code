@@ -244,6 +244,21 @@ describe("resolveThreadListStatus", () => {
     expect(resolveThreadListRowStatus({ ...failed, lastVisitedAt: null })).toBe("failed");
   });
 
+  it("keeps an unanswered failure visible after opening a later successful turn", () => {
+    const thread = presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        status: "completed",
+        latestRunId: RunId.make("unrelated"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
+        lastVisitedAt: DateTime.makeUnsafe(NOW),
+        unansweredMessageIds: [MessageId.make("unanswered")],
+      }),
+    );
+    expect(resolveThreadListRowStatus(thread)).toBe("failed");
+    expect(resolveThreadListRowStatus({ ...thread, hasPendingApprovals: true })).toBe("approval");
+  });
+
   it("shows a waiting guest message as Request, after the agent's own requests", () => {
     const thread = presentThreadShell(
       environmentId,

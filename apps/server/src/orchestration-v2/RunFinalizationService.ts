@@ -167,6 +167,31 @@ export const layerObserver = Layer.effect(
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
     const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
+    const lockedWorkspaces = yield* FiberMap.make<string>();
+    const refreshStatus = (cwd: string) =>
+      retryWhileIndexLocked(vcsStatus.refreshLocalStatus(cwd)).pipe(
+        Effect.tapError((cause) => {
+          if (!isStatusIndexLockedError(cause)) return Effect.void;
+          // Unlocking the index may change neither HEAD nor the index. Keep one read
+          // pending per workspace even after the caller has reported the lock.
+          return Effect.logError("Git index still locked after checkpoint refresh retries", {
+            cwd,
+            cause,
+          }).pipe(
+            Effect.andThen(
+              vcsStatus.refreshLocalStatus(cwd).pipe(
+                Effect.delay("30 seconds"),
+                Effect.retry({ while: isStatusIndexLockedError }),
+                Effect.catch((error) =>
+                  Effect.logError("Checkpoint status recovery failed", { cwd, error }),
+                ),
+              ),
+            ),
+            FiberMap.run(lockedWorkspaces, cwd, { onlyIfMissing: true }),
+            Effect.asVoid,
+          );
+        }),
+      );
     const repositoryBatches = new WeakMap<
       Fiber.Fiber<unknown, unknown>,
       { readonly cwds: ReadonlyArray<string>; readonly finished: Set<string> }
@@ -214,7 +239,7 @@ export const layerObserver = Layer.effect(
         const fiber = yield* Effect.forEach(
           batch.cwds,
           (cwd) =>
-            retryWhileIndexLocked(vcsStatus.refreshLocalStatus(cwd)).pipe(
+            refreshStatus(cwd).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("failed to refresh repository status after run completion", {
                   threadId,
@@ -231,10 +256,7 @@ export const layerObserver = Layer.effect(
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
           const [, local] = yield* Effect.all(
-            [
-              workspaceEntries.refresh(cwd, "passive"),
-              retryWhileIndexLocked(vcsStatus.refreshLocalStatus(cwd)),
-            ],
+            [workspaceEntries.refresh(cwd, "passive"), refreshStatus(cwd)],
             { concurrency: "unbounded" },
           );
           const thread = yield* projections.getThreadShell(threadId);

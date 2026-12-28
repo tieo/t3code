@@ -411,6 +411,29 @@ it.live("stops the job of an archived thread without waking it", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.live("fails a job when its working directory is replaced while it runs", () =>
+  Effect.promise(async () => {
+    const dir = tempDir();
+    const cwd = NodePath.join(dir, "checkout");
+    NodeFS.mkdirSync(cwd);
+    NodeFS.writeFileSync(
+      NodePath.join(dir, JOB_FILES.spec),
+      JSON.stringify({
+        platform: "linux",
+        command: 'mv "$PWD" "$PWD.old" && mkdir "$PWD" && exec sleep 30',
+        cwd,
+        maxRunMs: 4000,
+        outputCapBytes: 1024,
+      }),
+    );
+    const status = await runJob(dir);
+    assert.isFalse(status.timedOut);
+    assert.isFalse(status.stopped);
+    assert.notEqual(status.exitCode, 0);
+    assert.include(NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.output), "utf8"), cwd);
+  }),
+);
+
 it.live("stops a command at its time limit and its whole process group with it", () =>
   Effect.promise(async () => {
     const dir = tempDir();
@@ -651,6 +674,7 @@ it.live("wakes its thread once when background work kept through a restart ends"
       yield* jobs.sweep;
       assert.lengthOf(dispatched, 0, "woke the thread while its work still ran");
       handedOver[0] = { ...kept, ended: true };
+      handedOver.push({ ...kept, unit: "t3code-muse-bbbbbbbb.scope", ended: true, processes: [] });
       yield* jobs.sweep;
       yield* jobs.sweep;
     }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, handedOver, settled })));
@@ -661,7 +685,10 @@ it.live("wakes its thread once when background work kept through a restart ends"
     assert.include(wake.text, `Output: ${outputPath}`);
     assert.include(wake.text, "line40");
     assert.include(wake.text, "exit status is unknown");
-    assert.deepEqual(settled, [{ unit: kept.unit, stop: false }]);
+    assert.deepEqual(settled, [
+      { unit: kept.unit, stop: false },
+      { unit: "t3code-muse-bbbbbbbb.scope", stop: false },
+    ]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -710,4 +737,97 @@ it.live("capacity placement falls back past a host missing the cwd instead of fa
     );
     assert.deepEqual(forwarded, [remoteId]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "lists active jobs ahead of recent ended jobs and filters by thread, status, and limit",
+  () =>
+    Effect.gen(function* () {
+      const stateDir = tempDir();
+      const dispatched: Array<Dispatched> = [];
+      const otherThreadId = ThreadId.make("thread:jobs-other");
+      yield* Effect.gen(function* () {
+        const jobs = yield* Jobs.Jobs;
+        const ended = yield* jobs.start({
+          threadId,
+          command: "true",
+          cwd: stateDir,
+          label: "build",
+        });
+        NodeFS.writeFileSync(
+          NodePath.join(NodePath.dirname(ended.outputPath), JOB_FILES.status),
+          JSON.stringify({
+            endedAt: "2026-12-28T01:00:00.000Z",
+            exitCode: 0,
+            stopped: false,
+            timedOut: false,
+          }),
+        );
+        yield* jobs.sweep;
+        yield* TestClock.adjust("1 second");
+        const running = yield* jobs.start({
+          threadId: otherThreadId,
+          command: "sleep 60",
+          cwd: stateDir,
+          label: "git repack",
+        });
+
+        const all = yield* jobs.list();
+        assert.deepEqual(
+          all.jobs.map((job) => ({
+            jobId: job.jobId,
+            label: job.label,
+            threadId: job.threadId,
+            status: job.status,
+            endedAt: job.endedAt,
+            exitCode: job.exitCode,
+            outputPath: job.outputPath,
+          })),
+          [
+            {
+              jobId: running.jobId,
+              label: "git repack",
+              threadId: otherThreadId,
+              status: "running",
+              endedAt: null,
+              exitCode: null,
+              outputPath: running.outputPath,
+            },
+            {
+              jobId: ended.jobId,
+              label: "build",
+              threadId,
+              status: "exited",
+              endedAt: "2026-12-28T01:00:00.000Z",
+              exitCode: 0,
+              outputPath: ended.outputPath,
+            },
+          ],
+        );
+        assert.isString(all.jobs[0]!.startedAt);
+
+        const onlyRunning = yield* jobs.list({ statuses: ["running"] });
+        assert.deepEqual(
+          onlyRunning.jobs.map((job) => job.jobId),
+          [running.jobId],
+        );
+
+        const forThread = yield* jobs.list({ threadId });
+        assert.deepEqual(
+          forThread.jobs.map((job) => job.jobId),
+          [ended.jobId],
+        );
+
+        const limited = yield* jobs.list({ limit: 1 });
+        assert.deepEqual(
+          limited.jobs.map((job) => job.jobId),
+          [running.jobId],
+        );
+
+        // Stopping without threadId stops any thread's job (for full-access orchestrators).
+        assert.deepEqual(yield* jobs.stop({ threadId: undefined, jobId: running.jobId }), {
+          state: "stopping",
+        });
+      }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, launches: false })));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

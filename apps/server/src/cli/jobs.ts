@@ -5,14 +5,22 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { projectLocationFlags } from "./config.ts";
-import { jsonFlag, printJson, reportThreadErrors, withThreadTools } from "./thread.ts";
+import {
+  environmentFlag,
+  jsonFlag,
+  printJson,
+  reportThreadErrors,
+  withThreadTools,
+} from "./thread.ts";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import {
+  OrchestratorMcpJobListResult,
   OrchestratorMcpJobStartResult,
   OrchestratorMcpJobStopResult,
   T3_JOB_DEFAULT_MAX_RUN_MINUTES,
+  T3JobStatus,
 } from "@t3tools/contracts/orchestratorMcp";
 
 const runCommand = Command.make("run", {
@@ -99,8 +107,62 @@ const runCommand = Command.make("run", {
   ),
 );
 
+const listCommand = Command.make("list", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: Flag.String("thread").pipe(
+    Flag.withDescription("Filter to jobs owned by this thread id."),
+    Flag.optional,
+  ),
+  status: Flag.Literals("status", T3JobStatus.literals).pipe(
+    Flag.withDescription("Filter by job status."),
+    Flag.optional,
+  ),
+  limit: Flag.Int("limit").pipe(
+    Flag.withDescription("Maximum number of jobs to return (1-100)."),
+    Flag.optional,
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("List active and recent T3 jobs."),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      { ...flags, clientLabel: "t3 job cli" },
+      Effect.fn("cli.jobs.list")(function* (tools) {
+        const threadId = Option.getOrUndefined(flags.thread);
+        const status = Option.getOrUndefined(flags.status);
+        const limit = Option.getOrUndefined(flags.limit);
+        const result = yield* tools.call(
+          "t3_job_list",
+          {
+            ...(threadId === undefined ? {} : { threadId }),
+            ...(status === undefined ? {} : { statuses: [status] }),
+            ...(limit === undefined ? {} : { limit }),
+          },
+          OrchestratorMcpJobListResult,
+        );
+        if (flags.json) {
+          yield* printJson(result);
+          return;
+        }
+        if (result.jobs.length === 0) {
+          yield* Console.log("No jobs.");
+          return;
+        }
+        for (const job of result.jobs) {
+          const label = job.label === null ? "" : ` (${job.label})`;
+          yield* Console.log(
+            `${job.jobId} [${job.status}]${label} thread=${job.threadId} started=${job.startedAt} output=${job.outputPath}`,
+          );
+        }
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 const stopCommand = Command.make("stop", {
   ...projectLocationFlags,
+  environment: environmentFlag,
   job: Argument.String("job").pipe(Argument.withDescription("The job's id.")),
   json: jsonFlag,
 }).pipe(
@@ -126,5 +188,5 @@ export const jobCommand = Command.make("job").pipe(
   Command.withDescription(
     "Long commands that outlive T3 restarts and wake their thread when done.",
   ),
-  Command.withSubcommands([runCommand, stopCommand]),
+  Command.withSubcommands([runCommand, listCommand, stopCommand]),
 );

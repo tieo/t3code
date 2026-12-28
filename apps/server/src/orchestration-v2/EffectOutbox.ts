@@ -81,6 +81,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     messageId: MessageId,
     modelSelection: Schema.optional(ModelSelection),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
+    steerFollowUpAfterRequestedAt: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.restart"),
@@ -403,7 +404,7 @@ export interface EffectOutboxV2Shape {
     readonly error: string;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   /**
-   * Restarts a stale start row's age window in place (same row, same attempt count):
+   * Restarts a pending start row's age window in place (same row, same attempt count):
    * the start is still cycling through deferral retries, so the sweeper requeues it
    * instead of failing a run the host will admit as soon as load settles.
    */
@@ -1159,14 +1160,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
-              status = 'pending',
-              lease_owner = NULL,
               available_at = ${now},
               created_at = ${now},
               updated_at = ${now}
             WHERE effect_id = ${effectId}
               AND effect_type IN ('provider-turn.start', 'provider-turn.restart')
-              AND status IN ('pending', 'running')
+              AND status = 'pending'
               AND created_at <= ${beforeIso}
             RETURNING effect_id
           `;

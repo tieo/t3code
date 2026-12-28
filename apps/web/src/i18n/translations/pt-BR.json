@@ -9067,6 +9067,7 @@
   "af3f008d527296eb": "Parar entrada de voz",
   "af431acfc9a22dfc": ["Editor de mensagens ", ["term", "select", { "cr": "da solicitação de alteração", "mr": "do merge request", "other": "do pull request" }]],
   "af4a669aaea79520": ["Dispensar aviso de dispositivo de ", ["host"]],
+  "af4ba254574385f5": [["picked"], " no longer applies · ran on ", ["ranOn"]],
   "af52f21d4bb04853": "Redefinir para o último selecionado",
   "af56b60c48c69b3a": ["Não foi possível vincular ", ["term", "select", { "cr": "a solicitação de alteração", "mr": "o merge request", "other": "o pull request" }]],
   "af57c02fba4796eb": ["Esta ação vai fazer commit e push das alterações em \"", ["branch"], "\". Você pode continuar nesta ref ou criar uma ref de feature e executar a mesma ação nela."],

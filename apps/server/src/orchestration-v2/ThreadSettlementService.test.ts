@@ -13,7 +13,7 @@ import type {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import { decideThreadAttention } from "./threadAttention.ts";
+import { ATTENTION_TURN_CHANGED_MESSAGE, decideThreadAttention } from "./threadAttention.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -1160,6 +1160,33 @@ describe("delegated limit recovery sweep", () => {
     }),
   );
 
+  // state:svc.concurrency=alone,out-of-order
+  it.effect("stays quiet when a newer turn beats the attention write", () =>
+    Effect.gen(function* () {
+      const candidates = [
+        shell({
+          id: childId,
+          status: "completed",
+          latestRunId: runId,
+          latestRunCompletedAt: at(-60_000),
+          humanPrompt: true,
+        }) as ProjectionStore.ProjectionSettlementCandidate,
+      ];
+      const alone = yield* runInitialSweep({ candidates });
+      expect(alone.warnings).toEqual([]);
+      const result = yield* runInitialSweep({
+        candidates,
+        dispatchError: new Orchestrator.OrchestratorDispatchError({
+          commandId: CommandId.make("cmd-stale"),
+          commandType: "thread.metadata.update",
+          cause: ATTENTION_TURN_CHANGED_MESSAGE,
+        }),
+      });
+      expect(result.dispatched.map((command) => command.type)).toEqual(["thread.metadata.update"]);
+      expect(result.warnings).toEqual([]);
+    }),
+  );
+
   it.effect("unsnoozes a thread whose snooze has expired", () =>
     Effect.gen(function* () {
       const result = yield* runInitialSweep({
@@ -1559,6 +1586,46 @@ describe("delegated limit recovery sweep", () => {
         const again = yield* runInitialSweep({ candidates: [{ ...candidate, attention }] });
         expect(again.dispatched).toEqual([]);
       }),
+  );
+
+  // state:agent.session=idle,resumed
+  it.effect("settles a result only once the user has read it and it asks nothing", () =>
+    Effect.gen(function* () {
+      const runId = RunId.make("read-result");
+      const settled = (overrides: Parameters<typeof shell>[0]) =>
+        runInitialSweep({
+          candidates: [
+            shell({
+              status: "completed",
+              latestRunId: runId,
+              latestRunCompletedAt: at(-180 * 60_000),
+              humanPrompt: true,
+              hasReviewOutput: true,
+              latestAssistantTextTail: "Fixed the header.",
+              attention: { runId, sourceRunId: runId, kind: "result" },
+              lastVisitedAt: at(-120 * 60_000),
+              opens: { openedAt: NOW_MS - 120 * 60_000, score: 1, picks: [] },
+              ...overrides,
+            }),
+          ],
+        }).pipe(
+          Effect.map(({ dispatched }) =>
+            dispatched.some((command) => command.type === "thread.auto-settle"),
+          ),
+        );
+      expect(yield* settled({})).toBe(true);
+      expect(yield* settled({ lastVisitedAt: null })).toBe(false);
+      expect(yield* settled({ lastVisitedAt: at(-181 * 60_000) })).toBe(false);
+      const openedAt = (minutes: number) => ({
+        opens: { openedAt: NOW_MS - minutes * 60_000, score: 1, picks: [] },
+      });
+      expect(yield* settled({ opens: null })).toBe(false);
+      expect(yield* settled(openedAt(200))).toBe(false);
+      expect(yield* settled(openedAt(5))).toBe(false);
+      expect(yield* settled({ lastSnoozeWakeAt: at(-60_000) })).toBe(false);
+      expect(yield* settled({ hasActionableProposedPlan: true })).toBe(false);
+      expect(yield* settled({ latestAssistantTextTail: "Should I ship it?" })).toBe(false);
+    }),
   );
 
   it.effect("reconciles an unclassified receipt and an older result after a missed turn end", () =>

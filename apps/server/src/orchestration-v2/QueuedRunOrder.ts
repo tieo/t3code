@@ -128,7 +128,7 @@ function prioritizeCardAnswers(
   return result.concat(receipts);
 }
 
-/** A T3 job's result as the jobs service sends it: its exit, with nothing else in the message. */
+/** Standalone command receipts from Jobs, including shells inherited across a restart. */
 export function isJobResultMessage(
   message: Pick<
     OrchestrationV2ConversationMessage,
@@ -141,7 +141,9 @@ export function isJobResultMessage(
   },
 ): boolean {
   return (
-    /^message:t3-job:t3job-[a-f0-9]{12}$/.test(message.id ?? message.messageId ?? "") &&
+    /^message:(?:t3-job:t3job-[a-f0-9]{12}|t3-handover:t3code-[a-zA-Z0-9_-]+-[a-f0-9]{8}\.scope)$/.test(
+      message.id ?? message.messageId ?? "",
+    ) &&
     message.creationSource === "server" &&
     message.createdBy === "agent" &&
     message.notification?.source.kind === "command" &&
@@ -223,7 +225,7 @@ export function queuedJobBatch(
     notification: {
       ...first,
       outcome: failed ? "failed" : "completed",
-      summary: `${texts.length} T3 jobs ended`,
+      summary: `${texts.length} background commands ended`,
       detail: text,
     },
   };

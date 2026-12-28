@@ -9,6 +9,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { useChatShortcuts } from "./useChatShortcuts";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -340,4 +341,95 @@ it("marks only the decision visual that widens the composer card", async () => {
 
   await screen.rerender(view(prompt));
   expect(screen.container.querySelector("[data-html-render-frame]")).toBeNull();
+});
+
+// state:ui.viewport=narrow,wide
+it("takes the full available height at a phone viewport with a five-question decision stack", async () => {
+  const longContext = Array.from({ length: 24 }, () =>
+    "A long decision context paragraph that keeps going so the card needs its full height and scrolls internally when the content outgrows it.",
+  ).join("\n\n");
+  const fiveQuestions: PendingUserInput = {
+    ...prompt,
+    questions: Array.from({ length: 5 }, (_, index) => ({
+      id: `stack-${index}`,
+      header: `Decision ${index + 1}`,
+      question: `Push these branches as draft PRs into dev? (${index + 1})`,
+      options: [
+        { label: "Push as draft PRs", description: "Four branches into dev" },
+        { label: "Hold off", description: "Wait for review" },
+      ],
+      multiSelect: false,
+      decision: { context: longContext },
+    })),
+  };
+  await using screen = await render(
+    <div>
+      <p>Thread content above the card</p>
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[fiveQuestions]}
+        cwd={undefined}
+        threadRef={threadRef}
+        respondingRequestIds={[]}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={vi.fn(() => true)}
+        onAdvance={vi.fn()}
+        onDismiss={vi.fn()}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("1/5")).toBeVisible();
+  await expect.element(screen.getByText("Thread content above the card")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Push as draft PRs/ })).toBeVisible();
+  const toggle = document.querySelector<HTMLElement>("[data-pending-user-input-toggle]")!;
+  const panel = toggle.parentElement!.parentElement!;
+  const panelHeight = panel.getBoundingClientRect().height;
+  // The scroll area may use the full viewport minus the header row, so with
+  // this much content the panel fills most of the screen instead of a slice.
+  expect(panelHeight).toBeGreaterThan(window.innerHeight * 0.75);
+});
+
+it("requests fullscreen on the preview box once the popup mounts it", async () => {
+  const calls: Element[] = [];
+  const original = Element.prototype.requestFullscreen;
+  Element.prototype.requestFullscreen = function (this: Element) {
+    calls.push(this);
+    return Promise.resolve();
+  };
+  try {
+    await using screen = await render(
+      <HtmlRenderDialog
+        src="about:blank"
+        htmlRender={{ title: "Rollout preview", attachmentId: "thread-a-html", height: 120 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    const box = document.querySelector('[class*="96vw"]');
+    expect(box).not.toBeNull();
+    expect(calls).toContain(box);
+  } finally {
+    Element.prototype.requestFullscreen = original;
+  }
+});
+
+it("keeps the capped dialog when fullscreen is refused", async () => {
+  const original = Element.prototype.requestFullscreen;
+  Element.prototype.requestFullscreen = function () {
+    return Promise.reject(new Error("denied"));
+  };
+  try {
+    await using screen = await render(
+      <HtmlRenderDialog
+        src="about:blank"
+        htmlRender={{ title: "Rollout preview", attachmentId: "thread-a-html", height: 120 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    expect(document.querySelector('[class*="96vw"]')).not.toBeNull();
+  } finally {
+    Element.prototype.requestFullscreen = original;
+  }
 });
