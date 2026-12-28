@@ -6147,6 +6147,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
         steerFollowUpAfterRunOrdinal: afterRunOrdinal,
+        ...(steer?.steerFollowUpAfterRequestedAt === undefined
+          ? {}
+          : { steerFollowUpAfterRequestedAt: steer.steerFollowUpAfterRequestedAt }),
         ...(cutByRestart ? { steerFollowUpAfterRestart: true as const } : {}),
         ...(message.followsThreadSelection === true || isLaunchCompletion(message)
           ? {}
@@ -10242,6 +10245,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               0,
               ...input.projection.runs.map((run) => run.ordinal),
             ),
+            ...(() => {
+              const steerMessage = input.projection.messages.find(
+                (message) => message.id === input.messageId,
+              );
+              return steerMessage === undefined
+                ? {}
+                : {
+                    steerFollowUpAfterRequestedAt: DateTime.toEpochMillis(steerMessage.createdAt),
+                  };
+            })(),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
@@ -12256,6 +12269,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             item.type === "user_message" && item.ordinal < steerOrdinal ? [item.messageId] : [],
           ),
         );
+        // Ordinals drift after the steer is recorded (drain starts reassign them), so a run
+        // queued before the steer was sent also qualifies by its request time.
+        const afterRequestedAt = command.steerFollowUpAfterRequestedAt;
         steerFollowUpQueuePosition =
           Math.max(
             0,
@@ -12264,7 +12280,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (candidate) =>
                   candidate.status === "queued" &&
                   (candidate.ordinal <= afterRunOrdinal ||
-                    earlierSteerMessageIds.has(candidate.userMessageId)),
+                    earlierSteerMessageIds.has(candidate.userMessageId) ||
+                    (afterRequestedAt !== undefined &&
+                      DateTime.toEpochMillis(candidate.requestedAt) <= afterRequestedAt)),
               )
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
