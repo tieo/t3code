@@ -5617,7 +5617,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const latest = latestStartedRun(projection.runs);
     // A continuation resumes the cut run first; its completion releases the holds.
-    if (latest !== undefined && (yield* awaitsRestartContinuation(latest))) return;
+    if (
+      latest !== undefined &&
+      (isActiveRun(latest) || (yield* awaitsRestartContinuation(latest)))
+    ) {
+      return;
+    }
     const events: Array<Omit<OrchestrationV2DomainEvent, "id">> = [];
     // What the provider did not get waits behind a continuation of a prompt it did get.
     const releases: Array<Omit<OrchestrationV2DomainEvent, "id">> = [];
@@ -6246,13 +6251,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId,
           Effect.gen(function* () {
             const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
-            const latestId = latestExecutedRun(runs)?.id;
-            if (latestId !== undefined) {
-              // A pending restart decision owns restart holds; once it is settled
-              // (or none was ever pending) the sweep replays the run-end release,
-              // so holds whose releasing end-event was skipped heal here instead
-              // of orphaning behind a newer run forever.
-              yield* releaseHoldsPastEndedRun(threadId, latestId, restartDecisions.has(threadId));
+            if (runs.some(isActiveRun)) return false;
+            const latest = latestExecutedRun(runs);
+            if (latest != null) {
+              // A pending restart decision or continuation owns restart holds; once both
+              // settle the sweep replays the run-end release so holds whose releasing
+              // end-event was skipped heal here instead of orphaning behind a newer run.
+              const keepRestartHolds =
+                restartDecisions.has(threadId) || (yield* awaitsRestartContinuation(latest));
+              yield* releaseHoldsPastEndedRun(threadId, latest.id, keepRestartHolds);
             }
             return yield* startNextQueuedRun(threadId, { collected: true });
           }),
