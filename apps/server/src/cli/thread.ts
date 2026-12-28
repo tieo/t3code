@@ -311,6 +311,8 @@ export const withEnvironment = (tools: ThreadTools, environmentId: string): Thre
       tool.startsWith("t3_thread_") ||
         tool.startsWith("t3_project_") ||
         tool.startsWith("t3_provider") ||
+        tool === "t3_job_list" ||
+        tool === "t3_job_stop" ||
         tool === "t3_pending_request" ||
         tool === "t3_queue"
         ? { ...args, environmentId }

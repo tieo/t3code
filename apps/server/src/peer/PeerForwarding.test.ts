@@ -18,7 +18,8 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadListItem } from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpThreadListItem, type T3JobId } from "@t3tools/contracts/orchestratorMcp";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { SourceControlCloneRepositoryInput } from "@t3tools/contracts/sourceControl";
@@ -45,6 +46,8 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import { createPendingAttachmentId } from "../attachmentStore.ts";
+import * as Jobs from "../jobs/Jobs.ts";
+import { JOB_FILES } from "../jobs/jobRunner.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -479,9 +482,16 @@ const serveBox = (
         Layer.build,
       ),
     );
-    const layerBoxCore = layerOrchestrationCore("peer-forwarding-box").pipe(
-      Layer.provideMerge(layerBoxSecrets),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    const layerBoxCore = Layer.succeedContext(
+      yield* seedBoxState(runStatus).pipe(
+        Layer.provideMerge(
+          layerOrchestrationCore("peer-forwarding-box").pipe(
+            Layer.provideMerge(layerBoxSecrets),
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+        Layer.build,
+      ),
     );
     const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
       getEnvironmentId: Effect.succeed(box.environmentId),
@@ -492,11 +502,30 @@ const serveBox = (
       Layer.provide(FetchHttpClient.layer),
     );
     const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-      Layer.provideMerge(seedBoxState(runStatus)),
       Layer.provide(layerBoxPeerLinks),
       Layer.provide(layerBoxEnv),
       Layer.provide(FetchHttpClient.layer),
     );
+    const stoppedUnits = yield* Ref.make<ReadonlyArray<string>>([]);
+    const layerBoxJobs = Jobs.layer.pipe(
+      Layer.provide(layerConfig),
+      Layer.provide(layerBoxCore),
+      Layer.provide(
+        Layer.succeed(AgentScope, {
+          ...AgentScope.defaultValue(),
+          wrap: () =>
+            Effect.succeed({
+              command: process.execPath,
+              args: ["-e", ""],
+              unit: "t3code-job-box.scope",
+            }),
+          stop: (unit) => Ref.update(stoppedUnits, (units) => [...units, unit]),
+        }),
+      ),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const boxJobsContext = yield* Layer.build(layerBoxJobs);
+    const layerBuiltBoxJobs = Layer.succeedContext(boxJobsContext);
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
@@ -504,6 +533,7 @@ const serveBox = (
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
       Layer.provide(Layer.merge(layerConfig, layerUploads)),
+      Layer.provide(layerBuiltBoxJobs),
       Layer.provide(wrapBoxThreads(seen, linkSession)),
       Layer.provide(wrapBoxLaunches(seen)),
       Layer.provide(wrapBoxProjects(seen)),
@@ -518,6 +548,9 @@ const serveBox = (
     return {
       ...served,
       attachmentsDir: Context.get(config, ServerConfig.ServerConfig).attachmentsDir,
+      stateDir: Context.get(config, ServerConfig.ServerConfig).stateDir,
+      jobs: Context.get(boxJobsContext, Jobs.Jobs),
+      stoppedUnits,
     };
   });
 
@@ -1240,6 +1273,11 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       for (const [name, args] of [
         ["t3_environment_links", {}],
         ["t3_project_list", { environmentId: box.environmentId }],
+        ["t3_job_list", { environmentId: box.environmentId }],
+        [
+          "t3_job_stop",
+          { environmentId: box.environmentId, jobId: "t3job-0123456789ab" as T3JobId },
+        ],
         ["t3_thread_list", { environmentId: box.environmentId, projectId: boxProject }],
         ["t3_thread_read", { environmentId: box.environmentId, threadId: boxThread }],
         ["t3_thread_wait", { environmentId: box.environmentId, threadId: boxThread }],
@@ -1271,6 +1309,11 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       // box would see the laptop, not the desk, so its fence could not hold.
       for (const [name, args] of [
         ["t3_thread_read", { environmentId: box.environmentId, threadId: boxThread }],
+        ["t3_job_list", { environmentId: box.environmentId }],
+        [
+          "t3_job_stop",
+          { environmentId: box.environmentId, jobId: "t3job-0123456789ab" as T3JobId },
+        ],
         [
           "t3_thread_send",
           { environmentId: box.environmentId, threadId: boxThread, message: "From the desk." },
@@ -1286,4 +1329,132 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("lists and stops T3 jobs on a linked environment respecting access and mode limits", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, b } = yield* setupLinked("full-access");
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const running = yield* b.jobs.start({
+        threadId: boxThread,
+        command: "git repack -ad",
+        cwd: b.stateDir,
+        label: "git repack",
+      });
+      const finished = yield* b.jobs.start({
+        threadId: boxThread,
+        command: "echo ok",
+        cwd: b.stateDir,
+        label: "quick check",
+      });
+      yield* fileSystem.writeFileString(
+        path.join(path.dirname(finished.outputPath), JOB_FILES.status),
+        JSON.stringify({
+          endedAt: "2026-12-28T01:00:00.000Z",
+          exitCode: 0,
+          stopped: false,
+          timedOut: false,
+        }),
+      );
+      yield* b.jobs.sweep;
+
+      // Any authorized caller can list jobs on the linked host.
+      const listed = yield* a.call("thread:laptop-plan", "t3_job_list", {
+        environmentId: box.environmentId,
+      });
+      expect(failureOf(listed)).toBeUndefined();
+      expect(listed.structuredContent).toEqual({
+        jobs: [
+          {
+            jobId: running.jobId,
+            label: "git repack",
+            threadId: boxThread,
+            status: "running",
+            startedAt: expect.any(String),
+            endedAt: null,
+            exitCode: null,
+            outputPath: running.outputPath,
+          },
+          {
+            jobId: finished.jobId,
+            label: "quick check",
+            threadId: boxThread,
+            status: "exited",
+            startedAt: expect.any(String),
+            endedAt: "2026-12-28T01:00:00.000Z",
+            exitCode: 0,
+            outputPath: finished.outputPath,
+          },
+        ],
+      });
+
+      const onlyRunning = yield* a.call("thread:laptop-full", "t3_job_list", {
+        environmentId: box.environmentId,
+        statuses: ["running"],
+      });
+      expect(onlyRunning.structuredContent).toMatchObject({
+        jobs: [{ jobId: running.jobId, status: "running" }],
+      });
+
+      // A plan-mode thread or read-only client cannot stop remote jobs; refused before leaving.
+      yield* Ref.set(b.bearers, []);
+      const planStop = yield* a.call("thread:laptop-plan", "t3_job_stop", {
+        environmentId: box.environmentId,
+        jobId: running.jobId,
+      });
+      expect(failureOf(planStop)).toMatchObject({ code: "capability_denied" });
+      const readOnlyClientStop = yield* a.callAsClient("t3_job_stop", {
+        environmentId: box.environmentId,
+        jobId: running.jobId,
+      });
+      expect(failureOf(readOnlyClientStop)).toMatchObject({ code: "capability_denied" });
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+      expect(yield* Ref.get(b.stoppedUnits)).toEqual([]);
+
+      // A full-access caller over a full-access link stops the remote job without an LLM turn.
+      const stopped = yield* a.call("thread:laptop-full", "t3_job_stop", {
+        environmentId: box.environmentId,
+        jobId: running.jobId,
+      });
+      expect(failureOf(stopped)).toBeUndefined();
+      expect(stopped.structuredContent).toEqual({ state: "stopping" });
+      expect(yield* Ref.get(b.stoppedUnits)).toEqual(["t3code-job-box.scope"]);
+      expect(
+        yield* fileSystem.exists(path.join(path.dirname(running.outputPath), JOB_FILES.stop)),
+      ).toBe(true);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each(["read-only", "auto"] as const)(
+  "allows t3_job_list over a %s link while refusing remote t3_job_stop below full-access",
+  (access) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, b } = yield* setupLinked(access);
+        const running = yield* b.jobs.start({
+          threadId: boxThread,
+          command: "git repack -ad",
+          cwd: b.stateDir,
+          label: "git repack",
+        });
+
+        const listed = yield* a.call("thread:laptop-full", "t3_job_list", {
+          environmentId: box.environmentId,
+        });
+        expect(failureOf(listed), access).toBeUndefined();
+        expect(listed.structuredContent).toMatchObject({
+          jobs: [{ jobId: running.jobId, status: "running" }],
+        });
+
+        const stopped = yield* a.call("thread:laptop-full", "t3_job_stop", {
+          environmentId: box.environmentId,
+          jobId: running.jobId,
+        });
+        expect(failureOf(stopped), access).toMatchObject({ code: "capability_denied" });
+        expect(yield* Ref.get(b.stoppedUnits), access).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
