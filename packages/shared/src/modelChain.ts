@@ -67,6 +67,43 @@ export function chainEntryServedBy(
 }
 
 /**
+ * Why an explicit reconfigure must be refused, or null when it may proceed: the target seat
+ * is in another seat group than the thread's current seat (ungrouped is its own group), or
+ * the target seat does not offer the picked model. An empty model list passes the model rule.
+ */
+export function configureSeatRefusal(input: {
+  readonly fromInstanceId: string;
+  readonly toInstanceId: string;
+  readonly toModel: string;
+  readonly seatGroupOf: (instanceId: string) => string | undefined;
+  readonly targetModels?:
+    | ReadonlyArray<{
+        readonly slug: string;
+        readonly aliases?: ReadonlyArray<string> | undefined;
+      }>
+    | undefined;
+}): string | null {
+  const fromGroup = input.seatGroupOf(input.fromInstanceId);
+  const toGroup = input.seatGroupOf(input.toInstanceId);
+  if (fromGroup !== toGroup) {
+    return (
+      `Refusing to move this thread from seat ${input.fromInstanceId} (${fromGroup ?? "ungrouped"}) ` +
+      `to seat ${input.toInstanceId} (${toGroup ?? "ungrouped"}): a thread keeps its seat group. ` +
+      "Configure a seat in its own group instead."
+    );
+  }
+  const models = input.targetModels;
+  if (
+    models !== undefined &&
+    models.length > 0 &&
+    !models.some((model) => model.slug === input.toModel || model.aliases?.includes(input.toModel))
+  ) {
+    return `Refusing model ${input.toModel} on seat ${input.toInstanceId}: that seat does not offer it.`;
+  }
+  return null;
+}
+
+/**
  * A concrete seat for code that reads one selection: the pinned seat, else the seat the user
  * chose while it still serves the entry, else the first enabled seat of the entry's driver in its
  * group, else the driver's default instance.

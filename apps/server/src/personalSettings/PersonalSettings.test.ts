@@ -296,10 +296,7 @@ describe("personal settings between server and the work laptop", () => {
     ),
   );
 
-  // 2026-12-27, the work laptop: the synced chain carried a muse step with no
-  // seatGroup while the laptop's muse instance is personal-grouped, so the
-  // ungrouped step matched it and Work threads exhausted on Claude were moved
-  // to muse-ember-1.1, where the provider session failed to open. An entry
+  // The synced chain's ungrouped muse step must not match a grouped seat: an entry
   // without a group serves only seats without one; the grouped step stays.
   // state:svc.host=same-host,other-host
   it.live("never gives the laptop an ungrouped step only a grouped seat could serve", () =>

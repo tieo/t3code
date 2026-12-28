@@ -27,6 +27,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -1172,6 +1173,15 @@ it.effect(
         }),
       ).pipe(Layer.provide(baseRuntime));
       let heldSince: number | undefined;
+      let signal: "absent" | "held" | "open" | "stale" | "hung" | "late" = "absent";
+      let reading = yield* Deferred.make<void>();
+      const roomTime = Effect.gen(function* () {
+        yield* Deferred.succeed(reading, undefined);
+        const now = yield* Clock.currentTimeMillis;
+        if (signal === "hung") return yield* Effect.never;
+        if (signal === "late") yield* Effect.sleep("1 second");
+        return signal === "absent" ? undefined : signal === "stale" ? now - 15_001 : now;
+      });
       const agedThreadId = ThreadId.make("thread:aged-start");
       const agedRunId = RunId.make("run:aged-start");
       messagesByRun.set(agedRunId, { createdBy: "agent" });
@@ -1183,7 +1193,10 @@ it.effect(
       const layerExecutor = Layer.fresh(
         EffectWorker.layerExecutorWithOptions({
           readHostHealth: () => healthSnapshot,
-          pressureHoldTime: Effect.sync(() => heldSince),
+          pressureHoldTime: Effect.suspend(() =>
+            signal === "held" ? Clock.currentTimeMillis : Effect.succeed(heldSince),
+          ),
+          pressureRoomTime: roomTime,
         }),
       ).pipe(
         Layer.provide(
@@ -1236,7 +1249,7 @@ it.effect(
       const layerWorker = EffectWorker.layerWithOptions({ workerId: "wake-burst-worker" }).pipe(
         Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
       );
-      const layerEnv = Layer.mergeAll(layerOutbox, layerWorker);
+      const layerEnv = Layer.mergeAll(layerDatabase, layerOutbox, layerWorker);
 
       yield* Effect.gen(function* () {
         const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -1470,6 +1483,89 @@ it.effect(
         const overdue = yield* wake("waited-31-minutes", 31);
         yield* worker.drain(5);
         assert.isTrue(running.has(overdue));
+        // The room scenario below counts every drained effect and every start,
+        // so remove still-held effects from the scenarios above before it begins.
+        const cleanupSql = yield* SqlClient.SqlClient;
+        yield* cleanupSql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id IN ('effect:quiet', 'effect:waited-11-minutes', 'effect:slot-1', 'effect:slot-2')`;
+        running.clear();
+        heldSince = undefined;
+        healthSnapshot = classifyHostHealth(30, 20);
+        signal = "held";
+        const waiting = Array.from({ length: 28 }, (_, index) => {
+          const key = String(index).padStart(2, "0");
+          const id = RunId.make(`run:room-${key}`);
+          messagesByRun.set(id, { createdBy: "agent", senderThreadId: orchestratorThreadId });
+          return {
+            id: `effect:room-${key}`,
+            threadId: ThreadId.make(`thread:room-${key}`),
+            commandId: CommandId.make(`command:room-${key}`),
+            request: { type: "provider-turn.start" as const, runId: id },
+          };
+        });
+        yield* outbox.enqueue(waiting);
+        const sql = yield* SqlClient.SqlClient;
+        const changes = sql<{ readonly n: number }>`SELECT total_changes() AS n`.pipe(
+          Effect.map((rows) => rows[0]?.n ?? 0),
+        );
+        const initialWrites = yield* changes;
+        const tick = Effect.gen(function* () {
+          yield* TestClock.adjust("2 seconds");
+          if (worker.wakeDeferredStarts) yield* worker.wakeDeferredStarts;
+          return yield* worker.drain();
+        });
+        // Drain SQLite explicitly at each deadline. The test clock cannot see outstanding I/O.
+        for (const delay of [0, 3, 6, 12, 24]) {
+          yield* TestClock.adjust(Duration.seconds(delay));
+          assert.equal(yield* worker.drain(), 28);
+          if (worker.wakeDeferredStarts) yield* worker.wakeDeferredStarts;
+        }
+        yield* TestClock.adjust("15 seconds");
+        assert.equal((yield* changes) - initialWrites, 28 * 5 * 2);
+        for (const entry of waiting) {
+          const row = Option.getOrThrow(yield* outbox.get(entry.id));
+          assert.equal(Date.parse(row.availableAt) - (yield* Clock.currentTimeMillis), 33_000);
+        }
+        for (const delay of [33, 96, 192]) {
+          yield* TestClock.adjust(Duration.seconds(delay));
+          assert.equal(yield* worker.drain(), 28);
+        }
+        yield* TestClock.adjust("10 seconds");
+        for (let i = 0; i < 5; i++) running.add(RunId.make(`run:busy-${i}`));
+        const before = (yield* Ref.get(started)).length;
+        signal = "open";
+        yield* tick;
+        yield* tick;
+        assert.deepEqual(
+          (yield* Ref.get(started)).slice(before).map((entry) => entry.runId),
+          waiting.slice(0, 5).map((entry) => entry.request.runId),
+        );
+        assert.equal(running.size, 10);
+        yield* TestClock.adjust("226 seconds");
+        assert.equal(yield* worker.drain(), 23);
+        assert.equal(
+          Option.getOrThrow(yield* outbox.get("effect:room-05")).lastError,
+          "local_turn_limit",
+        );
+        running.delete(RunId.make("run:busy-0"));
+        assert.equal(yield* tick, 1);
+        assert.isTrue(running.has(RunId.make("run:room-05")));
+        assert.equal(running.size, 10);
+        running.delete(RunId.make("run:busy-1"));
+        for (const unavailable of ["absent", "stale", "hung", "late"] as const) {
+          signal = unavailable;
+          reading = yield* Deferred.make<void>();
+          const check = yield* (worker.wakeDeferredStarts ?? Effect.void).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.await(reading);
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.join(check);
+          assert.equal(yield* worker.drain(), 0);
+          assert.equal(running.size, 9);
+        }
+        signal = "open";
+        assert.equal(yield* tick, 1);
+        assert.equal(running.size, 10);
       }).pipe(Effect.provide(layerEnv));
     }),
 );

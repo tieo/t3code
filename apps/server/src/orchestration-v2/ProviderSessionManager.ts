@@ -121,6 +121,13 @@ import { DEFAULT_REASONING_LEVEL } from "@t3tools/contracts/model";
 import * as ModelRequestStore from "./ModelRequestStore.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+
+/** Estimated resident bytes per live provider process, by driver. Muse serve processes run largest. */
+const RESIDENT_PROVIDER_BYTES_BY_DRIVER: Readonly<Record<string, number>> = {
+  muse: 512 * 1024 * 1024,
+};
+const DEFAULT_RESIDENT_PROVIDER_BYTES = 256 * 1024 * 1024;
+const DEFAULT_MAX_RESIDENT_PROVIDER_BYTES = 6 * 1024 * 1024 * 1024;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -460,6 +467,8 @@ export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly openTimeoutMs?: number;
+  /** Cap on estimated resident bytes of live provider sessions; idle sessions past it are released. */
+  readonly maxResidentProviderBytes?: number;
 }
 
 function releaseStatusFor(
@@ -2239,9 +2248,11 @@ export const layerWithOptions = (
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
-            // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer;
-            if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
+            // Only a listening agent server pins past the cap: closing would kill a server the
+            // thread still uses. Runtime pending work is capped by silence instead: activity
+            // refreshes pinnedSinceMs, so live background work never reaches the cap, while a
+            // stuck pending flag releases rather than pinning its process forever.
+            if (hasListeningAgentServer || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
                 if (
@@ -2346,6 +2357,56 @@ export const layerWithOptions = (
             ),
           ),
         );
+
+      // Resident provider processes are capped by estimated bytes, not thread count: opening a
+      // session releases the longest-idle idle sessions until the estimate fits the budget.
+      const enforceResidentBudget = Effect.fnUntraced(function* (justOpened: ProviderSessionId) {
+        const budget = Math.max(
+          1,
+          options.maxResidentProviderBytes ?? DEFAULT_MAX_RESIDENT_PROVIDER_BYTES,
+        );
+        const estimate = (entry: LiveSessionEntry) =>
+          RESIDENT_PROVIDER_BYTES_BY_DRIVER[entry.runtime.driver] ??
+          DEFAULT_RESIDENT_PROVIDER_BYTES;
+        let entries = [...(yield* Ref.get(sessions)).values()];
+        let total = entries.reduce((sum, entry) => sum + estimate(entry), 0);
+        // A listening agent server pins past the idle cap above; the resident
+        // budget must not evict what the pin path explicitly protects.
+        const listeningProviderSessionIds = new Set<ProviderSessionId>();
+        for (const entry of entries) {
+          if (yield* hasListeningAgentServerFor(entry.attachedThreadIds)) {
+            listeningProviderSessionIds.add(entry.runtime.providerSessionId);
+          }
+        }
+        while (total > budget) {
+          const victim = entries
+            .filter(
+              (entry) =>
+                entry.busyTurns.size === 0 &&
+                entry.runtime.providerSessionId !== justOpened &&
+                !listeningProviderSessionIds.has(entry.runtime.providerSessionId),
+            )
+            .sort(
+              (a, b) =>
+                (a.pinnedSinceMs ?? DateTime.toEpochMillis(a.runtime.providerSession.updatedAt)) -
+                (b.pinnedSinceMs ?? DateTime.toEpochMillis(b.runtime.providerSession.updatedAt)),
+            )[0];
+          if (victim === undefined) return;
+          yield* Effect.logInfo("orchestration-v2.driver-session.resident-budget-eviction", {
+            providerSessionId: victim.runtime.providerSessionId,
+            residentBytes: total,
+            budgetBytes: budget,
+          });
+          yield* releaseEntry({
+            providerSessionId: victim.runtime.providerSessionId,
+            reason: "idle_timeout",
+            detail: "Resident provider memory budget exceeded.",
+            gracefulSubscribers: true,
+          }).pipe(Effect.ignoreCause);
+          entries = entries.filter((entry) => entry !== victim);
+          total -= estimate(victim);
+        }
+      });
 
       // Provider activity restarts the pin budget, so background work that keeps
       // reporting progress is never cut off; only work that outlives the process
@@ -4583,6 +4644,7 @@ export const layerWithOptions = (
                 yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
               }
               yield* scheduleIdleRelease(input.providerSessionId);
+              yield* enforceResidentBudget(input.providerSessionId).pipe(Effect.ignore);
               if (runtime.releaseOnNetworkChange)
                 entry.internetAddressByThread.set(input.threadId, yield* internetAddress);
               yield* holdOpen(entry);

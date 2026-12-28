@@ -51,6 +51,7 @@ import {
   closedStartCircuitBreaker,
   type HostHealth,
   isStartCircuitBreakerOpen,
+  memoryStartLimit,
   readHostHealth,
   recordStartFailure,
   recordStartSuccess,
@@ -84,6 +85,9 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
     retryDelayMs: Schema.optional(Schema.Number),
     /** True when the effect was intentionally deferred (e.g. wake-burst pacing) rather than failed. */
     deferred: Schema.optional(Schema.Boolean),
+    roomRetry: Schema.optional(
+      Schema.Literals(["pressure_hold", "local_turn_limit", "concurrency_cap"]),
+    ),
   },
 ) {}
 
@@ -183,6 +187,7 @@ const startFailureWithoutAttemptIds = (cause: Cause.Cause<unknown>) =>
   );
 
 export interface OrchestrationEffectExecutorV2Shape {
+  readonly freeStartSlots?: Effect.Effect<number>;
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
@@ -195,6 +200,7 @@ export class OrchestrationEffectExecutorV2 extends Context.Service<
 >()("t3/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
 
 export interface OrchestrationEffectExecutorOptions {
+  readonly pressureRoomTime?: Effect.Effect<number | undefined>;
   readonly pressureHoldTime?: Effect.Effect<number | undefined>;
   readonly readHostHealth?: () => HostHealth;
   readonly wakeBurstConfig?: Partial<WakeBurstLimiterConfig>;
@@ -235,6 +241,8 @@ export const layerExecutorWithOptions = (
     const placement = yield* Effect.serviceOption(RunPlacement.RunPlacement);
     const eventSink = yield* EventSink.EventSinkV2;
     const holdTime = executorOptions.pressureHoldTime ?? (yield* RunPlacement.PressureHoldTime);
+    const roomTime = executorOptions.pressureRoomTime ?? (yield* RunPlacement.PressureRoomTime);
+    const startPressure = RunPlacement.startPressure(holdTime, roomTime);
     const readHealth = executorOptions.readHostHealth ?? readHostHealth;
     const wakeBurstConfig: WakeBurstLimiterConfig = {
       ...DEFAULT_WAKE_BURST_LIMITER_CONFIG,
@@ -253,19 +261,40 @@ export const layerExecutorWithOptions = (
     // Reserve only admitted starts, until the durable running write takes over.
     const admitting = yield* Semaphore.make(1);
     const connecting = new Set<RunId>();
-    const reserveLocal = (runId: RunId, priorityExempt: boolean) =>
+    const localCapacity = Effect.fnUntraced(function* (health: HostHealth) {
+      const countLimit =
+        (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)))
+          ?.hostMaxConcurrentRuns ?? defaultMaxConcurrentRuns(health.cpus);
+      const limit = Math.min(countLimit, memoryStartLimit(health.memAvailableBytes));
+      const occupied = new Set(connecting);
+      for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
+      return { limit, occupied };
+    });
+    const freeStartSlots = Effect.gen(function* () {
+      if ((yield* startPressure) !== "open") return 0;
+      if ((yield* breakerRefusalNow) !== null) return 0;
+      const health = readHealth();
+      const { limit, occupied } = yield* localCapacity(health);
+      const concurrent =
+        health.saturated || health.loadPerCpu >= wakeBurstConfig.severeLoadPerCpu
+          ? wakeBurstConfig.maxConcurrentSevereLoad
+          : wakeBurstConfig.maxConcurrentHighLoad;
+      return Math.min(limit - occupied.size, concurrent - (yield* Ref.get(wakeLimiter)).inFlight);
+    }).pipe(
+      Effect.timeout("1 second"),
+      Effect.catch((cause) =>
+        Effect.logWarning("Unable to probe deferred start capacity", cause).pipe(Effect.as(0)),
+      ),
+    );
+    const reserveLocal = (runId: RunId, priorityExempt: boolean, hostHasRoom: boolean) =>
       admitting.withPermits(1)(
         Effect.gen(function* () {
           const health = readHealth();
           if (
             !priorityExempt &&
-            (health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu)
+            (hostHasRoom || health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu)
           ) {
-            const limit =
-              (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)))
-                ?.hostMaxConcurrentRuns ?? defaultMaxConcurrentRuns(health.cpus);
-            const occupied = new Set(connecting);
-            for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
+            const { limit, occupied } = yield* localCapacity(health);
             if (!occupied.has(runId) && occupied.size >= limit) {
               return {
                 reason: "local_turn_limit" as const,
@@ -440,12 +469,17 @@ export const layerExecutorWithOptions = (
       const agedPastLocalLimit =
         requestedAtMs !== undefined && nowForAgeMs - requestedAtMs >= AGED_START_LOCAL_BYPASS_MS;
       const pressureExempt = startExempt || agedPastPressure;
+      const pressure =
+        effect.request.type === "provider-turn.start" && !startExempt
+          ? yield* startPressure
+          : "unknown";
+      const hostHasRoom = pressure === "open";
       const hold: { readonly reason: OrchestrationV2StartDeferralReason } | undefined =
         effect.request.type !== "provider-turn.start"
           ? undefined
-          : !pressureExempt && (yield* RunPlacement.underPressure(holdTime))
+          : !pressureExempt && pressure === "held"
             ? { reason: "pressure_hold" }
-            : yield* reserveLocal(runId, startExempt || agedPastLocalLimit).pipe(
+            : yield* reserveLocal(runId, startExempt || agedPastLocalLimit, hostHasRoom).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("Unable to check local turn capacity", { cause }).pipe(
                     Effect.as({ reason: "capacity_unavailable" as const }),
@@ -502,6 +536,9 @@ export const layerExecutorWithOptions = (
           effectId: effect.id,
           effectType: effect.request.type,
           cause: hold.reason,
+          ...(hold.reason === "pressure_hold" || hold.reason === "local_turn_limit"
+            ? { roomRetry: hold.reason }
+            : {}),
           retryDelayMs,
           deferred: true,
         });
@@ -572,7 +609,7 @@ export const layerExecutorWithOptions = (
             state,
             health,
             nowMs,
-            target,
+            { ...target, hostHasRoom },
             wakeBurstConfig,
           );
           return [decision, decision.nextState] as const;
@@ -605,6 +642,9 @@ export const layerExecutorWithOptions = (
             effectId: effect.id,
             effectType: effect.request.type,
             cause: admission.detail,
+            ...(hostHasRoom && admission.reason === "concurrency_cap"
+              ? { roomRetry: admission.reason }
+              : {}),
             retryDelayMs: severeDeferral,
             deferred: true,
           });
@@ -751,6 +791,7 @@ export const layerExecutorWithOptions = (
         );
     }, Effect.scoped);
     return OrchestrationEffectExecutorV2.of({
+      freeStartSlots,
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
@@ -1484,6 +1525,7 @@ type ClaimFilter = Omit<
 };
 
 export interface OrchestrationEffectWorkerV2Shape {
+  readonly wakeDeferredStarts?: Effect.Effect<void>;
   readonly awaitWork: (lane: EffectOutbox.EffectLane) => Effect.Effect<void>;
   readonly runOnce: (
     input?: Omit<ClaimFilter, "excludeRestartContinuations">,
@@ -1519,6 +1561,8 @@ export const layerWithOptions = (
       const executor = yield* OrchestrationEffectExecutorV2;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
+      // Scan once after restart. New deferrals rearm the probe after committing their retry.
+      let probeNeeded = true;
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
           Effect.map(
@@ -1696,6 +1740,11 @@ export const layerWithOptions = (
 
           const error = Cause.pretty(exit.cause);
           const deferred = isDeferredExecutionFailure(exit.cause);
+          const failure = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+          const roomRetry =
+            deferred && isOrchestrationEffectExecutionError(failure)
+              ? failure.roomRetry
+              : undefined;
           const nonRetryable =
             !deferred && isNonRetryableProviderTurnControlFailure(effect.request.type, error);
           if (deferred) {
@@ -1736,11 +1785,12 @@ export const layerWithOptions = (
                   .retry({
                     effectId: effect.id,
                     workerId,
-                    error,
+                    error: roomRetry ?? error,
                     delayMs: retryDelayMs(effect, exit.cause),
                     preserveAttemptCount: deferred,
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+          if (updated && roomRetry) probeNeeded = true;
           if (!updated) {
             if (yield* wasCancelled(effect.id)) return true;
             return yield* new OrchestrationEffectWorkerError({
@@ -1762,6 +1812,19 @@ export const layerWithOptions = (
       );
 
       return OrchestrationEffectWorkerV2.of({
+        wakeDeferredStarts: Effect.gen(function* () {
+          if (!probeNeeded || !executor.freeStartSlots) return;
+          probeNeeded = false;
+          if (!(yield* outbox.hasDeferredStarts)) return;
+          probeNeeded = true;
+          const slots = yield* executor.freeStartSlots;
+          if (slots > 0) yield* outbox.wakeDeferredStarts(slots);
+        }).pipe(
+          Effect.catch((cause) => {
+            probeNeeded = true;
+            return Effect.logWarning("Unable to wake deferred starts", cause);
+          }),
+        ),
         awaitWork: outbox.awaitAvailable,
         runOnce,
         runRecoveryOnce: runOnce({ excludeRestartContinuations: true }),
@@ -1827,6 +1890,14 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
       const livenessPollIntervalMs = Number.isFinite(requestedLivenessPollIntervalMs)
         ? Math.max(1, Math.floor(requestedLivenessPollIntervalMs))
         : DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
+
+      if (worker.wakeDeferredStarts) {
+        yield* Effect.sleep("2 seconds").pipe(
+          Effect.andThen(worker.wakeDeferredStarts),
+          Effect.forever,
+          Effect.forkIn(scope),
+        );
+      }
 
       // Each lane owns its own worker pool, hard fiber semaphore, and wakeup queue
       // so slow or wedged effects in one lane cannot starve control or unrelated turns.
