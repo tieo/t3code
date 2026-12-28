@@ -4382,6 +4382,8 @@ export const OrchestrationV2Command = Schema.Union([
     manualContinuationOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
+    /** Epoch ms the steer was sent; queue-entry order when ordinals drift after recording. */
+    steerFollowUpAfterRequestedAt: Schema.optional(NonNegativeInt),
     /** The steer's run was cut off by a server restart, so it waits behind what that resumes. */
     steerFollowUpAfterRestart: Schema.optional(Schema.Literal(true)),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),

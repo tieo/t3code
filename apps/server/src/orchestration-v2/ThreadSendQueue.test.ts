@@ -17,7 +17,15 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -160,6 +168,150 @@ it.effect("a retry under the same request id answers the same message and place"
       (run) => run.status === "queued",
     );
     assert.equal(queued.length, 3);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+const completeFirstRun = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const initial = yield* orchestrator.getThreadProjection(threadId);
+    const run = initial.runs.toSorted((a, b) => a.ordinal - b.ordinal)[0]!;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:completed`),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "completed" as const, completedAt: now },
+    });
+  });
+
+const runForText = (threadId: ThreadId, text: string) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const message = projection.messages.find((candidate) => candidate.text === text);
+    return projection.runs.find((run) => run.id === message?.runId);
+  });
+
+it.effect("completing the active run starts the oldest queued send next", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = yield* busyThread("drain");
+    yield* sendTo(threadId, "one", "queue");
+    yield* sendTo(threadId, "two", "queue");
+    yield* completeFirstRun(threadId);
+    yield* orchestrator.resumeQueuedRuns;
+    assert.notEqual((yield* runForText(threadId, "one"))?.status, "queued");
+    assert.equal((yield* runForText(threadId, "two"))?.status, "queued");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a fresh send at an idle thread does not start past an older queued send", () =>
+  Effect.gen(function* () {
+    const threadId = yield* busyThread("overtake");
+    yield* sendTo(threadId, "one", "queue");
+    yield* completeFirstRun(threadId);
+    const fresh = yield* sendTo(threadId, "fresh", "auto");
+    assert.notEqual((yield* runForText(threadId, "one"))?.status, "queued");
+    assert.equal(fresh.delivery, "queued");
+    assert.equal((yield* runForText(threadId, "fresh"))?.status, "queued");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a send does not start past a queued job result still collecting", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = yield* busyThread("collecting");
+    yield* completeFirstRun(threadId);
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`job-result:${threadId}`),
+      threadId,
+      messageId: MessageId.make("message:t3-job:t3job-0123456789ab"),
+      text: "job output",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: { kind: "command" },
+        outcome: "completed",
+        summary: "Background command completed",
+        detail: "job output",
+      },
+    });
+    const collecting = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+      (run) => run.status === "queued",
+    );
+    assert.isDefined(collecting);
+    // The drain waits out the collecting window, so the queued job result is still
+    // waiting when this send arrives at the idle thread.
+    assert.isDefined(collecting?.collectsUntil);
+    yield* sendTo(threadId, "one", "queue");
+    assert.equal((yield* runForText(threadId, "one"))?.status, "queued");
+    assert.equal((yield* runForText(threadId, "job output"))?.status, "queued");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a send in the completion capture window does not jump the queued send", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = yield* busyThread("capture-window");
+    yield* sendTo(threadId, "one", "queue");
+    yield* completeFirstRun(threadId);
+    const before = yield* orchestrator.getThreadProjection(threadId);
+    const first = before.runs.toSorted((a, b) => a.ordinal - b.ordinal)[0]!;
+    const scopeId =
+      before.nodes.find((node) => node.id === first.rootNodeId)?.checkpointScopeId ??
+      CheckpointScopeId.make(`checkpoint-scope:${threadId}`);
+    // The ended run's capture is still pending, as in the gap right after a turn ends:
+    // command reads hold the run as waiting, so neither the drain nor this send starts.
+    yield* outbox.enqueue([
+      {
+        id: `effect:checkpoint.capture:${first.id}`,
+        commandId: CommandId.make(`command:effect:checkpoint.capture:${first.id}`),
+        threadId,
+        request: { type: "checkpoint.capture", runId: first.id, scopeId },
+      },
+    ]);
+    yield* sendTo(threadId, "fresh", "auto");
+    assert.equal((yield* runForText(threadId, "one"))?.status, "queued");
+    assert.equal((yield* runForText(threadId, "fresh"))?.status, "queued");
+    // The capture commits; the drain must take the older queued send first.
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:captured`),
+      type: "run.updated",
+      threadId,
+      runId: first.id,
+      occurredAt: now,
+      payload: { ...first, checkpointId: CheckpointId.make(`checkpoint:${threadId}`) },
+    });
+    yield* orchestrator.resumeQueuedRuns;
+    assert.notEqual((yield* runForText(threadId, "one"))?.status, "queued");
+    assert.equal((yield* runForText(threadId, "fresh"))?.status, "queued");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("an unread steer requeues behind sends queued before it", () =>
+  Effect.gen(function* () {
+    const threadId = yield* busyThread("steer-order");
+    yield* sendTo(threadId, "one", "queue");
+    yield* sendTo(threadId, "two", "queue");
+    yield* sendTo(threadId, "steer", "steer");
+    yield* completeFirstRun(threadId);
+    // The fresh send first places the ended run's unread steer, then starts the queue:
+    // the sends queued before the steer was sent must go first.
+    yield* sendTo(threadId, "fresh", "auto");
+    assert.notEqual((yield* runForText(threadId, "one"))?.status, "queued");
+    assert.equal((yield* runForText(threadId, "two"))?.status, "queued");
+    assert.equal((yield* runForText(threadId, "steer"))?.status, "queued");
+    assert.equal((yield* runForText(threadId, "fresh"))?.status, "queued");
   }).pipe(Effect.provide(layerTest)),
 );
 
