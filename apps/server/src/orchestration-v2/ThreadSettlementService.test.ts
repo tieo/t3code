@@ -1699,6 +1699,38 @@ describe("delegated limit recovery sweep", () => {
         hasOutput: false,
       }).kind,
     ).toBe("result");
+    // Purely automated agent-launched threads (no human participation, no review output)
+    // collapse result votes into Maybe even with a summary, while input asks still surface.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: false,
+        text: "Gap 1329 is fixed and live.",
+        hasOutput: false,
+        declaration: { runId, vote: "result", summary: "Gap 1329 fixed and live." },
+      }).kind,
+    ).toBe("maybe");
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: false,
+        text: "Confirm Thunderbird push folders on your phone.",
+        hasOutput: false,
+        declaration: { runId, vote: "input", summary: "Confirm Thunderbird push folders." },
+      }),
+    ).toMatchObject({ kind: "input", summary: "Confirm Thunderbird push folders." });
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Updated the tax loss review.",
+        hasOutput: false,
+        declaration: { runId, vote: "result", summary: "Updated the tax loss review." },
+      }),
+    ).toMatchObject({ kind: "result", summary: "Updated the tax loss review." });
   });
 
   it.effect(
