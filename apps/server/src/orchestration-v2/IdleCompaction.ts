@@ -3,16 +3,16 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
+import { IDLE_COMPACTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 
 import { runOutcome } from "./RestartBackgroundNote.ts";
 
-// Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
-// that a cold re-read is cheap, so compacting mostly loses context for little
-// saving.
-const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
+// Automated idle compaction never runs below 400K, even though a compaction
+// can be suggested from 200K. Below that a cold re-read is cheap, so
+// compacting mostly loses context for little saving.
+const MIN_CONTEXT_TOKENS = IDLE_COMPACTION_MIN_TOKENS;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
