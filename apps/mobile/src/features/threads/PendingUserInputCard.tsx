@@ -222,12 +222,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                         {option.label}
                       </Text>
                       {isRecommendation ? (
-                        <View
-                          accessibilityRole="image"
-                          accessibilityLabel={gt`Recommended ${{ percent: recommendation.confidence }} %`}
-                          className="rounded-md bg-primary/10 px-1.5 py-0.5"
-                        >
-                          <Text textRole="footnote" className="font-t3-semibold text-primary-text">
+                        <View className="rounded-md bg-primary/10 px-1.5 py-0.5">
+                          <Text
+                            accessibilityLabel={gt`Recommended ${{ percent: recommendation.confidence }} %`}
+                            textRole="footnote"
+                            className="font-t3-semibold text-primary-text"
+                          >
                             {`${recommendation.confidence} %`}
                           </Text>
                         </View>
