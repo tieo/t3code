@@ -1,7 +1,6 @@
 import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ModelSelection } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -9,7 +8,7 @@ import { makeFailureReports } from "./FailureReporting.ts";
 
 const provider = ProviderInstanceId.make("provider-test");
 const projectId = ProjectId.make("project-test");
-const modelSelection = ModelSelection.make({ instanceId: provider, model: "model-test" });
+const modelSelection = { instanceId: provider, model: "model-test" };
 const now = DateTime.makeUnsafe("2026-12-28T00:00:00.000Z");
 
 function threadCreated(input: {

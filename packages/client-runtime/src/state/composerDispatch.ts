@@ -128,12 +128,10 @@ export const HELD_MAIL_HEADER = msg(
 );
 
 /**
- * Pick the declared backup inbox for a message whose own thread cannot take it.
- * The inbox must list itself back, be readable and idle enough to hold mail,
- * and live on another environment. The caller deposits the returned text as a
- * held (explicitly queued) message there; it must never start a turn that
- * answers it, and the original send stays queued for its own thread so the
- * message forwards there on reconnect.
+ * Pick the declared backup inbox for a message whose own thread cannot take it:
+ * reciprocal, readable, idle enough to hold mail, on another environment. The
+ * caller deposits the text as held mail there and keeps the original send
+ * queued for its own thread, so it forwards on reconnect.
  */
 export function backupComposerMessage(input: {
   readonly source: ScopedThreadRef;
