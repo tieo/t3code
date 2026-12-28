@@ -4,7 +4,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { appAtomRegistry } from "./atom-registry";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
-import { threadEnvironment } from "./threads";
 import {
   clearComposerDraft,
   composerDraftsAtom,
@@ -17,18 +16,27 @@ import {
 async function cleanUpRemovedMessages(
   removedMessages: ReadonlyArray<QueuedThreadMessage>,
 ): Promise<void> {
-  for (const message of removedMessages) {
-    const held = message.heldBackup;
-    if (!held) continue;
-    void runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.cancelQueuedMessage,
-      {
-        environmentId: held.environmentId,
-        input: { threadId: held.threadId, messageId: held.messageId },
-      },
-      { reportFailure: false },
-    );
+  // Dynamic import: a static import of ./threads cycles back through
+  // state/server and state/session into connection/runtime while that module
+  // is still initializing, so its eager session atoms saw an undefined
+  // runtime in the release bundle. Removal runs after startup, when both
+  // modules are initialized, so the held-backup cancel fires unchanged.
+  const heldBackups = removedMessages.flatMap((message) =>
+    message.heldBackup ? [message.heldBackup] : [],
+  );
+  if (heldBackups.length > 0) {
+    const { threadEnvironment } = await import("./threads");
+    for (const held of heldBackups) {
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.cancelQueuedMessage,
+        {
+          environmentId: held.environmentId,
+          input: { threadId: held.threadId, messageId: held.messageId },
+        },
+        { reportFailure: false },
+      );
+    }
   }
   const attachments: Array<Parameters<typeof scheduleUnusedComposerAttachmentCleanup>[0][number]> =
     removedMessages.flatMap((message) => message.attachments);
