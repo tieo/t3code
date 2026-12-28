@@ -638,9 +638,11 @@ export const sameThreadGroup = (
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
 export const ThreadAttentionVote = Schema.Literals(["input", "result", "nothing"]);
+export const ThreadAttentionSummary = TrimmedNonEmptyString.check(Schema.isMaxLength(400));
 export const ThreadAttentionDeclaration = Schema.Struct({
   runId: RunId,
   vote: ThreadAttentionVote,
+  summary: Schema.optional(ThreadAttentionSummary),
 });
 export const ThreadAttentionMove = Schema.Struct({
   runId: RunId,
@@ -654,6 +656,7 @@ export const ThreadAttention = Schema.Struct({
   kind: Schema.Literals(["input", "result", "maybe", "routine", "unclassified"]),
   sourceRunId: RunId,
   sourceCompletedAtMs: Schema.optional(Schema.Number),
+  summary: Schema.optional(ThreadAttentionSummary),
 });
 export type ThreadAttention = typeof ThreadAttention.Type;
 

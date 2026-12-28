@@ -83,7 +83,9 @@ import {
   threadTriagePermitted,
   useOrchestrationCommand,
 } from "../../state/use-orchestration-command";
+import { activeThreadAttentionSummary } from "@t3tools/client-runtime/state/thread-status";
 import {
+  attentionSummaryNowItem,
   backgroundWorkNowItems,
   childInputNowItem,
   goalNowItem,
@@ -851,6 +853,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       });
     },
   } satisfies ChatShortcutCommands;
+  const attentionSummaryNow =
+    activePendingApproval === null && activePendingUserInput === null
+      ? attentionSummaryNowItem(activeThreadAttentionSummary(activeThreadShell), messages)
+      : null;
+
   return {
     shortcuts,
     acknowledgeActiveThreadWoke,
@@ -859,7 +866,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     attentionNow:
       runStop?.state === "unresponsive"
         ? runStopNow
-        : (backgroundWorkNow?.userAction ?? childInputNow),
+        : (backgroundWorkNow?.userAction ?? childInputNow ?? attentionSummaryNow),
     workNow: runStop?.state === "stopping" ? runStopNow : (backgroundWorkNow?.background ?? null),
     childInputNow,
     goalNow,

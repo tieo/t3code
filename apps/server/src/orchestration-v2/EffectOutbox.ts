@@ -304,6 +304,8 @@ export interface ClaimOptions {
 }
 
 export interface EffectOutboxV2Shape {
+  readonly hasDeferredStarts: Effect.Effect<boolean, EffectOutboxError>;
+  readonly wakeDeferredStarts: (slots: number) => Effect.Effect<void, EffectOutboxError>;
   readonly awaitAvailable: (lane: EffectLane) => Effect.Effect<void>;
   /** Wakes up to `count` idle workers in each given lane (every lane by default). */
   readonly notifyAvailable: (
@@ -764,6 +766,40 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       notifyAvailable,
+      hasDeferredStarts: sql`
+        SELECT 1 FROM orchestration_v2_effect_outbox
+        WHERE status = 'pending' AND effect_type = 'provider-turn.start'
+          AND last_error IN ('pressure_hold', 'local_turn_limit', 'concurrency_cap')
+        LIMIT 1
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(
+          (cause) => new EffectOutboxError({ operation: "has-deferred-starts", cause }),
+        ),
+      ),
+      wakeDeferredStarts: Effect.fnUntraced(
+        function* (slots) {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          // Count already promoted starts against the same budget until workers claim them.
+          const promoted = yield* sql`
+            UPDATE orchestration_v2_effect_outbox SET available_at = ${now}
+            WHERE available_at > ${now} AND effect_id IN (
+              SELECT candidate.effect_id FROM orchestration_v2_effect_outbox AS candidate
+              WHERE ${claimableCandidatePredicate()}
+                AND candidate.effect_type = 'provider-turn.start'
+                AND candidate.last_error IN ('pressure_hold', 'local_turn_limit', 'concurrency_cap')
+              ORDER BY candidate.created_at, candidate.effect_id
+              LIMIT ${slots}
+            )
+            RETURNING effect_id
+          `;
+          if (promoted.length) yield* notifyAvailable(["turns"], promoted.length);
+        },
+        Effect.mapError(
+          (cause) => new EffectOutboxError({ operation: "wake-deferred-starts", cause }),
+        ),
+      ),
       awaitAvailable: (lane) => Queue.take(available[lane]),
       listByCommandId: (commandId) =>
         sql<EffectRow>`

@@ -710,6 +710,7 @@ function layerTest(input: {
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly openTimeoutMs?: number;
+  readonly maxResidentProviderBytes?: number;
   readonly failEventStream?: boolean;
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -894,6 +895,9 @@ function layerTest(input: {
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
       ...(input.openTimeoutMs === undefined ? {} : { openTimeoutMs: input.openTimeoutMs }),
+      ...(input.maxResidentProviderBytes === undefined
+        ? {}
+        : { maxResidentProviderBytes: input.maxResidentProviderBytes }),
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -3761,6 +3765,159 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
           hasPendingBackgroundWork,
           eventStreamsEnded,
           commandOutputLayer,
+        }),
+      ),
+      Effect.scoped,
+    );
+  }),
+);
+
+// state:agent.session=idle,running
+it.effect("ProviderSessionManagerV2 releases a silent runtime-bound pin past maxIdlePinMs", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const probes = yield* Queue.unbounded<boolean>();
+    const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+    const hasPendingBackgroundWork = Queue.offer(probes, true).pipe(Effect.as(true));
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const projectId = yield* idAllocator.allocate.project({
+        fixtureName: "provider-session-manager-silent-pin",
+      });
+      const threadId = yield* idAllocator.allocate.thread({
+        fixtureName: "provider-session-manager-silent-pin",
+        projectId,
+      });
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const nextIdleCheck = TestClock.adjust("1 minute").pipe(
+        Effect.andThen(
+          Effect.raceFirst(
+            Queue.take(probes).pipe(Effect.as("probed" as const)),
+            Queue.take(eventStreamsEnded).pipe(Effect.as("released" as const)),
+          ),
+        ),
+      );
+
+      // Pending runtime work pins the session, but silence past maxIdlePinMs expires the pin:
+      // a stuck pending flag must not keep its process resident forever.
+      let outcome = "probed";
+      for (let minute = 0; minute < 6 && outcome === "probed"; minute += 1) {
+        outcome = yield* nextIdleCheck;
+      }
+      assert.equal(outcome, "released");
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: ExclusiveCapabilities,
+          idleTimeoutMs: 60_000,
+          maxIdlePinMs: 2 * 60_000,
+          hasPendingBackgroundWork,
+          eventStreamsEnded,
+        }),
+      ),
+      Effect.scoped,
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 evicts idle sessions past the resident byte budget", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const projectId = yield* idAllocator.allocate.project({
+        fixtureName: "provider-session-manager-resident-budget",
+      });
+      const openThread = (name: string) =>
+        Effect.gen(function* () {
+          const threadId = yield* idAllocator.allocate.thread({ fixtureName: name, projectId });
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return providerSessionId;
+        });
+      const first = yield* openThread("provider-session-manager-resident-budget-1");
+      assert.isTrue(yield* manager.isLive(first));
+      const second = yield* openThread("provider-session-manager-resident-budget-2");
+      assert.isTrue(yield* manager.isLive(second));
+      // Two default-estimate sessions exceed the budget, so the older idle one was released.
+      assert.isFalse(yield* manager.isLive(first));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: ExclusiveCapabilities,
+          maxResidentProviderBytes: 300 * 1024 * 1024,
+        }),
+      ),
+      Effect.scoped,
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 keeps listening sessions past the resident byte budget", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const projectId = yield* idAllocator.allocate.project({
+        fixtureName: "provider-session-manager-resident-budget-listening",
+      });
+      const openThread = (name: string) =>
+        Effect.gen(function* () {
+          const threadId = yield* idAllocator.allocate.thread({ fixtureName: name, projectId });
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return providerSessionId;
+        });
+      const first = yield* openThread("provider-session-manager-resident-budget-listening-1");
+      const second = yield* openThread("provider-session-manager-resident-budget-listening-2");
+      // Both sessions carry a listening agent server, so the budget evicts neither,
+      // matching the idle-pin path's listening-server exemption.
+      assert.isTrue(yield* manager.isLive(first));
+      assert.isTrue(yield* manager.isLive(second));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: ExclusiveCapabilities,
+          maxResidentProviderBytes: 300 * 1024 * 1024,
+          portDiscoveryLayer: PortScanner.layerTestWith({
+            hasAgentServerForThreads: () => Effect.succeed(true),
+          }),
         }),
       ),
       Effect.scoped,

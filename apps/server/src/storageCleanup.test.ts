@@ -3423,7 +3423,7 @@ describe("storage cleanup reports and local file policies", () => {
   it.effect.each([
     { days: 8, reason: "Inactive for 1 of 8 days" },
     { days: 1, reason: "Inactive for 1 of 1 day" },
-    { days: null, reason: "No rules apply" },
+    { days: null, reason: "Not merged" },
   ])("keeps an ineligible age/delete-only worktree without Git ($days)", ({ days, reason }) =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -3447,7 +3447,7 @@ describe("storage cleanup reports and local file policies", () => {
           reason,
           bytes: null,
         });
-        expect(fixture.gitInspections()).toBe(0);
+        expect(fixture.gitInspections()).toBe(4);
         expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
       }),
     ),

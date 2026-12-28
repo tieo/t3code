@@ -5,11 +5,15 @@ import {
   classifyHostHealth,
   closedStartCircuitBreaker,
   isStartCircuitBreakerOpen,
+  memoryStartLimit,
+  parseMemAvailableBytes,
   readHostHealth,
   recordStartFailure,
   recordStartSuccess,
   startCircuitBreakerRefusal,
   START_BREAKER_COOLDOWN_MS,
+  START_MEMORY_RESERVE_BYTES,
+  START_MEMORY_SAFETY_RESERVE_BYTES,
 } from "./hostHealth.ts";
 
 const calm = classifyHostHealth(2, 4);
@@ -102,6 +106,31 @@ describe("start circuit breaker", () => {
     const probeFailedAt = START_BREAKER_COOLDOWN_MS + 5_000;
     const reopened = recordStartFailure(opened, calm, probeFailedAt);
     NodeAssert.equal(reopened.openSinceMs, probeFailedAt);
+  });
+
+  it("parses MemAvailable and limits starts by memory reserve", () => {
+    // state:svc.capacity=room,memory-full
+    NodeAssert.equal(
+      parseMemAvailableBytes("MemTotal: 16384000 kB\nMemAvailable:  8192000 kB\n"),
+      8192000 * 1024,
+    );
+    NodeAssert.equal(parseMemAvailableBytes("MemTotal: 16384000 kB\n"), null);
+    const health = readHostHealth({
+      loadavg: () => [1, 1, 1],
+      availableParallelism: () => 4,
+      memAvailableBytes: () => 5 * 1024 * 1024 * 1024,
+    });
+    NodeAssert.equal(health.memAvailableBytes, 5 * 1024 * 1024 * 1024);
+    NodeAssert.equal(memoryStartLimit(null), Number.POSITIVE_INFINITY);
+    NodeAssert.equal(memoryStartLimit(START_MEMORY_SAFETY_RESERVE_BYTES), 0);
+    NodeAssert.equal(
+      memoryStartLimit(START_MEMORY_SAFETY_RESERVE_BYTES + START_MEMORY_RESERVE_BYTES),
+      1,
+    );
+    NodeAssert.equal(
+      memoryStartLimit(START_MEMORY_SAFETY_RESERVE_BYTES + 2 * START_MEMORY_RESERVE_BYTES - 1),
+      1,
+    );
   });
 
   it("success closes the breaker and clears the failure count", () => {

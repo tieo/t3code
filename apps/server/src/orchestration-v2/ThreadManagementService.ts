@@ -77,7 +77,11 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import { importedSessionStartSelection, limitedSendSelection } from "@t3tools/shared/usageLimits";
+import {
+  importedSessionStartSelection,
+  limitedSendSelection,
+  pinnedFullModelPickRoute,
+} from "@t3tools/shared/usageLimits";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -1068,6 +1072,82 @@ const make = Effect.gen(function* () {
           const current = thread.pendingModelSelection ?? thread.modelSelection;
           const now = yield* DateTime.now;
           const nowMs = DateTime.toEpochMillis(now);
+          // A send re-asserting the exact pick a cross-brand route recorded full is a pin: it
+          // restores on that seat once the seat has room and holds there while it reads full,
+          // never executes on the other brand's fallback. Checked before the echo strip below,
+          // which would read the re-assertion as a stale composer pick.
+          if (
+            command.modelSelection !== undefined &&
+            settings.providerRecoveryOwner !== "external" &&
+            settings.continueLimitedThreadsDownModelChain
+          ) {
+            const { runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+              latestRunLimit: 1,
+            });
+            const latest = runs.at(-1);
+            if (latest?.fullModelPick !== undefined) {
+              const providers = yield* Effect.flatMap(providerRegistry.value.getProviders, (read) =>
+                hubPools.apply(read, nowMs),
+              );
+              const limited = Option.isNone(projections)
+                ? []
+                : yield* projections.value.getThreadUsageLimits({
+                    threadId: command.threadId,
+                    now,
+                  });
+              const pin = pinnedFullModelPickRoute({
+                pick: command.modelSelection,
+                current,
+                fullModelPick: latest.fullModelPick,
+                routedSelection: latest.modelSelection,
+                providers,
+                now: nowMs,
+                limited,
+                runtimeMode: thread.runtimeMode,
+              });
+              if (pin !== null) {
+                const enabled = resolveProjectProviderInstanceEnabled(
+                  settings,
+                  thread.projectId,
+                  pin.pinned.instanceId,
+                );
+                const { fullModelPick: _recordedFullPick, ...unpinned } = command;
+                if (pin._tag === "restore" && enabled) {
+                  return { ...unpinned, modelSelection: pin.pinned };
+                }
+                const noticeId = `${thread.id}:${latest.id}`;
+                yield* orchestrator
+                  .dispatch({
+                    type: "message.dispatch",
+                    commandId: CommandId.make(`pin-block:${noticeId}`),
+                    messageId: MessageId.make(`pin-block:${noticeId}`),
+                    threadId: thread.id,
+                    text:
+                      `[T3 Code, not the user] The pinned model ${pin.pinned.model} reads full ` +
+                      `and no eligible seat of its brand can take this thread, so the message ` +
+                      `is queued on that seat instead of running on ${latest.modelSelection.model}. ` +
+                      `It runs on the pinned seat when the seat has room again.`,
+                    attachments: [],
+                    dispatchMode: { type: "queue_after_active" },
+                    createdBy: "agent",
+                    creationSource: "server",
+                  })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("orchestration-v2.pinned-pick.block-notice-failed", {
+                        threadId: thread.id,
+                        cause,
+                      }),
+                    ),
+                  );
+                return {
+                  ...unpinned,
+                  modelSelection: pin.pinned,
+                  dispatchMode: { type: "queue_after_active" as const },
+                };
+              }
+            }
+          }
           const sent = yield* withoutEchoOfMovedPick(command, current);
           const picksOther =
             sent.modelSelection !== undefined &&

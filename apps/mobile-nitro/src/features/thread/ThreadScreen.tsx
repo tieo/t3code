@@ -1,4 +1,7 @@
-import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import {
+  activeThreadAttentionSummary,
+  resolveThreadRequest,
+} from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -1346,6 +1349,40 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
+        {approval === null && userInput === null
+          ? (() => {
+              const attentionSummary = activeThreadAttentionSummary(shell);
+              if (attentionSummary === null) return null;
+              return (
+                <View
+                  layout={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    gap: 4,
+                    marginHorizontal: 12,
+                    marginBottom: 8,
+                    borderWidth: 1,
+                  }}
+                  style={{
+                    background: theme.card,
+                    cornerRadius: 14,
+                    borderColor: theme.border,
+                  }}
+                >
+                  <Text
+                    fontSize={11}
+                    fontWeight="semibold"
+                    color={attentionSummary.kind === "input" ? theme.input : theme.muted}
+                  >
+                    {m(attentionSummary.label)}
+                  </Text>
+                  <Text fontSize={13} color={theme.foreground}>
+                    {attentionSummary.summary}
+                  </Text>
+                </View>
+              );
+            })()
+          : null}
         {approval ? (
           <PendingApprovalCard
             key={approval.requestId}
@@ -1373,6 +1410,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,
+      theme.border,
+      theme.card,
+      theme.foreground,
+      theme.input,
+      theme.muted,
+      userInput,
+      m,
     ],
   );
 

@@ -76,9 +76,13 @@ export function decideThreadAttention(input: {
   readonly previous?: ThreadAttention | undefined;
 }): ThreadAttention {
   const { runId, human, previous } = input;
-  if (previous?.runId === runId) return previous;
+  // Preserve an explicit user move on this run; otherwise re-evaluate so stricter rules
+  // clear stale carried input/result badges on the next sweep after an upgrade.
+  if (previous?.runId === runId && input.feedback?.move.runId === runId) return previous;
   const text = input.text.trim();
   const vote = input.declaration?.runId === runId ? input.declaration.vote : undefined;
+  const declaredSummary =
+    input.declaration?.runId === runId ? input.declaration.summary?.trim() || undefined : undefined;
   const receipt = !text || routineReceipt.test(text);
   // Learn only identical short replies in this thread. A shared suffix on two long reports
   // is insufficient evidence, and a user visit is never training data.
@@ -86,28 +90,56 @@ export function decideThreadAttention(input: {
     text && text.length < 400 && !input.hasOutput
       ? canonicalJsonDigest([human, vote, text])
       : undefined;
-  const current = (kind: ThreadAttention["kind"]): ThreadAttention => ({
+  const current = (kind: ThreadAttention["kind"], summary?: string): ThreadAttention => ({
     runId,
     sourceRunId: runId,
     ...(input.completedAtMs === undefined ? {} : { sourceCompletedAtMs: input.completedAtMs }),
     kind,
     ...(pattern ? { pattern } : {}),
+    ...(summary ? { summary } : {}),
   });
-  if (isDecisionQuestion(text) || vote === "input") return current("input");
-  // A later automated receipt cannot acknowledge the user's earlier request or result.
-  if (!human && previous?.kind === "input") return { ...previous, runId };
+
+  // Explicit `nothing` declares the thread leaves nothing for the human now. It clears
+  // earlier non-card input/result instead of carrying them forward across agent turns.
+  if (vote === "nothing") {
+    if (human && isDecisionQuestion(text)) return current("input");
+    return current(receipt && !human && previous?.kind !== "maybe" ? "routine" : "maybe");
+  }
+
+  // Input requires a structured ask (`summary`) or a real decision question in the text.
+  if (vote === "input" && declaredSummary) return current("input", declaredSummary);
+  if (isDecisionQuestion(text)) return current("input", declaredSummary);
+
+  // An unvoted pure routine receipt preserves a prior structured ask on an automated turn.
+  if (!human && vote === undefined && receipt && previous?.kind === "input" && previous.summary) {
+    return { ...previous, runId };
+  }
+
   const correction =
     pattern && input.feedback?.pattern === pattern ? input.feedback.move : undefined;
-  if (input.hasOutput || (!correction && needsReview({ latestAssistantTextTail: text })))
-    return current("result");
-  if (!human && previous?.kind === "result" && (vote !== "result" || receipt))
+  if (correction) {
+    return current(correction.to, correction.to === "result" ? declaredSummary : undefined);
+  }
+
+  if (vote === "result") {
+    if (receipt) return current("maybe");
+    if (declaredSummary) return current("result", declaredSummary);
+    if (human || input.hasOutput) return current("result");
+    return current("maybe");
+  }
+
+  if (human) {
+    if (input.hasOutput || needsReview({ latestAssistantTextTail: text }) || text) {
+      return current("result");
+    }
+  }
+
+  // An unvoted automated receipt preserves a prior structured result.
+  if (!human && vote === undefined && receipt && previous?.kind === "result" && previous.summary) {
     return { ...previous, runId };
-  if (correction) return current(correction.to);
-  if (vote === "result") return current(receipt ? "maybe" : "result");
-  // A pre-upgrade turn or a missing provider call expresses no disagreement. Preserve
-  // its place without giving an automatic receipt a new Done badge.
-  if (vote === undefined) return current(human && text ? "result" : "unclassified");
-  if (vote === "nothing" && receipt && !human && previous?.kind !== "maybe")
-    return current("routine");
+  }
+
+  // Unvoted automated turns (probes, relays) stay unclassified so the client collapses them.
+  if (vote === undefined) return current("unclassified");
   return current("maybe");
 }

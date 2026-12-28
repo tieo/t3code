@@ -26,7 +26,7 @@ export const t3CodeOrchestrationSections = (
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-End every turn, even a one-line acknowledgement, with one \`t3_thread_attention\` call before replying. Vote input for a human decision, result for a new answer or change worth seeing, nothing for routine receipts or agent work.
+End every turn, even a one-line acknowledgement, with one \`t3_thread_attention\` call before replying. Vote \`input\` (with a standalone \`summary\` of the ask; prefer \`ask_decision\` for decisions) when the human must answer or act, \`result\` (with a standalone \`summary\` of what is ready) for a new answer or change for the human to inspect, or \`nothing\` for routine receipts, agent relays, or waits on other sessions.
 
 - ${
     nativeSubagents

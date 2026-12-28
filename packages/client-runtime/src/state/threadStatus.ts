@@ -2,6 +2,7 @@
 import { mSource, msg, type M } from "gt-i18n";
 
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import { THREAD_STATUS_TEXT } from "./threadActivityAnnouncement.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -229,4 +230,29 @@ export function limitedThreadStatusLabel(input: {
 /** Whether a limited thread's reset is still ahead; a row subscribes to this, not the clock. */
 export function limitResetAhead(resetAt: string | null | undefined, nowMs: number): boolean {
   return resetAt ? Date.parse(resetAt) > nowMs : false;
+}
+
+/**
+ * Plain standalone state summary for an opened thread whose latest completed turn declared
+ * why it needs the user (`input` or `result`). Keeps an ask or result readable on open even
+ * when the last message references an earlier turn.
+ */
+export function activeThreadAttentionSummary(
+  thread:
+    | Pick<EnvironmentThreadShell, "latestRun" | "settledOverride" | "source">
+    | null
+    | undefined,
+) {
+  if (!thread || thread.settledOverride === "settled") return null;
+  if (thread.latestRun?.status !== "completed") return null;
+  const attention = thread.source.attention;
+  if (!attention || attention.runId !== thread.latestRun.runId) return null;
+  if (attention.kind !== "input" && attention.kind !== "result") return null;
+  const summary = attention.summary?.trim();
+  if (!summary) return null;
+  return {
+    kind: attention.kind,
+    label: attention.kind === "input" ? THREAD_STATUS_TEXT.input : THREAD_STATUS_TEXT.done,
+    summary,
+  } as const;
 }

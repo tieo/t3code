@@ -23,6 +23,7 @@ import {
 } from "@t3tools/contracts/settings";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { chainEntryNamesModel, chainEntryServedBy } from "./modelChain.ts";
+import { modelSelectionsEqual } from "./model.ts";
 
 import * as DateTime from "effect/DateTime";
 
@@ -619,6 +620,42 @@ export function limitedSendSelection(input: {
     ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
   });
   return resolution.fallback === null ? null : resolution.selection;
+}
+
+/** A dispatch on a pinned pick a cross-brand route left full: run it there, or hold it there. */
+export type PinnedFullModelPickRoute =
+  | { readonly _tag: "restore"; readonly pinned: ModelSelection }
+  | { readonly _tag: "hold"; readonly pinned: ModelSelection };
+
+/**
+ * Re-asserting the exact cross-brand `fullModelPick` pins the send: restore on its exact
+ * seat with room, hold there while full. Null leaves the ordinary chain walk untouched.
+ */
+export function pinnedFullModelPickRoute(input: {
+  readonly pick: ModelSelection | undefined;
+  readonly current: ModelSelection;
+  readonly fullModelPick: ModelSelection | undefined;
+  readonly routedSelection: ModelSelection | undefined;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly limited?: ReadonlyArray<ThreadUsageLimit>;
+  readonly runtimeMode?: RuntimeMode;
+}): PinnedFullModelPickRoute | null {
+  const { pick, fullModelPick, routedSelection } = input;
+  if (pick === undefined || fullModelPick === undefined || routedSelection === undefined)
+    return null;
+  if (!modelSelectionsEqual(pick, fullModelPick)) return null;
+  const pinnedSeat = input.providers.find((seat) => seat.instanceId === pick.instanceId);
+  const routedSeat = input.providers.find((seat) => seat.instanceId === routedSelection.instanceId);
+  if (pinnedSeat === undefined || routedSeat === undefined) return null;
+  if (pinnedSeat.driver === routedSeat.driver) return null;
+  const limited = input.limited ?? [];
+  const eligible =
+    !seatCannotRun(pinnedSeat) &&
+    seatRunsRuntimeMode(pinnedSeat, input.runtimeMode) &&
+    !limitedByThread(limited, pinnedSeat, pick.model, input.now) &&
+    seatModelRoom(pinnedSeat, pick.model, input.now)._tag !== "full";
+  return { _tag: eligible ? "restore" : "hold", pinned: pick };
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

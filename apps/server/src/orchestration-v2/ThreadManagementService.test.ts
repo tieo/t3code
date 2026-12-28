@@ -2105,3 +2105,156 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+const pinnedPickInstanceId = ProviderInstanceId.make("claude_pinned");
+const pinnedPickDriver = ProviderDriverKind.make("claudeAgent");
+const pinnedPick = { instanceId: pinnedPickInstanceId, model: "claude-sonnet-medium" };
+const routedPick = { instanceId: codexInstanceId, model: "gpt-sol" };
+
+const makePinnedPickLayer = (pinnedUsedPercent: number) =>
+  makeLayer({
+    settings: {
+      continueLimitedThreadsDownModelChain: true,
+      providerInstances: {
+        [codexInstanceId]: { driver: "codex", enabled: true },
+        [pinnedPickInstanceId]: { driver: pinnedPickDriver, enabled: true },
+      },
+    },
+    adapters: [
+      makeStubAdapter(codexInstanceId),
+      { ...makeStubAdapter(pinnedPickInstanceId), driver: pinnedPickDriver },
+    ],
+    registry: Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.gen(function* () {
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        return {
+          ...registry,
+          getProviders: Effect.map(
+            DateTime.now,
+            (now) =>
+              [
+                {
+                  instanceId: pinnedPickInstanceId,
+                  driver: pinnedPickDriver,
+                  used: pinnedUsedPercent,
+                },
+                { instanceId: codexInstanceId, driver, used: 10 },
+              ].map(({ instanceId, driver: seatDriver, used }) => ({
+                instanceId,
+                driver: seatDriver,
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                models: [],
+                usageLimits: {
+                  checkedAt: DateTime.formatIso(now),
+                  windows: [
+                    {
+                      id: "session",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: used,
+                      windowDurationMins: 300,
+                    },
+                  ],
+                },
+              })) as unknown as ReadonlyArray<ServerProvider>,
+          ),
+        };
+      }).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
+    ),
+  });
+
+const seedRoutedPinThread = (threadId: ThreadId, projectId: ProjectId) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Pinned pick",
+      modelSelection: routedPick,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${threadId}:routed`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:routed`),
+      text: "routed",
+      attachments: [],
+      modelSelection: routedPick,
+      fullModelPick: pinnedPick,
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+  });
+
+const dispatchPinnedPick = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${threadId}:pin`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:pin`),
+      text: "audit",
+      attachments: [],
+      modelSelection: pinnedPick,
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+  });
+
+it.effect(
+  "a re-asserted cross-brand pin holds on its full seat instead of the fallback brand",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:pinned-hold");
+    const threadId = ThreadId.make("thread:thread-management:pinned-hold");
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* seedRoutedPinThread(threadId, projectId);
+      yield* dispatchPinnedPick(threadId);
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const held = projection.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:pin`),
+      );
+      expect(held?.status).toBe("queued");
+      expect(held?.modelSelection).toEqual(pinnedPick);
+      expect(held?.providerInstanceId).toBe(pinnedPickInstanceId);
+      expect(held?.fullModelPick).toBeUndefined();
+      const notice =
+        projection.messages.some((message) =>
+          JSON.stringify(message).includes("pinned model claude-sonnet-medium"),
+        ) || projection.turnItems.some((item) => JSON.stringify(item).includes("pinned model"));
+      expect(notice).toBe(true);
+    }).pipe(Effect.provide(makePinnedPickLayer(100)));
+  },
+);
+
+it.effect("a re-asserted cross-brand pin restores on its exact seat when it has room", () => {
+  const projectId = ProjectId.make("project:thread-management:pinned-restore");
+  const threadId = ThreadId.make("thread:thread-management:pinned-restore");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* seedRoutedPinThread(threadId, projectId);
+    yield* dispatchPinnedPick(threadId);
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const restored = projection.runs.find(
+      (run) => run.userMessageId === MessageId.make(`${threadId}:pin`),
+    );
+    expect(restored?.providerInstanceId).toBe(pinnedPickInstanceId);
+    expect(restored?.modelSelection).toEqual(pinnedPick);
+    expect(restored?.fullModelPick).toBeUndefined();
+  }).pipe(Effect.provide(makePinnedPickLayer(10)));
+});

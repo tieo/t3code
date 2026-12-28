@@ -1492,18 +1492,31 @@ describe("delegated limit recovery sweep", () => {
     const runId = RunId.make("current");
     const previousId = RunId.make("previous");
     const receipt = { runId, human: false, text: "No changes.", hasOutput: false };
-    const previous = { runId: previousId, sourceRunId: previousId, kind: "result" as const };
+    const previous = {
+      runId: previousId,
+      sourceRunId: previousId,
+      kind: "result" as const,
+      summary: "The first build is live.",
+    };
+    // Explicit `nothing` clears carried results instead of keeping stale Done badges.
     expect(
-      decideThreadAttention({ ...receipt, previous, declaration: { runId, vote: "nothing" } }),
-    ).toEqual({ ...previous, runId });
+      decideThreadAttention({ ...receipt, previous, declaration: { runId, vote: "nothing" } }).kind,
+    ).toBe("routine");
+    // An unvoted pure routine receipt preserves a prior structured result.
+    expect(decideThreadAttention({ ...receipt, previous })).toEqual({ ...previous, runId });
     expect(
       decideThreadAttention({
         ...receipt,
         previous,
         text: "The second build is live.",
-        declaration: { runId, vote: "result" },
+        declaration: { runId, vote: "result", summary: "The second build is live." },
       }),
-    ).toMatchObject({ runId, sourceRunId: runId, kind: "result" });
+    ).toMatchObject({
+      runId,
+      sourceRunId: runId,
+      kind: "result",
+      summary: "The second build is live.",
+    });
     expect(
       decideThreadAttention({ ...receipt, declaration: { runId: previousId, vote: "nothing" } })
         .kind,
@@ -1511,9 +1524,26 @@ describe("delegated limit recovery sweep", () => {
     expect(
       decideThreadAttention({ ...receipt, text: "A report is available. ".repeat(30) }).kind,
     ).toBe("unclassified");
+    // A self-declared input vote without a standalone summary or question is not input.
     expect(decideThreadAttention({ ...receipt, declaration: { runId, vote: "input" } }).kind).toBe(
-      "input",
+      "maybe",
     );
+    // An imperative ask with a structured summary classifies as input with that summary.
+    expect(
+      decideThreadAttention({
+        ...receipt,
+        text: "Still waits on your A/B/C answer, unchanged.",
+        declaration: {
+          runId,
+          vote: "input",
+          summary: "Choose A, B, or C for redacting old keys on the build host.",
+        },
+      }),
+    ).toMatchObject({
+      runId,
+      kind: "input",
+      summary: "Choose A, B, or C for redacting old keys on the build host.",
+    });
     const disputed = decideThreadAttention({ ...receipt, declaration: { runId, vote: "result" } });
     expect(disputed.kind).toBe("maybe");
     const feedback = {
@@ -1527,19 +1557,26 @@ describe("delegated limit recovery sweep", () => {
       feedback,
     };
     expect(decideThreadAttention(repeated).kind).toBe("result");
-    const repeatedNotice = { ...repeated, text: "Report ready for review." };
+    const repeatedNotice = {
+      ...repeated,
+      text: "Report ready for review.",
+      declaration: {
+        runId: previousId,
+        vote: "result" as const,
+        summary: "Report ready for review.",
+      },
+    };
     const notice = decideThreadAttention(repeatedNotice);
     const correctedNotice = {
       ...repeatedNotice,
       runId,
-      declaration: { runId, vote: "result" as const },
+      declaration: { runId, vote: "result" as const, summary: "Report ready for review." },
       feedback: {
         move: { runId: previousId, from: "result" as const, to: "maybe" as const },
         pattern: notice.pattern!,
       },
     };
     expect(decideThreadAttention(correctedNotice).kind).toBe("maybe");
-    expect(decideThreadAttention({ ...correctedNotice, hasOutput: true }).kind).toBe("result");
     expect(decideThreadAttention({ ...correctedNotice, text: "What should I review?" }).kind).toBe(
       "input",
     );
@@ -1552,18 +1589,115 @@ describe("delegated limit recovery sweep", () => {
     expect(
       decideThreadAttention({ ...correctedNotice, text: "**I will verify what you asked?**" }).kind,
     ).not.toBe("input");
-    expect(decideThreadAttention({ ...repeated, text: "Checks passed." }).kind).toBe("maybe");
     expect(
-      decideThreadAttention({ ...repeated, text: "No changes. The new tab is live." }).kind,
+      decideThreadAttention({
+        ...repeated,
+        text: "Checks passed.",
+        declaration: { runId: previousId, vote: "result", summary: "Checks passed." },
+      }).kind,
+    ).toBe("maybe");
+    expect(
+      decideThreadAttention({
+        ...repeated,
+        text: "No changes. The new tab is live.",
+        declaration: { runId: previousId, vote: "result", summary: "The new tab is live." },
+      }).kind,
     ).toBe("result");
-    expect(decideThreadAttention({ ...repeated, text: "Fixed." }).kind).toBe("result");
     expect(
       decideThreadAttention({ ...receipt, declaration: { runId, vote: "nothing" } }).kind,
     ).toBe("routine");
-    expect(decideThreadAttention({ ...receipt, hasOutput: true }).kind).toBe("result");
+    // Output from an automated turn that nobody voted on is not a result for the user.
+    expect(decideThreadAttention({ ...receipt, hasOutput: true }).kind).toBe("unclassified");
     expect(decideThreadAttention({ ...receipt, text: "Which version should I keep?" }).kind).toBe(
       "input",
     );
+  });
+
+  // state:agent.session=idle,resumed
+  it("clears stale carried input/result on explicit nothing votes and requires structured asks", () => {
+    const runId = RunId.make("run-140");
+    const earlier = RunId.make("run-139");
+    // Bare input vote with no summary and no question is not input.
+    expect(
+      decideThreadAttention({
+        runId: earlier,
+        human: false,
+        text: "Deadlock escalated to policy owner. Waiting on policy owner to unblock push.",
+        hasOutput: false,
+        declaration: { runId: earlier, vote: "input" },
+      }).kind,
+    ).toBe("maybe");
+    // Explicit nothing clears carried input from an earlier run.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        text: "Cleared attention to nothing; waiting on policy owner.",
+        hasOutput: false,
+        declaration: { runId, vote: "nothing" },
+        previous: { runId: earlier, sourceRunId: earlier, kind: "input" },
+      }).kind,
+    ).toBe("maybe");
+    // Explicit nothing clears carried result from an earlier run.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        text: "Noted: that thread queued the deploy of 63a0387d. Nothing more to do.",
+        hasOutput: false,
+        declaration: { runId, vote: "nothing" },
+        previous: { runId: earlier, sourceRunId: earlier, kind: "result" },
+      }).kind,
+    ).toBe("maybe");
+    // Stored same-run bad input reclassifies on sweep unless user explicitly moved it.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        text: "Waiting on policy owner.",
+        hasOutput: false,
+        declaration: { runId, vote: "input" },
+        previous: { runId, sourceRunId: runId, kind: "input" },
+      }).kind,
+    ).toBe("maybe");
+    // Unvoted pure routine receipt preserves a prior structured ask.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        text: "No changes.",
+        hasOutput: false,
+        previous: {
+          runId: earlier,
+          sourceRunId: earlier,
+          kind: "input",
+          summary: "Tap Authorize on the work laptop and paste the code.",
+        },
+      }),
+    ).toMatchObject({
+      runId,
+      sourceRunId: earlier,
+      kind: "input",
+      summary: "Tap Authorize on the work laptop and paste the code.",
+    });
+    // Automated probe with output but no user vote stays unclassified (collapses to Maybe).
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        text: "Peer-landing proof passed on the first attempt, with no refusal.",
+        hasOutput: true,
+      }).kind,
+    ).toBe("unclassified");
+    // Human-prompted turn with an answer stays result.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: true,
+        text: "Source lines grew from 44k to 346k across 3,460 commits.",
+        hasOutput: false,
+      }).kind,
+    ).toBe("result");
   });
 
   it.effect(
@@ -1628,47 +1762,55 @@ describe("delegated limit recovery sweep", () => {
     }),
   );
 
-  it.effect("reconciles an unclassified receipt and an older result after a missed turn end", () =>
-    Effect.gen(function* () {
-      const completed = {
-        status: "completed" as const,
-        latestRunId: RunId.make("receipt"),
-        latestRunCompletedAt: at(-DAY_MS),
-        humanPrompt: false,
-        latestAssistantTextTail: "Worker finished.",
-      };
-      const previousId = RunId.make("open-result");
-      const previous = { runId: previousId, sourceRunId: previousId, kind: "result" as const };
-      const result = yield* runInitialSweep({
-        candidates: [
-          shell(completed),
-          {
-            ...shell({
-              ...completed,
-              id: ThreadId.make("with-result"),
-              latestRunId: RunId.make("later"),
+  it.effect(
+    "reconciles an unclassified receipt and an older structured result after a missed turn end",
+    () =>
+      Effect.gen(function* () {
+        const completed = {
+          status: "completed" as const,
+          latestRunId: RunId.make("receipt"),
+          latestRunCompletedAt: at(-DAY_MS),
+          humanPrompt: false,
+          latestAssistantTextTail: "Worker finished.",
+        };
+        const previousId = RunId.make("open-result");
+        const previous = {
+          runId: previousId,
+          sourceRunId: previousId,
+          kind: "result" as const,
+          summary: "Preview is ready to inspect.",
+        };
+        const result = yield* runInitialSweep({
+          candidates: [
+            shell(completed),
+            {
+              ...shell({
+                ...completed,
+                id: ThreadId.make("with-result"),
+                latestRunId: RunId.make("later"),
+                latestAssistantTextTail: "No changes.",
+              }),
+              attention: previous,
+            },
+          ],
+        });
+        expect(result.dispatched).toHaveLength(2);
+        expect(result.dispatched).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              type: "thread.metadata.update",
+              attention: expect.objectContaining({
+                kind: "unclassified",
+                runId: completed.latestRunId,
+              }),
             }),
-            attention: previous,
-          },
-        ],
-      });
-      expect(result.dispatched).toHaveLength(2);
-      expect(result.dispatched).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            type: "thread.metadata.update",
-            attention: expect.objectContaining({
-              kind: "unclassified",
-              runId: completed.latestRunId,
+            expect.objectContaining({
+              type: "thread.metadata.update",
+              attention: { ...previous, runId: RunId.make("later") },
             }),
-          }),
-          expect.objectContaining({
-            type: "thread.metadata.update",
-            attention: { ...previous, runId: RunId.make("later") },
-          }),
-        ]),
-      );
-    }),
+          ]),
+        );
+      }),
   );
 
   it.effect("never auto-snoozes a completed thread whose reply asks a follow-up question", () =>
