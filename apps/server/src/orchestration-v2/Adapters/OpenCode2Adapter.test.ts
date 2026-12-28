@@ -2923,6 +2923,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("stops one of two running subagents and reports no stop it did not get", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        ...subagentStart(SESSION, "call-second", MIDDLE, "Second"),
+        returnedRunning("call-second", MIDDLE),
+        execStart(MIDDLE),
+        out("session.interrupt", { sessionID: CHILD }),
+        reply("session.interrupt", { interrupted: true }),
+        out("session.interrupt", { sessionID: MIDDLE }),
+        reply("session.interrupt", { interrupted: false }),
+      ]);
+      yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Second" && e.subagent.childThreadId !== null,
+      );
+      const stop = (title: string) =>
+        harness.session.stopSubagent!({
+          providerThread: thread.currentProviderThread(),
+          nativeTaskId: harness.subagents().findLast((s) => s.title === title)!.nativeTaskRef!
+            .nativeId!,
+        });
+      const statusOf = (title: string) =>
+        harness.subagents().findLast((s) => s.title === title)?.status;
+
+      assert.isUndefined(yield* stop("Sleep"));
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "interrupted");
+      assert.equal(statusOf("Second"), "running");
+      // A second press reports how the child ended, and sends nothing.
+      assert.equal((yield* stop("Sleep"))?.status, "cancelled");
+      assert.strictEqual((yield* Effect.exit(stop("Second")))._tag, "Failure");
+      assert.equal(statusOf("Second"), "running");
+      assert.lengthOf(harness.eventsOf("turn.terminal"), 0);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("lets a child left from an expired session carry on without its requests", () =>
     Effect.gen(function* () {
       const form = { ...colorForm, sessionID: CHILD };

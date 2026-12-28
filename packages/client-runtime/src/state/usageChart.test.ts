@@ -170,6 +170,44 @@ describe("paid costs", () => {
     expect(paid.get("codex")).toEqual({ amount: 50, complete: true });
   });
 
+  // state:svc.host=same-host,other-host
+  it("keeps the complete ledger when a newer server reports partial periods", () => {
+    const complete = {
+      account: "a",
+      driver: ProviderDriverKind.make("codex"),
+      periods: [
+        { amount: 150, currency: "EUR", from: "2026-12-01", until: "2026-12-16" },
+        { amount: 150, currency: "EUR", from: "2026-12-16", until: "2027-01-01" },
+      ],
+    };
+    const partial = {
+      account: "a",
+      driver: ProviderDriverKind.make("codex"),
+      periods: [{ amount: 150, currency: "EUR", from: "2026-12-01", until: "2026-12-16" }],
+    };
+    const wide = { startMs: Date.parse("2026-12-01"), endMs: Date.parse("2027-01-01") };
+    const total = (sources: Parameters<typeof collectAccountFees>[0]) =>
+      providerFees(
+        collectAccountFees(sources),
+        (driver) => driver as UsageProviderKind,
+        wide,
+        "EUR",
+      );
+    // Partial-ledger host answered newest; its single period must not replace the complete one.
+    expect(
+      total([
+        { checkedAt: "2026-12-09T00:00:00Z", fees: [complete] },
+        { checkedAt: "2026-12-10T00:00:00Z", fees: [partial] },
+      ]).get("codex"),
+    ).toEqual({ amount: 300, complete: true });
+    expect(
+      total([
+        { checkedAt: "2026-12-10T00:00:00Z", fees: [partial] },
+        { checkedAt: "2026-12-09T00:00:00Z", fees: [complete] },
+      ]).get("codex"),
+    ).toEqual({ amount: 300, complete: true });
+  });
+
   it("splits the whole fee over the usage, models without a price included", () => {
     const usage = [
       status([

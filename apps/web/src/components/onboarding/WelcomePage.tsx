@@ -1,3 +1,4 @@
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
@@ -78,7 +79,6 @@ import { resolveOnboardingProviderLoginCommand } from "../../onboarding/provider
 import {
   groupWelcomeAgents,
   isBrokenVersion,
-  isFirstClassAgentDriver,
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
@@ -552,9 +552,7 @@ function terminalCommandFor(provider: ServerProvider, serverConfig: WelcomeServe
   if (provider.installed) {
     return resolveOnboardingProviderLoginCommand(provider, serverConfig.settings, os);
   }
-  return isFirstClassAgentDriver(provider.driver)
-    ? vendorCliInstallCommand(provider.driver, os)
-    : null;
+  return vendorCliInstallCommand(provider.driver, os);
 }
 
 // Shared by the page (to enable Start) and the agents section, so both agree on what is ready.
@@ -2145,11 +2143,9 @@ function ImportCandidateRow({
   );
 }
 
-const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
-  claudeAgent: "Claude Code",
-  codex: "Codex",
-  pi: "Pi",
-};
+const importSourceName = (source: AgentSessionSource) =>
+  providerClients.get(ProviderDriverKind.make(source))?.label ?? source;
+
 // The scan reads only agents that are turned on, so name only those.
 function useImportSourcesLabel(environmentId: EnvironmentId) {
   const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
@@ -2159,7 +2155,7 @@ function useImportSourcesLabel(environmentId: EnvironmentId) {
   return {
     count: sources.length,
     label: new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
-      sources.map((source) => IMPORT_SOURCE_NAMES[source]),
+      sources.map(importSourceName),
     ),
   };
 }
@@ -2180,10 +2176,10 @@ function ImportRowMeta({
       {AgentSessionSource.literals.map((source) => (
         <span key={source} className="flex size-4 items-center justify-center">
           {sources?.includes(source) ? (
-            <span role="img" aria-label={IMPORT_SOURCE_NAMES[source]}>
+            <span role="img" aria-label={importSourceName(source)}>
               <ProviderInstanceIcon
                 driverKind={ProviderDriverKind.make(source)}
-                displayName={IMPORT_SOURCE_NAMES[source]}
+                displayName={importSourceName(source)}
                 iconClassName="size-3"
               />
             </span>

@@ -1,3 +1,6 @@
+// provider-specific: claudeHomes supplies only Claude's transcript layout; all other drivers resolve rules through the generic BUILT_IN_DRIVERS globalRules lookup
+import { BUILT_IN_DRIVERS } from "./provider/builtInDrivers.ts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as ThreadPull from "./peer/handoff/ThreadPull.ts";
 import {
   AcpRegistryOperationError,
@@ -3627,22 +3630,20 @@ const layerWsRpc = (
               ),
               Effect.provideService(ProjectService.ProjectService, projectService),
             ),
-          ruleHome: (driver, instanceId) => {
-            const variable = driver === "pi" ? "PI_CODING_AGENT_DIR" : "CODEX_HOME";
-            const fallback =
-              hostEnvironment[variable] ||
-              (driver === "pi" ? `${hostHome}/.pi/agent` : `${hostHome}/.codex`);
-            return serverSettings.getSettings.pipe(
-              Effect.map((settings) => {
-                const instance = settings.providerInstances[ProviderInstanceId.make(instanceId)];
-                const home = instance?.environment?.findLast(
-                  (entry) => entry.name === variable,
-                )?.value;
-                return typeof home === "string" && home.trim() ? home : fallback;
-              }),
-              Effect.orElseSucceed(() => fallback),
-            );
-          },
+          globalRules: Effect.fn("SessionEditorTabs.globalRules")(
+            function* (driver: string, instanceId: string) {
+              const definition = BUILT_IN_DRIVERS.find(({ driverKind }) => driverKind === driver);
+              if (!definition?.globalRules) return [];
+              const settings = yield* serverSettings.getSettings;
+              const instance = settings.providerInstances[ProviderInstanceId.make(instanceId)];
+              const environment = yield* mergeProviderInstanceEnvironment(
+                instance?.environment,
+                hostEnvironment,
+              );
+              return definition.globalRules(instance?.config, environment);
+            },
+            Effect.orElseSucceed(() => []),
+          ),
           claudeHomes: (instanceId) =>
             serverSettings.getSettings.pipe(
               Effect.map((settings) => {
@@ -4531,7 +4532,19 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(peerLinkRequests.answer(input)),
             ),
-          [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+          [WS_METHODS.toolsAgentMcpServers]: () =>
+            projectService.listShells().pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not read projects for agent MCP discovery.", {
+                  error,
+                }).pipe(Effect.as([])),
+              ),
+              Effect.flatMap((projects) =>
+                agentMcpServers.list([
+                  ...new Set(projects.map((project) => project.workspaceRoot)),
+                ]),
+              ),
+            ),
           [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
             const thread =
               input.threadId === undefined

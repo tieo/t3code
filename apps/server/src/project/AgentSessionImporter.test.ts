@@ -538,6 +538,28 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
+it.effect("uses imported history for a session stored outside the provider profile", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const source = {
+      ...candidate(
+        { instanceId: ProviderInstanceId.make("antigravity"), model: "default" },
+        "external-session",
+        "antigravity",
+      ),
+      resumeFromHistory: true as const,
+    };
+    const importer = yield* makeImporter([source]);
+    expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+    const threadId = importId(source);
+    const records = yield* projections.getThreadRecords(threadId, ["providerThreads", "messages"]);
+    expect(records.thread.historyOrigin).toBe("v1_import");
+    expect(records.messages.map(({ text }) => text)).toEqual(["Fix it", "Fixed"]);
+    expect(records.providerThreads[0]?.nativeThreadRef).toBeNull();
+    expect((yield* runtimeOf(threadId))?.resumeCursor).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
 it.effect(
   "retries failed commits and runtime persistence without replaying committed history",
   () =>

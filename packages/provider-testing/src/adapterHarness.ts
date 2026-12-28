@@ -216,6 +216,7 @@ export interface StartTurnOptions {
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
   readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
+  readonly compactWindowTokens?: number | null;
 }
 
 export interface TurnHandle {
@@ -732,7 +733,10 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         const turnModel = turnOptions.modelSelection ?? modelSelection;
         const turnPolicy = runtimePolicy({ ...policy, ...turnOptions.runtimePolicy });
         const input: ProviderAdapter.ProviderAdapterTurnInput = {
-          appThread: thread,
+          appThread:
+            turnOptions.compactWindowTokens === undefined
+              ? thread
+              : { ...thread, compactWindowTokens: turnOptions.compactWindowTokens },
           threadId,
           runId,
           runOrdinal: ordinal,

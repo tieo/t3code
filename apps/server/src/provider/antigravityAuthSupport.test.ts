@@ -27,6 +27,7 @@ import {
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
   readAntigravityAccountEmail,
+  withDisabledAntigravityMcpServers,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -839,4 +840,16 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         expect(yield* readAntigravityAccountEmail(profileDirectory)).toBeUndefined();
       }),
   );
+});
+
+it("disables only the selected Antigravity profile entry", () => {
+  const source =
+    '{"mcpServers":{"docs":{"command":"docs"},"keep":{"url":"https://example.test/mcp"}}}';
+  expect(withDisabledAntigravityMcpServers(source, [])).toBe(source);
+  expect(decodeJson(withDisabledAntigravityMcpServers(source, ["docs"]))).toEqual({
+    mcpServers: {
+      docs: { command: "docs", disabled: true },
+      keep: { url: "https://example.test/mcp" },
+    },
+  });
 });

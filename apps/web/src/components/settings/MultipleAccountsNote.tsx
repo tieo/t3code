@@ -1,3 +1,4 @@
+// provider-specific: only claude and codex discourage multiple signed-in accounts, matching hasSignedInAccount in client-runtime new-provider; other drivers' instances are independent
 import { useAtomValue } from "@effect/atom-react";
 import { MULTIPLE_ACCOUNTS_FAQ_URL } from "@t3tools/client-runtime/new-provider";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";

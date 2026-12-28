@@ -153,6 +153,20 @@ export function userInstructionSections(
 
 type NativeSources = Omit<NativeInstructionSources, "cwd">;
 
+export function relocateGlobalRules(
+  sources: NativeSources,
+  defaultHome: string,
+  configuredHome: string | undefined,
+): ReadonlyArray<InstructionFileChoice> {
+  const home = configuredHome?.trim();
+  if (!home) return sources.globalFiles;
+  const relocate = (file: string) =>
+    file.startsWith(`${defaultHome}/`) ? home + file.slice(defaultHome.length) : file;
+  return sources.globalFiles.map((choice) =>
+    typeof choice === "string" ? relocate(choice) : choice.map(relocate),
+  );
+}
+
 /**
  * Claude Code's memory files; `configDir` is `CLAUDE_CONFIG_DIR` or `~/.claude`.
  * Since v2.1.277 it also reads project AGENTS.md unless a CLAUDE.md-family file exists in the

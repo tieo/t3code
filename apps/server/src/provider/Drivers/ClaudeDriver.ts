@@ -104,6 +104,10 @@ export type ClaudeDriverEnv =
 
 export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.Path> = {
   driverKind: DRIVER_KIND,
+  localStorage: {
+    defaults: [".claude", ".claude.json", ".cache/claude-cli-nodejs"],
+    locations: [{ variable: "CLAUDE_CONFIG_DIR" }],
+  },
   metadata: {
     displayName: "Claude",
     supportsMultipleInstances: true,

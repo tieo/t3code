@@ -35,6 +35,9 @@ export interface ProviderIconGradient {
 export interface ProviderClientDefinition {
   readonly driverKind: ProviderDriverKind;
   readonly label: string;
+  /** Fallback for environments that predate source-level MCP capabilities. */
+  readonly legacyNativeMcpDisable?: "any-name" | "dotless-name";
+  readonly terminalLogin?: { readonly binary: string; readonly args: ReadonlyArray<string> };
   readonly icon?: ProviderIcon;
   /** Model-name family prefixes the provider's own icon already shows, e.g. "Claude ". */
   readonly modelFamilies?: ReadonlyArray<string>;

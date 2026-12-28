@@ -1,3 +1,6 @@
+// provider-specific: every non-claude driver gets its rules through the injected globalRules dispatch, and only claude has memory directories here
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import type { InstructionFileChoice } from "@t3tools/provider-core/server/userInstructions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -37,7 +40,10 @@ export interface SessionEditorTabsDeps {
   readonly workspaceRoot: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   /** Claude config homes the thread's provider instance may use, most likely first. */
   readonly claudeHomes: (providerInstanceId: string) => Effect.Effect<ReadonlyArray<string>>;
-  readonly ruleHome: (driver: "codex" | "pi", instanceId: string) => Effect.Effect<string>;
+  readonly globalRules: (
+    driver: string,
+    instanceId: string,
+  ) => Effect.Effect<ReadonlyArray<InstructionFileChoice>>;
   readonly stateDir: string;
   readonly userHome: string;
 }
@@ -78,11 +84,20 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
             rules.push({ id: `rules/project/${name}`, path: project, location: project });
         }
       }
-      if (driver === "codex" || driver === "pi") {
-        const home = yield* deps.ruleHome(driver, instanceId);
-        const file = path.join(home, "AGENTS.md");
-        if (yield* fs.exists(file))
-          rules.push({ id: "rules/home/AGENTS.md", path: file, location: file });
+      const seen = new Set<string>();
+      const ids = new Set<string>();
+      for (const [index, choice] of (yield* deps.globalRules(driver, instanceId)).entries()) {
+        for (const candidate of typeof choice === "string" ? [choice] : choice) {
+          const file = path.normalize(expandHomePath(candidate, deps.userHome));
+          if (!path.isAbsolute(file) || !(yield* fs.exists(file))) continue;
+          if (!seen.has(file)) {
+            seen.add(file);
+            const id = `rules/home/${path.basename(file)}`;
+            rules.push({ id: ids.has(id) ? `${id}/${index}` : id, path: file, location: file });
+            ids.add(id);
+          }
+          break;
+        }
       }
       if (!rules.length) return null;
       return {

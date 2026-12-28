@@ -94,8 +94,12 @@ export const ThreadCompactWindowTokens = Schema.Int.check(
   Schema.isBetween({ minimum: 100_000, maximum: 1_000_000 }),
 );
 
-// Claude Code and Codex take a compaction window per session; no other driver offers one.
-const COMPACT_WINDOW_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+// Claude Code, Codex and Antigravity take a compaction window per session; no other driver offers one.
+const COMPACT_WINDOW_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "codex",
+  "antigravity",
+]);
 
 /** Whether a provider driver applies a thread's compaction window. */
 export const driverSupportsCompactWindow = (driver: string) => COMPACT_WINDOW_DRIVERS.has(driver);

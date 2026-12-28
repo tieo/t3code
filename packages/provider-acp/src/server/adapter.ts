@@ -591,6 +591,8 @@ export interface AcpAdapterFlavor {
     ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
   >;
   readonly customModels?: ReadonlyArray<string>;
+  /** Env var carrying a thread's compaction window to the ACP process (e.g. AGY_CLI_AUTO_COMPACT_OVERRIDE). */
+  readonly compactWindowEnvVar?: string;
   /** The agent may run another model than session/new reports, so the model is always written. */
   readonly alwaysSetModel?: boolean;
   /**
@@ -4186,7 +4188,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           resumeSessionId?: string,
           onTermination: AcpAdapterRuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
+          compactWindowTokens: number | null = desiredCompactWindowTokens,
         ): AcpAdapterRuntimeInput => {
+          const compactWindowEnv: NodeJS.ProcessEnv | undefined =
+            flavor.compactWindowEnvVar === undefined
+              ? undefined
+              : {
+                  [flavor.compactWindowEnvVar]:
+                    compactWindowTokens === null ? undefined : String(compactWindowTokens),
+                };
+          const processEnvironment: NodeJS.ProcessEnv | undefined =
+            mcpContext.processEnvironment === undefined && compactWindowEnv === undefined
+              ? undefined
+              : { ...mcpContext.processEnvironment, ...compactWindowEnv };
           return {
             cwd: sessionRuntimePolicy.cwd ?? process.cwd(),
             runtimePolicy: sessionRuntimePolicy,
@@ -4196,9 +4210,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
-            ...(mcpContext.processEnvironment === undefined
-              ? {}
-              : { processEnvironment: mcpContext.processEnvironment }),
+            ...(processEnvironment === undefined ? {} : { processEnvironment }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: false,
             clientCapabilities: {
@@ -4267,6 +4279,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // The process environment carries this thread's identity and MCP access.
         let runtimeThreadId: ThreadId | null = null;
         let runtimeCwd: string | null = input.runtimePolicy.cwd;
+        let runtimeCompactWindowTokens: number | null = null;
+        let desiredCompactWindowTokens: number | null = null;
         yield* Effect.addFinalizer(() =>
           runtimeScope === undefined
             ? Effect.void
@@ -9793,13 +9807,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runtimeStartedAt = yield* Clock.currentTimeMillis;
           runtimeThreadId = threadId;
           runtimeCwd = sessionRuntimePolicy.cwd;
+          const nextCompactWindowTokens = desiredCompactWindowTokens;
           const mcpContext = yield* readSessionMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
           openAgentRequests = new Set();
           runtime = yield* flavor
             .makeRuntime(
-              makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, resumeSessionId),
+              makeRuntimeInput(
+                runtimeGeneration,
+                openAgentRequests,
+                mcpContext,
+                resumeSessionId,
+                undefined,
+                nextCompactWindowTokens,
+              ),
             )
             .pipe(
               Effect.provideService(Scope.Scope, runtimeScope),
@@ -9807,6 +9829,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               Effect.provideService(AgentScope, agentScope),
               Effect.provideService(AgentScopeThreadId, threadId ?? undefined),
             );
+          runtimeCompactWindowTokens = nextCompactWindowTokens;
         });
 
         const startAcpRuntime = Effect.fnUntraced(function* (
@@ -9868,6 +9891,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           let replacementMcpBridge: AcpMcpOverAcpBridge | undefined;
           const replacementCwd = sessionRuntimePolicy.cwd;
+          const replacementCompactWindowTokens = desiredCompactWindowTokens;
           const startup = Effect.gen(function* () {
             const mcpContext = yield* readSessionMcpContext(threadId);
             replacementMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, replacementScope);
@@ -9879,6 +9903,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   mcpContext,
                   undefined,
                   handleCandidateTermination,
+                  replacementCompactWindowTokens,
                 ),
               )
               .pipe(
@@ -9935,6 +9960,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runtimeStartedAt = replacementStartedAt;
                   runtimeThreadId = threadId;
                   runtimeCwd = replacementCwd;
+                  runtimeCompactWindowTokens = replacementCompactWindowTokens;
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
@@ -12311,6 +12337,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
+            if (flavor.compactWindowEnvVar !== undefined) {
+              desiredCompactWindowTokens = turnInput.appThread.compactWindowTokens ?? null;
+              if (desiredCompactWindowTokens !== runtimeCompactWindowTokens) {
+                yield* Ref.set(runtimeRestartRequired, true);
+              }
+            }
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
             );

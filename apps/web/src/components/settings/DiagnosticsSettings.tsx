@@ -1,3 +1,4 @@
+import { matchProviderProcessGroup } from "@t3tools/contracts/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { ProcessSignalActions } from "./ProcessSignalActions";
@@ -244,7 +245,7 @@ function formatProcessType(
   resolve: MessageResolver,
 ): string {
   if (process.depth > 0) return resolve(msg("Subprocess"));
-  if (/\b(codex|claude|opencode|cursor)\b/i.test(process.command))
+  if (matchProviderProcessGroup(process.command) !== undefined)
     return resolve(msg({ context: "process type" })`Agent`);
   return resolve(msg({ context: "process type" })`Process`);
 }

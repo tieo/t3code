@@ -3,6 +3,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -49,7 +50,7 @@ export const museMaintenance: ProviderMaintenanceCapabilitiesResolver = {
       ...makeManualOnlyProviderMaintenanceCapabilities({ provider: DRIVER, packageName: null }),
       compareVersions: compareMuseVersions,
     };
-    if (!context || context.platform === "win32") return manual;
+    if (!context) return manual;
     const mise = yield* resolveMiseProviderMaintenance(
       { provider: DRIVER, packageName: null },
       { tool: "muse" },
@@ -57,13 +58,29 @@ export const museMaintenance: ProviderMaintenanceCapabilitiesResolver = {
     );
     if (mise) return { ...mise, compareVersions: compareMuseVersions };
     const fs = yield* FileSystem.FileSystem;
-    const isLauncher = yield* Effect.gen(function* () {
-      const stat = yield* fs.stat(context.realCommandPath);
-      if (Number(stat.size) > 128 * 1_024) return false;
-      const source = yield* fs.readFileString(context.realCommandPath);
-      return source.includes("muse-code/launcher-") && source.includes("MUSE_SYNC_UPDATE");
-    }).pipe(Effect.orElseSucceed(() => false));
-    if (!isLauncher) return manual;
+    const path = yield* Path.Path;
+    const windows = context.platform === "win32";
+    const ownedLauncher = yield* Effect.gen(function* () {
+      const readSmall = (file: string) =>
+        fs
+          .stat(file)
+          .pipe(
+            Effect.flatMap((stat) =>
+              Number(stat.size) > 128 * 1_024 ? Effect.succeed("") : fs.readFileString(file),
+            ),
+          );
+      const command = yield* readSmall(context.realCommandPath);
+      if (windows && !command.includes('"%~dp0.muse-launcher.ps1" %*')) return null;
+      const launcher = windows
+        ? path.join(path.dirname(context.realCommandPath), ".muse-launcher.ps1")
+        : context.realCommandPath;
+      const source = windows ? yield* readSmall(launcher) : command;
+      return source.includes(windows ? "muse-code/launcher-ps-" : "muse-code/launcher-") &&
+        source.includes("MUSE_SYNC_UPDATE")
+        ? launcher
+        : null;
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (ownedLauncher === null) return manual;
     // The launcher has no `update` subcommand. Its documented launch environment
     // forces a synchronous refresh of this executable's own installation.
     const updateEnv = {
@@ -78,12 +95,19 @@ export const museMaintenance: ProviderMaintenanceCapabilitiesResolver = {
         packageName: null,
         updateExecutable: context.resolvedCommandPath,
         updateArgs: ["--version"],
-        updateCommand: [
-          ...Object.entries(updateEnv).map(([key, value]) => `${key}=${shellQuote(value)}`),
-          shellQuote(context.resolvedCommandPath),
-          "--version",
-        ].join(" "),
-        updateLockKey: `muse:${context.realCommandPath}`,
+        updateCommand: windows
+          ? [
+              ...Object.entries(updateEnv).map(
+                ([key, value]) => `$env:${key} = ${powershellQuote(value)}`,
+              ),
+              `& ${powershellQuote(context.resolvedCommandPath)} --version`,
+            ].join("; ")
+          : [
+              ...Object.entries(updateEnv).map(([key, value]) => `${key}=${shellQuote(value)}`),
+              shellQuote(context.resolvedCommandPath),
+              "--version",
+            ].join(" "),
+        updateLockKey: `muse:${ownedLauncher}`,
         platform: context.platform,
         env: { ...context.env, ...updateEnv },
       }),
@@ -95,6 +119,8 @@ export const museMaintenance: ProviderMaintenanceCapabilitiesResolver = {
 function shellQuote(word: string) {
   return /^[\w./:@=-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
+
+const powershellQuote = (word: string) => `'${word.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
 
 export const latestMuseVersion = Effect.fn("latestMuseVersion")(function* (
   environment: NodeJS.ProcessEnv,

@@ -1,3 +1,9 @@
+// provider-specific: antigravity, muse and opencode are scanned through their own drivers native session scanners registered in builtInDrivers
+import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
+import type {
+  NativeSessionEntry,
+  NativeSessionScanner,
+} from "@t3tools/provider-core/server/sessionImport";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
@@ -6,6 +12,7 @@ import * as NodeZlib from "node:zlib";
 import {
   AgentSessionImportSource,
   AgentSessionScanError,
+  AgentSessionSource,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
@@ -300,6 +307,7 @@ export type AgentSessionRecentThread =
   | {
       readonly _tag: "Importable";
       readonly thread: AgentSessionThread;
+      readonly resumeFromHistory?: true;
       readonly source: AgentSessionImportSource;
       /** The root's linked worktree the session ran in, or null when it ran in the root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
@@ -334,7 +342,14 @@ export class AgentSessionScanner extends Context.Service<
   }
 >()("t3/project/AgentSessionScanner") {}
 
-type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
+const isAgentSessionSource = Schema.is(AgentSessionSource);
+const nativeSessionScanners = new Map<AgentSessionSource, NativeSessionScanner>(
+  BUILT_IN_DRIVERS.flatMap(({ driverKind, sessionScanner }) =>
+    sessionScanner && isAgentSessionSource(driverKind)
+      ? [[driverKind, sessionScanner] as const]
+      : [],
+  ),
+);
 
 interface RawCandidate {
   readonly cwd: string;
@@ -347,6 +362,7 @@ interface RawCandidate {
     readonly filePath: string;
     readonly mtimeMs: number | null;
     readonly projectRoots?: ReadonlyArray<string> | undefined;
+    readonly nativeEntry?: NativeSessionEntry;
   }>;
 }
 
@@ -2380,7 +2396,8 @@ export const make = Effect.gen(function* () {
       AgentSessionSource,
       Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
     >();
-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+    for (const source of AgentSessionSource.literals) {
+      const nativeScanner = nativeSessionScanners.get(source);
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -2418,7 +2435,19 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
-        if (source === "pi") {
+        if (nativeScanner) {
+          const environment = yield* mergeProviderInstanceEnvironment(
+            instance.environment,
+            hostEnvironment,
+          );
+          const resolved = nativeScanner.home(
+            environment,
+            environment.HOME || environment.USERPROFILE || homeDir,
+            instance.config,
+          );
+          if (!resolved) continue;
+          homePath = resolved;
+        } else if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
@@ -2437,7 +2466,7 @@ export const make = Effect.gen(function* () {
             config.value.homePath,
             environmentHome("CLAUDE_CONFIG_DIR"),
           );
-        } else {
+        } else if (source === "codex") {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
           const codexHome = environmentHome("CODEX_HOME");
@@ -2451,6 +2480,8 @@ export const make = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
           );
           homePath = layout.sharedHomePath;
+        } else {
+          continue;
         }
 
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
@@ -2459,7 +2490,11 @@ export const make = Effect.gen(function* () {
         homes.push({ homePath, providerInstanceId: instanceId });
       }
       const defaultInstance = instances[0];
-      if (defaultInstance !== undefined && source !== "pi") {
+      if (
+        defaultInstance !== undefined &&
+        (source === "claudeAgent" || source === "codex") &&
+        nativeScanner === undefined
+      ) {
         for (const homePath of yield* windowsProfileHomes(
           source === "claudeAgent" ? ".claude" : ".codex",
         )) {
@@ -2499,6 +2534,54 @@ export const make = Effect.gen(function* () {
       source: AgentSessionSource,
       homes: ReadonlyArray<{ homePath: string; providerInstanceId: ProviderInstanceId }>,
     ) {
+      const nativeScanner = nativeSessionScanners.get(source);
+      if (nativeScanner) {
+        const candidates: RawCandidate[] = [];
+        let truncated = false;
+        const seen = new Set<string>();
+        const shares = splitOperationBudget(MAX_TRANSCRIPTS_PER_SOURCE, homes.length);
+        for (const [index, home] of homes.entries()) {
+          const limit = shares[index] ?? 0;
+          const entries = yield* Effect.try({
+            try: () => nativeScanner.list(home.homePath, limit + 1),
+            catch: (cause) => new TranscriptParseError({ filePath: home.homePath, cause }),
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.logDebug("Provider session index is unavailable", { source, error }).pipe(
+                Effect.as([] as ReadonlyArray<NativeSessionEntry>),
+              ),
+            ),
+          );
+          truncated ||= entries.length > limit;
+          const valid = entries.slice(0, limit).filter((entry) => {
+            if (
+              !entry.id ||
+              !entry.cwd ||
+              !Number.isFinite(entry.createdAtMs) ||
+              !Number.isFinite(entry.updatedAtMs) ||
+              seen.has(entry.id)
+            )
+              return false;
+            seen.add(entry.id);
+            return true;
+          });
+          for (const [cwd, group] of Map.groupBy(valid, (entry) => entry.cwd)) {
+            candidates.push({
+              cwd,
+              source,
+              ...home,
+              threadCount: group.length,
+              lastActiveAtMs: Math.max(...group.map(({ updatedAtMs }) => updatedAtMs)),
+              transcripts: group.map((nativeEntry) => ({
+                filePath: nativeEntry.filePath,
+                mtimeMs: nativeEntry.updatedAtMs,
+                nativeEntry,
+              })),
+            });
+          }
+        }
+        return { candidates, truncated, metadataTruncated: false };
+      }
       let truncated = false;
       const transcriptCandidates: Array<TranscriptCandidate> = [];
       const discover =
@@ -2921,6 +3004,8 @@ export const make = Effect.gen(function* () {
               return Option.none<AgentSessionRecentThread>();
             }
           }
+          const nativeEntry = transcript.nativeEntry;
+          const nativeScanner = nativeSessionScanners.get(candidate.source);
           const completed = completedByFile.get(
             `${candidate.providerInstanceId}\0${transcript.filePath}`,
           );
@@ -2934,7 +3019,10 @@ export const make = Effect.gen(function* () {
           const identity = transcriptIdentity(transcript.filePath, stats.value);
           const completedSource = completed?.find(
             (source) =>
-              source.provider === candidate.source && sameTranscriptIdentity(source, identity),
+              source.provider === candidate.source &&
+              (transcript.nativeEntry
+                ? source.providerSessionId === transcript.nativeEntry.id
+                : sameTranscriptIdentity(source, identity)),
           );
           if (completedSource !== undefined) {
             const sessionKey = `${completedSource.provider}\0${completedSource.providerSessionId}`;
@@ -2945,10 +3033,11 @@ export const make = Effect.gen(function* () {
               source: completedSource,
             });
           }
+          const inputBytes = nativeScanner?.storage === "database" ? 0 : identity.size;
           if (
             transcriptsRemaining === 0 ||
-            identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES ||
-            identity.size > bytesRemaining ||
+            inputBytes > MAX_IMPORTED_TRANSCRIPT_BYTES ||
+            inputBytes > bytesRemaining ||
             (isCompressedTranscript(transcript.filePath) &&
               decompressionBudget.bytesRemaining === 0)
           ) {
@@ -2969,7 +3058,68 @@ export const make = Effect.gen(function* () {
           };
           const skip = (reason: AgentSessionSkipReason) =>
             reject(Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason }));
-          bytesRemaining -= identity.size;
+          bytesRemaining -= inputBytes;
+          if (nativeEntry && nativeScanner) {
+            if (nativeScanner.storage === "journal" && inputBytes > MAX_IMPORT_HISTORY_BYTES)
+              return skip("limit");
+            const stored = yield* Effect.try({
+              try: () => nativeScanner.read(nativeEntry, MAX_IMPORTED_MESSAGES),
+              catch: (cause) => new TranscriptParseError({ filePath: transcript.filePath, cause }),
+            }).pipe(Effect.option);
+            if (Option.isNone(stored)) return skip("unreadable");
+            const messages: AgentSessionThreadMessage[] = [];
+            let historyBytes = 0;
+            for (const message of stored.value.toReversed()) {
+              historyBytes += Buffer.byteLength(message.text);
+              if (historyBytes > MAX_IMPORT_HISTORY_BYTES) break;
+              messages.push({
+                role: message.role,
+                text: message.text,
+                createdAt: DateTime.formatIso(
+                  DateTime.make(message.atMs ?? nativeEntry.createdAtMs).pipe(
+                    Option.getOrElse(() => DateTime.makeUnsafe(nativeEntry.createdAtMs)),
+                  ),
+                ),
+              });
+            }
+            bytesRemaining = Math.max(0, bytesRemaining - historyBytes);
+            messages.reverse();
+            const typed = messages.filter((message) => message.role === "user");
+            if (typed.length === 0 || (includeOlder && typed.length < 2))
+              return reject(Option.none());
+            const source: AgentSessionImportSource = {
+              ...identity,
+              provider: candidate.source,
+              providerInstanceId: candidate.providerInstanceId,
+              providerSessionId: nativeEntry.id,
+            };
+            const key = `${source.provider}\0${source.providerSessionId}`;
+            if (importedSessions.has(key)) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Duplicate", source });
+            }
+            importedSessions.add(key);
+            transcriptsRemaining -= 1;
+            return Option.some<AgentSessionRecentThread>({
+              _tag: "Importable",
+              thread: {
+                source: source.provider,
+                providerSessionId: source.providerSessionId,
+                providerInstanceId: source.providerInstanceId,
+                title: nativeEntry.title?.trim() || graphemePrefix(typed[0]!.text, 80),
+                model: nativeEntry.model ?? null,
+                createdAt: DateTime.formatIso(DateTime.makeUnsafe(nativeEntry.createdAtMs)),
+                updatedAt: DateTime.formatIso(DateTime.makeUnsafe(nativeEntry.updatedAtMs)),
+                messages,
+                omittedMessageCount: stored.value.length - messages.length,
+                typedMessageCount: typed.length,
+                firstTypedMessage: typed[0]!.text,
+              },
+              source,
+              worktree: yield* rootWorktree(path.resolve(localCwd(candidate.cwd))),
+              windowsCwd: mappedWindowsCwd(nativeEntry.cwd) !== null,
+              ...(nativeScanner.resumeFromHistory ? { resumeFromHistory: true as const } : {}),
+            });
+          }
           const snapshot = yield* readTranscript(
             transcript.filePath,
             identity,

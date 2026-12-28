@@ -102,6 +102,18 @@ describe("mention links", () => {
     expect(mentionLinksJson([], [], mentionLook)).toBe("");
   });
 
+  it("shows each supported model mention's provider logo", () => {
+    const antigravity = {
+      source: "model:antigravity/gemini-pro",
+      label: "Gemini Pro",
+      providerLabel: "Antigravity",
+      driver: "antigravity",
+    };
+    const links = mentionLinksJson([], [...models, antigravity], mentionLook);
+    expect(links).toContain("context-chip-icons/provider-antigravity.png");
+    expect(links).toContain("context-chip-icons/provider-codex.png");
+  });
+
   it("names what a mention's URL opens", () => {
     expect(mentionLinkTarget("$review", skills, models)).toEqual({
       kind: "skill",

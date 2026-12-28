@@ -73,6 +73,7 @@ export type KiroDriverEnv =
 
 export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
   driverKind: DRIVER_KIND,
+  localStorage: { defaults: [".kiro"] },
   metadata: {
     displayName: "Kiro",
     supportsMultipleInstances: true,

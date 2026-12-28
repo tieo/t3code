@@ -158,6 +158,14 @@ for (const { driverKind, svg } of providerLogos) {
   await renderIcon(`provider-${driverKind}`, svg);
 }
 
+const antigravity = {
+  driverKind: "antigravity",
+  tintsIcon: false,
+  accent: "#5b87bf",
+};
+const antigravityLogo = NodePath.join(appDirectory, "assets/antigravity.png");
+NodeFS.copyFileSync(antigravityLogo, NodePath.join(outputDirectory, "provider-antigravity.png"));
+
 const tokens = [...lucideIcons, "skill"].sort();
 const generatedSource = `import type { ImageSourcePropType } from "react-native";\n\nexport const CONTEXT_CHIP_ICON_SOURCES = {\n${tokens
   .map(
@@ -172,13 +180,11 @@ const providerSource = `\nexport const PROVIDER_CHIP_ICONS: Readonly<\n  Record<
       readonly tintsIcon: boolean;
       readonly accent?: string;
     }
-  >\n> = {\n${providerLogos
+  >\n> = {\n${[...providerLogos, antigravity]
     .toSorted((left, right) => left.driverKind.localeCompare(right.driverKind))
     .map(
       ({ driverKind, tintsIcon, accent }) =>
         `  ${driverKind}: {\n    source: require("../../assets/context-chip-icons/provider-${driverKind}.png"),\n    tintsIcon: ${tintsIcon},\n${accent ? `    accent: "${accent}",\n` : ""}  },`,
     )
-    .join(
-      "\n",
-    )}\n  antigravity: {\n    source: require("../../assets/antigravity.png"),\n    tintsIcon: false,\n    accent: "#5b87bf",\n  },\n};\n`;
+    .join("\n")}\n};\n`;
 NodeFS.writeFileSync(generatedModulePath, generatedSource + providerSource);

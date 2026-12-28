@@ -3919,7 +3919,6 @@
   "47e42af053fd291e": ["Tura ", ["count"]],
   "47f95f4de9ad6ad4": "Utworzono wątek",
   "47fc369e9a4a7dd4": "Pełny dostęp do dysku",
-  "47fd65cf7c3ce204": "Wybierz model Antigravity przed wysłaniem.",
   "480022a9b9a61408": "Ten link wygasł lub jest nieprawidłowy",
   "480646ceb98c7163": "Zamknij",
   "48127190ce8060ad": "Dotknij, aby przełączyć; przytrzymaj, aby mówić",
@@ -4568,7 +4567,6 @@
   "53a7e2c8c19a08f3": "Usuń",
   "53aa3165c34a2082": "Skopiuj polecenie",
   "53ae361d4ac01e63": "Rozpocznij z rozwiniętymi lub zwiniętymi plikami przy otwieraniu diffów lub karty Code pull requesta.",
-  "53bacacd1fa6358a": "Zaloguj się do Antigravity w ustawieniach dostawcy przed wysłaniem.",
   "53bd5713144c647c": "Gałąź bazowa",
   "53d1365efb943e75": "Udostępnij wątek gościowi, który ogląda go na żywo w przeglądarce i wysyła wiadomości przez Ciebie zatwierdzane. Zaloguj się do T3 Connect, aby korzystać z linków gości.",
   "53d25c6a8148e181": "Nie udało się usunąć t3",
@@ -5481,6 +5479,7 @@
   "64de83dfff7365ff": "Jego zapisane ustawienia, w tym niestandardowa ścieżka pliku binarnego, zostaną usunięte. Zostanie on również wyłączony.",
   "64de9ca9d84bb8cb": "Powiązanie dociera do jednego komputera i tam się kończy.",
   "64e05c99a5b244fa": "Przypomnienia",
+  "64e4cfb51a198acb": ["Przed wysłaniem zaloguj się do ", ["name"], " w ustawieniach dostawcy."],
   "64e950d19d0040cd": "Nie udało się wyrenderować diagramu.",
   "64f07bc30640ed5c": "Komunikaty commitów oraz tytuły i opisy pull requestów pasują do historii każdego projektu.",
   "64f2986f50b22a79": "Przygotowywanie modelu mowy…",
@@ -6086,6 +6085,7 @@
   "6f09460a39aa7994": "Te dane używają sekretu z innego środowiska. Dodaj tu dostawcę osobno.",
   "6f0b47519a5e3916": "Przekierowanie portów wymaga aplikacji desktopowej.",
   "6f0e108a57a89d78": "Pull requesty niedostępne",
+  "6f1476efa01a2152": ["Przed wysłaniem odśwież modele dla ", ["name"], " w ustawieniach dostawcy."],
   "6f176bfd1cc995af": "Dostawca",
   "6f1987ad33d55517": ["Nasycenie i jasność: ", ["label"]],
   "6f1c7414253a4eeb": "Cofanie dokończenia...",
@@ -7205,6 +7205,7 @@
       }
     ]
   ],
+  "83b03a3d35a0fa8f": ["Przed wysłaniem wybierz model dla ", ["name"], "."],
   "83be7aade7ff6360": "Zalogowano",
   "83c37cddd0c83e83": "Poziom wejścia mikrofonu",
   "83c414f0c86928ae": "Twój pulpit nie obsługuje automatycznego przechwytywania. Zamiast tego będziesz wybierać okno do przechwycenia.",
@@ -7474,7 +7475,6 @@
       }
     ]
   ],
-  "88d8ce135f11e28b": "Zainstaluj Antigravity w ustawieniach dostawcy przed wysłaniem.",
   "88e1a60a5763ae49": "naciśnij",
   "88e63f144acff25e": "Zatrzymaj czytanie",
   "88e95224b094fc59": ["Ten model jest niedostępny w ", ["environment"], ". Wybierz to środowisko, aby osobno wybrać jego model."],
@@ -9860,7 +9860,6 @@
   "b26e42117423d690": "Ponowna próba za",
   "b270daa51cf1d73d": ["Usuń z ", ["environment"]],
   "b288326dbc315f0e": ["Na ", ["labels"]],
-  "b298e5b4f45ba80f": "Żaden z Claude, Codex, Grok Build, GitHub Copilot, Kiro, Antigravity ani fx nie wymienia serwera w swojej konfiguracji.",
   "b29e1856c4aab31f": "Ten komputer",
   "b29e8a539f3e812e": [["seconds"], " s"],
   "b29ec552c308203a": "T3 Code wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
@@ -9881,7 +9880,6 @@
   "b2e5cee0a962b3a5": [["count", "plural", { "few": [["formatted"], " odpowiedzi"], "many": [["formatted"], " odpowiedzi"], "one": [["formatted"], " odpowiedź"], "other": [["formatted"], " odpowiedzi"] }]],
   "b2e781a16a10fab0": "Pamięć rezydentna",
   "b2ee4206eda4da66": "Przełącz prawy panel",
-  "b2ef3cadd5361b90": "Ten model Antigravity nie jest już dostępny. Wybierz inny model.",
   "b2f37d684858e49f": "Nie udało się wyeksportować klucza publicznego DPoP.",
   "b2f4351a8bff7cff": [
     [
@@ -11432,7 +11430,6 @@
   "cee760b7b971a842": [["status", "select", { "completed": "Wysłano wiadomość", "declined": "Odrzucono wysyłanie wiadomości", "failed": "Nie udało się wysłać wiadomości", "inProgress": "Wysyłanie wiadomości", "other": "Wysyłanie wiadomości", "stopped": "Zatrzymano wysyłanie wiadomości" }]],
   "cee91d3bcc035e5b": [["count", "plural", { "=1": "Wygasły kontekst terminala nie zostanie wysłany", "other": "Wygasłe konteksty terminali nie zostaną wysłane" }]],
   "cee9ef2f56b8a6fe": "Wyszukiwanie w projekcie: Przełącz",
-  "ceedf38fa845ab44": "Odśwież modele Antigravity w ustawieniach dostawcy przed wysłaniem.",
   "ceeec3aac269c31b": "Osiągalne z dowolnego miejsca",
   "cef3a9cf24a5aa9a": "Mózg",
   "cef63eba7dc7839b": "Sadzonka",
@@ -11902,6 +11899,7 @@
   "d6d84e82fcee7616": ["Nie udało się przygotować checkoutu ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }]],
   "d6e16bc660376879": ["Wykonywanie · ", ["label"]],
   "d6e51caf0bf1df54": "Zapisano",
+  "d6e9e66d0f4035a7": ["Przed wysłaniem zainstaluj ", ["name"], " w ustawieniach dostawcy."],
   "d6ea3e6e3cae3dbb": "Powiąż komputer",
   "d6f4fc131b68cf58": "Przywróć domyślny prefiks gałęzi",
   "d6fd95d65cb98387": "Mikrofon rozłączony",
@@ -13827,6 +13825,7 @@
   "fb0ed973eddc882d": "Edytuj albo naciśnij Esc, aby anulować",
   "fb12178a63351b29": "Models, in order",
   "fb1e0a1a9e287b2d": "Wymaga logowania",
+  "fb1f7e0e493fc560": ["Ten model nie jest już dostępny dla ", ["name"], ". Wybierz inny model."],
   "fb297f2e39e7f83f": "Połączono lub już dostępne lokalnie na każdym wybranym środowisku.",
   "fb333d76045b519b": "To urządzenie nie jest już dostępne. Otwórz je ponownie, aby kontynuować.",
   "fb3692e31c480e22": "Nagraj dźwięk",

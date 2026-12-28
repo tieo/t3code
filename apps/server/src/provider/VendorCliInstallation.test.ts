@@ -95,6 +95,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.live.each([
+    { driver: "muse" as const, folder: ".local/bin", binary: "muse" },
+    { driver: "opencode" as const, folder: ".opencode/bin", binary: "opencode" },
+  ])("verifies the $driver vendor install on the appended path", ({ driver, folder, binary }) =>
+    Effect.gen(function* () {
+      const { home, service, env, finished } = yield* makeHarness(
+        `mkdir -p "$HOME/${folder}"\ncat > "$HOME/${folder}/${binary}" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/${folder}/${binary}"\n`,
+      );
+      const started = yield* service.start({ driver, env });
+      const done = yield* finished(driver, started.operationId);
+      assert.strictEqual(done.executablePath, `${home}/${folder}/${binary}`);
+      assert.strictEqual(done.phase, "succeeded");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.live("never reruns the script while a usable CLI is on PATH", () =>
     Effect.gen(function* () {
       const { fs, home, service, env, finished } = yield* makeHarness(

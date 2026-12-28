@@ -1,3 +1,4 @@
+// provider-specific: the named branches work around evidence only codex, claude and opencode emit; antigravity and muse reconcile through the generic usage-report paths
 import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -10,7 +11,11 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  exhaustedUsageWindow,
+  isModelScopedUsageWindow,
+  usageWindowMeters,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -158,7 +163,8 @@ interface Job {
   ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
-  readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
+  readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">;
+  readonly meter?: Pick<ServerProvider, "driver" | "models"> | undefined;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
   readonly auth: ServerProvider["auth"] | undefined;
@@ -244,14 +250,15 @@ function reconcileQuota(
         ? exhaustedUsageWindow(provider, now, null)
         : usageLimits.windows.find((candidate) =>
             typeof model === "string"
-              ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
+              ? isModelScopedUsageWindow(candidate, provider.driver) &&
+                usageWindowMeters(candidate, model, provider)
               : candidate.id === model.id,
           );
     // A workspace lists its Go plan and all budgets. A gateway needs an explicit refill.
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
     const reset = Date.parse(window?.resetsAt ?? "");
-    if (!window || window.usedPercent < 100 || reset <= now) {
+    if (!window || window.usedPercent < 100 || window.overageAllowed || reset <= now) {
       if (confirmed) next = undefined;
       continue;
     }
@@ -260,7 +267,7 @@ function reconcileQuota(
       at: confirmedAt,
       auth,
       reset,
-      ...(model !== undefined && { model: typeof model === "string" ? model : window }),
+      ...(model !== undefined && { model: window, meter: provider }),
     };
   }
   return next;
@@ -312,16 +319,12 @@ function limit(account: Account, now: number, until = now) {
 
 function modelBlocked({ modelResets }: Account, model: string | undefined) {
   return (
-    model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
+    model !== undefined &&
+    modelResets
+      .values()
+      .some(({ model: window, meter }) =>
+        typeof window === "object" ? usageWindowMeters(window, model, meter) : window === model,
+      )
   );
 }
 
@@ -575,9 +578,10 @@ const make = Effect.gen(function* () {
       const { usageLimits } = provider;
       if (!usageLimits) continue;
       for (const window of usageLimits.windows) {
-        if (window.usedPercent < 100 || modelResets.has(window.id)) continue;
+        if (window.usedPercent < 100 || window.overageAllowed || modelResets.has(window.id))
+          continue;
         const budget = provider.driver === "opencode" && (window.modelIds || window.providerIds);
-        if (!budget && windowLimitsModel(window, null)) continue;
+        if (!budget && !isModelScopedUsageWindow(window, provider.driver)) continue;
         // Claude can publish a rejected window before the terminal identifies
         // the model. Match both the family and reset before using older evidence.
         if (Date.parse(usageLimits.checkedAt) <= since) {
@@ -588,9 +592,9 @@ const make = Effect.gen(function* () {
               (candidate) =>
                 typeof candidate.model === "string" &&
                 candidate.reset === Date.parse(window.resetsAt ?? "") &&
-                windowLimitsModel(window, candidate.model),
+                usageWindowMeters(window, candidate.model, provider),
             );
-          if (hold) modelResets.set(window.id, { ...hold, model: window });
+          if (hold) modelResets.set(window.id, { ...hold, model: window, meter: provider });
           continue;
         }
         const next = reconcileQuota(
@@ -930,7 +934,13 @@ const make = Effect.gen(function* () {
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+          account.modelResets.set(id, {
+            model: windowId ? { id } : model,
+            meter: source.provider,
+            reset: end,
+            at,
+            auth,
+          });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;

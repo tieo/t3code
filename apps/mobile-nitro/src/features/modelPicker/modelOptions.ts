@@ -1,3 +1,4 @@
+import { providerSendBlock } from "@t3tools/client-runtime/provider-status";
 import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -7,7 +8,7 @@ import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contra
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import { isProviderAvailable, type ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 import {
@@ -143,7 +144,7 @@ function computeModelOptions(
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
-    !(provider.driver === "antigravity" && provider.availability === "unavailable");
+    isProviderAvailable(provider);
 
   for (const provider of config?.providers ?? []) {
     if (!usable(provider)) continue;
@@ -246,7 +247,7 @@ export function withOption(
 
 /**
  * apps/mobile's isModelSelectionUnavailable: the selection's provider is off for the project,
- * barred by policy, or an Antigravity model it can no longer run.
+ * barred by policy, or known to require provider setup.
  */
 export function isModelSelectionUnavailable(
   config: ServerConfig | null,
@@ -281,12 +282,9 @@ export function isModelSelectionUnavailable(
   ) {
     return true;
   }
-  return (
-    driver === "antigravity" &&
-    (!provider ||
-      !provider.installed ||
-      provider.auth.status === "unauthenticated" ||
-      provider.availability === "unavailable" ||
-      !findSelectedModel(provider, selection.model))
-  );
+  // An account that is set up but that the server lists no provider for cannot take a message.
+  if (!provider && driver) {
+    return true;
+  }
+  return providerSendBlock(provider, selection.model) !== null;
 }

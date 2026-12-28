@@ -1,12 +1,10 @@
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { readProviderConfigString } from "@t3tools/client-runtime/provider-settings-form";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { ClaudeSettings, CodexSettings, type ServerSettings } from "@t3tools/contracts/settings";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
-const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
-const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 const SAFE_SHELL_BINARY_PATTERN = /^[A-Za-z0-9_./:\\-]+$/;
 
 function quoteProviderBinary(
@@ -40,7 +38,6 @@ export function getOnboardingProviderState(provider: ServerProvider | undefined)
   return "attention";
 }
 
-/** The terminal sign-in command for Claude Code and Codex; other agents have none. */
 export function resolveOnboardingProviderLoginCommand(
   provider: ServerProvider,
   settings: ServerSettings,
@@ -48,17 +45,11 @@ export function resolveOnboardingProviderLoginCommand(
 ): string | null {
   const instance = settings.providerInstances[provider.instanceId];
 
-  if (provider.driver === "claudeAgent") {
-    const config = decodeClaudeSettings(instance?.config ?? {});
-    const binaryPath = Option.isSome(config) ? config.value.binaryPath : "claude";
-    return `${quoteProviderBinary(binaryPath, "claude", platform)} auth login`;
+  const login = providerClients.get(provider.driver)?.terminalLogin;
+  if (login === undefined || readProviderConfigString(instance?.config, "serverUrl").trim()) {
+    return null;
   }
-
-  if (provider.driver === "codex") {
-    const config = decodeCodexSettings(instance?.config ?? {});
-    const binaryPath = Option.isSome(config) ? config.value.binaryPath : "codex";
-    return `${quoteProviderBinary(binaryPath, "codex", platform)} login`;
-  }
-
-  return null;
+  const binaryPath =
+    readProviderConfigString(instance?.config, "binaryPath").trim() || login.binary;
+  return [quoteProviderBinary(binaryPath, login.binary, platform), ...login.args].join(" ");
 }
