@@ -122,7 +122,8 @@ import * as ModelRequestStore from "./ModelRequestStore.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 
-/** Estimated resident bytes per live provider process, by driver. Muse serve processes run largest. */
+/** Estimated resident bytes per live provider process, by driver. Muse serve processes run largest.
+// provider-specific: resident-size overrides are measured per driver and only Muse serve is measured today; every other driver takes the default */
 const RESIDENT_PROVIDER_BYTES_BY_DRIVER: Readonly<Record<string, number>> = {
   muse: 512 * 1024 * 1024,
 };
