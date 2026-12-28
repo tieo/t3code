@@ -134,10 +134,9 @@ export function attentionDeck(
       if (
         source.attention.kind === "input" &&
         latestRun.status === "completed" &&
-        !pending &&
+        source.pendingRuntimeRequest?.kind !== "user_input" &&
         waits.length === 0 &&
-        !thread.hasActionableProposedPlan &&
-        !thread.pendingGuestMessageCount
+        !thread.hasActionableProposedPlan
       )
         add("input", preview);
     }
