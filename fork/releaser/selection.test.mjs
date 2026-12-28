@@ -254,7 +254,7 @@ test("each release step asks a quarter above its recorded peaks, held at the sli
 
 test("checks ask follows measured peaks, not its own historical asks", () => {
   const { checksMemAsk } = selection;
-  const run = (peakGB) => ({ label: "fork-checks", peakGB });
+  const run = (peakGB, extra = {}) => ({ label: "fork-checks", peakGB, ...extra });
   // Two measured peaks at 10.4 GiB beat a stale 16 GiB ask on record.
   NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12), 13);
   // One peak is not a measurement yet: recorded asks still stand.
@@ -262,6 +262,54 @@ test("checks ask follows measured peaks, not its own historical asks", () => {
   NodeAssert.equal(checksMemAsk([], [9, 11], 12), 11);
   NodeAssert.equal(checksMemAsk([], [], 12), 12);
   NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12, 12), 12);
+});
+
+test("checks ask keeps its floor across tiny-diff streaks and recovers from cap-hit OOMs", () => {
+  // state:svc.capacity=room,memory-full
+  const { checksMemAsk, stepMem } = selection;
+  const checkRun = (peakGB, extra = {}) => ({ label: "fork-checks-2828e3e", peakGB, ...extra });
+
+  // Seven small single-file releases (1.44 to 1.89 GiB) must not drop the ask to 2.5 GiB.
+  const tinyStreak = [1.51, 1.44, 1.67, 1.67, 1.88, 1.89, 1.47].map((peak) => checkRun(peak));
+  NodeAssert.equal(checksMemAsk(tinyStreak, [12], 12), 8);
+  // A smaller batch slice ceiling still caps the floor.
+  NodeAssert.equal(checksMemAsk(tinyStreak, [12], 12, 6), 6);
+
+  // Five small runs do not push a recent 9.29 GiB peak out of the 10-run checks window.
+  NodeAssert.equal(checksMemAsk([checkRun(9.29), ...tinyStreak.slice(0, 5)], [], 12), 12);
+
+  // A run that died at its 3.75 GiB cgroup cap must not be treated as a 3.75 GiB peak.
+  const capped = checkRun(3.75, { memoryLimitGiB: 3.75, code: 1 });
+  NodeAssert.equal(checksMemAsk([checkRun(1.88), capped], [], 12), 12);
+  // An explicit job OOM jumps back to at least fallback even with only one record.
+  NodeAssert.equal(
+    checksMemAsk([checkRun(2.9, { memoryLimitGiB: 3.75, code: 137, oomScope: "job" })], [5], 12),
+    12,
+  );
+  // A run that succeeded right under its cap is a valid peak, not a cap-hit failure.
+  NodeAssert.equal(
+    stepMem(
+      [
+        { label: "fork-archive", peakGB: 5, memoryLimitGiB: 8, code: 0 },
+        { label: "fork-archive", peakGB: 5.8, memoryLimitGiB: 6, code: 0 },
+      ],
+      "archive",
+      8,
+    ),
+    7.5,
+  );
+  // Another release step hitting its cgroup cap escalates past the hit cap.
+  NodeAssert.equal(
+    stepMem(
+      [
+        { label: "fork-archive", peakGB: 5, code: 0 },
+        { label: "fork-archive", peakGB: 11.9, memoryLimitGiB: 12, code: 137 },
+      ],
+      "archive",
+      8,
+    ),
+    15,
+  );
 });
 
 test("a step asks a GiB less than its batch slice holds at most", () => {

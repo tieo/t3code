@@ -1429,7 +1429,15 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
   }
   const records = runsText.split("\n").flatMap((line) => {
     try {
-      return [JSON.parse(line) as { label?: string; peakGB?: number }];
+      return [
+        JSON.parse(line) as {
+          label?: string;
+          peakGB?: number;
+          memoryLimitGiB?: number;
+          code?: number;
+          oomScope?: string;
+        },
+      ];
     } catch {
       return [];
     }
