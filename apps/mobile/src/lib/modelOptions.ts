@@ -17,7 +17,10 @@ import { type ModelCapabilities, PROVIDER_DISPLAY_NAMES } from "@t3tools/contrac
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { isProviderAvailable, type ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  type ServerConfig as T3ServerConfig,
+} from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
