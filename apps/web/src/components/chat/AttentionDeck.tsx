@@ -16,7 +16,17 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
-import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, ListIcon } from "lucide-react";
+import {
+  AlarmClockIcon,
+  AlarmClockOffIcon,
+  ArrowRightIcon,
+  ArrowUpIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+  ClockIcon,
+  ListIcon,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -34,9 +44,10 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Textarea } from "../ui/textarea";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
 import { ApprovalCard } from "./TimelinePendingApprovalRow";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
@@ -325,19 +336,57 @@ function CardDetail({
           {thread.title}
         </button>
         {card.snoozed ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!allowed}
-            onClick={() => void triage("wake")}
-          >{gt`Unsnooze`}</Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={gt`Unsnooze`}
+                  disabled={!allowed}
+                  onClick={() => void triage("wake")}
+                />
+              }
+            >
+              <AlarmClockOffIcon className="size-4" aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipPopup>{gt`Unsnooze`}</TooltipPopup>
+          </Tooltip>
         ) : canSnooze(thread, { now }) ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!allowed}
-            onClick={() => void triage("snooze")}
-          >{gt`Snooze thread`}</Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={gt`Snooze thread`}
+                  disabled={!allowed}
+                  onClick={() => void triage("snooze")}
+                />
+              }
+            >
+              <AlarmClockIcon className="size-4" aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipPopup>{gt`Snooze thread`}</TooltipPopup>
+          </Tooltip>
+        ) : null}
+        {card.kind === "result" || card.kind === "failure" ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={gt`Settle`}
+                  disabled={!allowed || sending || !!reply.trim()}
+                  onClick={() => void triage("settle")}
+                />
+              }
+            >
+              <CircleCheckIcon className="size-4" aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipPopup>{gt`Settle`}</TooltipPopup>
+          </Tooltip>
         ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
@@ -387,62 +436,113 @@ function CardDetail({
         </div>
       </div>
       {card.guest ? null : (
-        <div className="border-t p-3">
-          <div className="mx-auto flex max-w-5xl flex-wrap items-end gap-2">
-            {question && question.allowCustomAnswer !== false ? (
-              <div className="min-w-48 flex-1">
-                <Textarea
-                  rows={2}
-                  placeholder={gt`Your answer`}
-                  aria-label={gt`Your answer`}
-                  disabled={disabled}
-                  value={draft.activePendingProgress?.customAnswer ?? ""}
-                  onChange={(event) =>
-                    handlers.onChangeActivePendingUserInputCustomAnswer(
-                      question.id,
-                      event.target.value,
-                    )
-                  }
-                />
+        <div className="px-3 pb-3 pt-2 sm:px-6">
+          <ComposerSurface.Shell>
+            <ComposerSurface.Host>
+              <div className={composerMainSurfaceClassName("flex items-end gap-2 px-2 py-1.5")}>
+                {question ? (
+                  <>
+                    {question.allowCustomAnswer !== false ? (
+                      <textarea
+                        rows={1}
+                        className="max-h-36 min-h-9 w-full flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-50"
+                        placeholder={gt`Your answer`}
+                        aria-label={gt`Your answer`}
+                        disabled={disabled}
+                        value={draft.activePendingProgress?.customAnswer ?? ""}
+                        onChange={(event) =>
+                          handlers.onChangeActivePendingUserInputCustomAnswer(
+                            question.id,
+                            event.target.value,
+                          )
+                        }
+                        onKeyDown={(event) => {
+                          if (
+                            event.key !== "Enter" ||
+                            event.shiftKey ||
+                            event.nativeEvent.isComposing
+                          )
+                            return;
+                          const blocked =
+                            disabled ||
+                            missing === questionIndex ||
+                            (!draft.activePendingResolvedAnswers && missing === null);
+                          if (blocked) return;
+                          event.preventDefault();
+                          handlers.onAdvanceActivePendingUserInput();
+                        }}
+                      />
+                    ) : (
+                      <div className="flex-1" />
+                    )}
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            size="icon-sm"
+                            aria-label={missing === null ? gt`Submit answers` : gt`Next question`}
+                            disabled={
+                              disabled ||
+                              missing === questionIndex ||
+                              (!draft.activePendingResolvedAnswers && missing === null)
+                            }
+                            onClick={handlers.onAdvanceActivePendingUserInput}
+                          />
+                        }
+                      >
+                        {missing === null ? (
+                          <ArrowUpIcon className="size-4" aria-hidden="true" />
+                        ) : (
+                          <ArrowRightIcon className="size-4" aria-hidden="true" />
+                        )}
+                      </TooltipTrigger>
+                      <TooltipPopup>
+                        {missing === null ? gt`Submit answers` : gt`Next question`}
+                      </TooltipPopup>
+                    </Tooltip>
+                  </>
+                ) : (
+                  <>
+                    <textarea
+                      rows={1}
+                      className="max-h-36 min-h-9 w-full flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-50"
+                      placeholder={gt`Reply`}
+                      aria-label={gt`Reply`}
+                      value={reply}
+                      disabled={!allowed || sending}
+                      onChange={(event) => onReply(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key !== "Enter" ||
+                          event.shiftKey ||
+                          event.nativeEvent.isComposing
+                        )
+                          return;
+                        if (!allowed || sending || !reply.trim()) return;
+                        event.preventDefault();
+                        void send();
+                      }}
+                    />
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            size="icon-sm"
+                            aria-label={gt`Send`}
+                            disabled={!allowed || sending || !reply.trim()}
+                            onClick={() => void send()}
+                          />
+                        }
+                      >
+                        <ArrowUpIcon className="size-4" aria-hidden="true" />
+                      </TooltipTrigger>
+                      <TooltipPopup>{gt`Send`}</TooltipPopup>
+                    </Tooltip>
+                  </>
+                )}
               </div>
-            ) : null}
-            {question ? (
-              <Button
-                disabled={
-                  disabled ||
-                  missing === questionIndex ||
-                  (!draft.activePendingResolvedAnswers && missing === null)
-                }
-                onClick={handlers.onAdvanceActivePendingUserInput}
-              >
-                {missing === null ? gt`Submit answers` : gt`Next question`}
-              </Button>
-            ) : (
-              <>
-                <div className="min-w-40 flex-1">
-                  <Textarea
-                    rows={2}
-                    placeholder={gt`Reply`}
-                    aria-label={gt`Reply`}
-                    value={reply}
-                    disabled={!allowed || sending}
-                    onChange={(event) => onReply(event.target.value)}
-                  />
-                </div>
-                <Button
-                  disabled={!allowed || sending || !reply.trim()}
-                  onClick={() => void send()}
-                >{gt`Send`}</Button>
-                {card.kind === "result" || card.kind === "failure" ? (
-                  <Button
-                    variant="outline"
-                    disabled={!allowed || sending || !!reply.trim()}
-                    onClick={() => void triage("settle")}
-                  >{gt`Settle`}</Button>
-                ) : null}
-              </>
-            )}
-          </div>
+            </ComposerSurface.Host>
+          </ComposerSurface.Shell>
         </div>
       )}
     </>

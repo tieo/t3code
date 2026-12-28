@@ -1,4 +1,6 @@
 import { cardsDeckAtom } from "../../state/attention-deck.ts";
+import { Composer } from "./Composer.tsx";
+import { MessageMarkdown } from "./MessageMarkdown.tsx";
 import { GuestMessageContent } from "./Timeline.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -10,7 +12,6 @@ import {
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -18,7 +19,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -28,20 +29,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { settleThread, snoozeThread, unsnoozeThread } from "../home/threadListActions.ts";
-import { PendingApprovalCard, PendingUserInputCard, RequestField } from "./RequestCards.tsx";
-
-export function CardsButton(props: { scope: ScopedThreadRef }) {
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const m = useMessages();
-  return (
-    <Button
-      fullWidth
-      label={m(msg("Cards"))}
-      icon="square.stack.3d.up"
-      onPress={() => navigation.push("Cards", props.scope)}
-    />
-  );
-}
+import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 
 export function CardsScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -54,7 +42,6 @@ export function CardsScreen() {
   const [now] = useState(() => new Date().toISOString());
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
-  const [replies, setReplies] = useState<Record<string, string>>({});
   const [previous, setPrevious] = useState(deck);
   const { card, items, index, snoozedCount } = attentionPage(deck, key, snoozed, previous);
   if (card && !deck.loading && card.key !== key) setKey(card.key);
@@ -89,15 +76,19 @@ export function CardsScreen() {
       <View
         layout={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
       >
-        <Button
-          compact
-          tone="text"
-          label={snoozed ? m(msg("Cards")) : m(msg`Snoozed ${{ count: snoozedCount }}`)}
-          onPress={() => {
-            setKey(null);
-            setSnoozed(!snoozed);
-          }}
-        />
+        {snoozedCount > 0 || snoozed ? (
+          <Button
+            compact
+            tone="text"
+            label={snoozed ? m(msg("Cards")) : m(msg`Snoozed ${{ count: snoozedCount }}`)}
+            onPress={() => {
+              setKey(null);
+              setSnoozed(!snoozed);
+            }}
+          />
+        ) : (
+          <View />
+        )}
         {card ? (
           <View layout={{ flexDirection: "row", alignItems: "center" }}>
             <Pressable
@@ -168,20 +159,53 @@ export function CardsScreen() {
       ) : null}
       {card ? (
         <>
-          <Pressable
-            onPress={() =>
-              navigation.push("Thread", {
-                environmentId: card.environmentId,
-                threadId: card.threadId,
-                title: card.title,
-                subtitle: "",
-              })
-            }
-          >
-            <Text fontSize={14} color={theme.primaryText} numberOfLines={1}>
-              {card.title}
-            </Text>
-          </Pressable>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Pressable
+              layout={{ flex: 1 }}
+              onPress={() =>
+                navigation.push("Thread", {
+                  environmentId: card.environmentId,
+                  threadId: card.threadId,
+                  title: card.title,
+                  subtitle: "",
+                })
+              }
+            >
+              <Text fontSize={14} color={theme.primaryText} numberOfLines={1}>
+                {card.title}
+              </Text>
+            </Pressable>
+            {canOperate ? (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                {card.snoozed ? (
+                  <Pressable
+                    layout={{ padding: 10 }}
+                    accessibilityTitle={m(msg("Unsnooze"))}
+                    onPress={() => void unsnoozeThread(card.thread)}
+                  >
+                    <Icon name="clock" size={18} color={theme.icon} />
+                  </Pressable>
+                ) : canSnooze(card.thread, { now }) ? (
+                  <Pressable
+                    layout={{ padding: 10 }}
+                    accessibilityTitle={m(msg("Snooze thread"))}
+                    onPress={() => void snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)}
+                  >
+                    <Icon name="clock" size={18} color={theme.icon} />
+                  </Pressable>
+                ) : null}
+                {card.kind === "failure" || card.kind === "result" ? (
+                  <Pressable
+                    layout={{ padding: 10 }}
+                    accessibilityTitle={m(msg("Settle"))}
+                    onPress={() => void settleThread(card.thread)}
+                  >
+                    <Icon name="checkmark" size={18} color={theme.icon} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
           <KeyboardInset key={card.key} layout={{ flex: 1 }}>
             {card.kind === "question" && question ? (
               <PendingUserInputCard
@@ -202,48 +226,31 @@ export function CardsScreen() {
                 }}
               />
             ) : (
-              <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
-                <ScrollViewContent layout={{ gap: 12 }}>
-                  {card.guest ? (
-                    <GuestMessageContent
-                      threadRef={card}
-                      guestName={card.guest.name ?? m(msg("Guest"))}
-                      message={card.guest.message}
-                    />
-                  ) : card.kind === "approval" && approval ? (
-                    <PendingApprovalCard
-                      threadRef={card}
-                      approval={approval}
-                      canOperate={canOperate}
-                    />
-                  ) : (
-                    <Reply
-                      card={card}
-                      canOperate={canOperate}
-                      reply={replies[card.key] ?? ""}
-                      onReply={(text) =>
-                        setReplies((current) => ({ ...current, [card.key]: text }))
-                      }
-                    />
-                  )}
-                </ScrollViewContent>
-              </ScrollView>
+              <>
+                <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
+                  <ScrollViewContent layout={{ gap: 12 }}>
+                    {card.guest ? (
+                      <GuestMessageContent
+                        threadRef={card}
+                        guestName={card.guest.name ?? m(msg("Guest"))}
+                        message={card.guest.message}
+                      />
+                    ) : card.kind === "approval" && approval ? (
+                      <PendingApprovalCard
+                        threadRef={card}
+                        approval={approval}
+                        canOperate={canOperate}
+                      />
+                    ) : (
+                      <ResultMarkdown card={card} />
+                    )}
+                  </ScrollViewContent>
+                </ScrollView>
+                {!card.guest && !(card.kind === "approval" && approval) ? (
+                  <Composer threadRef={card} bottomInset={0} />
+                ) : null}
+              </>
             )}
-            <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
-              {canOperate &&
-                (card.snoozed ? (
-                  <Button
-                    label={m(msg("Unsnooze"))}
-                    onPress={() => void unsnoozeThread(card.thread)}
-                  />
-                ) : canSnooze(card.thread, { now }) ? (
-                  <Button
-                    tone="text"
-                    label={m(msg("Snooze thread"))}
-                    onPress={() => void snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)}
-                  />
-                ) : null)}
-            </View>
           </KeyboardInset>
         </>
       ) : (
@@ -259,70 +266,10 @@ export function CardsScreen() {
   );
 }
 
-function Reply({
-  card,
-  reply,
-  onReply,
-  canOperate,
-}: {
-  card: AttentionCard;
-  reply: string;
-  onReply: (text: string) => void;
-  canOperate: boolean;
-}) {
-  const theme = useTheme();
-  const m = useMessages();
+function ResultMarkdown({ card }: { card: AttentionCard }) {
   useAtomMount(environmentThreadDetails.threadAtom(card));
   const body = useAtomValue(
     useMemo(() => createAttentionTextAtom(card, environmentThreadDetails), [card]),
   );
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState(false);
-  const [version, setVersion] = useState(0);
-  const send = async () => {
-    setSending(true);
-    setError(false);
-    const result = await sendMessage({
-      environmentId: card.environmentId,
-      threadId: card.threadId,
-      text: reply.trim(),
-      followUp: "queue",
-    });
-    if (result?._tag === "Success") {
-      onReply("");
-      setVersion((v) => v + 1);
-    } else setError(true);
-    setSending(false);
-  };
-  return (
-    <>
-      <Text fontSize={16} color={theme.foreground}>
-        {body}
-      </Text>
-      <RequestField
-        key={version}
-        placeholder={m(msg("Reply"))}
-        defaultValue={reply}
-        editable={canOperate && !sending}
-        onChange={onReply}
-      />
-      <Button
-        label={m(msg("Send"))}
-        disabled={!reply.trim() || sending || !canOperate}
-        onPress={() => void send()}
-      />
-      {canOperate && (card.kind === "failure" || card.kind === "result") ? (
-        <Button
-          label={m(msg("Settle"))}
-          disabled={sending || !!reply.trim()}
-          onPress={() => void settleThread(card.thread)}
-        />
-      ) : null}
-      {error ? (
-        <Text fontSize={14} color={theme.danger}>
-          {m(msg("Could not send message"))}
-        </Text>
-      ) : null}
-    </>
-  );
+  return <MessageMarkdown threadRef={card} text={body} />;
 }

@@ -1,7 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { attentionDeck } from "@t3tools/client-runtime/state/attention-deck";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -90,6 +90,71 @@ it("keeps the fourth answer while finding missing questions within its own reque
     await expect.element(page.getByRole("button", { name: "Submit answers" })).toBeEnabled();
     await next.click();
     await expect.element(answer).toHaveValue("");
+  } finally {
+    registry.dispose();
+  }
+});
+
+// state:ui.content=ready,empty
+it("renders Markdown and composer icon controls for result cards", async () => {
+  const base = makeThreadFixture();
+  const runId = RunId.make("result-1");
+  const thread = {
+    ...base,
+    title: "Real Markdown result card",
+    latestRun: {
+      runId,
+      status: "completed" as const,
+      requestedAt: base.createdAt,
+      startedAt: base.createdAt,
+      completedAt: base.createdAt,
+      assistantMessageId: null,
+      errorMessage: null,
+    },
+    source: {
+      ...base.source,
+      latestRunId: runId,
+      latestRunCompletedAt: base.source.createdAt,
+      attention: {
+        kind: "result" as const,
+        runId,
+        sourceRunId: runId,
+        summary: "**Cards** verified on `b4162f86b0a`",
+      },
+      settledAt: null,
+      settledOverride: null,
+    },
+  };
+  const deck = attentionDeck([thread], () => null, thread.createdAt);
+  const registry = AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(
+        environmentSession.sessionStateAtom(thread.environmentId),
+        AsyncResult.success({
+          authenticated: true,
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "test",
+          },
+          scopes: [AuthOrchestrationOperateScope],
+        }),
+      ),
+    ],
+  });
+  try {
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <AttentionDeckView deck={deck} onClose={() => {}} />
+      </RegistryContext>,
+    );
+    await expect.element(page.getByRole("textbox", { name: "Reply" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Send" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Settle" })).toBeEnabled();
+    expect(document.querySelector("[data-slot='composer-shell']")).not.toBeNull();
+    expect(document.querySelector("strong")?.textContent).toBe("Cards");
+    expect(document.querySelector("code")?.textContent).toBe("b4162f86b0a");
   } finally {
     registry.dispose();
   }
