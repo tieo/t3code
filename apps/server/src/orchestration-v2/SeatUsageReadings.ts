@@ -1,6 +1,7 @@
 import {
   quotaEpochSupersedesLimit,
   SEAT_READINGS_FRESH_MS,
+  seatModelsMayShareQuota,
   seatWindowMeters,
   type ThreadUsageLimit,
 } from "@t3tools/shared/usageLimits";
@@ -17,6 +18,24 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 
 const REFRESH_TIMEOUT = "20 seconds";
 const REFRESH_BACKOFF_MS = 5 * 60_000;
+
+/**
+ * Whether a usage-limit failure on `limitedModel` of `seat` also blocks `model`.
+ * Separate quota buckets (such as Antigravity's Gemini vs 3p Claude/GPT pools, or
+ * model/provider-scoped windows that do not overlap `model`) stay independent.
+ */
+export function seatLimitAppliesToModel(
+  seat: Pick<ServerProvider, "driver" | "models" | "usageLimits">,
+  limitedModel: string,
+  model: string,
+): boolean {
+  if (limitedModel === model) return true;
+  if (!seatModelsMayShareQuota(seat, limitedModel, model)) return false;
+  const windows = seat.usageLimits?.windows ?? [];
+  const metering = windows.filter((window) => seatWindowMeters(seat, window, limitedModel));
+  if (metering.length === 0) return true;
+  return metering.some((window) => seatWindowMeters(seat, window, model));
+}
 
 /** The seat's readings show a window metering `model` spent and not yet reset. */
 function seatSpentFor(provider: ServerProvider, model: string, nowMs: number): boolean {
@@ -64,6 +83,11 @@ export function seatLimitReading(
 /** Reads a seat's usage readings for the orchestrator; without readings nothing reads as spent. */
 export class SeatUsageReadings extends Context.Reference<{
   readonly spent: (instanceId: ProviderInstanceId, model: string) => Effect.Effect<boolean>;
+  readonly sharesQuota: (
+    instanceId: ProviderInstanceId,
+    limitedModel: string,
+    model: string,
+  ) => Effect.Effect<boolean>;
   readonly supersedes: (
     limit: ThreadUsageLimit & { readonly instanceId: ProviderInstanceId },
   ) => Effect.Effect<boolean>;
@@ -78,6 +102,7 @@ export class SeatUsageReadings extends Context.Reference<{
 }>("t3/orchestration-v2/SeatUsageReadings", {
   defaultValue: () => ({
     spent: () => Effect.succeed(false),
+    sharesQuota: () => Effect.succeed(true),
     supersedes: () => Effect.succeed(false),
     spentUntil: () => Effect.undefined,
   }),
@@ -139,6 +164,13 @@ export const layer = Layer.effect(
           seatSpentFor(seat, model, DateTime.toEpochMillis(yield* DateTime.now))
         );
       }),
+      sharesQuota: Effect.fn("SeatUsageReadings.sharesQuota")(
+        function* (instanceId, limitedModel, model) {
+          if (limitedModel === model) return true;
+          const seat = yield* provider(instanceId);
+          return seat === undefined || seatLimitAppliesToModel(seat, limitedModel, model);
+        },
+      ),
       supersedes: Effect.fn("SeatUsageReadings.supersedes")(function* (limit) {
         const seat = yield* provider(limit.instanceId);
         if (seat === undefined) return false;
