@@ -108,6 +108,28 @@ describe("seatLimitReading on Antigravity's separate buckets", () => {
       seatName: "Antigravity",
     });
   });
+
+  it.effect("separates Antigravity quota buckets in sharesQuota", () =>
+    Effect.gen(function* () {
+      const readingsService = yield* SeatUsageReadings.SeatUsageReadings;
+      const agy = ProviderInstanceId.make("antigravity");
+      assert.isFalse(yield* readingsService.sharesQuota(agy, "claude-opus-5-5", "gemini-4-neon"));
+      assert.isTrue(
+        yield* readingsService.sharesQuota(agy, "claude-opus-5-5", "claude-sonnet-5-5"),
+      );
+      assert.isTrue(yield* readingsService.sharesQuota(agy, "gemini-4-neon", "gemini-4-carbon"));
+    }).pipe(
+      Effect.provide(
+        SeatUsageReadings.layer.pipe(
+          Layer.provide(
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([live]),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
 });
 
 describe("SeatUsageReadings.spentUntil", () => {

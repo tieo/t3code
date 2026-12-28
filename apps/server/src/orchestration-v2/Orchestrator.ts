@@ -1780,11 +1780,17 @@ function runsFollowingOffLimitedInstance(
   leftSelection: ModelSelection,
   target: ModelSelection,
   automatic: boolean,
+  targetSharesQuotaWithLeft = true,
 ): ReadonlyArray<OrchestrationV2Run> {
   const left = leftSelection.instanceId;
   const sameSeat = target.instanceId === left;
-  // A user's pick of another model on the seat keeps the runs queued for it.
-  if (sameSeat && (target.model === leftSelection.model || !automatic)) return [];
+  // A user's pick of another model in the same quota pool on the seat keeps the runs queued for it.
+  if (
+    sameSeat &&
+    (target.model === leftSelection.model || (!automatic && targetSharesQuotaWithLeft))
+  ) {
+    return [];
+  }
   const pinned = projection.runs.filter(
     (run) =>
       run.status === "queued" &&
@@ -1797,11 +1803,14 @@ function runsFollowingOffLimitedInstance(
   );
   if (pinned.length === 0 || automatic) return pinned;
   const latest = latestExecutedRun(projection.runs);
-  return latest?.status === "failed" &&
+  if (
+    latest?.status === "failed" &&
     latest.providerInstanceId === left &&
     queueUsageLimitedRun(projection, left) !== null
-    ? pinned
-    : [];
+  ) {
+    return pinned;
+  }
+  return pinned.filter((run) => run.queueHeld === true && run.queueHoldReason === "usageLimit");
 }
 
 /**
@@ -3836,20 +3845,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             queuedRun.providerInstanceId,
             heldLikeAutomatic ? queueCheckAt : undefined,
           );
+      const blockingLimitRun =
+        limitedRun !== null &&
+        (limitedRun.modelSelection.model === queuedRun.modelSelection.model ||
+          (yield* seatUsage.sharesQuota(
+            limitedRun.providerInstanceId,
+            limitedRun.modelSelection.model,
+            queuedRun.modelSelection.model,
+          )))
+          ? limitedRun
+          : null;
       const oldReset =
-        limitedRun !== null && limitedRun.id !== latestExecutedRun(projection.runs)?.id
-          ? latestRootProviderFailure(limitedRun, projection.turnItems)?.resetAt
+        blockingLimitRun !== null && blockingLimitRun.id !== latestExecutedRun(projection.runs)?.id
+          ? latestRootProviderFailure(blockingLimitRun, projection.turnItems)?.resetAt
           : undefined;
       const superseded =
         oldReset != null &&
-        limitedRun?.completedAt != null &&
+        blockingLimitRun?.completedAt != null &&
         (yield* seatUsage.supersedes({
-          instanceId: limitedRun.providerInstanceId,
-          model: limitedRun.modelSelection.model,
+          instanceId: blockingLimitRun.providerInstanceId,
+          model: blockingLimitRun.modelSelection.model,
           resetAt: oldReset,
-          failedAt: DateTime.formatIso(limitedRun.completedAt),
+          failedAt: DateTime.formatIso(blockingLimitRun.completedAt),
         }));
-      if (limitedRun !== null && !superseded) {
+      if (blockingLimitRun !== null && !superseded) {
         const bufferedWakeIds = new Set(
           projection.messages.filter(isBufferedProviderNotification).map((message) => message.id),
         );
@@ -3861,19 +3880,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         if (runsToHold.length > 0) {
           yield* writeSystemEvents(
-            runsToHold.map((run) => ({
-              type: "run.updated" as const,
-              threadId,
-              runId: run.id,
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: queueCheckAt,
-              payload: {
-                ...run,
-                queueHeld: true,
-                queueHoldReason: "usageLimit" as const,
-                queueHeldAt: queueCheckAt,
-              },
-            })),
+            runsToHold.map((run) => {
+              const target =
+                run.id === storedQueuedRun.id &&
+                !modelSelectionsEqual(run.modelSelection, queuedRun.modelSelection)
+                  ? runOnSelection(run, queuedRun.modelSelection)
+                  : run;
+              return {
+                type: "run.updated" as const,
+                threadId,
+                runId: run.id,
+                providerInstanceId: target.providerInstanceId,
+                occurredAt: queueCheckAt,
+                payload: {
+                  ...target,
+                  queueHeld: true,
+                  queueHoldReason: "usageLimit" as const,
+                  queueHeldAt: queueCheckAt,
+                },
+              };
+            }),
           );
         }
         return;
@@ -3915,11 +3941,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.projectId,
         queuedRun.providerInstanceId,
       );
+      const usageLimitSharesQuota =
+        failureClass !== "usage_limit" ||
+        failedRun === null ||
+        failedRun.modelSelection.model === queuedRun.modelSelection.model ||
+        (yield* seatUsage.sharesQuota(
+          failedRun.providerInstanceId,
+          failedRun.modelSelection.model,
+          queuedRun.modelSelection.model,
+        ));
       const providerFailed =
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         !(oversized && queuedRun.freshContext === true) &&
-        failedRun?.providerInstanceId === queuedRun.providerInstanceId;
+        failedRun?.providerInstanceId === queuedRun.providerInstanceId &&
+        usageLimitSharesQuota;
       if (worktreeMissing || instanceDisabled || providerFailed) {
         // Holding the next fresh occurrence blocks every later tick of the same task.
         const failedTaskId =
@@ -4811,11 +4847,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : [];
       // A queued run starting on another instance moves the thread off a limited one, and the
       // runs pinned there follow it.
+      const followingSharesQuota =
+        projection.thread.modelSelection.instanceId === queuedRun.modelSelection.instanceId &&
+        projection.thread.modelSelection.model !== queuedRun.modelSelection.model
+          ? yield* seatUsage.sharesQuota(
+              queuedRun.modelSelection.instanceId,
+              projection.thread.modelSelection.model,
+              queuedRun.modelSelection.model,
+            )
+          : true;
       const followingRuns = runsFollowingOffLimitedInstance(
         projection,
         projection.thread.modelSelection,
         queuedRun.modelSelection,
         false,
+        followingSharesQuota,
       ).filter((run) => run.id !== queuedRun.id);
       yield* writeSystemEvents(
         [
@@ -8892,54 +8938,77 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // The thread leaves the selection it runs on; a pending pick is where it goes.
       const leftSelection = automatic ?? thread.modelSelection;
       const left = leftSelection.instanceId;
-      const { runs } =
-        left === command.modelSelection.instanceId &&
-        (automatic === undefined || leftSelection.model === command.modelSelection.model)
-          ? { runs: [] }
-          : yield* loadProjectionForCommand(command, ["runs"], { runStatuses: ["queued"] });
-      const pinnedIds = runs.flatMap((run) =>
-        run.modelSelection.instanceId === left ? [run.userMessageId] : [],
-      );
-      const latest =
-        pinnedIds.length > 0 && automatic === undefined
-          ? (yield* loadProjectionForCommand(command, ["runs"], {
-              runStatuses: [],
-              includeLatestExecutedRun: true,
-            })).runs[0]
-          : undefined;
-      const following =
-        pinnedIds.length === 0
-          ? []
-          : runsFollowingOffLimitedInstance(
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      if (runs.length > 0) {
+        const queuedMessageIds = runs.map((run) => run.userMessageId);
+        const targetSharesQuotaWithLeft =
+          left === command.modelSelection.instanceId &&
+          leftSelection.model !== command.modelSelection.model &&
+          automatic === undefined
+            ? yield* seatUsage.sharesQuota(left, leftSelection.model, command.modelSelection.model)
+            : true;
+        const canMovePinned =
+          left !== command.modelSelection.instanceId ||
+          (leftSelection.model !== command.modelSelection.model &&
+            (automatic !== undefined || !targetSharesQuotaWithLeft));
+        const hasPinnedOnLeft =
+          canMovePinned && runs.some((run) => run.modelSelection.instanceId === left);
+        const latest =
+          hasPinnedOnLeft && automatic === undefined
+            ? (yield* loadProjectionForCommand(command, ["runs"], {
+                runStatuses: [],
+                includeLatestExecutedRun: true,
+              })).runs[0]
+            : undefined;
+        const [{ messages }, limitProjection] = yield* Effect.all([
+          loadProjectionForCommand(command, ["messages"], {
+            messageIds: queuedMessageIds,
+          }),
+          latest === undefined
+            ? Effect.succeed({ turnItems: [], providerSessions: [] })
+            : loadProjectionForCommand(command, ["turnItems", "providerSessions"], {
+                turnItemTypes: ["error"],
+                turnItemStatuses: ["failed"],
+                turnItemRunId: latest.id,
+              }),
+        ]);
+        const followingPinned = hasPinnedOnLeft
+          ? runsFollowingOffLimitedInstance(
               {
                 runs: latest === undefined ? runs : [...runs, latest],
-                ...(latest === undefined
-                  ? { turnItems: [], providerSessions: [] }
-                  : yield* loadProjectionForCommand(command, ["turnItems", "providerSessions"], {
-                      turnItemTypes: ["error"],
-                      turnItemStatuses: ["failed"],
-                      turnItemRunId: latest.id,
-                    })),
-                ...(yield* loadProjectionForCommand(command, ["messages"], {
-                  messageIds: pinnedIds,
-                })),
+                ...limitProjection,
+                messages,
               },
               leftSelection,
               command.modelSelection,
               automatic !== undefined,
-            );
-      for (const run of following) {
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "run.updated",
-          threadId: command.threadId,
-          runId: run.id,
-          providerInstanceId: command.modelSelection.instanceId,
-          occurredAt: now,
-          payload: runOnSelection(run, command.modelSelection),
-        });
+              targetSharesQuotaWithLeft,
+            )
+          : [];
+        const followingPinnedIds = new Set(followingPinned.map((run) => run.id));
+        const followingConversation = runs.filter(
+          (run) =>
+            !followingPinnedIds.has(run.id) &&
+            !modelSelectionsEqual(run.modelSelection, command.modelSelection) &&
+            followsCurrentConversation(
+              messages.find((message) => message.id === run.userMessageId),
+            ),
+        );
+        for (const run of [...followingPinned, ...followingConversation]) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: command.modelSelection.instanceId,
+            occurredAt: now,
+            payload: runOnSelection(run, command.modelSelection),
+          });
+        }
       }
     }
 
@@ -12052,6 +12121,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // A message starting on another instance moves the thread off a limited one, and the runs
     // pinned there follow it.
+    const followingSharesQuota =
+      !shouldQueue &&
+      startsOrQueuesRun &&
+      projection.thread.modelSelection.instanceId === modelSelection.instanceId &&
+      projection.thread.modelSelection.model !== modelSelection.model
+        ? yield* seatUsage.sharesQuota(
+            modelSelection.instanceId,
+            projection.thread.modelSelection.model,
+            modelSelection.model,
+          )
+        : true;
     const followingRuns = new Set(
       shouldQueue || !startsOrQueuesRun
         ? []
@@ -12060,6 +12140,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             projection.thread.modelSelection,
             modelSelection,
             false,
+            followingSharesQuota,
           ),
     );
     const releasedAt = yield* DateTime.now;
@@ -22598,10 +22679,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
         const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
-        const nextInstanceId =
+        const nextSelection =
           nextRun === undefined
-            ? projection.thread.providerInstanceId
-            : queuedRunModelSelection(projection, nextRun).instanceId;
+            ? projection.thread.modelSelection
+            : queuedRunModelSelection(projection, nextRun);
+        const nextInstanceId = nextSelection.instanceId;
         // A manual start only honors a usage limit on the latest executed run.
         const latest = latestExecutedRun(runs);
         if (latest?.status === "failed" && latest.providerInstanceId === nextInstanceId) {
@@ -22614,7 +22696,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               turnItemRunId: latest.id,
             },
           );
-          if (queueUsageLimitedRun({ ...failure, runs }, nextInstanceId) !== null) {
+          if (
+            queueUsageLimitedRun({ ...failure, runs }, nextInstanceId) !== null &&
+            (latest.modelSelection.model === nextSelection.model ||
+              (yield* seatUsage.sharesQuota(
+                nextInstanceId,
+                latest.modelSelection.model,
+                nextSelection.model,
+              )))
+          ) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,

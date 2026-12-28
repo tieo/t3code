@@ -9923,6 +9923,12 @@ const layerSeatReadingsTest = layerTest.pipe(
   Layer.provide(
     Layer.succeed(SeatUsageReadings.SeatUsageReadings, {
       spent: (instanceId, model) => Effect.sync(() => spentSeats.has(`${instanceId}/${model}`)),
+      sharesQuota: (instanceId, limitedModel, model) =>
+        Effect.succeed(
+          instanceId !== alternateInstanceId ||
+            limitedModel === model ||
+            limitedModel.startsWith("gemini-") === model.startsWith("gemini-"),
+        ),
       supersedes: ({ resetAt }) => Effect.succeed(resetAt === "2026-12-21T22:50:40.000Z"),
       spentUntil: (instanceId, model) =>
         Effect.sync(() =>
@@ -10457,6 +10463,437 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
         ],
       });
     });
+
+  // state:svc.capacity=quota-exhausted,room
+  // An earlier usage limit on one quota bucket of the destination seat (e.g. Antigravity Claude)
+  // must not hold a followsThreadSelection run or newer runs queued after switching to a separate
+  // bucket with room (Gemini).
+  it.effect(
+    "a configured move to a separate quota bucket rebinds and starts queued runs without holding them",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-28T01:18:43.000Z"));
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("queued-after-limit:separate-bucket");
+        const bucketLimited = { instanceId: alternateInstanceId, model: "claude-sonnet-5-5" };
+        const bucketWithRoom = { instanceId: alternateInstanceId, model: "gemini-4-neon" };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Separate bucket move",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        // Earlier run on the destination seat's Claude bucket failed with a future reset.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:earlier`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:earlier`),
+          text: "earlier",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection: bucketLimited,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const earlierRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const earlierAt = DateTime.makeUnsafe("2026-12-27T12:37:29.656Z");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:earlier-error`),
+              type: "turn-item.updated",
+              threadId,
+              runId: earlierRun.id,
+              nodeId: earlierRun.rootNodeId!,
+              providerInstanceId: earlierRun.providerInstanceId,
+              occurredAt: earlierAt,
+              payload: {
+                id: TurnItemId.make(`${threadId}:earlier-error`),
+                type: "error",
+                threadId,
+                runId: earlierRun.id,
+                nodeId: earlierRun.rootNodeId!,
+                providerThreadId: earlierRun.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: earlierAt,
+                completedAt: earlierAt,
+                updatedAt: earlierAt,
+                failure: {
+                  class: "usage_limit",
+                  message: "Claude bucket exhausted",
+                  code: "RESOURCE_EXHAUSTED",
+                  retryable: true,
+                  resetAt: "2027-01-01T01:32:55.000Z",
+                },
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:earlier-failed`),
+              type: "run.updated",
+              threadId,
+              runId: earlierRun.id,
+              providerInstanceId: earlierRun.providerInstanceId,
+              occurredAt: earlierAt,
+              payload: { ...earlierRun, status: "failed", completedAt: earlierAt },
+            },
+          ],
+        });
+        // Later run runs on the other provider; while active, an agent send queues with
+        // followsThreadSelection (no explicit modelSelection).
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:active`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:active`),
+          text: "active",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:queued-old`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:queued-old`),
+          text: "queued before switch",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        // While active runs, t3_thread_configure switches to the destination seat's Gemini bucket
+        // (queued as pendingModelSelection) and a newer run queues on that new provider.
+        yield* orchestrator.dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make(`${threadId}:configure`),
+          threadId,
+          modelSelection: bucketWithRoom,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:queued-new`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:queued-new`),
+          text: "queued after switch",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          dispatchMode: { type: "queue_after_active" },
+        });
+        yield* complete(threadId, "active");
+        yield* orchestrator.resumeQueuedRuns;
+        const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        const firstQueued = runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:queued-old`),
+        );
+        const secondQueued = runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:queued-new`),
+        );
+        assert.equal(firstQueued?.status, "starting");
+        assert.equal(firstQueued?.providerInstanceId, bucketWithRoom.instanceId);
+        assert.deepEqual(firstQueued?.modelSelection, bucketWithRoom);
+        assert.isUndefined(firstQueued?.queueHoldReason);
+        assert.equal(secondQueued?.status, "queued");
+        assert.isUndefined(secondQueued?.queueHoldReason);
+      }),
+  );
+
+  it.effect(
+    "a configured move rebinds a usage-limit-held run even when a later run completed elsewhere",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-28T01:20:00.000Z"));
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("queued-after-limit:historical-source-limit");
+        const otherSeat = { instanceId: claudeInstanceId, model: "claude-haiku" };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Historical source limit",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        // Run 1 on modelSelection fails with a future usage-limit reset.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:limited`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:limited`),
+          text: "limited",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const limitedRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:limited-error`),
+              type: "turn-item.updated",
+              threadId,
+              runId: limitedRun.id,
+              nodeId: limitedRun.rootNodeId!,
+              providerInstanceId: limitedRun.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${threadId}:limited-error`),
+                type: "error",
+                threadId,
+                runId: limitedRun.id,
+                nodeId: limitedRun.rootNodeId!,
+                providerThreadId: limitedRun.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "usage_limit",
+                  message: "Usage limit reached",
+                  code: "usage_limit",
+                  retryable: null,
+                  resetAt: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
+                },
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:limited-failed`),
+              type: "run.updated",
+              threadId,
+              runId: limitedRun.id,
+              providerInstanceId: limitedRun.providerInstanceId,
+              occurredAt: now,
+              payload: { ...limitedRun, status: "failed", completedAt: now },
+            },
+          ],
+        });
+        // Run 2 runs and completes on a third seat, so latestExecutedRun is no longer failed.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:elsewhere`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:elsewhere`),
+          text: "elsewhere",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection: otherSeat,
+          dispatchMode: { type: "start_immediately" },
+        });
+        // While Run 2 runs, a pinned run for modelSelection and a newer run for switchedSelection queue.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:pinned-old`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:pinned-old`),
+          text: "pinned old",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:newer-good`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:newer-good`),
+          text: "newer good",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection: switchedSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        yield* complete(threadId, "elsewhere");
+        // Move thread back onto modelSelection, then resumeQueuedRuns hits the earlier limit on
+        // modelSelection and holds both pinned-old and newer-good with queueHoldReason: "usageLimit".
+        yield* orchestrator.dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make(`${threadId}:back-to-limited`),
+          threadId,
+          modelSelection,
+        });
+        const heldBefore = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        assert.equal(
+          heldBefore.find((run) => run.userMessageId === MessageId.make(`${threadId}:pinned-old`))
+            ?.queueHoldReason,
+          "usageLimit",
+        );
+        assert.equal(
+          heldBefore.find((run) => run.userMessageId === MessageId.make(`${threadId}:newer-good`))
+            ?.queueHoldReason,
+          "usageLimit",
+        );
+        // Now t3_thread_configure switches off the limited provider to switchedSelection.
+        yield* orchestrator.dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make(`${threadId}:switch-to-room`),
+          threadId,
+          modelSelection: switchedSelection,
+        });
+        const after = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        const head = after.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:pinned-old`),
+        );
+        const tail = after.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:newer-good`),
+        );
+        assert.equal(head?.status, "starting");
+        assert.deepEqual(head?.modelSelection, switchedSelection);
+        assert.equal(tail?.status, "queued");
+        assert.isUndefined(tail?.queueHoldReason);
+      }),
+  );
+
+  it.effect(
+    "a configured move to another quota bucket on the same seat rebinds and starts held runs",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-28T01:20:00.000Z"));
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("queued-after-limit:same-seat-other-bucket");
+        const bucketLimited = { instanceId: alternateInstanceId, model: "claude-sonnet-5-5" };
+        const bucketWithRoom = { instanceId: alternateInstanceId, model: "gemini-4-neon" };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Same seat other bucket",
+          modelSelection: bucketLimited,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:limited`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:limited`),
+          text: "limited",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection: bucketLimited,
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:queued`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:queued`),
+          text: "queued",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          modelSelection: bucketLimited,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const [limited] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:error`),
+              type: "turn-item.updated",
+              threadId,
+              runId: limited!.id,
+              nodeId: limited!.rootNodeId!,
+              providerInstanceId: limited!.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${threadId}:error`),
+                type: "error",
+                threadId,
+                runId: limited!.id,
+                nodeId: limited!.rootNodeId!,
+                providerThreadId: limited!.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "usage_limit",
+                  message: "Claude bucket exhausted",
+                  code: "RESOURCE_EXHAUSTED",
+                  retryable: true,
+                  resetAt: DateTime.formatIso(DateTime.add(now, { hours: 4 })),
+                },
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:failed`),
+              type: "run.updated",
+              threadId,
+              runId: limited!.id,
+              providerInstanceId: limited!.providerInstanceId,
+              occurredAt: now,
+              payload: { ...limited!, status: "failed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.resumeQueuedRuns;
+        const before = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:queued`),
+        );
+        assert.equal(before?.queueHoldReason, "usageLimit");
+        // t3_thread_configure switches to Gemini on the same seat (separate quota bucket).
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:switch-bucket`),
+          threadId,
+          modelSelection: bucketWithRoom,
+        });
+        const after = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:queued`),
+        );
+        assert.equal(after?.status, "starting");
+        assert.deepEqual(after?.modelSelection, bucketWithRoom);
+        assert.isUndefined(after?.queueHoldReason);
+      }),
+  );
 
   // Review of the first fix: a web pick on another seat goes out with the next message, and
   // t3_thread_send can name a model too; neither moved the runs pinned to the limited seat.
