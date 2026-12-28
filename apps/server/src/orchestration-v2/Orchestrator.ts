@@ -23907,6 +23907,179 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
   const activated = (yield* ServerActivation) ?? Effect.void;
+  const reconcileStaleNativeSubagents = Effect.fn("Orchestrator.reconcileStaleNativeSubagents")(
+    function* (threadId: ThreadId, endedRun: OrchestrationV2Run) {
+      const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+        omitSettledSubagents: true,
+      });
+      const activeNative = subagents.filter(
+        (subagent) =>
+          subagent.origin === "provider_native" &&
+          isOrchestrationV2WorkActive(subagent.status) &&
+          subagent.runId !== endedRun.id,
+      );
+      if (activeNative.length === 0) return;
+
+      const { runs, nodes, turnItems, providerThreads } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs", "nodes", "turnItems", "providerThreads"],
+        {
+          runIds: activeNative.flatMap((subagent) =>
+            subagent.runId === null ? [] : [subagent.runId],
+          ),
+          nodeIds: activeNative.map((subagent) => subagent.id),
+          turnItemTypes: ["subagent"],
+          turnItemStatuses: ["pending", "running", "waiting"],
+        },
+      );
+      const runsById = new Map(runs.map((candidate) => [candidate.id, candidate]));
+      const endedRunStart = endedRun.startedAt ?? endedRun.requestedAt;
+      const olderCandidates = activeNative.filter((subagent) => {
+        if (subagent.runId !== null) {
+          const sourceRun = runsById.get(subagent.runId);
+          return (
+            sourceRun !== undefined &&
+            !isActiveRun(sourceRun) &&
+            sourceRun.ordinal < endedRun.ordinal
+          );
+        }
+        return DateTime.isLessThanOrEqualTo(
+          subagent.startedAt ?? subagent.updatedAt,
+          endedRunStart,
+        );
+      });
+      if (olderCandidates.length === 0) return;
+
+      const providerThreadsById = new Map(
+        providerThreads.map((candidate) => [candidate.id, candidate]),
+      );
+      const liveWorkCache = new Map<string, boolean>();
+      const hasLiveSubagentWork = Effect.fnUntraced(function* (
+        providerThread: OrchestrationV2ProviderThread | undefined,
+      ) {
+        if (providerThread?.providerSessionId == null) return false;
+        const cached = liveWorkCache.get(providerThread.id);
+        if (cached !== undefined) return cached;
+        let live = false;
+        const session = yield* providerSessions
+          .get(providerThread.providerSessionId, { touchActivity: false })
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(session)) {
+          const runtime = session.value;
+          if (runtime.hasPendingBackgroundWorkForThread !== undefined) {
+            live = yield* runtime
+              .hasPendingBackgroundWorkForThread(providerThread, { includeSubagents: true })
+              .pipe(Effect.catchCause(() => Effect.succeed(true)));
+          } else if (runtime.hasPendingBackgroundWork !== undefined) {
+            live = yield* runtime.hasPendingBackgroundWork.pipe(
+              Effect.catchCause(() => Effect.succeed(true)),
+            );
+          } else {
+            // Preserve active work when the live session exposes no background-work probe.
+            live = true;
+          }
+        }
+        liveWorkCache.set(providerThread.id, live);
+        return live;
+      });
+
+      const resolveOwnerProviderThread = (subagent: OrchestrationV2Subagent) => {
+        const sourceRun = subagent.runId === null ? undefined : runsById.get(subagent.runId);
+        if (sourceRun?.providerThreadId != null) {
+          const fromRun = providerThreadsById.get(sourceRun.providerThreadId);
+          if (fromRun !== undefined) return fromRun;
+        }
+        const node = nodes.find((entry) => entry.id === subagent.id);
+        if (node?.providerThreadId != null) {
+          const fromNode = providerThreadsById.get(node.providerThreadId);
+          if (fromNode !== undefined) return fromNode;
+        }
+        const item = turnItems.find(
+          (entry) => entry.type === "subagent" && entry.subagentId === subagent.id,
+        );
+        if (item?.providerThreadId != null) {
+          const fromItem = providerThreadsById.get(item.providerThreadId);
+          if (fromItem !== undefined) return fromItem;
+        }
+        if (
+          subagent.providerInstanceId === endedRun.providerInstanceId &&
+          endedRun.providerThreadId !== null
+        ) {
+          return providerThreadsById.get(endedRun.providerThreadId);
+        }
+        return providerThreads.findLast(
+          (candidate) => candidate.providerInstanceId === subagent.providerInstanceId,
+        );
+      };
+
+      const rootProjection = { nodes, subagents, turnItems };
+      const dying: Array<DyingNativeSubagent> = [];
+      for (const subagent of olderCandidates) {
+        if (yield* hasLiveSubagentWork(resolveOwnerProviderThread(subagent))) continue;
+        dying.push({ projection: rootProjection, subagent: nativeSubagentRef(subagent) });
+      }
+      if (dying.length === 0) return;
+
+      const now = yield* DateTime.now;
+      const allocateEventId = () => idAllocator.allocate.event({ threadId });
+      const events: Array<OrchestrationV2DomainEvent> = [];
+      const childThreadIds = new Set<ThreadId>();
+      for (const { projection, subagent } of dying) {
+        const ended = yield* endOrphanedNativeSubagent({
+          projection,
+          subagentId: subagent.subagentId,
+          status: "interrupted",
+          now,
+          emitted: events,
+          allocateEventId,
+        });
+        events.push(...ended);
+        const childThreadId = subagent.childThreadId;
+        if (
+          subagent.origin !== "provider_native" ||
+          childThreadId === null ||
+          childThreadIds.has(childThreadId)
+        ) {
+          continue;
+        }
+        childThreadIds.add(childThreadId);
+        const child = yield* projectionStore
+          .getThreadRecords(childThreadId, ["nodes", "providerTurns", "subagents", "turnItems"], {
+            turnItemRunIds: [null],
+            turnItemStatuses: ["pending", "running", "waiting"],
+          })
+          .pipe(
+            Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+          );
+        if (child === null) continue;
+        const childEnded = yield* endRunlessRootTurns({
+          threadId: childThreadId,
+          providerInstanceId: subagent.providerInstanceId,
+          projection: child,
+          status: "interrupted",
+          now,
+          emitted: events,
+          allocateEventId,
+        });
+        events.push(...childEnded);
+        for (const nested of child.turnItems) {
+          if (nested.type === "subagent") dying.push({ projection: child, subagent: nested });
+        }
+        for (const nested of child.subagents) {
+          if (
+            nested.origin === "provider_native" &&
+            nested.runId === null &&
+            isOrchestrationV2WorkActive(nested.status)
+          ) {
+            dying.push({ projection: child, subagent: nativeSubagentRef(nested) });
+          }
+        }
+      }
+      if (events.length === 0) return;
+      yield* eventSink.writeWithEffects({ events, effects: [] });
+    },
+  );
+
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -23999,6 +24172,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ? releaseHoldsPastEndedRun(threadId, run.id)
                   : Effect.void
             ).pipe(
+              Effect.andThen(
+                reconcileStaleNativeSubagents(threadId, run).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to reconcile stale native subagents", {
+                      threadId,
+                      runId: run.id,
+                      cause,
+                    }),
+                  ),
+                ),
+              ),
               Effect.andThen(
                 requeueUnreadSteers(threadId, [run.id]).pipe(
                   Effect.catchCause((cause) =>
