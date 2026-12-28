@@ -1005,7 +1005,8 @@ it("runtimeModeFromFlag names each mode, passes an unnamed flag through, and ref
     "auto",
     "full-access",
   ]);
-  for (const mode of RUNTIME_MODE_FLAG_VALUES) assert.equal(runtimeModeFromFlag(Option.some(mode)), mode);
+  for (const mode of RUNTIME_MODE_FLAG_VALUES)
+    assert.equal(runtimeModeFromFlag(Option.some(mode)), mode);
   assert.equal(runtimeModeFromFlag(Option.none()), undefined);
   assert.equal(runtimeModeFromFlag(Option.some("inherit")), null);
   assert.equal(runtimeModeFromFlag(Option.some("everything")), null);
