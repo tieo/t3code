@@ -1,3 +1,4 @@
+import { attentionDeck, attentionPage } from "./attentionDeck.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
@@ -7,6 +8,7 @@ import {
   ThreadId,
   NodeId,
   ProviderSessionId,
+  RunId,
   RuntimeRequestId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -654,4 +656,80 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(hiddenLength > 0).toBe(text.length > limit.length);
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
+});
+
+it("counts every question across requests and environments without duplicating a raised hand", () => {
+  const thread = presentThreadShell(EnvironmentId.make("local"), {
+    ...v2ThreadShell,
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("first"),
+      kind: "user_input",
+      createdAt: v2Now,
+    },
+  });
+  const shell = { ...thread, hasPendingUserInput: true, archivedAt: null, deletedAt: null };
+  const remote = { ...shell, environmentId: EnvironmentId.make("remote") };
+  const request = (id: string, count: number) => ({
+    requestId: RuntimeRequestId.make(id),
+    createdAt: thread.createdAt,
+    responseCapability: "message" as const,
+    dismissible: true,
+    questions: Array.from({ length: count }, (_, i) => ({
+      id: String(i),
+      question: "Repeated label",
+      header: "Topic",
+      multiSelect: false,
+      options: [],
+    })),
+  });
+  const read = vi.fn(() => ({
+    approvals: [],
+    userInputs: [request("first", 2), request("second", 1)],
+  }));
+  const rows = [
+    shell,
+    remote,
+    { ...shell, archivedAt: thread.createdAt },
+    {
+      ...presentThreadShell(EnvironmentId.make("local"), v2ThreadShell),
+      settledOverride: "settled" as const,
+    },
+  ];
+  const deck = attentionDeck(rows, read, thread.createdAt);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(deck.items.map((item) => item.questionIndex)).toEqual([0, 1, 0, 0, 1, 0]);
+  expect(new Set(deck.items.map((item) => item.key)).size).toBe(6);
+  expect(attentionPage(deck, deck.items[4]!.key, false, 1).index).toBe(4);
+  expect(attentionPage(deck, "removed", false, 2).index).toBe(2);
+  expect(attentionPage(deck, "removed", false, 6).index).toBe(5);
+  expect(
+    attentionDeck(rows, read, thread.createdAt, {
+      threadId: shell.id,
+      environmentId: shell.environmentId,
+    }).items,
+  ).toHaveLength(3);
+  expect(attentionDeck([shell], () => null, thread.createdAt)).toEqual({
+    items: [],
+    loading: true,
+  });
+});
+
+it("includes a request for a reply without a runtime question and leaves routine work out", () => {
+  const runId = RunId.make("reply");
+  const shell = presentThreadShell(EnvironmentId.make("local"), {
+    ...v2ThreadShell,
+    status: "completed",
+    latestRunId: runId,
+    latestRunCompletedAt: v2Now,
+    attention: { kind: "input", runId, sourceRunId: runId },
+  });
+  const read = vi.fn(() => null);
+  const routine = {
+    ...shell,
+    source: { ...shell.source, attention: { kind: "routine" as const, runId, sourceRunId: runId } },
+  };
+  const deck = attentionDeck([shell, routine], read, shell.createdAt);
+  expect(read).not.toHaveBeenCalled();
+  expect(deck.items.map((item) => item.kind)).toEqual(["input"]);
+  expect(deck.loading).toBe(false);
 });

@@ -9,8 +9,10 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  htmlRenderNativeZoomScript,
   readHtmlRenderSelection,
   htmlRenderFileName,
+  DECISION_PREVIEW_MAX_HEIGHT,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -71,8 +73,6 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
 }
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
-
-const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
 
 type Overflow = { readonly x: boolean; readonly y: boolean };
 
@@ -213,9 +213,9 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          (props.nested ? OVERFLOW_SCRIPT : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
-          HTML_RENDER_NATIVE_SELECTION_SCRIPT
+          HTML_RENDER_NATIVE_SELECTION_SCRIPT +
+          htmlRenderNativeZoomScript(gt`Move`, props.nested)
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
@@ -297,6 +297,7 @@ export function QuestionVisual(props: {
           key={props.render.attachmentId}
           {...props}
           citeItemId={undefined}
+          decision
           frameWidth={width}
         />
       ) : null}
@@ -305,6 +306,7 @@ export function QuestionVisual(props: {
 }
 
 export function ThreadHtmlRender(props: {
+  readonly decision?: boolean;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly citeItemId: string | undefined;
   readonly environmentId: EnvironmentId;
@@ -316,7 +318,8 @@ export function ThreadHtmlRender(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, props.frameWidth);
+  const measured = htmlRenderFrameHeight(props.render, props.frameWidth);
+  const height = props.decision ? Math.min(DECISION_PREVIEW_MAX_HEIGHT, measured) : measured;
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -374,10 +377,10 @@ export function ThreadHtmlRender(props: {
               })
             }
           >
-            <View className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80">
+            <View className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80 android:size-10">
               <SymbolView
                 name="arrow.up.left.and.arrow.down.right"
-                size={12}
+                size={Platform.OS === "android" ? 20 : 12}
                 tintColor={props.iconColor}
                 tintColorClassName={props.iconColor ? undefined : "accent-icon-subtle"}
                 type="monochrome"

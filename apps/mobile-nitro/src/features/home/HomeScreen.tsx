@@ -1450,10 +1450,28 @@ function ChatsContent() {
         ]
       : listChips;
     return {
-      rowChips: groups,
+      rowChips: [
+        {
+          id: "cards",
+          label: m(msg("Cards")),
+          icon: "square.stack.3d.up",
+          active: false,
+          onPress: () => stackNavigation.push("Cards", undefined),
+        },
+        ...groups,
+      ],
       rowChipsKey: `${chipsKey}:select=${hasVisibleThreads ? (selectionMode ? "on" : "off") : "none"}`,
     };
-  }, [listChips, chipsKey, hasVisibleThreads, m, selectionMode, cancelSelection, startMultiSelect]);
+  }, [
+    stackNavigation,
+    listChips,
+    chipsKey,
+    hasVisibleThreads,
+    m,
+    selectionMode,
+    cancelSelection,
+    startMultiSelect,
+  ]);
 
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -1718,7 +1736,7 @@ function ChatsContent() {
   useLayoutEffect(() => {
     if (!focused || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
-    const shownChips = Platform.OS === "android" ? [] : rowChips;
+    const shownChips = Platform.OS === "android" ? rowChips.slice(0, 1) : rowChips;
     const chips =
       environmentCount > 0 && shownChips.length > 0
         ? [

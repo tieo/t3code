@@ -33,6 +33,7 @@ import { ComposerBanner } from "./ComposerBanner";
 import ChatMarkdown from "../ChatMarkdown";
 
 interface PendingUserInputPanelProps {
+  inDeck?: boolean;
   pendingUserInputs: PendingUserInput[];
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
@@ -47,6 +48,7 @@ interface PendingUserInputPanelProps {
 }
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
+  inDeck = false,
   pendingUserInputs,
   cwd,
   threadRef,
@@ -65,6 +67,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   return (
     <ComposerPendingUserInputCard
       key={activePrompt.requestId}
+      inDeck={inDeck}
       prompt={activePrompt}
       cwd={cwd}
       threadRef={threadRef}
@@ -80,6 +83,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
 });
 
 const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard({
+  inDeck,
   prompt,
   cwd,
   threadRef,
@@ -91,6 +95,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onAdvance,
   onDismiss,
 }: {
+  inDeck: boolean;
   prompt: PendingUserInput;
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
@@ -163,7 +168,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
-    if (activeQuestion?.multiSelect || activeQuestion?.decision) {
+    if (inDeck || activeQuestion?.multiSelect || activeQuestion?.decision) {
       onToggleOption(questionId, optionValue);
       return;
     }
@@ -295,7 +300,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           ) : null}
         </ComposerBanner.Content>
         <ComposerBanner.Actions className="gap-0">
-          {prompt.questions.length > 1 ? (
+          {!inDeck && prompt.questions.length > 1 ? (
             <ComposerBanner.Count>
               {questionIndex + 1}/{prompt.questions.length}
             </ComposerBanner.Count>
@@ -327,7 +332,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
         <ComposerBanner.Scroll
           key={activeQuestion.id}
-          className="max-h-[min(42rem,calc(100dvh-8rem))]"
+          className={inDeck ? "max-h-none" : "max-h-[min(42rem,calc(100dvh-8rem))]"}
         >
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
             <div id={questionTextId}>
@@ -354,20 +359,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 />
                 {decision.htmlRender ? (
                   <HtmlRenderFrame
+                    decision
                     key={decision.htmlRender.attachmentId}
                     environmentId={threadRef.environmentId}
                     threadRef={threadRef}
                     htmlRender={decision.htmlRender}
                   />
-                ) : null}
-                {recommendation ? (
-                  <div className="space-y-0.5 border-s-2 border-primary/60 ps-3 text-sm">
-                    <div className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="font-medium text-foreground">{recommendation.label}</span>
-                      <span className="text-xs font-medium text-primary">{gt`Recommended ${{ percent: recommendation.confidence }} %`}</span>
-                    </div>
-                    <p className="text-secondary-label">{recommendation.reason}</p>
-                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -385,6 +382,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   optimisticSingleSelect.optionValue === optionValue;
                 const isSelected =
                   isOptimisticallySelected || draftSelectedOptions?.[index] === true;
+                const isRecommendation =
+                  recommendation !== undefined && index + 1 === recommendation.choice;
                 const className = cn(
                   questionTextAlign,
                   "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
@@ -403,8 +402,19 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       )}
                     </span>
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
-                        {option.label}
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="text-sm font-medium" dir={textDirection(option.label)}>
+                          {option.label}
+                        </span>
+                        {isRecommendation ? (
+                          <span
+                            role="img"
+                            aria-label={gt`Recommended ${{ percent: recommendation.confidence }} %`}
+                            className="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-semibold whitespace-nowrap text-primary tabular-nums"
+                          >
+                            {`${recommendation.confidence} %`}
+                          </span>
+                        ) : null}
                       </span>
                       {option.description && option.description !== option.label ? (
                         <span
@@ -412,6 +422,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                           dir={textDirection(option.description)}
                         >
                           {option.description}
+                        </span>
+                      ) : null}
+                      {isRecommendation ? (
+                        <span className="text-secondary-label text-xs">
+                          {recommendation.reason}
                         </span>
                       ) : null}
                     </div>

@@ -1,0 +1,432 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  type AttentionCard,
+  attentionPage,
+  createAttentionDeckAtom,
+  createAttentionTextAtom,
+} from "@t3tools/client-runtime/state/attention-deck";
+import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { nextMissingQuestion } from "@t3tools/client-runtime/state/pending-user-input";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import { useGT } from "gt-react";
+import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, ListIcon } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useThreadActions } from "~/hooks/useThreadActions";
+import { cn, newMessageId } from "~/lib/utils";
+import { useEnvironment } from "~/state/environments";
+import { useEnvironmentScope } from "~/state/session";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  startComposerTurn,
+} from "~/state/threads";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import ChatMarkdown from "../ChatMarkdown";
+import { Button } from "../ui/button";
+import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
+import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { ApprovalCard } from "./TimelinePendingApprovalRow";
+import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
+
+export default function AttentionDeckDialog({
+  scope,
+  onClose,
+}: {
+  scope?: ScopedThreadRef;
+  onClose: () => void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [snoozed, setSnoozed] = useState(false);
+  const wide = useMediaQuery("lg");
+  const [list, setList] = useState(false);
+  const [replies, setReplies] = useState<Record<string, string>>({});
+  const environmentId = scope?.environmentId;
+  const threadId = scope?.threadId;
+  const atom = useMemo(
+    () =>
+      createAttentionDeckAtom({
+        threadShellsAtom: environmentThreadShells.threadShellsAtom,
+        pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+        ...(environmentId && threadId ? { scope: { environmentId, threadId } } : {}),
+      }),
+    [environmentId, threadId],
+  );
+  const deck = useAtomValue(atom);
+  const [position, setPosition] = useState(0);
+  const { card, items, index, snoozedCount } = attentionPage(
+    deck,
+    selected,
+    snoozed,
+    selected ? position : 0,
+  );
+  if (card && !deck.loading && card.key !== selected) setSelected(card.key);
+  if (index !== position && !deck.loading) setPosition(index);
+  const choose = (item: AttentionCard | undefined) => {
+    if (item) {
+      setSelected(item.key);
+      if (!wide) setList(false);
+    }
+  };
+  const names = {
+    question: gt`Question`,
+    approval: gt`Approval`,
+    failure: gt`Failed`,
+    result: gt`Result`,
+    input: gt`Input`,
+    plan: gt`Plan`,
+    guest: gt`Guest`,
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup variant="fullscreen" bottomStickOnMobile={false} showCloseButton={false}>
+        <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={gt`Show list`}
+            aria-expanded={wide ? !list : list}
+            onClick={() => setList(!list)}
+          >
+            <ListIcon />
+          </Button>
+          <DialogTitle>{gt`Cards`}</DialogTitle>
+          <div className="flex items-center gap-1">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Previous`}
+              disabled={index === 0}
+              onClick={() => choose(items[index - 1])}
+            >
+              <ChevronLeftIcon />
+            </Button>
+            <span aria-live="polite" className="text-sm tabular-nums">
+              {deck.loading ? gt`Loading…` : card ? `${index + 1} / ${items.length}` : "0 / 0"}
+            </span>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Next`}
+              disabled={index + 1 >= items.length}
+              onClick={() => choose(items[index + 1])}
+            >
+              <ChevronRightIcon />
+            </Button>
+          </div>
+          <div className="ms-auto flex items-center gap-1">
+            {snoozedCount > 0 || snoozed ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-pressed={snoozed}
+                onClick={() => {
+                  setSnoozed(!snoozed);
+                  setSelected(null);
+                }}
+              >
+                <ClockIcon />
+                {snoozed ? gt`Open` : gt`Snoozed`}{" "}
+                {snoozed ? deck.items.length - snoozedCount : snoozedCount}
+              </Button>
+            ) : null}
+            <Button size="sm" variant="outline" onClick={onClose}>{gt`Close`}</Button>
+          </div>
+        </header>
+        <div className="flex min-h-0 flex-1">
+          <nav
+            aria-label={gt`Cards`}
+            className={cn(
+              "min-h-0 overflow-y-auto border-e p-2",
+              list ? "w-full lg:hidden" : "hidden w-72 shrink-0 lg:block",
+            )}
+          >
+            {items.map((item) => (
+              <button
+                type="button"
+                key={item.key}
+                aria-current={card?.key === item.key}
+                onClick={() => choose(item)}
+                className="flex w-full flex-col gap-1 rounded-lg px-3 py-2 text-start hover:bg-accent aria-current:bg-primary/10"
+              >
+                <span className="text-xs text-muted-foreground">{names[item.kind]}</span>
+                <span className="w-full truncate text-sm font-medium" dir="auto">
+                  {item.title}
+                </span>
+                <span
+                  className="line-clamp-2 text-xs text-muted-foreground wrap-anywhere"
+                  dir="auto"
+                >
+                  {item.preview}
+                </span>
+              </button>
+            ))}
+          </nav>
+          <div className={cn("flex min-w-0 flex-1 flex-col", list && "max-lg:hidden")}>
+            {card ? (
+              <CardDetail
+                key={card.key}
+                card={card}
+                reply={replies[card.key] ?? ""}
+                onReply={(text) => setReplies((old) => ({ ...old, [card.key]: text }))}
+                next={(n) =>
+                  choose(
+                    items.find(
+                      (item) =>
+                        item.threadId === card.threadId &&
+                        item.environmentId === card.environmentId &&
+                        item.kind === "question" &&
+                        item.requestId === card.requestId &&
+                        item.questionIndex === n,
+                    ),
+                  )
+                }
+                onOpen={() => {
+                  onClose();
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(card),
+                  });
+                }}
+              />
+            ) : (
+              <div className="m-auto text-muted-foreground">
+                {deck.loading ? gt`Loading…` : gt`All caught up`}
+              </div>
+            )}
+          </div>
+        </div>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function CardDetail({
+  card,
+  reply,
+  onReply,
+  next,
+  onOpen,
+}: {
+  card: AttentionCard;
+  reply: string;
+  onReply: (text: string) => void;
+  next: (index: number) => void;
+  onOpen: () => void;
+}) {
+  const gt = useGT();
+  const { thread, environmentId, threadId, questionIndex, requests, requestId } = card;
+  const ref = { environmentId, threadId };
+  const text = useAtomValue(
+    useMemo(() => createAttentionTextAtom(card, environmentThreadDetails), [card]),
+  );
+  const supportsQuestionAttachments = useEnvironment(environmentId)?.serverConfig != null;
+  const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { settleThread, snoozeThread, unsnoozeThread } = useThreadActions();
+  const startTurn = useOrchestrationCommand(startComposerTurn);
+  const [sending, setSending] = useState(false);
+  const promptRef = useRef("");
+  const composerRef = useRef(null);
+  const handlers = usePendingThreadRequests({
+    environmentId,
+    activeThreadId: threadId,
+    serverProjection: { thread: thread.source },
+    pendingRequests: requests
+      ? {
+          approvals: requests.approvals.filter((a) => a.requestId === requestId),
+          userInputs: requests.userInputs.filter((q) => q.requestId === requestId),
+        }
+      : null,
+    supportsQuestionAttachments,
+    composerDraftTarget: ref,
+    setComposerDraftPrompt: useComposerDraftStore((s) => s.setPrompt),
+    promptRef,
+    composerRef,
+    setThreadError: (_, error) => {
+      if (error) toastManager.add({ type: "error", title: error });
+    },
+    deck: { questionIndex, next },
+  });
+  const {
+    activePendingUserInput: input,
+    activePendingApproval: approval,
+    activePendingIsResponding,
+  } = handlers;
+  const draft = usePendingUserInputDraft({
+    environmentId,
+    activeThreadId: threadId,
+    activePendingUserInput: input,
+    supportsQuestionAttachments,
+    questionIndex,
+  });
+  const question = input?.questions[questionIndex];
+  const missing = input
+    ? nextMissingQuestion(input.questions, draft.activePendingDraftAnswers, questionIndex)
+    : null;
+  const disabled = !allowed || activePendingIsResponding;
+  const send = async () => {
+    if (!allowed || sending || !reply.trim()) return;
+    setSending(true);
+    try {
+      const result = await startTurn({
+        environmentId,
+        input: {
+          threadId,
+          message: { messageId: newMessageId(), role: "user", text: reply, attachments: [] },
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      if (result._tag === "Success") onReply("");
+    } finally {
+      setSending(false);
+    }
+  };
+  const triage = async (action: "settle" | "snooze" | "wake") => {
+    const result = await (action === "settle"
+      ? settleThread(ref)
+      : action === "snooze"
+        ? snoozeThread(ref, INDEFINITE_SNOOZE_UNTIL)
+        : unsnoozeThread(ref));
+    if (result._tag === "Failure")
+      toastManager.add({ type: "error", title: gt`Could not update thread` });
+  };
+  return (
+    <>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
+        <button
+          type="button"
+          className="min-w-0 flex-1 truncate text-start text-sm font-medium hover:underline"
+          dir="auto"
+          title={gt`Open thread`}
+          onClick={onOpen}
+        >
+          {thread.title}
+        </button>
+        {card.snoozed ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!allowed}
+            onClick={() => void triage("wake")}
+          >{gt`Unsnooze`}</Button>
+        ) : canSnooze(thread, { now: new Date().toISOString() }) ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!allowed}
+            onClick={() => void triage("snooze")}
+          >{gt`Snooze thread`}</Button>
+        ) : null}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full min-w-0 max-w-5xl px-3 py-4 wrap-anywhere sm:px-6">
+          {input && question ? (
+            <ComposerPendingUserInputPanel
+              inDeck
+              pendingUserInputs={handlers.pendingUserInputs}
+              threadRef={ref}
+              cwd={thread.worktreePath ?? undefined}
+              disabled={disabled}
+              respondingRequestIds={handlers.respondingRequestIds}
+              answers={draft.activePendingDraftAnswers}
+              questionIndex={questionIndex}
+              onToggleOption={handlers.onSelectActivePendingUserInputOption}
+              onAdvance={handlers.onAdvanceActivePendingUserInput}
+              onDismiss={handlers.onDismissUserInput}
+            />
+          ) : approval ? (
+            <ApprovalCard
+              approval={approval}
+              activeThreadEnvironmentId={environmentId}
+              canOperateThread={allowed}
+              respondingRequestIds={handlers.respondingRequestIds}
+              onRespondToApproval={handlers.onRespondToApproval}
+            />
+          ) : (
+            <ChatMarkdown
+              text={text}
+              threadRef={ref}
+              cwd={thread.worktreePath ?? undefined}
+              lineBreaks
+              className="select-text wrap-anywhere"
+            />
+          )}
+        </div>
+      </div>
+      <div className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-end gap-2">
+          {question && question.allowCustomAnswer !== false ? (
+            <div className="min-w-48 flex-1">
+              <Textarea
+                rows={2}
+                placeholder={gt`Your answer`}
+                aria-label={gt`Your answer`}
+                disabled={disabled}
+                value={draft.activePendingProgress?.customAnswer ?? ""}
+                onChange={(event) =>
+                  handlers.onChangeActivePendingUserInputCustomAnswer(
+                    question.id,
+                    event.target.value,
+                  )
+                }
+              />
+            </div>
+          ) : null}
+          {question ? (
+            <Button
+              disabled={
+                disabled ||
+                missing === questionIndex ||
+                (!draft.activePendingResolvedAnswers && missing === null)
+              }
+              onClick={handlers.onAdvanceActivePendingUserInput}
+            >
+              {missing === null ? gt`Submit answers` : gt`Next question`}
+            </Button>
+          ) : (
+            <>
+              <div className="min-w-40 flex-1">
+                <Textarea
+                  rows={2}
+                  placeholder={gt`Reply`}
+                  aria-label={gt`Reply`}
+                  value={reply}
+                  disabled={!allowed || sending}
+                  onChange={(event) => onReply(event.target.value)}
+                />
+              </div>
+              <Button
+                disabled={!allowed || sending || !reply.trim()}
+                onClick={() => void send()}
+              >{gt`Send`}</Button>
+              {card.kind === "result" || card.kind === "failure" ? (
+                <Button
+                  variant="outline"
+                  disabled={!allowed || !!reply.trim()}
+                  onClick={() => void triage("settle")}
+                >{gt`Settle`}</Button>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

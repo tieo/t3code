@@ -223,6 +223,15 @@ function collectAnsweredRequestDrafts(
 }
 
 export function useSelectedThreadRequests() {
+  const { selectedThread } = useThreadSelection();
+  return useThreadRequests(selectedThread, useSelectedThreadPendingRequests());
+}
+
+export function useThreadRequests(
+  selectedThreadShell: ReturnType<typeof useThreadSelection>["selectedThread"],
+  pendingRequests: PendingThreadRequests | null,
+  requestId?: RuntimeRequestId | null,
+) {
   const m = useMessages();
   const respondToApproval = useAtomCommand(
     threadEnvironment.respondToApproval,
@@ -236,8 +245,6 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const { selectedThread: selectedThreadShell } = useThreadSelection();
-  const pendingRequests = useSelectedThreadPendingRequests();
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
@@ -246,7 +253,10 @@ export function useSelectedThreadRequests() {
   const activePendingApprovals = pendingRequests?.approvals ?? EMPTY_PENDING_REQUESTS.approvals;
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
-  const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  const activePendingUserInput =
+    (requestId
+      ? activePendingUserInputs.find((input) => input.requestId === requestId)
+      : activePendingUserInputs[0]) ?? null;
   const questionServerConfig = useEnvironmentServerConfig(
     activePendingUserInput ? (selectedThreadShell?.environmentId ?? null) : null,
   );

@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
 import {
@@ -19,6 +20,7 @@ import {
   isFilePreviewScrollRestored,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
+  VISUAL_ZOOM_METHOD,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
   HTML_RENDER_INERT_LINKS_FRAGMENT,
@@ -385,6 +387,8 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
+  readonly zoomable?: "inline" | "visual";
+  readonly onZoom?: ((scale: number) => void) | undefined;
   readonly onSelectionHandled?: () => void;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
@@ -413,6 +417,7 @@ export function HtmlRenderDocument(props: {
   /** Pins the reader adds, notes or removes on the page. */
   readonly onMockPin?: ((pin: HtmlRenderMockPinEvent) => void) | undefined;
 }) {
+  const gt = useGT();
   const theme = useHtmlRenderTheme();
   const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
   const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
@@ -541,6 +546,11 @@ export function HtmlRenderDocument(props: {
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+    if (props.zoomable && event.data?.method === VISUAL_ZOOM_METHOD) {
+      const scale = event.data.scale;
+      if (typeof scale === "number" && scale >= 0.5 && scale <= 5) props.onZoom?.(scale);
+      return;
+    }
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
@@ -639,6 +649,11 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
+          if (props.zoomable)
+            frame.contentWindow?.postMessage(
+              { method: VISUAL_ZOOM_METHOD, move: gt`Move`, inline: props.zoomable === "inline" },
+              "*",
+            );
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", reveal, props.className)}

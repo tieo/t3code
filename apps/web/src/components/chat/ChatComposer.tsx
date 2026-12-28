@@ -297,7 +297,7 @@ import {
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { openFileLinkFromChat } from "../files/FilePreviewDialog";
-import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { AttentionDeckButton } from "./AttentionDeckButton";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
@@ -792,7 +792,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onHeldRequestIdsChange,
     pendingUserInputs: incomingPendingUserInputs,
     activePendingIsResponding: incomingPendingIsResponding,
-    respondingRequestIds,
     runtimeMode,
     lockedProvider,
     providerStatuses,
@@ -829,9 +828,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     captureDetachedSend,
     onResume,
     onInterrupt,
-    onSelectActivePendingUserInputOption,
-    onAdvanceActivePendingUserInput,
-    onDismissActivePendingUserInput,
     onPreviousActivePendingUserInputQuestion,
     onChangeActivePendingUserInputCustomAnswer,
     onProviderModelSelect,
@@ -850,17 +846,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canMoveEditingQueuedMessageToStash,
     onMoveEditingQueuedMessageToStash,
   } = props;
-  const {
-    activePendingProgress: incomingPendingProgress,
-    activePendingResolvedAnswers,
-    activePendingDraftAnswers,
-    activePendingQuestionIndex,
-  } = usePendingUserInputDraft({
-    environmentId,
-    activeThreadId,
-    activePendingUserInput: incomingPendingUserInputs[0] ?? null,
-    supportsQuestionAttachments,
-  });
+  const { activePendingProgress: incomingPendingProgress, activePendingResolvedAnswers } =
+    usePendingUserInputDraft({
+      environmentId,
+      activeThreadId,
+      activePendingUserInput: incomingPendingUserInputs[0] ?? null,
+      supportsQuestionAttachments,
+    });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
@@ -5174,22 +5166,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
                 {pendingUserInputs.length > 0 ? (
                   <FileLinkOpenerContext value={openFileLinkFromChat}>
-                    <ComposerPendingUserInputPanel
-                      pendingUserInputs={pendingUserInputs}
-                      cwd={gitCwd ?? undefined}
-                      threadRef={routeThreadRef}
-                      disabled={!canOperateThread}
-                      respondingRequestIds={
-                        activePendingIsResponding && activePendingUserInput
-                          ? [...respondingRequestIds, activePendingUserInput.requestId]
-                          : respondingRequestIds
-                      }
-                      answers={activePendingDraftAnswers}
-                      questionIndex={activePendingQuestionIndex}
-                      onToggleOption={onSelectActivePendingUserInputOption}
-                      onAdvance={onAdvanceActivePendingUserInput}
-                      onDismiss={onDismissActivePendingUserInput}
-                    />
+                    <div className="flex items-center gap-2 px-2 py-1">
+                      <AttentionDeckButton
+                        scope={routeThreadRef}
+                        initialOpen={!hiddenThread && !backgroundThread}
+                      />
+                      <span className="min-w-0 truncate text-sm" dir="auto">
+                        {activePendingProgress?.activeQuestion?.question}
+                      </span>
+                    </div>
                   </FileLinkOpenerContext>
                 ) : null}
               </ComposerBanner.Root>

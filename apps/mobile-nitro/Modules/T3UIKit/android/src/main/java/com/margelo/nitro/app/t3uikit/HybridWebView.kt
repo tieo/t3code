@@ -39,7 +39,10 @@ private class FocusGatedWebView(context: android.content.Context) : WebView(cont
     isFocusableInTouchMode = true
   }
 
+  var retainGestures = false
+
   override fun onTouchEvent(event: MotionEvent): Boolean {
+    if (retainGestures || event.pointerCount > 1) parent?.requestDisallowInterceptTouchEvent(true)
     if (event.actionMasked == MotionEvent.ACTION_DOWN) allowFocus()
     return super.onTouchEvent(event)
   }
@@ -52,7 +55,7 @@ private class FocusGatedWebView(context: android.content.Context) : WebView(cont
 
 class HybridWebView
 private constructor(
-  private val webView: WebView,
+  private val webView: FocusGatedWebView,
   override val nativeState: ViewState,
 ) : HybridWebViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -81,10 +84,15 @@ private constructor(
 
   override var ephemeral: Boolean = false
   override var nested: Boolean = false
+    set(value) {
+      field = value
+      webView.retainGestures = value && scrollEnabled
+    }
 
   override var scrollEnabled: Boolean = true
     set(value) {
       field = value
+      webView.retainGestures = nested && value
       webView.isVerticalScrollBarEnabled = value && !nested
       webView.isHorizontalScrollBarEnabled = value && !nested
     }

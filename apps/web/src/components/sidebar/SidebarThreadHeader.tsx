@@ -1,3 +1,4 @@
+import { AttentionDeckButton } from "../chat/AttentionDeckButton";
 import { useGT } from "gt-react";
 import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
@@ -89,6 +90,7 @@ export function SidebarThreadHeader({
       </div>
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
+        <AttentionDeckButton />
         <SidebarHeaderIconButton
           label={gt`New thread`}
           tooltip={

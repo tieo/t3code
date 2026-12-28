@@ -1,3 +1,4 @@
+import { CardsButton } from "../threads/CardsScreen";
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
@@ -1085,6 +1086,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const listHeader = (
     <>
       {topSpacer}
+      <CardsButton />
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

@@ -35,6 +35,7 @@ import {
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
+  nextMissingQuestion,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -79,6 +80,7 @@ const NO_PENDING_APPROVALS: ReturnType<typeof derivePendingApprovals> = [];
 const NO_PENDING_USER_INPUTS: ReturnType<typeof derivePendingUserInputs> = [];
 
 interface PendingUserInputDraftScope {
+  readonly questionIndex?: number | undefined;
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId | null;
   readonly activePendingUserInput: PendingUserInput | null;
@@ -216,7 +218,7 @@ export function usePendingUserInputDraft(scope: PendingUserInputDraftScope) {
   return deriveActivePendingDraft(
     scope,
     storedPendingAnswerDrafts,
-    activePendingQuestionIndex,
+    scope.questionIndex ?? activePendingQuestionIndex,
     questionComposerDrafts,
     questionUploadsBlocked,
     questionPreparations,
@@ -232,7 +234,7 @@ function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
   return deriveActivePendingDraft(
     scope,
     usePendingUserInputAnswers.getState()[requestKey] ?? EMPTY_PENDING_USER_INPUT_ANSWERS,
-    usePendingUserInputQuestionIndex.getState()[requestKey] ?? 0,
+    scope.questionIndex ?? usePendingUserInputQuestionIndex.getState()[requestKey] ?? 0,
     questionComposerDrafts,
     selectQuestionUploadsBlocked(
       keys,
@@ -281,7 +283,10 @@ function makePendingCustomAnswerSetter(input: {
 export function usePendingThreadRequests(input: {
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId | null;
-  readonly serverProjection: Pick<ThreadStructure, "thread"> | null;
+  readonly serverProjection: {
+    readonly thread: Pick<ThreadStructure["thread"], "id" | "modelSelection">;
+  } | null;
+  readonly deck?: { questionIndex: number; next: (index: number) => void };
   /** The thread's pending requests, read apart from `serverProjection` so tool calls leave it be. */
   readonly pendingRequests: PendingThreadRequests | null;
   readonly supportsQuestionAttachments: boolean;
@@ -357,6 +362,7 @@ export function usePendingThreadRequests(input: {
     activePendingUserInput?.requestId,
   );
   const draftScope = {
+    questionIndex: input.deck?.questionIndex,
     environmentId,
     activeThreadId,
     activePendingUserInput,
@@ -721,7 +727,16 @@ export function usePendingThreadRequests(input: {
     ) {
       return;
     }
-    if (activePendingProgress.isLastQuestion) {
+    if (input.deck && !activePendingResolvedAnswers) {
+      const missing = nextMissingQuestion(
+        activePendingUserInput.questions,
+        readPendingUserInputDraft(draftScope).activePendingDraftAnswers,
+        input.deck.questionIndex,
+      );
+      if (missing !== null) input.deck.next(missing);
+      return;
+    }
+    if (input.deck || activePendingProgress.isLastQuestion) {
       if (
         activeThreadId &&
         hasActiveVoiceInputForQuestionRequest(

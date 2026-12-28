@@ -1,4 +1,5 @@
-import { SELECTION_METHOD } from "./protocol.ts";
+import { SELECTION_METHOD, VISUAL_ZOOM_METHOD } from "./protocol.ts";
+import { listenForVisualZoom } from "./visualZoom.js";
 
 if (window.parent !== window || window.ReactNativeWebView) {
   let pending = false;
@@ -38,3 +39,11 @@ if (window.parent !== window || window.ReactNativeWebView) {
     pending = true;
   });
 }
+
+// Served with the selection bridge so previously published visuals work too.
+function enableZoom(event) {
+  if (event.source !== window.parent || event.data?.method !== VISUAL_ZOOM_METHOD) return;
+  window.removeEventListener("message", enableZoom);
+  listenForVisualZoom(event.data);
+}
+window.addEventListener("message", enableZoom);

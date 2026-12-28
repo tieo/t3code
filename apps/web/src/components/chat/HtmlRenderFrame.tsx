@@ -4,6 +4,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   clampHtmlRenderFitHeight,
   HTML_RENDER_COLUMN_WIDTH,
+  DECISION_PREVIEW_MAX_HEIGHT,
+  htmlRenderFrameHeight,
   HTML_RENDER_FULLSCREEN_PARAM,
   HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_SELECTION_PARAM,
@@ -56,6 +58,7 @@ function ExpandedHtmlRender(
 }
 
 export function HtmlRenderFrame(props: {
+  readonly decision?: boolean;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly environmentId: EnvironmentId;
@@ -72,11 +75,14 @@ export function HtmlRenderFrame(props: {
       if (entry) setWidth(entry.contentRect.width);
     });
   };
+  const [zoomed, setZoomed] = useState(false);
   const [contentHeight, setContentHeight] = useState<number>();
   const [remembered] = useState(readRenderHeights);
   const knownHeight =
     contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, width));
-  const height = htmlRenderFitHeight(props.htmlRender, width, knownHeight);
+  const height = props.decision
+    ? Math.min(DECISION_PREVIEW_MAX_HEIGHT, htmlRenderFrameHeight(props.htmlRender, width))
+    : htmlRenderFitHeight(props.htmlRender, width, knownHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -116,6 +122,8 @@ export function HtmlRenderFrame(props: {
       {src !== null ? (
         <>
           <HtmlRenderDocument
+            zoomable={props.decision ? "visual" : "inline"}
+            onZoom={(scale) => setZoomed(scale !== 1)}
             src={previewSrc(src, false)}
             title={title}
             threadRef={props.threadRef}
@@ -123,8 +131,9 @@ export function HtmlRenderFrame(props: {
             onCite={props.onCite}
             className="block size-full"
             containScroll
-            awaitingHeight={knownHeight === undefined}
+            awaitingHeight={!props.decision && knownHeight === undefined}
             onContentHeight={(displayHeight, measured) => {
+              if (props.decision || zoomed) return;
               // A held page asks for more than it gets, so its height would reopen it taller.
               const held = displayHeight < clampHtmlRenderFitHeight(measured.height);
               // Older published pages only send a height.
@@ -136,12 +145,18 @@ export function HtmlRenderFrame(props: {
             }}
             onFullscreenChange={onFullscreenChange}
           />
-          <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
+          <div
+            className={
+              props.decision
+                ? "absolute end-2 top-2 flex"
+                : "absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100"
+            }
+          >
             <SharedTooltipTrigger
               render={
                 <Button
                   aria-label={gt`Open full screen`}
-                  size="icon-xs"
+                  size={props.decision ? "icon" : "icon-xs"}
                   variant="glass"
                   onClick={async () => {
                     const url =

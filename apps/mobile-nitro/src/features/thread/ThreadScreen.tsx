@@ -179,7 +179,7 @@ import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
-import { PendingApprovalCard } from "./RequestCards.tsx";
+import { CardsButton } from "./CardsScreen.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
@@ -1383,14 +1383,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               );
             })()
           : null}
-        {approval ? (
-          <PendingApprovalCard
-            key={approval.requestId}
-            threadRef={threadRef}
-            approval={approval}
-            canOperate={canOperate}
-          />
-        ) : null}
+        {approval ? <CardsButton scope={threadRef} /> : null}
       </>
     ),
     [

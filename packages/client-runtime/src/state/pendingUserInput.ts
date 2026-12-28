@@ -247,3 +247,16 @@ export function buildPendingUserInputAnswers(
 
   return Object.fromEntries(entries);
 }
+
+export function nextMissingQuestion(
+  questions: readonly PendingUserInputQuestion[],
+  drafts: Record<string, PendingUserInputDraftAnswer>,
+  index: number,
+): number | null {
+  for (let offset = 1; offset <= questions.length; offset++) {
+    const candidate = (index + offset) % questions.length;
+    const question = questions[candidate];
+    if (question && !buildPendingUserInputAnswers([question], drafts)) return candidate;
+  }
+  return null;
+}

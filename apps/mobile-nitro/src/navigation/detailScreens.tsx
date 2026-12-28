@@ -5,6 +5,7 @@ import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.t
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
 import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
+import { CardsScreen } from "../features/thread/CardsScreen.tsx";
 import { ThreadArrangementSheet } from "../features/home/ThreadArrangementSheet.tsx";
 import { ThreadAttachmentScreen } from "../features/files/AttachmentScreen.tsx";
 import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
@@ -344,6 +345,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadGroupEdit"
         component={ThreadGroupEditSheet}
         options={{ title: m(msg("Edit group")) }}
+      />
+      <DetailStack.Screen
+        name="Cards"
+        component={CardsScreen}
+        options={{ title: m(msg("Cards")) }}
       />
       <DetailStack.Screen
         name="ThreadArrangement"
