@@ -35,6 +35,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as RunPlacement from "../scheduling/RunPlacement.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -1063,6 +1064,7 @@ it.effect(
   "paces automatic wakes past 3 other threads in 60s when load/core > 1.0, never drops them, and keeps human messages exempt",
   () =>
     Effect.gen(function* () {
+      const placementChecks = new Map<RunId, number>();
       const started = yield* Ref.make<ReadonlyArray<{ threadId: ThreadId; runId: RunId }>>([]);
       const sinkEvents = yield* Ref.make<
         ReadonlyArray<{
@@ -1085,6 +1087,8 @@ it.effect(
         threadId: ThreadId.make(`thread:wake-target-${i + 1}`),
         runId: RunId.make(`run:wake-target-${i + 1}`),
       }));
+      const delegatedTarget = targetThreads[3]!;
+      const ordinaryTarget = targetThreads[4]!;
       for (const entry of targetThreads) {
         messagesByRun.set(entry.runId, {
           createdBy: "agent",
@@ -1156,10 +1160,22 @@ it.effect(
                   startDeferral: latestDeferralEvent?.payload.startDeferral,
                 } as never;
               }),
-            getRunMessage: (_threadId, targetRunId) =>
-              Effect.succeed(messagesByRun.get(targetRunId) as never),
-            getThreadShell: (targetThreadId) =>
-              Effect.succeed(
+            getRunMessage: (_threadId, targetRunId) => {
+              const message = messagesByRun.get(targetRunId);
+              return Effect.succeed(
+                message === undefined ? undefined : ({ ...message, role: "user" } as never),
+              );
+            },
+            getThreadShell: (targetThreadId) => {
+              if (targetThreadId === delegatedTarget.threadId) {
+                return Effect.succeed({
+                  lineage: {
+                    relationshipToParent: "subagent",
+                    parentThreadId: orchestratorThreadId,
+                  },
+                } as never);
+              }
+              return Effect.succeed(
                 targetThreadId === listedThreadId
                   ? ({ pinnedAt: null, latestUserAuthoredMessageAt: null } as never)
                   : targetThreadId === recentHumanThreadId
@@ -1177,7 +1193,12 @@ it.effect(
                           ),
                         } as never)
                       : targetThreadId === pinnedThreadId
-                        ? ({ pinnedAt: {}, latestUserAuthoredMessageAt: null } as never)
+                        ? ({
+                            pinnedAt: {},
+                            latestUserAuthoredMessageAt: null,
+                            delegatedFrom: {},
+                            handoff: { state: "pending" },
+                          } as never)
                         : targetThreadId === deletedThreadId
                           ? ({
                               deletedAt: {},
@@ -1185,7 +1206,8 @@ it.effect(
                               latestUserAuthoredMessageAt: null,
                             } as never)
                           : (null as never),
-              ),
+              );
+            },
           });
         }),
       ).pipe(Layer.provide(baseRuntime));
@@ -1224,6 +1246,19 @@ it.effect(
           });
         }),
       ).pipe(Layer.provide(baseRuntime));
+      const layerPlacement = Layer.effect(
+        RunPlacement.RunPlacement,
+        Deferred.make<RunPlacement.PlaceRun>().pipe(
+          Effect.tap((placement) =>
+            Deferred.succeed(placement, (_threadId, runId) =>
+              Effect.sync(() => {
+                placementChecks.set(runId, (placementChecks.get(runId) ?? 0) + 1);
+                return false;
+              }),
+            ),
+          ),
+        ),
+      );
       const layerExecutor = Layer.fresh(
         EffectWorker.layerExecutorWithOptions({
           readHostHealth: () => healthSnapshot,
@@ -1238,6 +1273,7 @@ it.effect(
             baseRuntime,
             layerProjection,
             layerSinkCapture,
+            layerPlacement,
             Layer.succeed(
               ProviderTurnStartService.ProviderTurnStartServiceV2,
               ProviderTurnStartService.ProviderTurnStartServiceV2.of({
@@ -1359,6 +1395,13 @@ it.effect(
             ...targetThreads.slice(3).map((entry) => entry.threadId),
           ],
         );
+        assert.deepEqual(
+          {
+            delegated: placementChecks.get(delegatedTarget.runId) ?? 0,
+            ordinary: placementChecks.get(ordinaryTarget.runId) ?? 0,
+          },
+          { delegated: 0, ordinary: 2 },
+        );
         // Admission clears the wake deferral the paced run showed while waiting.
         if (fourthTarget !== undefined) {
           const fourthEvents = (yield* Ref.get(sinkEvents)).filter(
@@ -1419,6 +1462,7 @@ it.effect(
         ]);
         yield* worker.drain(5);
         assert.equal(running.size, 11);
+        assert.equal(placementChecks.get(pinnedRunId), 1);
         running.delete(pinnedRunId);
         // A human message also starts past the full local limit.
         const humanLoadedRunId = RunId.make("run:human-loaded");

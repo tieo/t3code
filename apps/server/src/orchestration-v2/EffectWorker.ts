@@ -403,11 +403,20 @@ export const layerExecutorWithOptions = (
       willRetry: boolean,
       launchSlot?: LaunchSlot,
     ) {
+      const shell = yield* projectionStore
+        .getThreadShell(effect.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
       const runMessage = yield* projectionStore
         .getRunMessage(effect.threadId, runId)
         .pipe(Effect.orElseSucceed(() => undefined));
+      const localDelegate =
+        shell?.handoff === undefined &&
+        (shell?.delegatedFrom != null ||
+          (shell?.lineage?.relationshipToParent === "subagent" &&
+            shell.lineage.parentThreadId != null));
       if (
         Option.isSome(placement) &&
+        !localDelegate &&
         effect.request.type === "provider-turn.start" &&
         runMessage !== undefined &&
         runMessage.role === "user"
@@ -424,12 +433,6 @@ export const layerExecutorWithOptions = (
         )
           return;
       }
-      // A pinned or human thread's start is never paced: burst caps, host pressure,
-      // and the local turn limit all yield to it, because the person driving that
-      // thread must not wait behind discretionary load.
-      const shell = yield* projectionStore
-        .getThreadShell(effect.threadId)
-        .pipe(Effect.orElseSucceed(() => null));
       // A deleted thread's start is done: deletion cancels pending starts, but an
       // effect claimed at that moment reschedules into deferral retries forever.
       // Swallow it here so nothing keeps deferring for a thread that is gone.
@@ -447,6 +450,9 @@ export const layerExecutorWithOptions = (
         Effect.map((current) => current.startPriorityThreadIds),
         Effect.orElseSucceed(() => [] as ReadonlyArray<ThreadId>),
       );
+      // A pinned or human thread's start is never paced: burst caps, host pressure,
+      // and the local turn limit all yield to it, because the person driving that
+      // thread must not wait behind discretionary load.
       const wakePriority = isPriorityWakeTarget({
         pinned: shell?.pinnedAt != null,
         listed: startPriorityThreadIds.includes(effect.threadId),
