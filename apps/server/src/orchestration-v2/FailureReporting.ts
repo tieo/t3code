@@ -4,6 +4,8 @@ import * as DateTime from "effect/DateTime";
 
 /** Older failures are history being copied or replayed, not something that just happened. */
 const HISTORY_AGE_MS = 60 * 60 * 1000;
+/** The health probe's threads (cli/probe.ts): deliberately approval-required so a prompt that asks for a tool stops instead of acting, and deleted seconds later. */
+const PROBE_THREAD_TITLE_PREFIX = "T3 Code probe";
 const MAX_REMEMBERED_RUNS = 500;
 
 /**
@@ -24,7 +26,11 @@ export function makeFailureReports() {
       if (
         event.type === "thread.created" &&
         event.payload.runtimeMode !== "full-access" &&
-        recent(event)
+        recent(event) &&
+        !(
+          event.payload.creationSource === "server" &&
+          event.payload.title.startsWith(PROBE_THREAD_TITLE_PREFIX)
+        )
       ) {
         reports.push({
           kind: "thread-runtime-mode",
