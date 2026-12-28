@@ -2722,10 +2722,17 @@ it.effect(
         yield* a.call("task_cancel", { taskId: started });
 
         const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
-        expect({
-          active: runs.find((run) => run.id === activeId)?.status,
-          newerHeld: runs.filter((run) => run.ordinal > active.ordinal && run.queueHeld).length,
-        }).toEqual({ active: "interrupted", newerHeld: 50 });
+        expect(runs.find((run) => run.id === activeId)?.status).toBe("interrupted");
+        const newerRuns = runs.filter((run) => run.userMessageId.startsWith("message:newer:"));
+        expect(newerRuns.map((run) => run.id)).toEqual(
+          before.runs
+            .filter((run) => run.userMessageId.startsWith("message:newer:"))
+            .map((run) => run.id),
+        );
+        expect(newerRuns.every((run) => !run.queueHeld)).toBe(true);
+        expect(newerRuns.every((run) => run.status === "queued" || run.status === "starting")).toBe(
+          true,
+        );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

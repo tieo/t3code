@@ -1084,9 +1084,10 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           });
           expect(Buffer.byteLength(JSON.stringify(wideItem))).toBeGreaterThan(20_000);
           expect(Buffer.byteLength(JSON.stringify(wideItem))).toBeLessThanOrEqual(100_000);
-          expect(wideItem.items[0]?.text?.length).toBeGreaterThan(
-            defaultItem.items[0]?.text?.length ?? 0,
-          );
+          const defaultOutput = defaultItem.items[0]?.commandOutput ?? "";
+          const wideOutput = wideItem.items[0]?.commandOutput ?? "";
+          expect(defaultOutput.length).toBeGreaterThan(0);
+          expect(wideOutput.length).toBeGreaterThan(defaultOutput.length);
 
           const redacted = input.replace("token", "[withheld]");
           const outsideScope = {

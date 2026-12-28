@@ -229,6 +229,43 @@ it.effect.each(["startup", "shutdown"] as const)(
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
+it.effect("startup recovery preserves existing holds and marks unheld work for restart", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const threadId = yield* createThread("existing-queue-holds");
+    const now = yield* DateTime.now;
+    const reasons = [undefined, "usageLimit", "failure", "stop", "backup"] as const;
+    const heldIds = yield* Effect.forEach(reasons, (reason, index) =>
+      createRun(threadId, "queued", {
+        ordinal: index + 1,
+        queuePosition: index + 1,
+        startedAt: null,
+        queueHeld: true,
+        queueHeldAt: now,
+        ...(reason === undefined ? {} : { queueHoldReason: reason }),
+      }),
+    );
+    const unheld = yield* createRun(threadId, "queued", {
+      ordinal: reasons.length + 1,
+      queuePosition: reasons.length + 1,
+      startedAt: null,
+    });
+
+    yield* recovery.reconcile("startup");
+
+    const { runs } = yield* projections.getThreadProjection(threadId);
+    for (const [index, runId] of heldIds.entries()) {
+      const run = runs.find((candidate) => candidate.id === runId)!;
+      assert.isTrue(run.queueHeld);
+      assert.equal(run.queueHoldReason, reasons[index]);
+    }
+    const restart = runs.find((run) => run.id === unheld)!;
+    assert.isTrue(restart.queueHeld);
+    assert.equal(restart.queueHoldReason, "restart");
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 it.effect.each(["startup", "shutdown"] as const)(
   "%s recovers the other threads when some hold a row this build cannot decode",
   (trigger) =>
