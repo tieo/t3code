@@ -3302,7 +3302,10 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
   }).pipe(Effect.provide(layerTest)),
 );
 
-const finishedThreadToSettle = Effect.fn(function* (threadId: ThreadId, queueWake: boolean) {
+const finishedThreadToSettle = Effect.fn(function* (
+  threadId: ThreadId,
+  queueWake: boolean | "job",
+) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -3320,12 +3323,23 @@ const finishedThreadToSettle = Effect.fn(function* (threadId: ThreadId, queueWak
     createdBy: "user",
     creationSource: "web",
   });
-  const send = (name: string, createdBy: "user" | "agent") =>
+  const send = (name: string, createdBy: "user" | "agent", job = false) =>
     orchestrator.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`send:${name}:${threadId}`),
       threadId,
-      messageId: MessageId.make(`message:${name}:${threadId}`),
+      messageId: MessageId.make(
+        job ? "message:t3-job:t3job-round-proof" : `message:${name}:${threadId}`,
+      ),
+      ...(job
+        ? {
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: "Job ended",
+            },
+          }
+        : {}),
       text: name,
       attachments: [],
       dispatchMode: { type: createdBy === "user" ? "start_immediately" : "queue_after_active" },
@@ -3333,7 +3347,7 @@ const finishedThreadToSettle = Effect.fn(function* (threadId: ThreadId, queueWak
       creationSource: "server",
     });
   yield* send("work", "user");
-  if (queueWake) yield* send("wake", "agent");
+  if (queueWake) yield* send("wake", "agent", queueWake === "job");
   const run = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
   const completedAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
   yield* projections.apply({
@@ -3416,6 +3430,29 @@ it.effect("background work blocks settling when an automatic message is queued a
       .pipe(Effect.flip);
     assert.include(String(blocked.cause), "still running background agents or commands");
     assert.isNull((yield* projections.getThread(threadId)).settledOverride);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("settling preserves a queued job completion wake", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:settle-job-wake");
+    yield* finishedThreadToSettle(threadId, "job");
+    const refusal = yield* orchestrator
+      .dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-job-wake"),
+        threadId,
+      })
+      .pipe(Effect.flip);
+    assert.include(String(refusal.cause), "has a queued message");
+    assert.isNull((yield* projections.getThread(threadId)).settledOverride);
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    assert.lengthOf(runs, 1);
+    assert.isNull(runs[0]?.startedAt);
   }).pipe(Effect.provide(layerTest)),
 );
 

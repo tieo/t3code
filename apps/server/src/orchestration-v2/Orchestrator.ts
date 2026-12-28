@@ -156,7 +156,9 @@ import {
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   isPullRequestWatchTask,
+  jobHoldsCompletion,
   pendingBackgroundTurnItems,
+  T3_JOB_WAKE_MESSAGE_PREFIX,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -7568,6 +7570,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .filter(
             (message) =>
               message.role === "user" &&
+              !message.id.startsWith(T3_JOB_WAKE_MESSAGE_PREFIX) &&
               (message.createdBy !== "user" ||
                 message.scheduledTaskId !== undefined ||
                 message.notification !== undefined ||
@@ -7619,6 +7622,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           commandType: command.type,
           cause: `Thread ${command.threadId} ${blocker}`,
+        });
+      }
+
+      const jobs = yield* projectionStore
+        .getThreadJobHolds(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (jobs.some(jobHoldsCompletion)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread has a job that still owes a completion wake.",
         });
       }
 

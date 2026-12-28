@@ -58,6 +58,28 @@ describe("settlement evidence gate", () => {
     expect(result.allowed).toBe(false);
   });
 
+  it("refuses settlement while a queued job or emulator acceptance still owes proof", () => {
+    const shipped = { deployedRevRecorded: true };
+    expect(
+      gate(
+        "Round 14 is queued on the emulator. The job will report the foreground checks, timings, and verified shutdown.",
+        0,
+        shipped,
+      ).allowed,
+    ).toBe(false);
+    expect(
+      gate("Rollout verified on all three hosts. Emulator acceptance remains pending.", 0, shipped)
+        .allowed,
+    ).toBe(false);
+    expect(
+      gate(
+        "Emulator acceptance passed. The monitor job will report future regressions.",
+        0,
+        shipped,
+      ).allowed,
+    ).toBe(true);
+  });
+
   it("refuses partial verification with nothing deployed (provider-neutral shape)", () => {
     const result = gate(
       "Pi fix shipped but only test-verified (no Pi binary on host-a, instance disabled). Laptop unreachable whole session, nothing deployed or checked there.",

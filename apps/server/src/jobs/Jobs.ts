@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { T3_JOB_WAKE_MESSAGE_PREFIX } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { scrubSecrets } from "../redact/secretGuard.ts";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import * as Cause from "effect/Cause";
@@ -734,7 +735,7 @@ const make = Effect.gen(function* () {
         type: "message.dispatch",
         commandId: CommandId.make(`command:t3-job:${row.job_id}`),
         threadId: thread.id,
-        messageId: MessageId.make(`message:t3-job:${row.job_id}`),
+        messageId: MessageId.make(`${T3_JOB_WAKE_MESSAGE_PREFIX}${row.job_id}`),
         text,
         attachments: [],
         notification: {

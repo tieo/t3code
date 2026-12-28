@@ -99,6 +99,8 @@ export function backgroundWorkHoldsCompletion(
   );
 }
 
+export const T3_JOB_WAKE_MESSAGE_PREFIX = "message:t3-job:";
+
 /** A T3 job a thread started, as far as it decides whether the thread hears of it again. */
 export interface ThreadJobHold {
   readonly jobId: string;

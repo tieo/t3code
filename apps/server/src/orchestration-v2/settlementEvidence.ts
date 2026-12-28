@@ -34,7 +34,7 @@ const sentenceSplit = /(?<=[.!?;])\s+|\n+/u;
 const hardNotDone: ReadonlyArray<RegExp> = [
   /\bnot\s+done\b/iu,
   /\b(?:stays?|remains?|will stay|is still|still)\s+open\b/iu,
-  /\bverification\s+(?:is\s+)?(?:still\s+)?(?:pending|partly|partial|incomplete|unfinished)\b/iu,
+  /\b(?:verification|acceptance)\s+(?:(?:is|remains)\s+)?(?:still\s+)?(?:pending|partly|partial|incomplete|unfinished)\b/iu,
   /\bpartly\s+done\b/iu,
   /\bcommit\s+once\b[^.!?\n]*\breports?\b/iu,
   /\blast\s+check\s+reports?\b/iu,
@@ -361,6 +361,16 @@ export function evaluateSettlementEvidence(input: {
   const hard = hardNotDoneSentence(sentences);
   if (hard !== null) {
     refusals.push({ kind: "not-done", reason: `latest message states not done: "${hard}"` });
+  }
+  const queuedProof = firstMatch([/\b(?:is|are)\s+(?:still\s+)?queued\b/iu], sentences);
+  if (
+    queuedProof !== null &&
+    firstMatch([/\bthe\s+(?:job|test run)\s+will\s+report\b/iu], sentences) !== null
+  ) {
+    refusals.push({
+      kind: "not-done",
+      reason: `latest message awaits queued proof: "${queuedProof}"`,
+    });
   }
   const blocker = openBlockerSentence(sentences);
   if (blocker !== null) {
