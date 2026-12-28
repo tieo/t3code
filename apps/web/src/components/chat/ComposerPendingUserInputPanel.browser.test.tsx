@@ -80,7 +80,10 @@ it("keeps a decision draft answerable while its visual is unavailable", async ()
   await expect.element(option.getByText("One module can be rolled back.")).toBeVisible();
   expect(option.element().textContent?.match(/Incremental/g)).toHaveLength(1);
   expect(
-    screen.getByRole("button", { name: /All at once/ }).element().querySelector('[role="img"]'),
+    screen
+      .getByRole("button", { name: /All at once/ })
+      .element()
+      .querySelector('[role="img"]'),
   ).toBeNull();
   using _timers = fakeTimers();
   await option.click();
