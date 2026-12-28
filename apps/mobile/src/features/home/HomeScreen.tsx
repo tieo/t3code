@@ -1,4 +1,4 @@
-import { CardsButton } from "../threads/CardsScreen";
+import { CardsButton } from "../threads/CardsButton";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
