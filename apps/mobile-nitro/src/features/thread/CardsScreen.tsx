@@ -1,6 +1,7 @@
 import { GuestMessageContent } from "./Timeline.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  attentionCardLabel,
   attentionPage,
   createAttentionDeckAtom,
   createAttentionTextAtom,
@@ -169,7 +170,7 @@ export function CardsScreen() {
                         numberOfLines={1}
                         color={entry === card ? theme.primaryText : theme.foreground}
                       >
-                        {entry.kind === "question" ? entry.preview : entry.title}
+                        {attentionCardLabel(entry)}
                       </Text>
                     </Pressable>
                   ))}
