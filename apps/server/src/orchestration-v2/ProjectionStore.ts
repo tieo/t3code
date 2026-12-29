@@ -14618,9 +14618,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(latest_prompt.payload_json, '$.createdBy') IN ('agent', 'system')
               ) AND EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs source_run
-                JOIN orchestration_v2_projection_messages source_prompt
+                -- Resolve the source run first. With statistics SQLite can otherwise scan
+                -- the thread's user messages before it knows the exact prompt ID.
+                CROSS JOIN orchestration_v2_projection_messages source_prompt
                   ON source_prompt.message_id = json_extract(source_run.payload_json, '$.userMessageId')
-                 AND source_prompt.thread_id = t.thread_id AND source_prompt.role = 'user'
+                 AND +source_prompt.thread_id = t.thread_id AND source_prompt.role = 'user'
                 WHERE source_run.run_id = COALESCE(
                   json_extract(t.payload_json, '$.attention.sourceRunId'),
                   json_extract(t.payload_json, '$.attention.runId')
@@ -14628,7 +14630,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(source_prompt.payload_json, '$.createdBy') = 'user'
               ) ELSE 0 END AS carries_attention_after_failure,
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
-              ${unansweredMessages} AS unanswered_json,
+              ${awarenessOnly ? sql`'[]'` : unansweredMessages} AS unanswered_json,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
