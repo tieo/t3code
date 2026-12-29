@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
@@ -8,7 +8,6 @@ import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/gu
 import type { EnvironmentThreadShell, EnvironmentThreadStructure } from "./models.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
-import { activeThreadAttentionSummary } from "./threadStatus.ts";
 
 export interface AttentionCard extends ScopedThreadRef {
   readonly thread: EnvironmentThreadShell;
@@ -18,6 +17,7 @@ export interface AttentionCard extends ScopedThreadRef {
   readonly snoozed: boolean;
   readonly kind: "question" | "approval" | "input" | "result" | "failure" | "plan" | "guest";
   readonly requestId: RuntimeRequestId | null;
+  readonly unansweredMessageId?: MessageId;
   readonly questionIndex: number;
   readonly guest?: { message: ThreadGuestMessage; name: string | null };
   readonly requests: PendingThreadRequests | null;
@@ -107,16 +107,22 @@ export function attentionDeck(
     const add = (
       kind: AttentionCard["kind"],
       preview: string,
-      requestId: RuntimeRequestId | null = null,
-      questionIndex = 0,
-      questionId?: string,
-      guest?: AttentionCard["guest"],
+      details: Partial<
+        Pick<AttentionCard, "requestId" | "questionIndex" | "guest" | "unansweredMessageId">
+      > & { questionId?: string } = {},
     ) => {
+      const {
+        requestId = null,
+        questionIndex = 0,
+        questionId,
+        guest,
+        unansweredMessageId,
+      } = details;
       const key = JSON.stringify([
         environmentId,
         threadId,
         kind,
-        guest?.message.id ?? requestId ?? latestRun?.runId,
+        unansweredMessageId ?? guest?.message.id ?? requestId ?? latestRun?.runId,
         questionId,
       ]);
       if (seen.has(key)) return;
@@ -133,51 +139,49 @@ export function attentionDeck(
         requestId,
         questionIndex,
         requests,
+        ...(unansweredMessageId ? { unansweredMessageId } : {}),
         ...(guest ? { guest } : {}),
       });
     };
     for (const request of requests?.userInputs ?? []) {
       request.questions.forEach((question, index) =>
-        add("question", question.question, request.requestId, index, question.id),
+        add("question", question.question, {
+          requestId: request.requestId,
+          questionIndex: index,
+          questionId: question.id,
+        }),
       );
     }
     for (const approval of requests?.approvals ?? [])
-      add(
-        "approval",
-        approval.detail ?? approval.reason ?? approval.requestKind,
-        approval.requestId,
-      );
+      add("approval", approval.detail ?? approval.reason ?? approval.requestKind, {
+        requestId: approval.requestId,
+      });
     const preview = source.latestVisibleMessage?.text ?? thread.title;
     const waits = thread.pendingBackgroundTasks.filter((task) => task.needsUserAction);
-    for (const task of waits) add("input", task.description ?? preview, null, 0, task.taskId);
+    for (const task of waits)
+      add("input", task.description ?? preview, { questionId: task.taskId });
     if (thread.pendingGuestMessageCount) {
       const share = readGuest?.({ environmentId, threadId });
       const messages = share?.messages.filter((message) => message.status === "pending") ?? [];
       if (messages.length < thread.pendingGuestMessageCount) loading = true;
       for (const message of messages)
-        add(
-          "guest",
-          message.text || message.attachments?.[0]?.name || thread.title,
-          null,
-          0,
-          undefined,
-          { message, name: share?.guestName ?? null },
-        );
+        add("guest", message.text || message.attachments?.[0]?.name || thread.title, {
+          guest: { message, name: share?.guestName ?? null },
+        });
     }
     if (thread.hasActionableProposedPlan) add("plan", preview);
     if (thread.settledOverride === "settled") continue;
-    if (
-      latestRun?.status === "failed" &&
-      thread.runtime?.lastErrorClass !== "usage_limit" &&
-      thread.runtime?.lastErrorClass !== "seat_unavailable"
-    ) {
-      add("failure", thread.runtime?.lastError ?? preview);
-    } else if (source.attention && source.attention.runId === latestRun?.runId) {
-      const attentionPreview = activeThreadAttentionSummary(thread)?.summary ?? preview;
+    // Unanswered prompts can outlive the run that failed and coexist with a later result.
+    for (const id of source.unansweredMessageIds ?? [])
+      add("failure", thread.title, { unansweredMessageId: id });
+    if (source.attention && source.attention.runId === latestRun?.runId) {
+      const carried = source.attention.sourceRunId !== latestRun.runId;
+      const attentionPreview =
+        source.attention.summary?.trim() || (carried ? thread.title : preview);
       if (source.attention.kind === "result") add("result", attentionPreview);
       if (
         source.attention.kind === "input" &&
-        latestRun.status === "completed" &&
+        (latestRun.status === "completed" || (latestRun.status === "failed" && carried)) &&
         source.pendingRuntimeRequest?.kind !== "user_input" &&
         waits.length === 0 &&
         !thread.hasActionableProposedPlan
@@ -226,6 +230,14 @@ export function createCardsAtoms(
       return Atom.make((get) => {
         const deck = get(source);
         const items = deck.items.map((card) => {
+          if (card.kind === "failure") {
+            const id = card.unansweredMessageId;
+            const row = get(sources.visibleTurnItemsAtom(card)).findLast(
+              ({ item }) => item.type === "user_message" && item.messageId === id,
+            );
+            const text = row?.item.type === "user_message" ? row.item.text.trim() : "";
+            return text ? { ...card, preview: text } : card;
+          }
           if ((card.kind !== "result" && card.kind !== "input") || card.preview !== card.title)
             return card;
           const answer = completedAnswer(card, get(sources.visibleTurnItemsAtom(card)));
