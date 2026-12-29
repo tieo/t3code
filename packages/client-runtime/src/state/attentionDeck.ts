@@ -61,13 +61,12 @@ export function attentionCardLabel(card: AttentionCard) {
     card.kind === "result"
       ? full.replace(/ \([0-9a-f]{7,40}(?: on [0-9a-f]{7,40})?\)\.?$/i, "")
       : full;
-  if (text.length <= 88) return text || card.title;
-  const boundary = text.lastIndexOf(" ", 88);
-  return (
-    (boundary > 44
-      ? text.slice(0, boundary)
-      : Array.from(text.slice(0, 176)).slice(0, 88).join("")) + "…"
-  );
+  const limit = 80;
+  if (text.length <= limit) return text || card.title;
+  const boundary = text.lastIndexOf(" ", limit);
+  if (boundary > limit / 2) return text.slice(0, boundary) + "…";
+  const prefix = Array.from(text.slice(0, limit * 2));
+  return prefix.length <= limit ? text : prefix.slice(0, limit).join("") + "…";
 }
 
 export function attentionDeck(
