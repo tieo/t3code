@@ -12235,7 +12235,6 @@
   "f1dbe77128fab63a": ["Failed to import ", ["name"], "."],
   "f1dda22dd1fee9bf": "Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.",
   "f1e050b52ceeca5b": "Use the first variants for light and dark",
-  "f1e1dc74eb233c16": "Plan",
   "f1e337dc6545b197": "Clipboard API is unavailable while copying error-message.",
   "f1e5c1be1ac92361": "Approve",
   "f1e633aa8e6549b3": "Waiting for sample",

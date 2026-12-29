@@ -13511,7 +13511,6 @@
   "f1dbe77128fab63a": ["Nie udało się zaimportować ", ["name"], "."],
   "f1dda22dd1fee9bf": "Instaluj nowsze narzędzia CLI dostawców, gdy żaden agent nie pracuje. Wymaga sprawdzania aktualizacji dostawców; przypięte lub ręcznie zainstalowane CLI pozostają bez zmian.",
   "f1e050b52ceeca5b": "Użyj pierwszych wariantów dla trybu jasnego i ciemnego",
-  "f1e1dc74eb233c16": "Plan",
   "f1e337dc6545b197": "Clipboard API jest niedostępne podczas kopiowania komunikatu błędu.",
   "f1e5c1be1ac92361": "Zatwierdź",
   "f1e633aa8e6549b3": "Oczekiwanie na próbkę",

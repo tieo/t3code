@@ -7938,7 +7938,6 @@
   "f1d1686e9329c118": "Caminhos relativos exigem um projeto ativo neste ambiente.",
   "f1d9007e232392b0": "O relay não tem vínculo ativo para este ambiente. Se ele foi removido do T3 Connect, vincule-o novamente naquela máquina.",
   "f1db5aba0c2017ff": [["label"], " não está respondendo a ", ["via"]],
-  "f1e1dc74eb233c16": "Plano",
   "f1e6a006b70816c1": "Não foi possível instalar o modelo de voz neste ambiente. Tente novamente.",
   "f1e708f4bc1674c2": "Mesclar o contexto da thread",
   "f1f93588e6aae8ba": "Opções da lista de threads",
