@@ -442,7 +442,8 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
     : null;
   const disabled = !allowed || activePendingIsResponding;
   const send = async () => {
-    const promptText = promptRef.current.trim();
+    const promptAtSend = promptRef.current;
+    const promptText = promptAtSend.trim();
     const staged = [...composerImagesRef.current, ...composerFilesRef.current];
     if (
       !allowed ||
@@ -501,7 +502,22 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
         },
       });
       if (result._tag === "Failure") throw result.cause;
-      if (store.getComposerDraft(ref) === contents) {
+      const live = store.getComposerDraft(ref);
+      const liveAttachments = [...(live?.images ?? []), ...(live?.files ?? [])];
+      // Upload stamps replace the draft object while the user-visible contents stay the same.
+      if (
+        promptRef.current === promptAtSend &&
+        live?.prompt === contents?.prompt &&
+        live?.replyTo === contents?.replyTo &&
+        liveAttachments.length === staged.length &&
+        liveAttachments.every((item, index) => item.id === staged[index]?.id) &&
+        live?.terminalContexts === contents?.terminalContexts &&
+        live?.previewAnnotations === contents?.previewAnnotations &&
+        live?.reviewComments === contents?.reviewComments &&
+        live?.threadContexts === contents?.threadContexts &&
+        live?.environmentContexts === contents?.environmentContexts &&
+        !composerRef.current?.hasPendingAttachments()
+      ) {
         promptRef.current = "";
         useComposerDraftStore.getState().clearComposerContent(ref);
       }
