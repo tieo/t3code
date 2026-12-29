@@ -3,6 +3,7 @@ import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
 export const { cardsCountAtom, cardsDeckAtom } = createCardsAtoms({
   threadShellsAtom: environmentThreadShells.threadShellsAtom,
+  visibleTurnItemsAtom: environmentThreadDetails.visibleTurnItemsAtom,
   quietThreadAtom: environmentThreadDetails.quietThreadAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });

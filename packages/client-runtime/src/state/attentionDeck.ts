@@ -214,13 +214,27 @@ export function createAttentionCountAtom(deckAtom: Atom.Atom<AttentionDeck>) {
 }
 
 export function createCardsAtoms(
-  sources: Omit<Parameters<typeof createAttentionDeckAtom>[0], "scope">,
+  sources: Omit<Parameters<typeof createAttentionDeckAtom>[0], "scope"> &
+    Parameters<typeof createAttentionTextAtom>[1],
 ) {
   const globalDeck = createAttentionDeckAtom(sources);
   return {
     cardsCountAtom: createAttentionCountAtom(globalDeck),
-    cardsDeckAtom: (scope?: ScopedThreadRef) =>
-      scope ? createAttentionDeckAtom({ ...sources, scope }) : globalDeck,
+    cardsDeckAtom: (scope?: ScopedThreadRef) => {
+      const source = scope ? createAttentionDeckAtom({ ...sources, scope }) : globalDeck;
+      // Only an open deck needs to load answers missing from the sidebar summary.
+      return Atom.make((get) => {
+        const deck = get(source);
+        const items = deck.items.map((card) => {
+          if ((card.kind !== "result" && card.kind !== "input") || card.preview !== card.title)
+            return card;
+          const answer = completedAnswer(card, get(sources.visibleTurnItemsAtom(card)));
+          const preview = answer?.trim().split(/\n\s*\n/, 1)[0];
+          return preview ? { ...card, preview } : card;
+        });
+        return { ...deck, items };
+      }).pipe(Atom.setIdleTTL(0));
+    },
   };
 }
 
@@ -268,16 +282,24 @@ export function createAttentionTextAtom(
     card.thread.pendingBackgroundTasks.some((task) => task.needsUserAction)
   )
     return Atom.make(card.preview);
+  return Atom.make(
+    (get) => completedAnswer(card, get(details.visibleTurnItemsAtom(card))) ?? card.preview,
+  ).pipe(Atom.setIdleTTL(0));
+}
+
+function completedAnswer(
+  card: AttentionCard,
+  items: OrchestrationV2ThreadProjection["visibleTurnItems"],
+) {
   const attention = card.thread.source.attention;
   const runId = attention?.sourceRunId ?? attention?.runId;
-  return Atom.make((get) => {
-    const row = get(details.visibleTurnItemsAtom(card)).findLast(
-      ({ item }) =>
-        item.runId === runId &&
-        item.type === "assistant_message" &&
-        item.status === "completed" &&
-        item.text.trim().length > 0,
-    );
-    return row?.item.type === "assistant_message" ? row.item.text : card.preview;
-  }).pipe(Atom.setIdleTTL(0));
+  if (!runId) return null;
+  const row = items.findLast(
+    ({ item }) =>
+      item.runId === runId &&
+      item.type === "assistant_message" &&
+      item.status === "completed" &&
+      item.text.trim().length > 0,
+  );
+  return row?.item.type === "assistant_message" ? row.item.text : null;
 }
