@@ -31,6 +31,8 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { ThreadTendingGuard } from "../orchestration-v2/ThreadTendingState.ts";
+import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
@@ -51,6 +53,7 @@ import {
   T3_JOB_DEFAULT_EXECUTION_MINUTES,
   T3_JOB_DEFAULT_MAX_RUN_MINUTES,
   type T3JobId,
+  type ThreadTendingObservation,
 } from "@t3tools/contracts/orchestratorMcp";
 
 /** Output beyond this keeps its first and last halves; the wake quotes its end. */
@@ -148,6 +151,17 @@ export interface JobsShape {
     readonly threadId: ThreadId | undefined;
     readonly jobId: T3JobId;
   }) => Effect.Effect<{ readonly state: "stopping" | "ended" }, JobsError>;
+  readonly resumeFromReceipt: (input: {
+    readonly threadId: ThreadId;
+    readonly jobId: T3JobId;
+    readonly endedAt: string;
+    readonly expected: ThreadTendingObservation;
+  }) => Effect.Effect<
+    { readonly sequence: number; readonly replayed?: true },
+    | JobsError
+    | OrchestratorV2Error
+    | ThreadManagementService.ThreadManagementProviderInstanceDisabledError
+  >;
   /** One pass over running jobs, owed wakes and expired jobs; the layer runs it on a timer. */
   readonly sweep: Effect.Effect<void, JobsError>;
 }
@@ -163,6 +177,7 @@ export const Jobs = Context.Reference<JobsShape>("t3/jobs/Jobs", {
     start: unavailable,
     list: unavailable,
     stop: unavailable,
+    resumeFromReceipt: unavailable,
     sweep: Effect.void,
   }),
 });
@@ -713,7 +728,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const dispatchWake = Effect.fn("Jobs.dispatchWake")(function* (row: JobRow) {
+  const wakeCommand = (row: JobRow) => {
     const outputPath = NodePath.join(row.dir, JOB_FILES.output);
     const text = jobWakeText({
       jobId: row.job_id,
@@ -724,53 +739,95 @@ const make = Effect.gen(function* () {
       outputPath,
       tail: outputTail(outputPath),
     });
+    // Both wake paths share the receipt, including across a crash before updating the job.
+    return {
+      type: "message.dispatch",
+      commandId: CommandId.make(`command:t3-job:${row.job_id}`),
+      threadId: ThreadId.make(row.thread_id),
+      messageId: MessageId.make(`message:t3-job:${row.job_id}`),
+      text,
+      attachments: [],
+      notification: {
+        source: { kind: "command" },
+        outcome: row.state === "exited" ? "completed" : "failed",
+        summary: `T3 job ${row.label ?? row.job_id} ended`,
+        detail: text,
+      },
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    } as const;
+  };
+
+  const markWakeSent = (row: JobRow) =>
+    sql`UPDATE t3_jobs SET wake = 'sent' WHERE job_id = ${row.job_id}
+      AND wake IN ('pending', 'failed') RETURNING job_id`.pipe(
+      Effect.mapError(storageError("update")),
+      Effect.tap((changed) =>
+        changed.length ? PubSub.publish(releases, ThreadId.make(row.thread_id)) : Effect.void,
+      ),
+    );
+
+  // Check wake backoff and consume the receipt between sweeps.
+  const sweepLock = Semaphore.makeUnsafe(1);
+  const resumeFromReceipt: JobsShape["resumeFromReceipt"] = Effect.fn("Jobs.resumeFromReceipt")(
+    function* (input) {
+      const [row] = yield* sql<JobRow>`
+        SELECT * FROM t3_jobs WHERE job_id = ${input.jobId} AND thread_id = ${input.threadId}
+          AND ended_at = ${input.endedAt} AND state IN ('exited', 'failed', 'timed_out', 'lost')
+          AND stop_reason IS NULL AND (
+            wake IN ('failed', 'sent') OR
+            (wake = 'pending' AND (wake_next_at IS NULL OR wake_next_at <= ${yield* now}))
+          )`.pipe(Effect.mapError(storageError("read the terminal receipt for")));
+      if (row === undefined) {
+        return yield* new JobsError({
+          reason: "invalid",
+          detail: "No matching terminal job receipt is owed to this thread.",
+        });
+      }
+      const command = wakeCommand(row);
+      const result = yield* threads.dispatch(command).pipe(
+        Effect.provideService(ThreadTendingGuard, {
+          commandId: command.commandId,
+          expected: input.expected,
+          jobId: input.jobId,
+        }),
+      );
+      if (row.wake !== "sent") yield* markWakeSent(row);
+      return result;
+    },
+    sweepLock.withPermits(1),
+  );
+
+  const dispatchWake = Effect.fn("Jobs.dispatchWake")(function* (row: JobRow) {
     const thread = yield* projections
       .findThread(ThreadId.make(row.thread_id))
       .pipe(Effect.mapError(storageError("read the thread of")));
     if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
-    // The command id makes a second dispatch after a crash between here and the update a no-op.
-    yield* threads
-      .dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`command:t3-job:${row.job_id}`),
-        threadId: thread.id,
-        messageId: MessageId.make(`message:t3-job:${row.job_id}`),
-        text,
-        attachments: [],
-        notification: {
-          source: { kind: "command" },
-          outcome: row.state === "exited" ? "completed" : "failed",
-          summary: `T3 job ${row.label ?? row.job_id} ended`,
-          detail: text,
-        },
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new JobsError({
-              reason: "storage",
-              detail: `Could not wake thread ${row.thread_id} for job ${row.job_id}.`,
-              cause,
-            }),
-        ),
-      );
+    yield* threads.dispatch(wakeCommand(row)).pipe(
+      Effect.mapError(
+        (cause) =>
+          new JobsError({
+            reason: "storage",
+            detail: `Could not wake thread ${row.thread_id} for job ${row.job_id}.`,
+            cause,
+          }),
+      ),
+    );
   });
 
   const wake = Effect.fn("Jobs.wake")(function* (row: JobRow) {
     const sent = yield* Effect.exit(dispatchWake(row));
     if (sent._tag === "Success") {
-      return yield* sql`UPDATE t3_jobs SET wake = 'sent' WHERE job_id = ${row.job_id}`.pipe(
-        Effect.mapError(storageError("update")),
-        Effect.tap(() => PubSub.publish(releases, ThreadId.make(row.thread_id))),
-      );
+      return yield* markWakeSent(row);
     }
     const attempts = row.wake_attempts + 1;
     if (attempts >= MAX_WAKE_ATTEMPTS) {
-      yield* sql`UPDATE t3_jobs SET wake = 'failed', wake_attempts = ${attempts}
-        WHERE job_id = ${row.job_id}`.pipe(Effect.mapError(storageError("update")));
+      const changed = yield* sql`UPDATE t3_jobs SET wake = 'failed', wake_attempts = ${attempts}
+        WHERE job_id = ${row.job_id} AND wake = 'pending' RETURNING job_id`.pipe(
+        Effect.mapError(storageError("update")),
+      );
+      if (!changed.length) return;
       yield* releaseJob(row);
       // Reported once: the row leaves the owed wakes with this update.
       return yield* Effect.logError("Gave up waking a thread for its ended T3 job", {
@@ -783,7 +840,9 @@ const make = Effect.gen(function* () {
     const delayMs = Math.min(WAKE_RETRY_BASE_MS * 2 ** (attempts - 1), WAKE_RETRY_MAX_MS);
     const nextAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { milliseconds: delayMs }));
     yield* sql`UPDATE t3_jobs SET wake_attempts = ${attempts}, wake_next_at = ${nextAt}
-      WHERE job_id = ${row.job_id}`.pipe(Effect.mapError(storageError("update")));
+      WHERE job_id = ${row.job_id} AND wake = 'pending'`.pipe(
+      Effect.mapError(storageError("update")),
+    );
   });
 
   /** Removes ended jobs past their retention, folder first so a failed removal keeps the row. */
@@ -861,8 +920,6 @@ const make = Effect.gen(function* () {
     });
   });
 
-  // One sweep at a time: a timed sweep beside another would send one job's wake twice.
-  const sweepLock = Semaphore.makeUnsafe(1);
   const sweep: JobsShape["sweep"] = Effect.gen(function* () {
     const running = yield* sql<JobRow>`SELECT * FROM t3_jobs WHERE state = 'running'`.pipe(
       Effect.mapError(storageError("read")),
@@ -911,7 +968,14 @@ const make = Effect.gen(function* () {
     forkParked,
   );
 
-  return { start, list, stop, sweep, releases: Stream.fromPubSub(releases) } satisfies JobsShape;
+  return {
+    start,
+    list,
+    stop,
+    resumeFromReceipt,
+    sweep,
+    releases: Stream.fromPubSub(releases),
+  } satisfies JobsShape;
 });
 
 export const layer = Layer.effect(Jobs, make);

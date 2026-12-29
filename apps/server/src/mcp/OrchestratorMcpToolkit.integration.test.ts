@@ -47,6 +47,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadTending from "../orchestration-v2/ThreadTending.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -235,6 +236,7 @@ describe("orchestrator MCP toolkit", () => {
         McpHttpServer.layerThreadToolkit,
       ).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(ThreadTending.layer),
         Layer.provide(layerAdapterRegistry),
         Layer.provide(layerProviderRegistry),
         Layer.provideMerge(layerSupport),
@@ -765,6 +767,45 @@ describe("orchestrator MCP toolkit", () => {
             .filter(({ fields }) => fields.includes("runs") || fields.includes("contextTransfers"))
             .map(({ threadId }) => threadId),
         ).toEqual([delegated.childThreadId]);
+
+        const tendingThreadId = ThreadId.make("thread:mcp-orchestrator-tending");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("command:mcp-tending:create"),
+          threadId: tendingThreadId,
+          projectId,
+          title: "Disposable tending target",
+          modelSelection: codexSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+        const tend = (operation: Record<string, unknown>) =>
+          invoke("t3_thread_tend", { threadId: tendingThreadId, operation });
+        const snooze = (snoozeReason: string) =>
+          invoke("t3_thread_organize", {
+            threadId: tendingThreadId,
+            action: "snooze",
+            snoozeReason,
+          });
+        const observed = (result: { readonly structuredContent?: unknown }) =>
+          (result.structuredContent as { readonly observation: unknown }).observation;
+        expect((yield* snooze("signal:fixture-original")).isError).not.toBe(true);
+        const first = observed(yield* tend({ action: "observe" }));
+        expect((yield* snooze("signal:fixture-replaced")).isError).not.toBe(true);
+        const stale = yield* tend({ action: "unsnooze", expected: first });
+        expect(stale.isError).toBe(true);
+        expect(stale.content).toEqual([
+          { type: "text", text: expect.stringContaining("changed since it was observed") },
+        ]);
+        const replacement = observed(yield* tend({ action: "observe" }));
+        expect(replacement).toMatchObject({ snooze: { reason: "signal:fixture-replaced" } });
+        const applied = yield* tend({ action: "unsnooze", expected: replacement });
+        expect(applied.structuredContent).toMatchObject({ status: "applied" });
+        expect(observed(yield* tend({ action: "observe" }))).toMatchObject({ snooze: null });
 
         // Archiving detaches the provider session, so it must not land under the caller's own turn.
         const beforeSelfArchive = yield* orchestrator.getThreadProjection(parentThreadId);
