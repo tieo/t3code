@@ -305,6 +305,34 @@ it.effect("counts only running turns toward local admission with 88 queued and 1
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("lists running runs started before a bound, oldest first", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES
+        ('run:old', 'thread:old', 1, 'codex', 'running', '2026-01-01T00:00:00Z',
+          '{"startedAt":"2026-01-01T00:00:00.000Z"}'),
+        ('run:newer', 'thread:newer', 1, 'codex', 'running', '2026-01-01T00:00:00Z',
+          '{"startedAt":"2026-01-02T00:00:00.000Z"}'),
+        ('run:fresh', 'thread:fresh', 1, 'codex', 'running', '2026-01-01T00:00:00Z',
+          '{"startedAt":"2026-01-03T00:00:00.000Z"}'),
+        ('run:queued', 'thread:queued', 1, 'codex', 'queued', '2026-01-01T00:00:00Z',
+          '{"startedAt":"2025-12-31T00:00:00.000Z"}'),
+        ('run:unstated', 'thread:unstated', 1, 'codex', 'running', '2026-01-01T00:00:00Z', '{}')
+    `;
+    assert.deepEqual(
+      [...(yield* store.listRunningRunRefs({ startedBeforeIso: "2026-01-02T12:00:00.000Z" }))],
+      [
+        { threadId: ThreadId.make("thread:old"), runId: RunId.make("run:old") },
+        { threadId: ThreadId.make("thread:newer"), runId: RunId.make("run:newer") },
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads the side chat digest without loading parent history past the cap", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

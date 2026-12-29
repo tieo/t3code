@@ -10557,7 +10557,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<{ readonly thread_id: ThreadId; readonly run_id: RunId }>`
         SELECT thread_id, run_id FROM orchestration_v2_projection_runs
         INDEXED BY orchestration_v2_projection_runs_recovery_idx
-        WHERE status = 'running'
+        -- SQLite needs the full predicate of the partial index even for a single status.
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND status = 'running'
           AND json_extract(payload_json, '$.startedAt') IS NOT NULL
           AND json_extract(payload_json, '$.startedAt') <= ${startedBeforeIso}
         ORDER BY json_extract(payload_json, '$.startedAt') ASC
