@@ -4,7 +4,14 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -21,7 +28,16 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
 import { vi } from "vite-plus/test";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { AcpMcpBridgeError } from "../mcp/AcpMcpStdioBridge.ts";
+import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -1619,4 +1635,376 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect(
+  "send forwards --client-request-id on direct and linked paths and keeps omitted unchanged",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-crid-" });
+      yield* persistServerRuntimeState({
+        path: path.join(baseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3_773,
+        }),
+      });
+
+      const calls: Array<{ tool: string; args: Readonly<Record<string, unknown>> }> = [];
+      const session: McpToolSession = {
+        call: (tool, rawArgs) => {
+          const args = rawArgs as Readonly<Record<string, unknown>>;
+          calls.push({ tool, args });
+          if (tool === "t3_thread_read" && args.environmentId === undefined) {
+            return Effect.succeed({
+              isError: true,
+              content: [{ type: "text", text: "Thread not found." }],
+            });
+          }
+          if (tool === "t3_environment_links") {
+            return Effect.succeed({
+              structuredContent: {
+                environmentId: "env-hub",
+                links: [
+                  {
+                    environmentId: "env-laptop",
+                    label: "laptop",
+                    status: "reachable",
+                    access: "full-access",
+                    expiresAt: "2026-12-30T00:00:00.000Z",
+                    lastError: null,
+                  },
+                ],
+                notListed: "",
+              },
+            });
+          }
+          if (tool === "t3_thread_read" && args.environmentId === "env-laptop") {
+            return Effect.succeed({
+              structuredContent: {
+                thread: {
+                  threadId,
+                  projectId: "project-1",
+                  title: "Remote thread",
+                  createdBy: "user",
+                  creationSource: "web",
+                  status: "idle",
+                  latestRunId: null,
+                  lastErrorClass: null,
+                  usageLimitResetAt: null,
+                  activeRunId: null,
+                  providerInstanceId: "codex",
+                  model: "gpt-5.4",
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  linkedPullRequest: null,
+                  titleRegeneration: null,
+                  branch: null,
+                  worktreePath: null,
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  runCount: 0,
+                  itemCount: 0,
+                  pendingRequestCount: 0,
+                  archived: false,
+                  settled: false,
+                  settledAt: null,
+                  snoozed: false,
+                  snoozedUntil: null,
+                  createdAt: "2026-12-29T00:00:00.000Z",
+                  updatedAt: "2026-12-29T00:00:00.000Z",
+                },
+                recentRuns: [],
+                items: [],
+                nextPosition: null,
+                hasMore: false,
+              },
+            });
+          }
+          if (tool !== "t3_thread_send") return Effect.die(`unexpected ${tool} call`);
+          return Effect.succeed({
+            structuredContent: {
+              threadId,
+              messageId: "message-alert",
+              runId: "run-alert",
+              status: "queued",
+              delivery: "queued",
+              queuePosition: 1,
+              queueLength: 1,
+            },
+          });
+        },
+      };
+      const withSession = Effect.provideService(ThreadToolSessionConnector, () =>
+        Effect.succeed(session),
+      );
+
+      const runSend = (...extra: ReadonlyArray<string>) =>
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "send",
+          threadId,
+          "Alert body",
+          "--base-dir",
+          baseDir,
+          ...extra,
+        ]).pipe(withSession);
+
+      yield* runSend();
+      assert.deepStrictEqual(calls.at(-1), {
+        tool: "t3_thread_send",
+        args: { threadId, message: "Alert body", mode: "queue" },
+      });
+
+      yield* runSend("--client-request-id", "cg-alert-direct-1");
+      assert.deepStrictEqual(calls.at(-1), {
+        tool: "t3_thread_send",
+        args: {
+          threadId,
+          message: "Alert body",
+          mode: "queue",
+          clientRequestId: "cg-alert-direct-1",
+        },
+      });
+
+      yield* runSend("--environment", "env-laptop", "--client-request-id", "cg-alert-env-1");
+      assert.deepStrictEqual(calls.at(-1), {
+        tool: "t3_thread_send",
+        args: {
+          threadId,
+          message: "Alert body",
+          mode: "queue",
+          clientRequestId: "cg-alert-env-1",
+          environmentId: "env-laptop",
+        },
+      });
+
+      yield* runSend("--federated", "--client-request-id", "cg-alert-fed-1");
+      assert.deepStrictEqual(calls.at(-1), {
+        tool: "t3_thread_send",
+        args: {
+          threadId,
+          message: "Alert body",
+          mode: "queue",
+          clientRequestId: "cg-alert-fed-1",
+          environmentId: "env-laptop",
+        },
+      });
+
+      const beforeInvalid = calls.length;
+      const invalidError = yield* Effect.flip(runSend("--client-request-id", "   "));
+      assert.strictEqual(invalidError._tag, "ThreadUsageError");
+      assert.strictEqual(calls.length, beforeInvalid);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "send --client-request-id returns the same receipt on lost-response retry after restart and keeps distinct or omitted keys separate",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-restart-" });
+      const baseDir = path.join(root, "base");
+      const dbPath = path.join(root, "state.sqlite");
+      yield* fs.makeDirectory(baseDir, { recursive: true });
+      yield* persistServerRuntimeState({
+        path: path.join(baseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3_773,
+        }),
+      });
+
+      const envId = EnvironmentId.make("env-local");
+      const projectId = ProjectId.make("project:cli-send-restart");
+      const targetThreadId = ThreadId.make("thread:cli-send-restart");
+      const scope: McpInvocationScope = {
+        environmentId: envId,
+        requestNamespace: "client:t3-thread-cli-session",
+        thread: undefined,
+        client: {
+          sessionId: "t3-thread-cli-session",
+          label: "t3 thread cli",
+          access: "full-access",
+        },
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const codexInstanceId = ProviderInstanceId.make("codex");
+      const providers = ProviderRegistryMock.layer([
+        {
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "test",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "1970-01-01T00:00:00.000Z",
+          models: [{ slug: "gpt-5.4", name: "gpt-5.4", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        },
+      ]);
+
+      const makeServerLayer = () => {
+        const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          model: "gpt-5.4",
+          cwd: root,
+          capabilities: CodexProviderCapabilities,
+          turns: [],
+        });
+        const baseLayer = McpToolkitSupport.makeMcpTestBaseLayer({
+          baseDir,
+          databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+          adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          providerRegistry: providers,
+        });
+        return OrchestratorMcpService.layer.pipe(
+          Layer.provideMerge(baseLayer),
+          Layer.provideMerge(providers),
+        );
+      };
+
+      const runAgainstServer = (options: {
+        readonly args: ReadonlyArray<string>;
+        readonly dropResponse?: boolean;
+        readonly capturedReceipts?: Array<{ readonly messageId: string; readonly runId: string }>;
+      }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            const session: McpToolSession = {
+              call: (tool, rawArgs) =>
+                Effect.gen(function* () {
+                  if (tool !== "t3_thread_send") return yield* Effect.die(`unexpected ${tool}`);
+                  const receipt = yield* service.sendToThread(scope, rawArgs as never);
+                  options.capturedReceipts?.push({
+                    messageId: receipt.messageId,
+                    runId: receipt.runId,
+                  });
+                  if (options.dropResponse === true) {
+                    return yield* Effect.fail(
+                      new AcpMcpBridgeError({
+                        message: "Simulated dropped response after commit.",
+                      }),
+                    );
+                  }
+                  return { structuredContent: receipt };
+                }),
+            };
+            const withSession = Effect.provideService(ThreadToolSessionConnector, () =>
+              Effect.succeed(session),
+            );
+            yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+              "send",
+              targetThreadId,
+              ...options.args,
+              "--base-dir",
+              baseDir,
+              "--json",
+            ]).pipe(withSession);
+          }).pipe(Effect.provide(makeServerLayer())),
+        );
+
+      // Seed thread in SQLite before first server boot finishes.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("cmd:create-thread"),
+            projectId,
+            threadId: targetThreadId,
+            title: "Alert Target",
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: root,
+          });
+        }).pipe(Effect.provide(makeServerLayer())),
+      );
+
+      // 1. First send commits on server, then transport drops the response.
+      const lostReceipts: Array<{ readonly messageId: string; readonly runId: string }> = [];
+      const lostError = yield* Effect.flip(
+        runAgainstServer({
+          args: ["Durable alert 1", "--client-request-id", "cg-alert-restart-1"],
+          dropResponse: true,
+          capturedReceipts: lostReceipts,
+        }),
+      );
+      assert.strictEqual(lostError._tag, "ThreadServerUnreachableError");
+      assert.strictEqual(lostReceipts.length, 1);
+
+      // 2. Fresh server instance on the same SQLite DB: retry with the same key returns the same receipt.
+      yield* runAgainstServer({
+        args: ["Durable alert 1", "--client-request-id", "cg-alert-restart-1"],
+      });
+      const retried = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as {
+        readonly messageId: string;
+        readonly runId: string;
+      };
+      assert.strictEqual(retried.messageId, lostReceipts[0]?.messageId);
+      assert.strictEqual(retried.runId, lostReceipts[0]?.runId);
+
+      // 3. Distinct key produces a distinct receipt.
+      yield* runAgainstServer({
+        args: ["Durable alert 1", "--client-request-id", "cg-alert-restart-2"],
+      });
+      const distinct = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as {
+        readonly messageId: string;
+        readonly runId: string;
+      };
+      assert.notStrictEqual(distinct.messageId, retried.messageId);
+      assert.notStrictEqual(distinct.runId, retried.runId);
+
+      // 4. Omitted --client-request-id stays distinct on every call.
+      yield* runAgainstServer({ args: ["Durable alert 1"] });
+      const omitted = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as {
+        readonly messageId: string;
+        readonly runId: string;
+      };
+      assert.notStrictEqual(omitted.messageId, distinct.messageId);
+      assert.notStrictEqual(omitted.runId, distinct.runId);
+
+      // Verify exactly 3 user messages were stored (lost+retry deduped to 1, plus distinct and omitted).
+      const storedCount = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projection = yield* orchestrator.getThreadProjection(targetThreadId);
+          return projection.messages.filter((m) => m.role === "user").length;
+        }).pipe(Effect.provide(makeServerLayer())),
+      );
+      assert.strictEqual(storedCount, 3);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ),
+      ),
+    ),
 );

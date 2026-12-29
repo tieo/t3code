@@ -12,6 +12,7 @@ import {
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestrationV2DispatchCommandResult } from "@t3tools/contracts/orchestrationV2";
 import {
+  OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpFailure,
   OrchestratorMcpQueueCancelAllResult,
@@ -1238,6 +1239,20 @@ const outputSchemaFlag = Flag.String("output-schema").pipe(
   ),
   Flag.optional,
 );
+const clientRequestIdFlag = Flag.String("client-request-id").pipe(
+  Flag.withDescription(
+    "Idempotency key forwarded to t3_thread_send. Reuse it to retry the same send after a lost response; a new send gets a new key.",
+  ),
+  Flag.optional,
+);
+const decodeClientRequestIdValue = Schema.decodeUnknownEffect(OrchestratorMcpClientRequestId);
+const decodeClientRequestId = (value: string) =>
+  decodeClientRequestIdValue(value).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ThreadUsageError({ detail: `'${value}' is not a valid client request id.`, cause }),
+    ),
+  );
 const decodeOutputSchema = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
@@ -1702,6 +1717,7 @@ const threadSendCommand = Command.make("send", {
     ),
     Flag.withDefault(false),
   ),
+  clientRequestId: clientRequestIdFlag,
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1713,6 +1729,9 @@ const threadSendCommand = Command.make("send", {
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
       const message = yield* readMessageArgument(flags.message);
+      const clientRequestId = Option.isSome(flags.clientRequestId)
+        ? yield* decodeClientRequestId(flags.clientRequestId.value)
+        : undefined;
       const output = yield* readOutputSchema(flags.outputSchema);
       yield* withThreadTools(
         flags,
@@ -1739,6 +1758,7 @@ const threadSendCommand = Command.make("send", {
               message,
               mode: "queue",
               ...(flags.fresh ? { freshContext: true } : {}),
+              ...(clientRequestId === undefined ? {} : { clientRequestId }),
               ...output,
             },
             OrchestratorMcpThreadSendResult,
