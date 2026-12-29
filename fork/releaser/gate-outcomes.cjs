@@ -1,6 +1,6 @@
 // Per-SHA gate outcomes beside full-suite-evidence.json in the release cache:
-// a recorded safe failure refuses a re-gate of (sha, imageId), a recorded fast
-// pass is reused for (sha, imageId, checkBase). Writes are atomic (rename).
+// a classified safe failure refuses a re-gate of (sha, imageId, checkBase), a
+// recorded fast pass is reused for the same key. Writes are atomic (rename).
 const NodeCrypto = require("node:crypto");
 const NodeFS = require("node:fs");
 const NodePath = require("node:path");
@@ -71,16 +71,18 @@ function recordGateOutcomeFile(file, entry) {
   return entry;
 }
 
-/** The recorded safe failure of this (sha, imageId), unless forced to re-gate. */
-function refusedSafeGate(outcomes, { sha, imageId, forceRegate = false } = {}) {
-  if (forceRegate || !Array.isArray(outcomes)) return undefined;
-  return outcomes.find(
-    (entry) =>
-      entry.sha === sha &&
-      entry.profile === "safe" &&
-      entry.outcome === "fail" &&
-      normalizeImageId(entry.imageId) === normalizeImageId(imageId),
-  );
+/**
+ * True only for an explicitly classified deterministic red: timeouts,
+ * transport failures and unknown outcomes stay retryable and never record.
+ */
+function isDeterministicRed(taxonomy) {
+  return taxonomy?.kind === "red" && taxonomy.retry !== true;
+}
+
+/** The recorded safe failure of this (sha, imageId, checkBase), unless forced. */
+function refusedSafeGate(outcomes, { sha, imageId, checkBase, forceRegate = false } = {}) {
+  if (forceRegate) return undefined;
+  return findGateOutcome(outcomes, { sha, profile: "safe", outcome: "fail", imageId, checkBase });
 }
 
 /** The recorded fast pass of this exact (sha, imageId, checkBase), unless forced. */
@@ -98,6 +100,7 @@ function reusableFastPass(outcomes, { sha, imageId, checkBase, forceRegate = fal
 module.exports = {
   GATE_OUTCOMES_FILE,
   findGateOutcome,
+  isDeterministicRed,
   normalizeImageId,
   parseGateOutcomes,
   readGateOutcomes,

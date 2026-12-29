@@ -106,6 +106,7 @@ const {
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 const {
   GATE_OUTCOMES_FILE,
+  isDeterministicRed,
   parseGateOutcomes,
   recordGateOutcomeFile,
   reusableFastPass,
@@ -903,6 +904,16 @@ async function steps(values: Map<string, string | true>): Promise<void> {
         `Gate failure taxonomy: kind=${taxonomy.kind} retry=${taxonomy.retry} reason=${taxonomy.reason}` +
           (taxonomy.files.length > 0 ? ` files=${taxonomy.files.join(",")}` : ""),
       );
+      // Only a classified deterministic red poisons a retry; timeouts,
+      // transport failures and unknown outcomes stay retryable.
+      if (isDeterministicRed(taxonomy)) {
+        recordGateOutcome(
+          "fail",
+          taxonomy.files.length > 0
+            ? `${taxonomy.reason}; files=${taxonomy.files.join(",")}`
+            : taxonomy.reason,
+        );
+      }
     }
     const asked = /give a run of this change at least (\d+) GiB/.exec(
       NodeFS.readFileSync(NodePath.join(logDir, "check-changed.log"), "utf8").replace(ANSI, ""),
@@ -940,7 +951,6 @@ async function steps(values: Map<string, string | true>): Promise<void> {
         ...(taxonomy.files.length > 0 ? [`failing files: ${taxonomy.files.join(", ")}`] : []),
       );
       if (steps.some((step) => step.startsWith("format: FAIL"))) {
-        recordGateOutcome("fail", failures.join("; "));
         throw new Error(`Release gate failed before workspace suites:\n${failures.join("\n")}`);
       }
     }
@@ -949,7 +959,8 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     const plan = suitePlan(suites, values, publicConfig, receipts);
     failures.push(...(await runSuites(plan.selected, cwd, env, logDir, receipts, webProject)));
     if (failures.length > 0) {
-      recordGateOutcome("fail", failures.join("; "));
+      // Workspace-suite failures are unclassified here and stay retryable:
+      // only the classified check:changed red above was recorded.
       throw new Error(`Release gate failed:\n${failures.join("\n")}`);
     }
     plan.record();
@@ -2205,7 +2216,7 @@ function preemptPendingReleaseJobs(host: string, priority: string): void {
 
 /**
  * Before any checks worker is submitted: a recorded safe failure of this
- * (sha, image) refuses the launch; a recorded fast pass of this (sha, image,
+ * (sha, image, check base) refuses; a recorded fast pass on the same key
  * check base) answers with a synthesized gate receipt. Unreachable cache or
  * an uncached image skips the preflight (best effort).
  */
@@ -2243,7 +2254,7 @@ async function gateOutcomePreflight(
     return undefined;
   }
   if (profile === "safe") {
-    const refused = refusedSafeGate(outcomes, { sha, imageId, forceRegate });
+    const refused = refusedSafeGate(outcomes, { sha, imageId, checkBase, forceRegate });
     if (refused) {
       throw new Error(
         `Refusing to re-gate ${sha} (profile safe, image ${imageId}): a safe gate failure was recorded at ${refused.recordedAt ?? "unknown time"}${refused.reason ? `: ${refused.reason}` : ""}. Pass --force-regate to re-run.`,

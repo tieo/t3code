@@ -5,10 +5,17 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { test } from "vite-plus/test";
 import gateOutcomes from "./gate-outcomes.cjs";
+import selection from "./selection.cjs";
 
-const { parseGateOutcomes, readGateOutcomes, recordGateOutcome, recordGateOutcomeFile } =
-  gateOutcomes;
+const {
+  isDeterministicRed,
+  parseGateOutcomes,
+  readGateOutcomes,
+  recordGateOutcome,
+  recordGateOutcomeFile,
+} = gateOutcomes;
 const { reusableFastPass, refusedSafeGate } = gateOutcomes;
+const { classifyGateFailure } = selection;
 
 const sha = "a".repeat(40);
 const otherSha = "b".repeat(40);
@@ -35,20 +42,71 @@ const fastPass = {
   recordedAt: "2026-12-29T00:01:00.000Z",
 };
 
-test("a known-red safe sha is refused locally; another sha or --force-regate is allowed", () => {
+test("a known-red safe sha is refused locally only for the same sha, image and check base", () => {
   const outcomes = [safeFailure];
-  NodeAssert.equal(refusedSafeGate(outcomes, { sha, imageId }), safeFailure);
+  NodeAssert.equal(refusedSafeGate(outcomes, { sha, imageId, checkBase }), safeFailure);
   // The sha256: prefix spellings of one image id are the same image.
-  NodeAssert.equal(refusedSafeGate(outcomes, { sha, imageId: `sha256:${imageId}` }), safeFailure);
-  NodeAssert.equal(refusedSafeGate(outcomes, { sha: otherSha, imageId }), undefined);
-  NodeAssert.equal(refusedSafeGate(outcomes, { sha, imageId: otherImageId }), undefined);
-  NodeAssert.equal(refusedSafeGate(outcomes, { sha, imageId, forceRegate: true }), undefined);
-  // A fast pass and a safe pass never refuse a safe gate.
   NodeAssert.equal(
-    refusedSafeGate([fastPass, { ...safeFailure, outcome: "pass" }], { sha, imageId }),
+    refusedSafeGate(outcomes, { sha, imageId: `sha256:${imageId}`, checkBase }),
+    safeFailure,
+  );
+  NodeAssert.equal(refusedSafeGate(outcomes, { sha: otherSha, imageId, checkBase }), undefined);
+  NodeAssert.equal(refusedSafeGate(outcomes, { sha, imageId: otherImageId, checkBase }), undefined);
+  // A changed affected-check range on the same sha and image stays runnable.
+  NodeAssert.equal(
+    refusedSafeGate(outcomes, { sha, imageId, checkBase: otherCheckBase }),
     undefined,
   );
-  NodeAssert.equal(refusedSafeGate([], { sha, imageId }), undefined);
+  NodeAssert.equal(refusedSafeGate(outcomes, { sha, imageId }), undefined);
+  NodeAssert.equal(
+    refusedSafeGate(outcomes, { sha, imageId, checkBase, forceRegate: true }),
+    undefined,
+  );
+  // A fast pass and a safe pass never refuse a safe gate.
+  NodeAssert.equal(
+    refusedSafeGate([fastPass, { ...safeFailure, outcome: "pass" }], { sha, imageId, checkBase }),
+    undefined,
+  );
+  NodeAssert.equal(refusedSafeGate([], { sha, imageId, checkBase }), undefined);
+});
+
+// state:taxonomy=red,flake,unknown
+test("only a classified deterministic red records a refusal; timeout and transport stay retryable", () => {
+  const recordIfRed = (taxonomy) =>
+    isDeterministicRed(taxonomy)
+      ? recordGateOutcome([], { ...safeFailure, reason: taxonomy.reason })
+      : [];
+  const timeout = classifyGateFailure({
+    exitCode: 1,
+    logText: "check:changed summary\n  TIMEOUT  lint  10m00s\n",
+  });
+  NodeAssert.equal(timeout.kind, "flake");
+  NodeAssert.deepEqual(recordIfRed(timeout), []);
+  const transport = classifyGateFailure({
+    exitCode: 1,
+    logText: "Error: fetch failed ETIMEDOUT connect ETIMEDOUT\n",
+  });
+  NodeAssert.equal(transport.kind, "flake");
+  NodeAssert.deepEqual(recordIfRed(transport), []);
+  const unknown = classifyGateFailure({ exitCode: 1, logText: "exited mysteriously\n" });
+  NodeAssert.equal(unknown.kind, "unknown");
+  NodeAssert.deepEqual(recordIfRed(unknown), []);
+  NodeAssert.deepEqual(recordIfRed(undefined), []);
+
+  const red = classifyGateFailure({
+    exitCode: 1,
+    logText:
+      "check:changed summary\n  FAIL  lint  1m00s\n  FAIL  apps/server/src/x.test.ts > breaks\n",
+  });
+  NodeAssert.equal(red.kind, "red");
+  NodeAssert.equal(isDeterministicRed(red), true);
+  const recorded = recordIfRed(red);
+  NodeAssert.equal(refusedSafeGate(recorded, { sha, imageId, checkBase })?.outcome, "fail");
+  // The identical run is stopped; a changed check base on the same sha stays runnable.
+  NodeAssert.equal(
+    refusedSafeGate(recorded, { sha, imageId, checkBase: otherCheckBase }),
+    undefined,
+  );
 });
 
 test("a fast pass is reused only for the identical sha, image and check base", () => {
@@ -119,6 +177,15 @@ test("release.ts installs offline-first and asks BUILD_CPUS for fast checks", ()
   );
   NodeAssert.ok(source.includes("workerLabel({"), "worker label comes from workerLabel");
   NodeAssert.ok(source.includes("refusedSafeGate"), "safe refusal wired in release.ts");
+  NodeAssert.ok(source.includes("isDeterministicRed(taxonomy)"), "recording gated on taxonomy");
+  NodeAssert.ok(
+    !/if \(failures\.length > 0\) \{\s*recordGateOutcome/.test(source),
+    "workspace-suite failures are not recorded unclassified",
+  );
+  NodeAssert.ok(
+    source.includes("refusedSafeGate(outcomes, { sha, imageId, checkBase, forceRegate })"),
+    "refusal requires the matching check base",
+  );
   NodeAssert.ok(source.includes("reusableFastPass"), "fast reuse wired in release.ts");
   NodeAssert.ok(source.includes('"--force-regate"') || source.includes('has("force-regate")'));
 });
