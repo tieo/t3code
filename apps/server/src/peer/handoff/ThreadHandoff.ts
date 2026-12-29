@@ -2421,13 +2421,14 @@ const make = Effect.gen(function* () {
 
   const placeRun: RunPlacement.PlaceRun = Effect.fn("ThreadHandoff.placeRun")(
     function* (threadId, runId, message, origin, _retry) {
-      const stay = (reason: string, refused?: Record<string, string>) =>
+      const stay = (reason: string, refused?: Record<string, string>, affinity?: string) =>
         Effect.logInfo("ThreadHandoff.placement local", {
           threadId,
           runId,
           origin,
           reason,
           refused,
+          ...(affinity === undefined ? {} : { affinity }),
         }).pipe(Effect.as(false));
       if (Option.isNone(serverSettings) || Option.isNone(scheduler))
         return yield* stay("scheduler_unavailable");
@@ -2445,15 +2446,14 @@ const make = Effect.gen(function* () {
       const firstTurnUnbound =
         (delegated || firstRun?.delegatedTaskId != null) &&
         (yield* RunPlacement.isFirstTurnUnbound(projections, threadId, firstRun));
-      if (
-        thread.archivedAt !== null ||
-        thread.snoozedUntil != null ||
-        thread.workflowRun != null ||
-        thread.lineage.workflowStep ||
-        (thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin)) ||
-        (!firstTurnUnbound && delegated)
-      )
-        return yield* stay("bound_thread");
+      if (thread.archivedAt !== null || thread.snoozedUntil != null)
+        return yield* stay("bound_thread", undefined, "inactive_thread");
+      if (thread.workflowRun != null || thread.lineage.workflowStep)
+        return yield* stay("bound_thread", undefined, "workflow");
+      if (thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin))
+        return yield* stay("bound_thread", undefined, "peer_access_fence");
+      if (!firstTurnUnbound && delegated)
+        return yield* stay("bound_thread", undefined, "parent_thread");
       const now = yield* Clock.currentTimeMillis;
       if (isMovedThreadId(threadId) && now - DateTime.toEpochMillis(thread.createdAt) < 30 * 60_000)
         return yield* stay("handoff_cooldown");
@@ -2482,10 +2482,11 @@ const make = Effect.gen(function* () {
         run.carriedNotificationMessageIds?.length ||
         run.outputSchema ||
         run.sourcePlanRef ||
-        run.freshContext ||
-        run.contextHandoffId != null
+        run.freshContext
       )
         return yield* stay("bound_run");
+      if (run.contextHandoffId != null)
+        return yield* stay("bound_run", undefined, "provider_context_handoff");
       const seatId = run.providerInstanceId;
       const seatGroup = ClusterPlacement.placementSeatGroup(
         settings.providerInstances[seatId]?.seatGroup,
@@ -2524,10 +2525,11 @@ const make = Effect.gen(function* () {
         shell.pendingBackgroundTasks?.length ||
         shell.runningSubagentCount ||
         shell.pendingGuestMessageCount ||
-        shell.goal ||
-        (yield* projections.getThreadJobHolds(threadId)).length
+        shell.goal
       )
         return yield* stay("host_local_work");
+      if ((yield* projections.getThreadJobHolds(threadId)).length)
+        return yield* stay("host_local_work", undefined, "background_job");
       const project = yield* projects.getById(thread.projectId);
       if (Option.isNone(project) || project.value.trackedFolders?.length)
         return yield* stay("host_local_project");
