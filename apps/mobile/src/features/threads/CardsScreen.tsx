@@ -12,29 +12,32 @@ import {
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
-import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
 import { useMemo, useState } from "react";
 import { Keyboard, ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
+import { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
-import { ControlPill } from "../../components/ui/ControlPill";
-import { uuidv4 } from "../../lib/uuid";
+import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironmentScope } from "../../state/session";
 import { useProject } from "../../state/entities";
-import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { cardsDeckAtom } from "../../state/attention-deck";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadComposerState } from "../../state/use-thread-composer-state";
+import { useThreadSelection } from "../../state/use-thread-selection";
 import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { CardMarkdown, PendingUserInputCard } from "./PendingUserInputCard";
+import { ThreadComposer } from "./ThreadComposer";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+
+const NO_SIDE_CHAT = async () => false;
 
 export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadRef }>) {
   const navigation = useNavigation();
@@ -48,8 +51,6 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   const [now] = useState(() => new Date().toISOString());
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
-  const [replies, setReplies] = useState<Record<string, string>>({});
-  const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [previous, setPrevious] = useState(deck);
   const { card, items, index, snoozedCount } = attentionPage(deck, key, snoozed, previous);
   if (card && !deck.loading && card.key !== key) setKey(card.key);
@@ -60,25 +61,34 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
     AuthOrchestrationOperateScope,
   );
   const select = (i: number) => setKey(items.at(i % items.length)?.key ?? null);
-  const currentReply = card ? (replies[card.key] ?? "") : "";
-  const isSending = card !== null && sendingKey === card.key;
 
-  const barActions: AppBarAction[] = [];
   const isResultOrFailure = card !== null && (card.kind === "failure" || card.kind === "result");
+  const canSnoozeCard =
+    card !== null && canOperate && (card.snoozed || canSnooze(card.thread, { now }));
+
+  // Keep Android AppBar to at most 2 inline actions so none collapse into a stray overflow menu.
+  const barActions: AppBarAction[] = [];
   if (card && canOperate && isResultOrFailure) {
+    if (canSnoozeCard) {
+      barActions.push({
+        icon: "clock",
+        accessibilityLabel: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
+        onPress: () =>
+          void (card.snoozed
+            ? actions.unsnoozeThread(card.thread)
+            : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+      });
+    }
     barActions.push({
       icon: "checkmark",
       accessibilityLabel: gt`Settle`,
-      disabled: isSending || !!currentReply.trim(),
       onPress: () => void actions.settleThread(card.thread),
     });
-  }
-  if (card && items.length > 1) {
+  } else if (card && items.length > 1) {
     barActions.push(
       {
         icon: "chevron.left",
         accessibilityLabel: gt`Previous`,
-        overflowOnly: isResultOrFailure && canOperate,
         onPress: () => select(index - 1),
       },
       {
@@ -87,23 +97,15 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
         onPress: () => select(index + 1),
       },
     );
-  }
-  if (card && canOperate) {
-    if (card.snoozed) {
-      barActions.push({
-        icon: "clock",
-        accessibilityLabel: gt`Unsnooze`,
-        overflowOnly: items.length > 1,
-        onPress: () => void actions.unsnoozeThread(card.thread),
-      });
-    } else if (canSnooze(card.thread, { now })) {
-      barActions.push({
-        icon: "clock",
-        accessibilityLabel: gt`Snooze thread`,
-        overflowOnly: items.length > 1,
-        onPress: () => void actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL),
-      });
-    }
+  } else if (card && canSnoozeCard) {
+    barActions.push({
+      icon: "clock",
+      accessibilityLabel: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
+      onPress: () =>
+        void (card.snoozed
+          ? actions.unsnoozeThread(card.thread)
+          : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+    });
   }
 
   const menuItems: AppBarMenuItem[] = [];
@@ -114,6 +116,33 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
       icon: "arrow.up.right",
       onPress: () => openThread({ environmentId: card.environmentId, threadId: card.threadId }),
     });
+    if (isResultOrFailure && items.length > 1) {
+      menuItems.push(
+        {
+          id: "next-card",
+          title: gt`Next`,
+          icon: "chevron.right",
+          onPress: () => select(index + 1),
+        },
+        {
+          id: "prev-card",
+          title: gt`Previous`,
+          icon: "chevron.left",
+          onPress: () => select(index - 1),
+        },
+      );
+    }
+    if (!isResultOrFailure && items.length > 1 && canSnoozeCard) {
+      menuItems.push({
+        id: "snooze-card",
+        title: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
+        icon: "clock",
+        onPress: () =>
+          void (card.snoozed
+            ? actions.unsnoozeThread(card.thread)
+            : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+      });
+    }
   }
   if (snoozedCount > 0 || snoozed) {
     menuItems.push({
@@ -165,10 +194,6 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
           <CardBody
             key={card.key}
             card={card}
-            reply={currentReply}
-            sending={isSending}
-            onSending={(next) => setSendingKey(next ? card.key : null)}
-            onReply={(text) => setReplies((current) => ({ ...current, [card.key]: text }))}
             onQuestion={(questionIndex) => {
               const target = items.find(
                 (item) =>
@@ -195,17 +220,9 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
 
 function CardBody({
   card,
-  reply,
-  sending,
-  onSending,
-  onReply,
   onQuestion,
 }: {
   card: AttentionCard;
-  reply: string;
-  sending: boolean;
-  onSending: (sending: boolean) => void;
-  onReply: (text: string) => void;
   onQuestion: (index: number) => void;
 }) {
   const gt = useGT();
@@ -221,31 +238,29 @@ function CardBody({
     useMemo(() => createAttentionTextAtom(card, environmentThreadDetails), [card]),
   );
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
-  const [error, setError] = useState(false);
-  const send = async () => {
-    onSending(true);
-    setError(false);
-    try {
-      await enqueueThreadOutboxMessage({
-        environmentId: card.environmentId,
-        threadId: card.threadId,
-        commandId: CommandId.make(uuidv4()),
-        messageId: MessageId.make(uuidv4()),
-        text: reply.trim(),
-        attachments: [],
-        dispatchMode: "queue",
-        createdAt: new Date().toISOString(),
-      });
-      onReply("");
-    } catch {
-      setError(true);
-    }
-    onSending(false);
+  const selection = useThreadSelection(card);
+  const composer = useThreadComposerState({
+    threadRef: card,
+    startSideChat: NO_SIDE_CHAT,
+  });
+  const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
+  const resumeThreadQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
+    label: "resume queue",
+    reportFailure: false,
+  });
+  const popoverHeight = useSharedValue(0);
+  const thread = selection.selectedThread ?? card.thread;
+  const selectedThreadWithDraftSettings = {
+    ...thread,
+    modelSelection: composer.modelSelection ?? thread.modelSelection,
+    runtimeMode: composer.runtimeMode ?? thread.runtimeMode,
+    interactionMode: composer.interactionMode ?? thread.interactionMode,
   };
   const showReplyComposer =
     !(card.kind === "question" && question) &&
     !card.guest &&
     !(card.kind === "approval" && approval);
+
   return (
     <>
       {card.kind === "question" && question ? (
@@ -309,30 +324,65 @@ function CardBody({
         </ScrollView>
       )}
       {showReplyComposer ? (
-        <View className="gap-1">
-          {error ? <Text textRole="footnote">{gt`Could not send message`}</Text> : null}
-          <ComposerSurface
-            style={{ borderRadius: 24, paddingLeft: 14, paddingRight: 6, paddingVertical: 6 }}
-          >
-            <View className="flex-row items-end gap-2">
-              <AppTextInput
-                className="min-h-10 max-h-28 flex-1 border-0 bg-transparent px-1 py-2 text-foreground"
-                placeholder={gt`Reply`}
-                value={reply}
-                editable={canOperate && !sending}
-                multiline
-                onChangeText={onReply}
-              />
-              <ControlPill
-                icon="arrow.up"
-                variant="primary"
-                accessibilityLabel={gt`Send`}
-                disabled={!reply.trim() || sending || !canOperate}
-                onPress={() => void send()}
-              />
-            </View>
-          </ComposerSurface>
-        </View>
+        <ComposerPopoverHost hidden={false} inFlow popoverHeight={popoverHeight}>
+          <ThreadComposer
+            canOperateThread={canOperate}
+            placeholder={gt`Ask anything`}
+            connectionState={selection.selectedEnvironmentRuntime?.connectionState ?? "connected"}
+            environmentLabel={selection.selectedEnvironmentConnection?.environmentLabel ?? null}
+            selectedThread={selectedThreadWithDraftSettings}
+            compactBeforeSend={composer.compactBeforeSend ?? null}
+            hasCompactableConversation={false}
+            offersSideChat={false}
+            serverConfig={selection.selectedEnvironmentRuntime?.serverConfig ?? null}
+            queueCount={composer.selectedThreadQueueCount}
+            activeThreadBusy={composer.activeThreadBusy}
+            redirectsApproval={false}
+            canStopThread={canOperate && composer.interruptibleRunId !== null}
+            environmentId={card.environmentId}
+            projectCwd={card.thread.worktreePath ?? project?.workspaceRoot ?? null}
+            draftKey={composer.composerDraftKey ?? undefined}
+            followUpBehavior={composer.followUpBehavior}
+            canSteerActiveTurn={composer.canSteerActiveTurn}
+            hidden={false}
+            bottomInset={0}
+            onChangeDraftMessage={composer.onChangeDraftMessage}
+            onPickDraftMedia={composer.onPickDraftMedia}
+            onPickDraftFiles={composer.onPickDraftFiles}
+            onNativePasteImages={composer.onNativePasteImages}
+            onNativePasteText={composer.onNativePasteText}
+            onRemoveDraftImage={composer.onRemoveDraftImage}
+            onStopThread={() => {
+              if (composer.interruptibleRunId !== null) {
+                void interruptThreadTurn({
+                  environmentId: card.environmentId,
+                  input: {
+                    threadId: card.threadId,
+                    runId: composer.interruptibleRunId,
+                  },
+                });
+              }
+            }}
+            onResumeQueue={
+              composer.queueHeld
+                ? async () => {
+                    await resumeThreadQueue({
+                      environmentId: card.environmentId,
+                      input: { threadId: card.threadId },
+                    });
+                  }
+                : null
+            }
+            onSendMessage={(followUp, stillSendable) =>
+              composer.onSendMessage(
+                followUp,
+                stillSendable ? async () => stillSendable() : undefined,
+              )
+            }
+            onShowUsageLimits={() => {}}
+            canSwitchProvider={composer.canSwitchThreadProvider}
+          />
+        </ComposerPopoverHost>
       ) : null}
     </>
   );

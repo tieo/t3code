@@ -45,6 +45,18 @@ describe("thread link chips", () => {
     ]);
   });
 
+  it("keeps the written link name while the live title loads", () => {
+    const link = "[Thread attention states](t3-thread://v1/t1)";
+    expect(
+      liveThreadLinkMarkdown(
+        link,
+        environmentId,
+        titles({ t1: { fallback: true } }),
+        resolve as never,
+      ),
+    ).toBe(link);
+  });
+
   it("leaves a thread nobody can name as plain text, with no chip", () => {
     const live = liveThreadLinkMarkdown(
       "Gone: <t3-thread://v1/t9> and [docs](https://example.com).",

@@ -149,10 +149,12 @@ it("renders Markdown and composer icon controls for result cards", async () => {
         <AttentionDeckView deck={deck} onClose={() => {}} />
       </RegistryContext>,
     );
-    await expect.element(page.getByRole("textbox", { name: "Reply" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Send" })).toBeDisabled();
     await expect.element(page.getByRole("button", { name: "Settle" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Close" })).toBeEnabled();
     expect(document.querySelector("[data-slot='composer-shell']")).not.toBeNull();
+    expect(document.querySelector("[data-chat-composer-main-surface='true']")).not.toBeNull();
+    expect(document.querySelector("nav")?.textContent).not.toContain("**");
+    expect(document.querySelector("nav")?.textContent).not.toContain("`");
     expect(document.querySelector("strong")?.textContent).toBe("Cards");
     expect(document.querySelector("code")?.textContent).toBe("b4162f86b0a");
   } finally {

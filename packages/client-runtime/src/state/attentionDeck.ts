@@ -27,12 +27,29 @@ export interface AttentionDeck {
   readonly loading: boolean;
 }
 
+function plainPreviewText(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(\*\*|__|~~)(.*?)\1/g, "$2")
+    .replace(/(^|\s)\*([^*]+)\*(?=\s|$|[.,;:!?])/g, "$1$2")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:>|-|\*)[ \t]+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function attentionCardPreview(card: AttentionCard) {
+  return plainPreviewText(card.preview);
+}
+
 export function attentionCardLabel(card: AttentionCard) {
   switch (card.kind) {
     case "question":
     case "input":
     case "result":
-      return card.preview || card.title;
+      return attentionCardPreview(card) || card.title;
     default:
       return card.title;
   }

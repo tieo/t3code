@@ -3,9 +3,12 @@ import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   type AttentionCard,
   type AttentionDeck,
+  attentionCardPreview,
   attentionPage,
   createAttentionDeckAtom,
   createAttentionTextAtom,
@@ -14,7 +17,11 @@ import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { nextMissingQuestion } from "@t3tools/client-runtime/state/pending-user-input";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import { createModelSelection } from "@t3tools/shared/model";
 import { useGT } from "gt-react";
 import {
   AlarmClockIcon,
@@ -26,14 +33,35 @@ import {
   CircleCheckIcon,
   ClockIcon,
   ListIcon,
+  XIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import {
+  type ComposerFileAttachment,
+  type ComposerImageAttachment,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { useTheme } from "~/hooks/useTheme";
 import { useThreadActions } from "~/hooks/useThreadActions";
+import type { ShortcutMatchContext } from "~/keybindings";
+import type { TerminalContextDraft } from "~/lib/terminalContext";
 import { cn, newMessageId } from "~/lib/utils";
-import { useEnvironment } from "~/state/environments";
-import { useEnvironmentScope } from "~/state/session";
+import { useProject } from "~/state/entities";
+import { useEnvironment, useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+import * as Option from "effect/Option";
+import { boundAttachmentIds, withMessageContext } from "../ChatView.logic";
+import { buildMessageContext } from "../../lib/composerContextRecords";
+import {
+  readAttachmentUpload,
+  startAttachmentUpload,
+  retryAttachmentUpload,
+} from "../../lib/attachmentUploadQueue";
+import { environmentFileUploadLimit } from "./composerAttachmentFiles";
+import { prepareTurnAttachments } from "./chatViewSend";
+import { usePreparedConnection, useEnvironmentScope } from "~/state/session";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -46,10 +74,28 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
+import { ChatComposer, type ChatComposerHandle } from "./ChatComposer";
+import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import type { ComposerPromptHistory } from "./composerPromptHistory";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
 import { ApprovalCard } from "./TimelinePendingApprovalRow";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
+
+const EMPTY_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+const EMPTY_BANNERS: readonly ComposerBannerStackItem[] = [];
+const EMPTY_PROMPT_HISTORY: ComposerPromptHistory = { entries: [], earlier: null };
+const READ_EMPTY_PROMPT_HISTORY = () => EMPTY_PROMPT_HISTORY;
+const NOOP = () => {};
+const RETURN_FALSE = () => false;
+const DECK_SHORTCUT_CONTEXT = (): ShortcutMatchContext => ({
+  terminalFocus: false,
+  terminalOpen: false,
+  previewFocus: false,
+  previewOpen: false,
+  isWeb: true,
+  isDesktop: false,
+});
 
 export default function AttentionDeckDialog({
   scope,
@@ -71,20 +117,41 @@ export default function AttentionDeckDialog({
 export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onClose: () => void }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const { settleThread, snoozeThread, unsnoozeThread } = useThreadActions();
   const [selected, setSelected] = useState<string | null>(null);
   const [snoozed, setSnoozed] = useState(false);
   const wide = useMediaQuery("lg");
   const [list, setList] = useState(false);
-  const [replies, setReplies] = useState<Record<string, string>>({});
   const [previous, setPrevious] = useState(deck);
+  const [now] = useState(() => new Date().toISOString());
   const { card, items, index, snoozedCount } = attentionPage(deck, selected, snoozed, previous);
   if (card && !deck.loading && card.key !== selected) setSelected(card.key);
   if (deck !== previous && !deck.loading) setPrevious(deck);
+  const allowed = useEnvironmentScope(card?.environmentId ?? null, AuthOrchestrationOperateScope);
   const choose = (item: AttentionCard | undefined) => {
     if (item) {
       setSelected(item.key);
       if (!wide) setList(false);
     }
+  };
+  const triage = async (action: "settle" | "snooze" | "wake") => {
+    if (!card) return;
+    const ref = { environmentId: card.environmentId, threadId: card.threadId };
+    const result = await (action === "settle"
+      ? settleThread(ref)
+      : action === "snooze"
+        ? snoozeThread(ref, INDEFINITE_SNOOZE_UNTIL)
+        : unsnoozeThread(ref));
+    if (result._tag === "Failure")
+      toastManager.add({ type: "error", title: gt`Could not update thread` });
+  };
+  const openCurrentThread = () => {
+    if (!card) return;
+    onClose();
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(card),
+    });
   };
   const names = {
     question: gt`Question`,
@@ -104,7 +171,7 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
     >
       <DialogPopup variant="fullscreen" bottomStickOnMobile={false} showCloseButton={false}>
         <div className="shrink-0 pt-safe" />
-        <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+        <header className="flex items-center gap-2 border-b px-3 py-2">
           <Button
             size="icon-sm"
             variant="ghost"
@@ -112,10 +179,26 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
             aria-expanded={wide ? !list : list}
             onClick={() => setList(!list)}
           >
-            <ListIcon />
+            <ListIcon className="size-4" aria-hidden="true" />
           </Button>
-          <DialogTitle>{gt`Cards`}</DialogTitle>
-          <div className="flex items-center gap-1">
+          <div className="min-w-0 flex-1">
+            {card ? (
+              <DialogTitle>
+                <button
+                  type="button"
+                  className="block max-w-full truncate text-start hover:underline"
+                  dir="auto"
+                  aria-label={`${gt`Open thread`} ${card.title}`}
+                  onClick={openCurrentThread}
+                >
+                  {card.title}
+                </button>
+              </DialogTitle>
+            ) : (
+              <DialogTitle>{gt`Cards`}</DialogTitle>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5">
             <Button
               size="icon-sm"
               variant="ghost"
@@ -123,9 +206,9 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
               disabled={index === 0}
               onClick={() => choose(items[index - 1])}
             >
-              <ChevronLeftIcon />
+              <ChevronLeftIcon className="size-4" aria-hidden="true" />
             </Button>
-            <span aria-live="polite" className="text-sm tabular-nums">
+            <span aria-live="polite" className="px-1 text-xs text-muted-foreground tabular-nums">
               {deck.loading ? gt`Loading…` : card ? `${index + 1} / ${items.length}` : "0 / 0"}
             </span>
             <Button
@@ -135,10 +218,10 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
               disabled={index + 1 >= items.length}
               onClick={() => choose(items[index + 1])}
             >
-              <ChevronRightIcon />
+              <ChevronRightIcon className="size-4" aria-hidden="true" />
             </Button>
           </div>
-          <div className="ms-auto flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             {snoozedCount > 0 || snoozed ? (
               <Button
                 size="sm"
@@ -149,12 +232,74 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
                   setSelected(null);
                 }}
               >
-                <ClockIcon />
+                <ClockIcon className="size-4" aria-hidden="true" />
                 {snoozed ? gt`Open` : gt`Snoozed`}{" "}
                 {snoozed ? deck.items.length - snoozedCount : snoozedCount}
               </Button>
             ) : null}
-            <Button size="sm" variant="outline" onClick={onClose}>{gt`Close`}</Button>
+            {card && card.snoozed ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={gt`Unsnooze`}
+                      disabled={!allowed}
+                      onClick={() => void triage("wake")}
+                    />
+                  }
+                >
+                  <AlarmClockOffIcon className="size-4" aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipPopup>{gt`Unsnooze`}</TooltipPopup>
+              </Tooltip>
+            ) : card && canSnooze(card.thread, { now }) ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={gt`Snooze thread`}
+                      disabled={!allowed}
+                      onClick={() => void triage("snooze")}
+                    />
+                  }
+                >
+                  <AlarmClockIcon className="size-4" aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipPopup>{gt`Snooze thread`}</TooltipPopup>
+              </Tooltip>
+            ) : null}
+            {card && (card.kind === "result" || card.kind === "failure") ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={gt`Settle`}
+                      disabled={!allowed}
+                      onClick={() => void triage("settle")}
+                    />
+                  }
+                >
+                  <CircleCheckIcon className="size-4" aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipPopup>{gt`Settle`}</TooltipPopup>
+              </Tooltip>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={onClose} />
+                }
+              >
+                <XIcon className="size-4" aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipPopup>{gt`Close`}</TooltipPopup>
+            </Tooltip>
           </div>
         </header>
         <div className="flex min-h-0 flex-1">
@@ -181,7 +326,7 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
                   className="line-clamp-2 text-xs text-muted-foreground wrap-anywhere"
                   dir="auto"
                 >
-                  {item.preview}
+                  {attentionCardPreview(item)}
                 </span>
               </button>
             ))}
@@ -191,8 +336,6 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
               <CardDetail
                 key={card.key}
                 card={card}
-                reply={replies[card.key] ?? ""}
-                onReply={(text) => setReplies((old) => ({ ...old, [card.key]: text }))}
                 next={(n) =>
                   choose(
                     items.find(
@@ -205,13 +348,6 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
                     ),
                   )
                 }
-                onOpen={() => {
-                  onClose();
-                  void navigate({
-                    to: "/$environmentId/$threadId",
-                    params: buildThreadRouteParams(card),
-                  });
-                }}
               />
             ) : (
               <div className="m-auto text-muted-foreground">
@@ -226,32 +362,48 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
   );
 }
 
-function CardDetail({
-  card,
-  reply,
-  onReply,
-  next,
-  onOpen,
-}: {
-  card: AttentionCard;
-  reply: string;
-  onReply: (text: string) => void;
-  next: (index: number) => void;
-  onOpen: () => void;
-}) {
+function CardDetail({ card, next }: { card: AttentionCard; next: (index: number) => void }) {
   const gt = useGT();
   const { thread, environmentId, threadId, questionIndex, requests, requestId } = card;
   const ref = { environmentId, threadId };
   const text = useAtomValue(createAttentionTextAtom(card, environmentThreadDetails));
-  const supportsQuestionAttachments = useEnvironment(environmentId)?.serverConfig != null;
+  const activeEnvironment = useEnvironment(environmentId);
+  const serverConfig = activeEnvironment?.serverConfig ?? null;
+  const supportsQuestionAttachments = serverConfig != null;
+  const { maxFileAttachmentBytes, indirectRoute } = environmentFileUploadLimit(
+    serverConfig,
+    Option.getOrNull(usePreparedConnection(environmentId)),
+  );
   const allowed = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { settleThread, snoozeThread, unsnoozeThread } = useThreadActions();
+  const project = useProject(scopeProjectRef(environmentId, thread.projectId));
+  const settings = useEnvironmentSettings(environmentId);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const { resolvedTheme } = useTheme();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const gitCwd = thread.worktreePath ?? project?.workspaceRoot ?? null;
+  const providerStatuses = resolveProvidersForCwd(
+    providersByEnvironment.get(environmentId) ?? EMPTY_PROVIDERS,
+    gitCwd,
+  );
+  const draftRuntimeMode = useComposerDraftStore(
+    (store) => store.getComposerDraft(ref)?.runtimeMode ?? null,
+  );
+  const draftModelSelection = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(ref);
+    return draft?.activeProvider
+      ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
+      : null;
+  });
   const startTurn = useOrchestrationCommand(startComposerTurn);
   const [image, setImage] = useState<ExpandedImagePreview | null>(null);
-  const [now] = useState(() => new Date().toISOString());
   const [sending, setSending] = useState(false);
+  const [multipleModelSelections, setMultipleModelSelections] =
+    useState<ReadonlyArray<ModelSelection> | null>(null);
   const promptRef = useRef("");
-  const composerRef = useRef(null);
+  const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
+  const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
+  const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
+  const composerRef = useRef<ChatComposerHandle | null>(null);
   const handlers = usePendingThreadRequests({
     environmentId,
     activeThreadId: threadId,
@@ -290,21 +442,69 @@ function CardDetail({
     : null;
   const disabled = !allowed || activePendingIsResponding;
   const send = async () => {
-    if (!allowed || sending || !reply.trim()) return;
+    const promptText = promptRef.current.trim();
+    const staged = [...composerImagesRef.current, ...composerFilesRef.current];
+    if (
+      !allowed ||
+      sending ||
+      (!promptText && !staged.length) ||
+      composerRef.current?.hasPendingAttachments()
+    )
+      return;
+    const store = useComposerDraftStore.getState();
+    const contents = store.getComposerDraft(ref);
+    const terminalContexts = composerTerminalContextsRef.current;
     setSending(true);
     try {
+      if (serverConfig) {
+        for (const image of staged) {
+          const upload =
+            readAttachmentUpload(image.id)?.status === "failed"
+              ? retryAttachmentUpload
+              : startAttachmentUpload;
+          upload({ environmentId, image, draftTarget: ref });
+        }
+      }
+      const attachments = await prepareTurnAttachments({
+        environmentId,
+        attachments: staged,
+        usesAttachmentUploads: serverConfig !== null,
+        draftTarget: ref,
+      });
+      const ids = boundAttachmentIds(attachments, staged);
+      const context = buildMessageContext({
+        terminalContexts,
+        reviewComments: contents?.reviewComments ?? [],
+        previewAnnotations: contents?.previewAnnotations ?? [],
+        threadContexts: contents?.threadContexts ?? [],
+        environmentContexts: contents?.environmentContexts ?? [],
+        replyTo: contents?.replyTo ?? null,
+        attachments: staged.map((attachment, index) => ({
+          attachment,
+          attachmentId: ids[index] ?? attachment.id,
+        })),
+      });
       const result = await startTurn({
         environmentId,
         input: {
           threadId,
-          message: { messageId: newMessageId(), role: "user", text: reply, attachments: [] },
-          modelSelection: thread.modelSelection,
-          runtimeMode: thread.runtimeMode,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            attachments,
+            ...withMessageContext({ text: promptText, context }),
+          },
+          modelSelection: draftModelSelection ?? thread.modelSelection,
+          runtimeMode: draftRuntimeMode ?? thread.runtimeMode,
           interactionMode: thread.interactionMode,
           createdAt: new Date().toISOString(),
         },
       });
-      if (result._tag === "Success") onReply("");
+      if (result._tag === "Failure") throw result.cause;
+      if (store.getComposerDraft(ref) === contents) {
+        promptRef.current = "";
+        useComposerDraftStore.getState().clearComposerContent(ref);
+      }
     } catch (error) {
       toastManager.add({
         type: "error",
@@ -314,81 +514,8 @@ function CardDetail({
     }
     setSending(false);
   };
-  const triage = async (action: "settle" | "snooze" | "wake") => {
-    const result = await (action === "settle"
-      ? settleThread(ref)
-      : action === "snooze"
-        ? snoozeThread(ref, INDEFINITE_SNOOZE_UNTIL)
-        : unsnoozeThread(ref));
-    if (result._tag === "Failure")
-      toastManager.add({ type: "error", title: gt`Could not update thread` });
-  };
   return (
     <>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
-        <button
-          type="button"
-          className="min-w-0 flex-1 truncate text-start text-sm font-medium hover:underline"
-          dir="auto"
-          aria-label={`${gt`Open thread`} ${thread.title}`}
-          onClick={onOpen}
-        >
-          {thread.title}
-        </button>
-        {card.snoozed ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt`Unsnooze`}
-                  disabled={!allowed}
-                  onClick={() => void triage("wake")}
-                />
-              }
-            >
-              <AlarmClockOffIcon className="size-4" aria-hidden="true" />
-            </TooltipTrigger>
-            <TooltipPopup>{gt`Unsnooze`}</TooltipPopup>
-          </Tooltip>
-        ) : canSnooze(thread, { now }) ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt`Snooze thread`}
-                  disabled={!allowed}
-                  onClick={() => void triage("snooze")}
-                />
-              }
-            >
-              <AlarmClockIcon className="size-4" aria-hidden="true" />
-            </TooltipTrigger>
-            <TooltipPopup>{gt`Snooze thread`}</TooltipPopup>
-          </Tooltip>
-        ) : null}
-        {card.kind === "result" || card.kind === "failure" ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt`Settle`}
-                  disabled={!allowed || sending || !!reply.trim()}
-                  onClick={() => void triage("settle")}
-                />
-              }
-            >
-              <CircleCheckIcon className="size-4" aria-hidden="true" />
-            </TooltipTrigger>
-            <TooltipPopup>{gt`Settle`}</TooltipPopup>
-          </Tooltip>
-        ) : null}
-      </div>
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         <div className="mx-auto w-full min-w-0 max-w-5xl px-3 py-4 wrap-anywhere sm:px-6">
           {input && question ? (
@@ -435,114 +562,178 @@ function CardDetail({
           )}
         </div>
       </div>
-      {card.guest ? null : (
+      {card.guest ? null : question ? (
         <div className="px-3 pb-3 pt-2 sm:px-6">
           <ComposerSurface.Shell>
             <ComposerSurface.Host>
               <div className={composerMainSurfaceClassName("flex items-end gap-2 px-2 py-1.5")}>
-                {question ? (
-                  <>
-                    {question.allowCustomAnswer !== false ? (
-                      <textarea
-                        rows={1}
-                        className="max-h-36 min-h-9 w-full flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-50"
-                        placeholder={gt`Your answer`}
-                        aria-label={gt`Your answer`}
-                        disabled={disabled}
-                        value={draft.activePendingProgress?.customAnswer ?? ""}
-                        onChange={(event) =>
-                          handlers.onChangeActivePendingUserInputCustomAnswer(
-                            question.id,
-                            event.target.value,
-                          )
-                        }
-                        onKeyDown={(event) => {
-                          if (
-                            event.key !== "Enter" ||
-                            event.shiftKey ||
-                            event.nativeEvent.isComposing
-                          )
-                            return;
-                          const blocked =
-                            disabled ||
-                            missing === questionIndex ||
-                            (!draft.activePendingResolvedAnswers && missing === null);
-                          if (blocked) return;
-                          event.preventDefault();
-                          handlers.onAdvanceActivePendingUserInput();
-                        }}
-                      />
-                    ) : (
-                      <div className="flex-1" />
-                    )}
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            size="icon-sm"
-                            aria-label={missing === null ? gt`Submit answers` : gt`Next question`}
-                            disabled={
-                              disabled ||
-                              missing === questionIndex ||
-                              (!draft.activePendingResolvedAnswers && missing === null)
-                            }
-                            onClick={handlers.onAdvanceActivePendingUserInput}
-                          />
-                        }
-                      >
-                        {missing === null ? (
-                          <ArrowUpIcon className="size-4" aria-hidden="true" />
-                        ) : (
-                          <ArrowRightIcon className="size-4" aria-hidden="true" />
-                        )}
-                      </TooltipTrigger>
-                      <TooltipPopup>
-                        {missing === null ? gt`Submit answers` : gt`Next question`}
-                      </TooltipPopup>
-                    </Tooltip>
-                  </>
+                {question.allowCustomAnswer !== false ? (
+                  <textarea
+                    rows={1}
+                    className="max-h-36 min-h-9 w-full flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-50"
+                    placeholder={gt`Your answer`}
+                    aria-label={gt`Your answer`}
+                    disabled={disabled}
+                    value={draft.activePendingProgress?.customAnswer ?? ""}
+                    onChange={(event) =>
+                      handlers.onChangeActivePendingUserInputCustomAnswer(
+                        question.id,
+                        event.target.value,
+                      )
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
+                        return;
+                      const blocked =
+                        disabled ||
+                        missing === questionIndex ||
+                        (!draft.activePendingResolvedAnswers && missing === null);
+                      if (blocked) return;
+                      event.preventDefault();
+                      handlers.onAdvanceActivePendingUserInput();
+                    }}
+                  />
                 ) : (
-                  <>
-                    <textarea
-                      rows={1}
-                      className="max-h-36 min-h-9 w-full flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-50"
-                      placeholder={gt`Reply`}
-                      aria-label={gt`Reply`}
-                      value={reply}
-                      disabled={!allowed || sending}
-                      onChange={(event) => onReply(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key !== "Enter" ||
-                          event.shiftKey ||
-                          event.nativeEvent.isComposing
-                        )
-                          return;
-                        if (!allowed || sending || !reply.trim()) return;
-                        event.preventDefault();
-                        void send();
-                      }}
-                    />
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            size="icon-sm"
-                            aria-label={gt`Send`}
-                            disabled={!allowed || sending || !reply.trim()}
-                            onClick={() => void send()}
-                          />
-                        }
-                      >
-                        <ArrowUpIcon className="size-4" aria-hidden="true" />
-                      </TooltipTrigger>
-                      <TooltipPopup>{gt`Send`}</TooltipPopup>
-                    </Tooltip>
-                  </>
+                  <div className="flex-1" />
                 )}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        aria-label={missing === null ? gt`Submit answers` : gt`Next question`}
+                        disabled={
+                          disabled ||
+                          missing === questionIndex ||
+                          (!draft.activePendingResolvedAnswers && missing === null)
+                        }
+                        onClick={handlers.onAdvanceActivePendingUserInput}
+                      />
+                    }
+                  >
+                    {missing === null ? (
+                      <ArrowUpIcon className="size-4" aria-hidden="true" />
+                    ) : (
+                      <ArrowRightIcon className="size-4" aria-hidden="true" />
+                    )}
+                  </TooltipTrigger>
+                  <TooltipPopup>
+                    {missing === null ? gt`Submit answers` : gt`Next question`}
+                  </TooltipPopup>
+                </Tooltip>
               </div>
             </ComposerSurface.Host>
           </ComposerSurface.Shell>
+        </div>
+      ) : (
+        <div className="px-3 pb-3 pt-2 sm:px-6">
+          <ComposerSurface.Shell>
+            <ComposerSurface.Host>
+              <ChatComposer
+                onPromptEdit={NOOP}
+                composerDraftTarget={ref}
+                environmentId={environmentId}
+                canOperateThread={allowed}
+                attachmentUploadsCapabilityKnown={serverConfig !== null}
+                supportsAttachmentUploads={serverConfig !== null}
+                supportsQuestionAttachments={supportsQuestionAttachments}
+                maxFileAttachmentBytes={maxFileAttachmentBytes}
+                indirectUploadRoute={indirectRoute}
+                routeKind="server"
+                routeThreadRef={ref}
+                draftId={null}
+                multipleModelSelections={multipleModelSelections}
+                supportsMultipleModels={false}
+                onMultipleModelSelectionsChange={setMultipleModelSelections}
+                activeThreadId={threadId}
+                activeThread={thread}
+                activeThreadRuns={[]}
+                readPromptHistory={READ_EMPTY_PROMPT_HISTORY}
+                forceExpandedOnMobile={false}
+                projectSelectionRequired={false}
+                phase="ready"
+                canInterrupt={false}
+                isSendBusy={sending}
+                canResume={false}
+                sendDisabledReason={allowed ? null : gt`This connection cannot change threads.`}
+                isPreparingWorktree={false}
+                canSteer={false}
+                bannerItems={EMPTY_BANNERS}
+                resumeCompactionTokens={null}
+                keepFullHistory={false}
+                onToggleKeepFullHistory={NOOP}
+                environmentUnavailable={null}
+                activePendingApproval={null}
+                pendingApprovals={[]}
+                onHeldRequestIdsChange={NOOP}
+                pendingUserInputs={[]}
+                activePendingIsResponding={activePendingIsResponding}
+                respondingRequestIds={handlers.respondingRequestIds}
+                runtimeMode={draftRuntimeMode ?? thread.runtimeMode}
+                lockedProvider={null}
+                providerStatuses={providerStatuses as ServerProvider[]}
+                providerCatalogKnown={serverConfig !== null}
+                activeProjectDefaultModelSelection={project?.defaultModelSelection}
+                activeThreadModelSelection={thread.modelSelection}
+                activeProjectId={thread.projectId}
+                projectName={project?.title}
+                compactThreadUnavailable
+                compactDisabled
+                resolvedTheme={resolvedTheme}
+                settings={settings}
+                keybindings={keybindings}
+                getShortcutContext={DECK_SHORTCUT_CONTEXT}
+                terminalOpen={false}
+                gitCwd={gitCwd}
+                pullRequestProjectId={null}
+                pullRequestRepository={null}
+                threadPullRequests={thread.pullRequests}
+                onComposerOverlayHeightChange={NOOP}
+                permissionsShownInStrip={false}
+                promptRef={promptRef}
+                composerImagesRef={composerImagesRef}
+                composerFilesRef={composerFilesRef}
+                composerTerminalContextsRef={composerTerminalContextsRef}
+                composerRef={composerRef}
+                onPageScrollKeyDown={RETURN_FALSE}
+                onPageScrollKeyUp={NOOP}
+                onPageScrollRelease={NOOP}
+                editingQueuedAttachments={null}
+                onRemoveEditingQueuedAttachment={NOOP}
+                onCompactContext={NOOP}
+                onSend={() => void send()}
+                onSteerNextQueuedMessage={RETURN_FALSE}
+                threadOwesWork={RETURN_FALSE}
+                onResume={NOOP}
+                onInterrupt={NOOP}
+                onSelectActivePendingUserInputOption={RETURN_FALSE}
+                onAdvanceActivePendingUserInput={NOOP}
+                onDismissActivePendingUserInput={NOOP}
+                onPreviousActivePendingUserInputQuestion={NOOP}
+                onChangeActivePendingUserInputCustomAnswer={NOOP}
+                onProviderModelSelect={(instanceId, model) => {
+                  useComposerDraftStore
+                    .getState()
+                    .setModelSelection(ref, createModelSelection(instanceId, model), {
+                      explicit: true,
+                    });
+                }}
+                onOpenProviderSetup={NOOP}
+                getModelDisabledReason={() => null}
+                handleRuntimeModeChange={(mode: RuntimeMode) => {
+                  useComposerDraftStore.getState().setRuntimeMode(ref, mode);
+                }}
+                focusComposer={() => composerRef.current?.focusAtEnd()}
+                scheduleComposerFocus={() => composerRef.current?.focusAtEnd()}
+                setThreadError={(_, error) => {
+                  if (error) toastManager.add({ type: "error", title: error });
+                }}
+                onExpandImage={setImage}
+                onFileOpen={NOOP}
+              />
+            </ComposerSurface.Host>
+          </ComposerSurface.Shell>
+          {image ? <ExpandedImageDialog preview={image} onClose={() => setImage(null)} /> : null}
         </div>
       )}
     </>
