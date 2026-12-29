@@ -132,6 +132,10 @@ the requested commit in the same Ubuntu 24.04 release image. Fast releases can u
 for the existing archive reservation. Checks stay on the selected release host.
 The archive falls back there if the alternate worker cannot complete it or the
 image changes. Pass `--keep-archive-on-host` to override a configured archive host.
+A retry on the same worker can reuse a smoke-tested CLI archive while it remains staged.
+The full commit, release tag, brand, profile, image, build arguments and builder files
+must match. The worker verifies both files against its completion receipt. The publisher
+still requires a matching gate and verifies the downloaded archive.
 Whenever workspace suites run, the web suite's browser tests run in a third checkout
 as a `remote-run --quiet` job on the cores `heavy-queue` keeps for timing, since on a
 busy host's batch cores their clicks run past the test timeouts. The checks run the

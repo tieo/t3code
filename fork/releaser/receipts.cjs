@@ -223,7 +223,59 @@ function writeReusedReceipt(receiptsDir, { stage, meta, reusedFromSha }) {
   });
 }
 
+// Only the worker that completed the smoke and compression stages writes this receipt.
+function recordArchive(root, run, key, name) {
+  const sums = NodeFS.readFileSync(NodePath.join(root, "out", run, "SHA256SUMS"), "utf8");
+  if (!/^[a-f0-9]{64}$/.test(sums.slice(0, 64)) || sums.slice(64) !== `  ${name}\n`) {
+    throw new Error("Invalid staged archive checksum");
+  }
+  const receipt = NodePath.join(root, "logs", run, "archive.json");
+  NodeFS.writeFileSync(receipt + ".tmp", JSON.stringify({ key, sums }), { flag: "wx" });
+  NodeFS.renameSync(receipt + ".tmp", receipt);
+}
+
+function reusableArchive(root, tag, key, name, report) {
+  const outputs = NodePath.join(root, "out");
+  if (!NodeFS.existsSync(outputs)) return;
+  for (const run of NodeFS.readdirSync(outputs, { withFileTypes: true })) {
+    if (!run.isDirectory() || !run.name.startsWith(tag + "-") || !run.name.endsWith("-archive"))
+      continue;
+    const receipt = NodePath.join(root, "logs", run.name, "archive.json");
+    if (!NodeFS.existsSync(receipt)) continue;
+    try {
+      const { key: recorded, sums } = JSON.parse(NodeFS.readFileSync(receipt, "utf8"));
+      if (recorded !== key) continue;
+      const dir = NodePath.join(outputs, run.name);
+      const files = NodeFS.readdirSync(dir, { withFileTypes: true });
+      if (
+        files.length !== 2 ||
+        !files.every((file) => file.isFile() && [name, "SHA256SUMS"].includes(file.name))
+      ) {
+        throw new Error("Incomplete archive directory");
+      }
+      if (NodeFS.readFileSync(NodePath.join(dir, "SHA256SUMS"), "utf8") !== sums) {
+        throw new Error("Staged checksum changed");
+      }
+      const digest = NodeCrypto.createHash("sha256");
+      const fd = NodeFS.openSync(NodePath.join(dir, name), "r");
+      try {
+        const buffer = Buffer.allocUnsafe(1024 * 1024);
+        let count;
+        while ((count = NodeFS.readSync(fd, buffer)) > 0) digest.update(buffer.subarray(0, count));
+      } finally {
+        NodeFS.closeSync(fd);
+      }
+      if (sums !== `${digest.digest("hex")}  ${name}\n`) throw new Error("Staged archive changed");
+      return dir;
+    } catch (error) {
+      report(`Discarding archive candidate ${run.name}: ${error.message}`);
+    }
+  }
+}
+
 module.exports = {
+  recordArchive,
+  reusableArchive,
   casesFromVitestJson,
   collectCases,
   collectResults,

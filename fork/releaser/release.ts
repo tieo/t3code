@@ -61,6 +61,8 @@ const QUEUE_GAVE_UP = 75;
 
 const REQUEUE = "FORK_VALIDATION_REQUEUE";
 const {
+  recordArchive,
+  reusableArchive,
   collectResults,
   pruneReceipts,
   runStage,
@@ -1148,6 +1150,16 @@ function build(values: Map<string, string | true>): void {
   // receipt the first build wrote instead of building the same APKs again. The receipt is
   // written last inside the lock, so a killed build leaves nothing to reuse.
   const cache = NodePath.join(root, "cache");
+  if (archiveOnly && !values.has("archive-locked")) {
+    NodeFS.mkdirSync(cache, { recursive: true });
+    run("flock", [
+      NodePath.join(cache, `archive-${sha.slice(0, 12)}.lock`),
+      process.execPath,
+      ...process.argv.slice(1),
+      "--archive-locked",
+    ]);
+    return;
+  }
   if (android && !values.has("android-locked")) {
     NodeFS.mkdirSync(cache, { recursive: true });
     run("flock", [
@@ -1348,6 +1360,45 @@ function buildCheckout(
   if (requiredImage !== undefined && imageId !== requiredImage) {
     throw new Error("Archive worker image changed before the build");
   }
+  const archiveKey =
+    archiveOnly && !browserOnly && !values.has("validate-only")
+      ? NodeCrypto.createHash("sha256")
+          .update(
+            JSON.stringify({
+              sha,
+              tag,
+              version,
+              brand,
+              imageId,
+              buildArgs,
+              profile: releaseProfile(values.get("profile"), values.has("full")),
+              tools: [...TOOL_FILES, "../connect-config.cjs"].map((name) => [
+                name,
+                sha256(NodePath.join(HERE, name)),
+              ]),
+            }),
+          )
+          .digest("hex")
+      : undefined;
+  const archiveName = `t3-${version}-linux-x64.tar.gz`;
+  if (archiveKey) {
+    const prior = reusableArchive(root, tag, archiveKey, archiveName, log);
+    if (prior) {
+      log(`Reusing verified archive for ${tag} in ${elapsed(start)}`);
+      console.log(
+        RESULT_PREFIX +
+          JSON.stringify({
+            sha,
+            tag,
+            version,
+            imageId,
+            outDir: prior,
+            files: ["SHA256SUMS", archiveName],
+          }),
+      );
+      return;
+    }
+  }
   for (const dir of ["pnpm-store", "cargo-registry", "cargo-git", "cargo-target"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
   }
@@ -1491,6 +1542,7 @@ function buildCheckout(
     outDir,
     files: NodeFS.readdirSync(outDir),
   };
+  if (archiveKey) recordArchive(root, runName, archiveKey, archiveName);
   log(`Built ${tag} in ${elapsed(start)}`);
   console.log(RESULT_PREFIX + JSON.stringify(result));
 }

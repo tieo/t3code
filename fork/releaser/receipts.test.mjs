@@ -1,4 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -151,5 +152,44 @@ test("receipt folders older than the retention are removed", () => {
     NodeAssert.deepEqual(NodeFS.readdirSync(dir), ["new"]);
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("archive reuse requires a completed recipe and the original staged bytes", () => {
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "archive-receipt-"));
+  try {
+    const tag = "fork-v1.2.3-abcdef0";
+    const run = tag + "-test-archive";
+    const name = "t3-1.2.3-linux-x64.tar.gz";
+    const dir = NodePath.join(scratch, "out", run);
+    const archive = NodePath.join(dir, name);
+    const sums = NodePath.join(dir, "SHA256SUMS");
+    NodeFS.mkdirSync(dir, { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(scratch, "logs", run), { recursive: true });
+    const write = (bytes) => {
+      NodeFS.writeFileSync(archive, bytes);
+      NodeFS.writeFileSync(
+        sums,
+        NodeCrypto.createHash("sha256").update(bytes).digest("hex") + "  " + name + "\n",
+      );
+    };
+    const errors = [];
+    const reuse = (key = "recipe") =>
+      receipts.reusableArchive(scratch, tag, key, name, (error) => errors.push(error));
+    write("original");
+    NodeAssert.equal(reuse(), undefined);
+    receipts.recordArchive(scratch, run, "recipe", name);
+    NodeAssert.equal(reuse(), dir);
+    NodeAssert.equal(reuse("other-image"), undefined);
+    NodeAssert.deepEqual(errors, []);
+    NodeFS.writeFileSync(archive, "modified");
+    NodeAssert.equal(reuse(), undefined);
+    write("other archive and matching checksum");
+    NodeAssert.equal(reuse(), undefined);
+    NodeFS.unlinkSync(sums);
+    NodeAssert.equal(reuse(), undefined);
+    NodeAssert.equal(errors.length, 3);
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
   }
 });
