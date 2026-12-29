@@ -190,10 +190,10 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 // property never reaches systemd-run --scope processes (not spawned by PID1).
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
 // An emptied OOMPolicy=continue scope unloads as a success and takes memory.events with it.
-// This sleeper keeps it loaded until stop() has read the count. System directories come
-// first so a hung mount in the inherited PATH cannot stall the launch.
+// The sleeper keeps the count readable for stop(). Its cwd must outlive the checkout.
+// System directories come first so a hung mount in PATH cannot stall the launch.
 const HOLD_SCRIPT = [
-  "PATH=/usr/bin:/bin${PATH:+:$PATH} setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &",
+  "(cd / && PATH=/usr/bin:/bin${PATH:+:$PATH} exec setsid sleep 2147483647) </dev/null >/dev/null 2>&1 &",
   'exec "$@"',
 ].join("\n");
 // SD_MESSAGE_UNIT_OOMD_KILL, which the user manager logs for a unit systemd-oomd killed.
