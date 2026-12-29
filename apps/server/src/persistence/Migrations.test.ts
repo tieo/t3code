@@ -299,6 +299,86 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  // state:shell-read=targeted,global
+  it.effect(
+    "seeks recent shell background commands in the sparse index, past malformed output",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+        VALUES
+          ('bg-object', 'thread-a', 1, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            '{"output":{"execution_state":"background_running"}}'),
+          ('bg-string', 'thread-a', 2, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            '{"output":"{\\"execution_state\\":\\"background_running\\"}"}'),
+          ('bg-other-thread', 'thread-b', 3, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            '{"output":{"execution_state":"background_running"}}'),
+          ('bg-old', 'thread-a', 4, 'command_execution', 'completed',
+            '2020-01-01T00:00:00.000Z', '{"output":{"execution_state":"background_running"}}'),
+          ('bg-malformed', 'thread-a', 5, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{"output":"{not json"}'),
+          ('bg-terminal', 'thread-a', 6, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{"output":{"execution_state":"completed"}}')
+      `;
+        // Spelled as in ProjectionStore's completed-command branch so the partial index serves it.
+        const backgroundRunning = `
+        CASE WHEN json_valid(json_extract(payload_json, '$.output'))
+          THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+        END = 'background_running'`;
+        // The 2026-12-28T22:12:00Z cutoff is a real-data sample: no sampled poll fell inside it,
+        // while the early cutoff returns the 2020 poll, so historical wakes are preserved.
+        const fiveHoursAgo = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours')";
+        for (const [label, threadFilter, cutoff, expected] of [
+          ["targeted", "AND i.thread_id IN ('thread-a')", fiveHoursAgo, ["bg-object", "bg-string"]],
+          ["full", "", fiveHoursAgo, ["bg-object", "bg-other-thread", "bg-string"]],
+          [
+            "sample cutoff",
+            "AND i.thread_id IN ('thread-a')",
+            "'2026-12-28T22:12:00.000Z'",
+            ["bg-object", "bg-string"],
+          ],
+          [
+            "early cutoff",
+            "AND i.thread_id IN ('thread-a')",
+            "'2019-01-01T00:00:00.000Z'",
+            ["bg-object", "bg-old", "bg-string"],
+          ],
+        ] as const) {
+          const predicate = backgroundRunning.replaceAll("payload_json", "i.payload_json");
+          const select = `
+          SELECT i.turn_item_id FROM orchestration_v2_projection_turn_items i
+            INDEXED BY orchestration_v2_projection_turn_items_background_command_idx
+          WHERE i.type = 'command_execution' AND i.status = 'completed'
+            AND i.updated_at >= ${cutoff}
+            AND ${predicate}
+            ${threadFilter}`;
+          const rows = yield* sql.unsafe<{ readonly turn_item_id: string }>(
+            `SELECT turn_item_id FROM (${select}) ORDER BY turn_item_id`,
+          );
+          assert.deepStrictEqual(
+            rows.map((row) => row.turn_item_id),
+            [...expected],
+            label,
+          );
+          const plan = yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${select}`,
+          );
+          const details = plan.map((row) => row.detail).join("\n");
+          assert.include(
+            details,
+            "orchestration_v2_projection_turn_items_background_command_idx (updated_at>?)",
+            label,
+          );
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -14888,10 +14888,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
       -- Harness-backgrounded commands complete their items while still running; their polls
       -- report background_running in the output. Recent ones only: older polls carry no wake.
+      -- Spelled as in BackgroundCommandIndex so its sparse partial index serves this branch.
       UNION ALL
       SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id,
         0 AS owed_delivery
       FROM orchestration_v2_projection_turn_items i
+        INDEXED BY orchestration_v2_projection_turn_items_background_command_idx
         LEFT JOIN orchestration_v2_projection_runs r
           ON r.run_id = i.run_id
       WHERE i.type = 'command_execution'

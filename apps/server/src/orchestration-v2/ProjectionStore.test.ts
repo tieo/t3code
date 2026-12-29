@@ -2925,6 +2925,16 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     itemLookup,
     "SEARCH i USING INDEX orchestration_v2_projection_turn_items_node_ordinal_idx",
   );
+  // The completed-command branch seeks recent background polls in migration 196's sparse
+  // index instead of walking every completed command of the thread.
+  assert.isTrue(
+    plan.some((detail) =>
+      detail.includes(
+        "SEARCH i USING INDEX orchestration_v2_projection_turn_items_background_command_idx (updated_at>?)",
+      ),
+    ),
+    plan.join("\n"),
+  );
 });
 
 const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
