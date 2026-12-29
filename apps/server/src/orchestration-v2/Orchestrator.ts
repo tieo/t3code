@@ -6303,9 +6303,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const message = messages.find((candidate) => candidate.id === run.userMessageId);
       if (message === undefined || message.runId !== run.id) return;
-      const sameMessageRuns = runs.filter(
-        (candidate) => candidate.userMessageId === message.id,
-      );
+      const sameMessageRuns = runs.filter((candidate) => candidate.userMessageId === message.id);
       // Already answered under the same message id, or a recovery already carries it: the
       // failed run is then not the only run for this message, and redelivering would replay.
       if (
@@ -7890,9 +7888,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : null;
     const isModelSelectionCommand =
       command.type === "thread.model-selection.set" || command.type === "provider.switch";
+    const guardedProviderSwitch =
+      command.type === "provider.switch" && command.expectedModelSelection !== undefined;
     if (
-      command.type === "provider.switch" &&
-      command.expectedModelSelection !== undefined &&
+      guardedProviderSwitch &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).providerRecoveryOwner === "external"
     ) {
       return yield* new OrchestratorDispatchError({
@@ -7924,8 +7923,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           targetModelSelection: modelSelection,
         })
         .pipe(mapDispatchError(command));
-      if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
-        yield* ensureProviderCanChange(command, thread);
+      const changesSession = plan.instanceChanged || plan.releaseProviderSessionIds.length > 0;
+      if (changesSession) yield* ensureProviderCanChange(command, thread);
+      if (changesSession || guardedProviderSwitch) {
         const projection = yield* loadProjectionForCommand(command, ["runs"], {
           runStatuses: ["preparing", "starting", "running", "waiting"],
         });
@@ -7938,11 +7938,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       // A planned switch for an idle thread never waits as a pending selection for later turns.
-      if (
-        deferModelSelection &&
-        command.type === "provider.switch" &&
-        command.expectedModelSelection !== undefined
-      ) {
+      if (deferModelSelection && guardedProviderSwitch) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -8036,11 +8032,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // A planned switch for an idle thread never waits as a pending selection for later turns.
-    if (
-      deferModelSelection &&
-      command.type === "provider.switch" &&
-      command.expectedModelSelection !== undefined
-    ) {
+    if (deferModelSelection && guardedProviderSwitch) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
