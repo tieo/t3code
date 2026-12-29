@@ -161,6 +161,15 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
+// A turn that emitted nothing at all is not covered by the retry watch above. Any provider
+// event on the turn's thread counts as progress, so a long turn that keeps reporting is
+// never stopped; only a whole window of silence interrupts it.
+const PROVIDER_SILENT_TURN_TIMEOUT = Duration.minutes(30);
+interface SilentTurnRef {
+  readonly providerTurnId: ProviderTurnId;
+  readonly providerThreadId: ProviderThreadId;
+  threadId: ThreadId | undefined;
+}
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
 type ProviderRetryItem = ProviderErrorItem & {
   readonly providerTurnId: ProviderTurnId;
@@ -3934,6 +3943,126 @@ export const layerWithOptions = (
           activeSinceCheck.delete(providerTurnId);
           return fiber === undefined ? Effect.void : Fiber.interrupt(fiber);
         };
+        const silentTurns = new Map<ProviderTurnId, SilentTurnRef>();
+        const silentTimers = new Map<ProviderTurnId, Fiber.Fiber<void>>();
+        const activeSilentTurns = new Set<ProviderTurnId>();
+        const stopSilentTimer = (providerTurnId: ProviderTurnId) => {
+          const fiber = silentTimers.get(providerTurnId);
+          silentTimers.delete(providerTurnId);
+          activeSilentTurns.delete(providerTurnId);
+          return fiber === undefined ? Effect.void : Fiber.interrupt(fiber);
+        };
+        // Stops a turn that stayed silent for a whole window; the terminal it causes
+        // settles the run and lets the queue behind it proceed, exactly like a manual stop.
+        const stopSilentTurn = Effect.fn("ProviderSessionManager.stopSilentTurn")(
+          function* (ref: SilentTurnRef) {
+            // Claim the stop before sending it, so the timer and the terminal it causes
+            // cannot interrupt the same turn twice.
+            if (silentTurns.get(ref.providerTurnId) !== ref) return;
+            silentTurns.delete(ref.providerTurnId);
+            silentTimers.delete(ref.providerTurnId);
+            const current = (yield* Ref.get(sessions)).get(
+              sessionKey(entry.runtime.providerSessionId),
+            );
+            if (current?.runtime !== entry.runtime || ref.threadId === undefined) return;
+            const { providerThread } = yield* projectionStore.getProviderControlContext(
+              ref.threadId,
+              { providerThreadId: ref.providerThreadId, providerTurnId: ref.providerTurnId },
+            );
+            if (providerThread === undefined || silentTurns.has(ref.providerTurnId)) return;
+            yield* entry.exposedRuntime
+              .interruptTurn({ providerThread, providerTurnId: ref.providerTurnId })
+              .pipe(
+                Effect.catchTags({
+                  ProviderAdapterInterruptTimeoutError: (cause) =>
+                    Effect.logWarning("orchestration-v2.provider-silent-turn-stop-timed-out", {
+                      providerSessionId: entry.runtime.providerSessionId,
+                      cause,
+                    }),
+                }),
+              );
+          },
+          (effect, ref) =>
+            effect.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.provider-silent-turn-stop-failed", {
+                  providerSessionId: entry.runtime.providerSessionId,
+                  providerTurnId: ref.providerTurnId,
+                  cause,
+                }),
+              ),
+            ),
+        );
+        const noteSilentActivity = (
+          event: ProviderAdapter.ProviderAdapterEvent,
+        ): {
+          readonly silentArmed?: SilentTurnRef;
+          readonly silentSettled?: ProviderTurnId;
+        } => {
+          if (event.type === "turn_item.updated") {
+            const item = event.turnItem;
+            const providerTurnId = item.providerTurnId;
+            const itemProviderThreadId = item.providerThreadId;
+            if (providerTurnId === null || itemProviderThreadId === null || itemProviderThreadId === undefined)
+              return {};
+            if (item.status === "running") {
+              const existing = silentTurns.get(providerTurnId);
+              if (existing !== undefined) {
+                existing.threadId ??= item.threadId;
+                activeSilentTurns.add(providerTurnId);
+                return {};
+              }
+              const ref: SilentTurnRef = {
+                providerTurnId,
+                providerThreadId: itemProviderThreadId,
+                threadId: item.threadId,
+              };
+              silentTurns.set(providerTurnId, ref);
+              return { silentArmed: ref };
+            }
+            silentTurns.delete(providerTurnId);
+            return { silentSettled: providerTurnId };
+          }
+          if (event.type === "provider_turn.updated") {
+            const turn = event.providerTurn;
+            if (turn.status === "running") {
+              if (silentTurns.has(turn.id)) {
+                activeSilentTurns.add(turn.id);
+                return {};
+              }
+              const ref: SilentTurnRef = {
+                providerTurnId: turn.id,
+                providerThreadId: turn.providerThreadId,
+                threadId: event.threadId,
+              };
+              silentTurns.set(turn.id, ref);
+              return { silentArmed: ref };
+            }
+            silentTurns.delete(turn.id);
+            return { silentSettled: turn.id };
+          }
+          if (event.type === "turn.terminal") {
+            silentTurns.delete(event.providerTurnId);
+            return { silentSettled: event.providerTurnId };
+          }
+          // Any other event on a silent turn's thread is the provider reporting progress.
+          const threadId =
+            event.type === "message.updated"
+              ? event.message.threadId
+              : event.type === "node.updated"
+                ? event.node.threadId
+                : event.type === "plan.updated"
+                  ? event.plan.threadId
+                  : event.type === "provider_thread.updated"
+                    ? (event.providerThread.appThreadId ?? undefined)
+                    : undefined;
+          if (threadId !== undefined) {
+            for (const ref of silentTurns.values()) {
+              if (ref.threadId === threadId) activeSilentTurns.add(ref.providerTurnId);
+            }
+          }
+          return {};
+        };
         const trackProviderRetry = (
           event: ProviderAdapter.ProviderAdapterEvent,
         ): {
@@ -4009,11 +4138,31 @@ export const layerWithOptions = (
             },
           };
         };
+        const trackWithSilentWatch = (event: ProviderAdapter.ProviderAdapterEvent) => ({
+          ...trackProviderRetry(event),
+          ...noteSilentActivity(event),
+        });
         return {
-          track: trackProviderRetry,
+          track: trackWithSilentWatch,
           // Runs for every provider event; spans would be per-event noise. Timers are children
           // of the pump fiber, so a released session takes them down.
-          update: Effect.fnUntraced(function* (tracked: ReturnType<typeof trackProviderRetry>) {
+          update: Effect.fnUntraced(function* (tracked: ReturnType<typeof trackWithSilentWatch>) {
+            if (tracked.silentSettled !== undefined) {
+              yield* stopSilentTimer(tracked.silentSettled);
+            }
+            if (tracked.silentArmed !== undefined) {
+              const ref = tracked.silentArmed;
+              yield* stopSilentTimer(ref.providerTurnId);
+              const timer = yield* Effect.gen(function* () {
+                // Only a turn that stayed silent for a whole window is stopped.
+                do {
+                  activeSilentTurns.delete(ref.providerTurnId);
+                  yield* Effect.sleep(PROVIDER_SILENT_TURN_TIMEOUT);
+                } while (activeSilentTurns.has(ref.providerTurnId));
+                yield* stopSilentTurn(ref);
+              }).pipe(Effect.forkChild({ startImmediately: true }));
+              silentTimers.set(ref.providerTurnId, timer);
+            }
             const item = tracked.armed;
             if (item === undefined) {
               if (tracked.settled !== undefined) yield* stopStallTimer(tracked.settled);
