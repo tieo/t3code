@@ -232,6 +232,11 @@ export function createCardsAtoms(
         const items = deck.items.map((card) => {
           if (card.kind === "failure") {
             const id = card.unansweredMessageId;
+            const message = get(sources.quietThreadAtom(card))?.projection.messages.findLast(
+              (candidate) => candidate.id === id && candidate.role === "user",
+            );
+            const prompt = message?.text.trim();
+            if (prompt) return { ...card, preview: prompt };
             const row = get(sources.visibleTurnItemsAtom(card)).findLast(
               ({ item }) => item.type === "user_message" && item.messageId === id,
             );

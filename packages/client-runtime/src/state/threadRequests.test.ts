@@ -3,6 +3,7 @@ import {
   attentionDeck,
   attentionPage,
   createAttentionCountAtom,
+  createCardsAtoms,
 } from "./attentionDeck.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
@@ -793,6 +794,42 @@ it("includes a request for a reply without a runtime question and leaves routine
     },
   };
   const retained = attentionDeck([carried], read, shell.createdAt).items;
+  const projection: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    messages: [
+      {
+        id: MessageId.make("second"),
+        threadId: carried.id,
+        runId,
+        nodeId: null,
+        role: "user",
+        text: "Check the screenshot",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: v2Now,
+        updatedAt: v2Now,
+      },
+    ],
+  };
+  const details = Atom.make({ environmentId: carried.environmentId, projection });
+  const { cardsDeckAtom } = createCardsAtoms({
+    threadShellsAtom: Atom.make([carried]),
+    pendingRequestsAtom: () => Atom.make(null),
+    quietThreadAtom: () => details,
+    visibleTurnItemsAtom: () => Atom.make(projection.visibleTurnItems),
+  });
+  const registry = AtomRegistry.make();
+  try {
+    expect(registry.get(cardsDeckAtom()).items.map((item) => item.preview)).toEqual([
+      carried.title,
+      "Check the screenshot",
+      "Preview ready",
+    ]);
+  } finally {
+    registry.dispose();
+  }
   const priorInput = {
     ...failed,
     source: {
