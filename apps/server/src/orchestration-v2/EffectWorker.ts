@@ -528,6 +528,7 @@ export const layerExecutorWithOptions = (
           threadId: effect.threadId,
           runId,
           retryDelayMs,
+          ...(localDelegate ? { affinity: "parent_thread" } : {}),
         });
         yield* writeStartDeferral(effect, runId, hold.reason, retryDelayMs, entry.consecutive);
         const waitedMs = nowMs - entry.sinceMs;
