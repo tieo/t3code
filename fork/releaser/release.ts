@@ -33,7 +33,14 @@ const CHECK_MEM_RUNS = 10;
 // Before any run is recorded: the release checks peaked at 6.0 to 8.5 GiB in heavy-queue, whose
 // stable fork-checks label raises this once a run peaks higher.
 const CHECK_MEM_FALLBACK = 12;
-const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs", "receipts.cjs", "android.ts"];
+const TOOL_FILES = [
+  "release.ts",
+  "Containerfile",
+  "selection.cjs",
+  "receipts.cjs",
+  "gate-outcomes.cjs",
+  "android.ts",
+];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
@@ -91,10 +98,19 @@ const {
   systemdJobsForUnits,
   systemdUnitFromCgroup,
   validationKeyMem,
+  workerCpuAsk,
+  workerLabel,
   pairIpv6FailureIndexes,
   parseMigrationEntries,
   migrationHistoryViolations,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
+const {
+  GATE_OUTCOMES_FILE,
+  parseGateOutcomes,
+  recordGateOutcomeFile,
+  reusableFastPass,
+  refusedSafeGate,
+} = NodeModule.createRequire(import.meta.url)("./gate-outcomes.cjs");
 
 interface BuildResult {
   readonly imageId: string;
@@ -658,6 +674,29 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       inputFingerprint: null,
     },
   };
+  // A safe failure stands in the cache beside the suite evidence, so the next
+  // launch of this sha on this image refuses instead of re-gating it; a fast
+  // pass is reused the same way. Recording never fails the gate itself.
+  const recordGateOutcome = (outcome: "pass" | "fail", reason?: string) => {
+    try {
+      recordGateOutcomeFile(
+        NodePath.join(NodePath.dirname(stringFlag(values, "evidence")), GATE_OUTCOMES_FILE),
+        {
+          sha: String(receipts.meta.sha),
+          profile: releaseProfile(values.get("profile"), values.has("full")),
+          outcome,
+          imageId: stringFlag(values, "image-id"),
+          checkBase,
+          recordedAt: new Date().toISOString(),
+          ...(reason ? { reason } : {}),
+        },
+      );
+    } catch (error) {
+      log(
+        `Could not record the ${outcome} gate outcome: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
   const publicConfig = connectConfig.publicBuildEnv({
     configFile: NodePath.join(cwd, "fork/connect.config.json"),
     envExample: NodePath.join(cwd, ".env.example"),
@@ -678,6 +717,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   step("Install dependencies", "pnpm", [
     "install",
     "--frozen-lockfile",
+    "--prefer-offline",
     "--store-dir",
     stringFlag(values, "store"),
   ]);
@@ -739,6 +779,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       // workspace suites run afterwards as post-publication validation.
       const plan = suitePlan(suites, values, publicConfig, receipts);
       plan.record();
+      recordGateOutcome("pass");
       log(
         "Fast profile: check:changed and workspace suites deferred to post-publication validation.",
       );
@@ -899,6 +940,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
         ...(taxonomy.files.length > 0 ? [`failing files: ${taxonomy.files.join(", ")}`] : []),
       );
       if (steps.some((step) => step.startsWith("format: FAIL"))) {
+        recordGateOutcome("fail", failures.join("; "));
         throw new Error(`Release gate failed before workspace suites:\n${failures.join("\n")}`);
       }
     }
@@ -907,6 +949,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     const plan = suitePlan(suites, values, publicConfig, receipts);
     failures.push(...(await runSuites(plan.selected, cwd, env, logDir, receipts, webProject)));
     if (failures.length > 0) {
+      recordGateOutcome("fail", failures.join("; "));
       throw new Error(`Release gate failed:\n${failures.join("\n")}`);
     }
     plan.record();
@@ -1442,7 +1485,7 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
       return [];
     }
   });
-  const checks = checksMemAsk(records, asked, CHECK_MEM_FALLBACK, ceiling);
+  const checks = checksMemAsk(records, asked, CHECK_MEM_FALLBACK, ceiling, undefined, profile);
   if (checks > ceiling) {
     log(`check:changed asked for ${checks} GiB; a step on ${host} asks ${ceiling} GiB at most.`);
   }
@@ -2160,6 +2203,65 @@ function preemptPendingReleaseJobs(host: string, priority: string): void {
   }
 }
 
+/**
+ * Before any checks worker is submitted: a recorded safe failure of this
+ * (sha, image) refuses the launch; a recorded fast pass of this (sha, image,
+ * check base) answers with a synthesized gate receipt. Unreachable cache or
+ * an uncached image skips the preflight (best effort).
+ */
+async function gateOutcomePreflight(
+  host: string,
+  sha: string,
+  checkBase: string | undefined,
+  profile: string,
+  forceRegate: boolean,
+): Promise<string | undefined> {
+  let outcomes: ReturnType<typeof parseGateOutcomes> = [];
+  try {
+    const result = NodeChildProcess.spawnSync(
+      "ssh",
+      [host, `cat scratch/fork-release/cache/${GATE_OUTCOMES_FILE}`],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    outcomes = result.status === 0 ? parseGateOutcomes(result.stdout ?? "") : [];
+  } catch {
+    outcomes = [];
+  }
+  if (outcomes.length === 0) return undefined;
+  let imageId: string | undefined;
+  try {
+    const packageAt = (file: string) => read("git", ["show", `${sha}:${file}`], HERE);
+    const image = releaseImage(packageAt("package.json"), packageAt("apps/web/package.json")).image;
+    imageId = await cachedReleaseImage(host, "podman", image);
+  } catch {
+    imageId = undefined;
+  }
+  if (!imageId) {
+    log(
+      `Gate-outcome preflight skipped for ${sha.slice(0, 7)}: the release image is not cached on ${host} yet.`,
+    );
+    return undefined;
+  }
+  if (profile === "safe") {
+    const refused = refusedSafeGate(outcomes, { sha, imageId, forceRegate });
+    if (refused) {
+      throw new Error(
+        `Refusing to re-gate ${sha} (profile safe, image ${imageId}): a safe gate failure was recorded at ${refused.recordedAt ?? "unknown time"}${refused.reason ? `: ${refused.reason}` : ""}. Pass --force-regate to re-run.`,
+      );
+    }
+  }
+  if (profile === "fast") {
+    const reused = reusableFastPass(outcomes, { sha, imageId, checkBase, forceRegate });
+    if (reused) {
+      log(
+        `Reusing the recorded fast gate pass of ${sha.slice(0, 7)} on image ${imageId} (check base ${checkBase ?? "none"}); not re-running fast checks. Pass --force-regate to re-run.`,
+      );
+      return GATE_PREFIX + JSON.stringify({ sha, imageId });
+    }
+  }
+  return undefined;
+}
+
 async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
   const host = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
@@ -2262,12 +2364,25 @@ async function release(values: Map<string, string | true>, validationKey?: strin
                   ? asks.android
                   : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
-            String(kind === "checks" ? asks.checksCpu : WORKER_CPUS),
+            String(
+              workerCpuAsk({
+                kind,
+                profile,
+                checksCpu: asks.checksCpu,
+                buildCpus: BUILD_CPUS,
+                workerCpus: WORKER_CPUS,
+              }),
+            ),
             // One label per step plus this rev: heavy-queue learns a step's peak across
             // revs by kind, and the rev suffix lets it serialize releasers per host
             // (defer other revs, cancel their pending jobs at admission).
             "--label",
-            `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}-${sha.slice(0, 7)}`,
+            workerLabel({
+              kind,
+              profile,
+              sha,
+              validateOnly: values.has("validate-only"),
+            }),
             "--queue-minutes",
             String(MAX_QUEUE_MINUTES),
             ...(kind === "browser" ? ["--quiet"] : []),
@@ -2502,7 +2617,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     ? "--skip-android"
     : findAndroidSkipReason(sha);
   if (androidSkipReason) log(`Skipping Android APKs (${androidSkipReason}).`);
-  const checks = worker("checks");
+  const reusedFastGate = dryRun
+    ? undefined
+    : await gateOutcomePreflight(host, sha, checkBase, profile, values.has("force-regate"));
+  const checks = Promise.resolve(reusedFastGate ?? worker("checks"));
   const androidPromise = androidSkipReason ? undefined : androidApps();
   // Suppress unhandled rejection if Android fails while the CLI gate is still running.
   androidPromise?.catch(() => undefined);

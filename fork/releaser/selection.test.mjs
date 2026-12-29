@@ -342,6 +342,84 @@ test("checks CPU ask scales up to the batch slice quota without exceeding it", (
   NodeAssert.equal(checksCpuAsk(cpuAskCeiling("infinity"), 12, 8), 8);
 });
 
+test("checks labels split by profile and the other steps keep theirs", () => {
+  const { workerLabel, checksLabelMatchesProfile } = selection;
+  const sha = "abc1234" + "0".repeat(33);
+  NodeAssert.equal(
+    workerLabel({ kind: "checks", profile: "fast", sha, validateOnly: false }),
+    "fork-checks-fast-abc1234",
+  );
+  NodeAssert.equal(
+    workerLabel({ kind: "checks", profile: "safe", sha, validateOnly: false }),
+    "fork-checks-safe-abc1234",
+  );
+  NodeAssert.equal(
+    workerLabel({ kind: "checks", profile: "safe", sha, validateOnly: true }),
+    "fork-validation-abc1234",
+  );
+  NodeAssert.equal(workerLabel({ kind: "archive", profile: "fast", sha }), "fork-archive-abc1234");
+  NodeAssert.equal(workerLabel({ kind: "browser", profile: "safe", sha }), "fork-browser-abc1234");
+  NodeAssert.equal(workerLabel({ kind: "android", profile: "fast", sha }), "fork-android-abc1234");
+
+  NodeAssert.equal(checksLabelMatchesProfile("fork-checks-fast-abc1234", "fast"), true);
+  NodeAssert.equal(checksLabelMatchesProfile("fork-checks-fast-abc1234", "safe"), false);
+  NodeAssert.equal(checksLabelMatchesProfile("fork-checks-safe-abc1234", "safe"), true);
+  // Legacy shared labels count for either profile until split runs replace them.
+  NodeAssert.equal(checksLabelMatchesProfile("fork-checks", "safe"), true);
+  NodeAssert.equal(checksLabelMatchesProfile("fork-checks-2828e3e", "fast"), true);
+  NodeAssert.equal(checksLabelMatchesProfile("fork-validation-abc1234", "safe"), false);
+  NodeAssert.equal(checksLabelMatchesProfile("fork-checks-fast-abc1234", undefined), true);
+});
+
+test("checks memory ask reads the split fast and safe labels per profile", () => {
+  const { checksMemAsk } = selection;
+  const run = (label, peakGB) => ({ label, peakGB });
+  const fastRuns = [run("fork-checks-fast-f1c8e12", 2), run("fork-checks-fast-fed8542", 2.4)];
+  const safeRuns = [run("fork-checks-safe-3046bce", 10), run("fork-checks-safe-2828e3e", 10.4)];
+  // Safe keeps the large measured ask; fast peaks never lower it.
+  NodeAssert.equal(
+    checksMemAsk([...fastRuns, ...safeRuns], [], 12, undefined, undefined, "safe"),
+    13,
+  );
+  // Fast reads only its own small peaks, held at the 8 GiB floor.
+  NodeAssert.equal(
+    checksMemAsk([...fastRuns, ...safeRuns], [], 12, undefined, undefined, "fast"),
+    8,
+  );
+  // Without a profile both split labels still count, as the old shared label did.
+  NodeAssert.equal(checksMemAsk([...fastRuns, ...safeRuns], [], 12), 13);
+});
+
+test("fast checks ask the build CPUs and other steps keep the worker ask", () => {
+  const { workerCpuAsk } = selection;
+  NodeAssert.equal(
+    workerCpuAsk({ kind: "checks", profile: "fast", checksCpu: 12, buildCpus: 8, workerCpus: 4 }),
+    8,
+  );
+  NodeAssert.equal(
+    workerCpuAsk({ kind: "checks", profile: "safe", checksCpu: 12, buildCpus: 8, workerCpus: 4 }),
+    12,
+  );
+  NodeAssert.equal(
+    workerCpuAsk({ kind: "checks", profile: "medium", checksCpu: 6, buildCpus: 8, workerCpus: 4 }),
+    6,
+  );
+  NodeAssert.equal(
+    workerCpuAsk({ kind: "checks", profile: "safe", buildCpus: 8, workerCpus: 4 }),
+    8,
+  );
+  for (const kind of ["archive", "browser", "android"]) {
+    NodeAssert.equal(
+      workerCpuAsk({ kind, profile: "fast", checksCpu: 12, buildCpus: 8, workerCpus: 4 }),
+      4,
+      kind,
+    );
+  }
+  // Defaults match the release constants: 8 build CPUs, 4 worker CPUs.
+  NodeAssert.equal(workerCpuAsk({ kind: "checks", profile: "fast" }), 8);
+  NodeAssert.equal(workerCpuAsk({ kind: "archive", profile: "fast" }), 4);
+});
+
 test("Android builds are skipped only when no mobile inputs or transitive workspace deps changed", () => {
   const { androidInputsChanged } = selection;
   NodeAssert.equal(androidInputsChanged([], packages), false);

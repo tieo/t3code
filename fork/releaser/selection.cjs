@@ -327,8 +327,27 @@ const CHECKS_RUNS = 10;
 const CHECK_MEM_FLOOR = 8;
 
 /**
+ * Whether a heavy-queue label belongs to the checks of `profile`: the split
+ * `fork-checks-<profile>-<sha7>` labels, plus the legacy shared labels
+ * (`fork-checks`, `fork-checks-<sha7>`) measured before the split. Undefined
+ * profile matches every checks label, as before.
+ */
+function checksLabelMatchesProfile(label, profile) {
+  if (typeof label !== "string") return false;
+  if (profile === undefined) return label === "fork-checks" || label.startsWith("fork-checks-");
+  if (label === `fork-checks-${profile}` || label.startsWith(`fork-checks-${profile}-`)) {
+    return true;
+  }
+  if (label === "fork-checks") return true;
+  // Legacy fork-checks-<sha7>: a 7-to-40 hex rev segment, no profile segment.
+  return /^fork-checks-[a-f0-9]{7,40}$/.test(label);
+}
+
+/**
  * Checks step ask: measured peaks when >=2 runs (or a cap-hit) exist, else recorded asks or
  * fallback, floored at CHECK_MEM_FLOOR (capped by ceiling) so tiny-diff streaks cannot cause OOM.
+ * With a profile, only that profile's split labels (and legacy shared ones) measure the ask,
+ * so fast peaks cannot lower a safe ask or safe peaks inflate a fast one.
  */
 function checksMemAsk(
   records,
@@ -336,20 +355,44 @@ function checksMemAsk(
   fallback,
   ceiling = Number.POSITIVE_INFINITY,
   floor = CHECK_MEM_FLOOR,
+  profile,
 ) {
-  const peaks = records.filter(
-    (record) =>
-      (record.label === "fork-checks" || record.label?.startsWith("fork-checks-")) &&
-      typeof record.peakGB === "number",
-  );
+  const scoped = records.filter((record) => checksLabelMatchesProfile(record.label, profile));
+  const peaks = scoped.filter((record) => typeof record.peakGB === "number");
   const hasCapHit = peaks.slice(-CHECKS_RUNS).some(hitMemoryLimit);
   const measured =
     peaks.length >= 2 || hasCapHit
-      ? stepMem(records, "checks", fallback, ceiling, CHECKS_RUNS)
+      ? stepMem(scoped, "checks", fallback, ceiling, CHECKS_RUNS)
       : asked.length > 0
         ? Math.max(...asked)
         : fallback;
   return Math.min(Math.max(measured, floor), ceiling);
+}
+
+/**
+ * heavy-queue label of one release step. Checks carry their profile
+ * (`fork-checks-fast-<sha7>`, `fork-checks-safe-<sha7>`) so fast runs (tens of
+ * seconds) never stand in for safe runs (tens of minutes) in the queue's
+ * learned timings; post-publication validation keeps its own label.
+ */
+function workerLabel({ kind, profile, sha, validateOnly = false }) {
+  const short = String(sha).slice(0, 7);
+  if (kind === "checks") {
+    if (validateOnly) return `fork-validation-${short}`;
+    return `fork-checks-${profile}-${short}`;
+  }
+  return `fork-${kind}-${short}`;
+}
+
+/**
+ * CPU ask of one release step: checks ask the host-derived checks ask, except
+ * the fast profile, which asks the full build CPUs instead of the small
+ * worker ask; every other step asks the worker CPUs.
+ */
+function workerCpuAsk({ kind, profile, checksCpu, buildCpus = 8, workerCpus = 4 }) {
+  if (kind !== "checks") return workerCpus;
+  if (profile === "fast") return buildCpus;
+  return checksCpu ?? buildCpus;
 }
 
 /**
@@ -813,6 +856,9 @@ module.exports = {
   systemdJobsForUnits,
   systemdUnitFromCgroup,
   validationSuites,
+  checksLabelMatchesProfile,
+  workerLabel,
+  workerCpuAsk,
   releaseUnitRev,
   shouldCancelSupersededRelease,
   shouldPreemptPendingReleaseJob,
