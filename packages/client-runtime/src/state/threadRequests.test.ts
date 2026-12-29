@@ -780,9 +780,9 @@ it("includes a request for a reply without a runtime question and leaves routine
     ...failed,
     source: { ...failed.source, unansweredMessageIds: [MessageId.make("unanswered")] },
   };
-  expect(attentionDeck([unanswered], read, shell.createdAt).items.map((item) => item.kind)).toEqual([
-    "failure",
-  ]);
+  expect(attentionDeck([unanswered], read, shell.createdAt).items.map((item) => item.kind)).toEqual(
+    ["failure"],
+  );
   const result = { kind: "result" as const, runId, sourceRunId: runId };
   const resultCard = (summary?: string) =>
     attentionDeck(
