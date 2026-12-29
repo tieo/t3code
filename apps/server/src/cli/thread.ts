@@ -1197,6 +1197,9 @@ const messageArgument = Argument.String("message").pipe(
   Argument.withDescription("Message for the agent, or - to read it from stdin."),
 );
 const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
+const runArgument = Argument.String("run").pipe(
+  Argument.withDescription("Queued run id, as `t3 thread queue` lists it."),
+);
 
 const providerFlag = Flag.String("provider").pipe(
   Flag.withDescription("Provider instance id. Pass with --model."),
@@ -1215,6 +1218,13 @@ const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
     Effect.mapError(
       (cause) => new ThreadUsageError({ detail: `'${value}' is not a thread id.`, cause }),
+    ),
+  );
+const decodeRunIdValue = Schema.decodeUnknownEffect(RunId);
+const decodeRunId = (value: string) =>
+  decodeRunIdValue(value.trim()).pipe(
+    Effect.mapError(
+      (cause) => new ThreadUsageError({ detail: `'${value}' is not a run id.`, cause }),
     ),
   );
 
@@ -1846,6 +1856,35 @@ const threadClearQueueCommand = Command.make("clear-queue", {
   ),
 );
 
+const threadCancelQueuedCommand = Command.make("cancel-queued", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  run: runArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Cancel one queued message by its run id, as `t3 thread queue` lists it. The active turn keeps running. Use only for a message proven stale (for example a deploy-queue failure notice superseded by a proven recovery); clear-queue cancels everything waiting.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      const queuedRunId = yield* decodeRunId(flags.run);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.cancelQueued")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_queue",
+            { threadId, action: "cancel", queuedRunId },
+            OrchestrationV2DispatchCommandResult,
+          );
+          yield* flags.json ? printJson(result) : Console.log(`Cancelled queued run ${flags.run}.`);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const ThreadConfigured = Schema.Struct({
   sequence: NonNegativeInt,
   // A busy thread keeps the change pending until it is free.
@@ -1958,6 +1997,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadConfigureCommand,
     threadQueueCommand,
     threadClearQueueCommand,
+    threadCancelQueuedCommand,
     threadRenameCommand,
     threadUnsettleCommand,
     threadStopRetryingCommand,
