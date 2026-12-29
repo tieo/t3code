@@ -6261,11 +6261,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
-  // Only these start settles leave the message owed a redelivery: the breaker, the stale-start
-  // sweep, the start timeout, and process-loss terminalization, whose messages are defined
-  // beside those paths. Provider, usage-limit, and seat-move failures settle through their
-  // own holds and retries, so redelivering there would replay a message another mechanism
-  // already owns.
+  // Preserve the message only for recovery-owned start failures. Provider holds
+  // and retries already own delivery for their failures.
   const startSettleRecoveryMessages = [
     "T3 Code gave up starting this turn after it stopped making progress. Send the message again; if it keeps failing, check the server logs.",
     "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.",
@@ -12132,10 +12129,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const blocked =
             latestRun.providerThreadId === providerThread.id &&
             !isProviderWakeRun(projection, latestRun)
-              ? latestRun.status === "failed" &&
-                isOversizedProviderRequest(
-                  latestRootProviderFailure(latestRun, projection.turnItems),
-                ) ||
+              ? (latestRun.status === "failed" &&
+                  isOversizedProviderRequest(
+                    latestRootProviderFailure(latestRun, projection.turnItems),
+                  )) ||
                 isSafetyRefusalProviderFailure(
                   latestRootProviderFailure(latestRun, projection.turnItems),
                 )
@@ -25067,11 +25064,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               task !== undefined && unsettled && cancelledRun !== undefined
                 ? { ...task, cancelledRunId: cancelledRun.id, updatedAt: now }
                 : undefined;
-            // Retire this task's queued follow-ups in the same lock, before Stop commits:
-            // otherwise the settle chain starts the next one the moment the active run ends.
-            // A follow-up is bound by delegatedTaskId or, on this dedicated child thread, by
-            // being a non-user queued send (a gate update); the person's own queued work on
-            // the thread and every other thread stay untouched.
+            // Retire task follow-ups before Stop commits so settlement cannot start them.
+            // User-authored queued messages remain available.
             if (cancelledTask !== undefined) {
               const pendingFollowUps = child.runs
                 .filter((run) => {
