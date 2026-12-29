@@ -3783,7 +3783,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       while (storedQueuedRun !== undefined) {
         // An overdue reminder queued before agents stopped being nudged tells them to call tools that are gone.
         const staleReminder = storedQueuedRun.userMessageId?.startsWith("message:info-overdue:");
-        if (!staleReminder && !isStalePullRequestWatchWake(projection, storedQueuedRun)) break;
+        // A follow-up of a cancelled delegated task retires here instead of starting, for
+        // follow-ups queued after the cancel committed or missed by its atomic retire.
+        const cancelledTaskFollowUp =
+          !staleReminder &&
+          storedQueuedRun.delegatedTaskId !== undefined &&
+          (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
+            subagentIds: [storedQueuedRun.delegatedTaskId],
+          })).subagents[0]?.cancelledRunId !== undefined;
+        if (
+          !staleReminder &&
+          !cancelledTaskFollowUp &&
+          !isStalePullRequestWatchWake(projection, storedQueuedRun)
+        )
+          break;
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
@@ -25049,6 +25062,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               task !== undefined && unsettled && cancelledRun !== undefined
                 ? { ...task, cancelledRunId: cancelledRun.id, updatedAt: now }
                 : undefined;
+            // Retire this task's queued follow-ups in the same lock, before Stop commits:
+            // otherwise the settle chain starts the next one the moment the active run ends.
+            // A follow-up is bound by delegatedTaskId or, on this dedicated child thread, by
+            // being a non-user queued send (a gate update); the person's own queued work on
+            // the thread and every other thread stay untouched.
+            if (cancelledTask !== undefined) {
+              const pendingFollowUps = child.runs
+                .filter((run) => {
+                  if (run.status !== "queued" || run.id === cancelledRun?.id) return false;
+                  if (run.delegatedTaskId === input.taskId) return true;
+                  if (run.delegatedTaskId !== undefined) return false;
+                  const message = child.messages.find(
+                    (candidate) => candidate.id === run.userMessageId,
+                  );
+                  return message !== undefined && message.createdBy !== "user";
+                })
+                .toSorted((a, b) => a.ordinal - b.ordinal);
+              for (const pendingFollowUp of pendingFollowUps) {
+                yield* dispatchWithReceiptEffect({
+                  type: "queued-run.cancel",
+                  commandId: CommandId.make(
+                    `command:system:delegated-cancel-retire:${pendingFollowUp.id}`,
+                  ),
+                  threadId: command.threadId,
+                  runId: pendingFollowUp.id,
+                }).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to retire a cancelled task's queued follow-up", {
+                      threadId: command.threadId,
+                      runId: pendingFollowUp.id,
+                      cause,
+                    }),
+                  ),
+                );
+              }
+            }
             // The marker, Stop receipt and interrupt outbox commit together under both locks.
             yield* dispatchWithReceiptEffect(command, [], cancelledTask);
           }),

@@ -2738,6 +2738,127 @@ it.effect("ending a wait on or stopping a subagent does not read old records", (
   }).pipe(Effect.provide(layerTest)),
 );
 
+// state:agent.session=running,queued,interrupted
+it.effect(
+  "cancelling a delegated task atomically retires its queued follow-up and leaves unrelated queued work",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parentThreadId = ThreadId.make("thread:delegated-cancel-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-delegated-cancel-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:delegated-cancel"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-delegated-cancel-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:delegated-cancel-parent"),
+        text: "Delegate the gate",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-cancel-task"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Check the emulator gate",
+        completionWake: "settled_only",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const task = (yield* projections.getThreadRecords(parentThreadId, ["subagents"]))
+        .subagents[0]!;
+      const childThreadId = task.childThreadId!;
+      const childDispatch = (id: string, messageId: string, text: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId: childThreadId,
+          messageId: MessageId.make(messageId),
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-delegated-cancel-child"),
+        threadId: childThreadId,
+        messageId: MessageId.make("message:delegated-cancel-child-first"),
+        text: "First gate check",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* childDispatch(
+        "dispatch-delegated-cancel-gate-update",
+        "message:delegated-cancel-gate-update",
+        "Gate update",
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("dispatch-delegated-cancel-human"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:delegated-cancel-human"),
+        text: "Unrelated human work",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const beforeCancel = yield* projections.getThreadRecords(childThreadId, ["runs"]);
+      const gateUpdate = beforeCancel.runs.find(
+        (run) => run.userMessageId === "message:delegated-cancel-gate-update",
+      )!;
+      assert.equal(gateUpdate.status, "queued");
+
+      yield* orchestrator.cancelDelegatedTask({
+        parentThreadId,
+        taskId: task.id,
+        command: {
+          type: "thread.stop",
+          commandId: CommandId.make("delegated-cancel-stop"),
+          threadId: childThreadId,
+        },
+        stopDescendants: () => Effect.void,
+      });
+
+      const childRuns = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs;
+      assert.equal(
+        childRuns.find((run) => run.userMessageId === "message:delegated-cancel-gate-update")
+          ?.status,
+        "cancelled",
+      );
+      const parentRuns = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs;
+      assert.equal(
+        parentRuns.find((run) => run.userMessageId === "message:delegated-cancel-human")?.status,
+        "queued",
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "preserves distinct provider-thread records when importing the same native session after deletion",
   () =>
