@@ -7417,7 +7417,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Thread ${command.threadId} is deleted.`,
+        cause:
+          command.type === "thread.metadata.update" && command.attention !== undefined
+            ? ATTENTION_TURN_CHANGED_MESSAGE
+            : `Thread ${command.threadId} is deleted.`,
       });
     }
     if (

@@ -54,6 +54,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { ATTENTION_TURN_CHANGED_MESSAGE } from "./threadAttention.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -4512,6 +4513,19 @@ it.effect("keeps a sidebar correction through replay and rejects a late declarat
     });
     const afterSettle = yield* projections.getThread(threadId);
     assert.deepEqual([afterSnooze.snoozedUntil, afterSettle.settledOverride], [null, null]);
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("delete-before-attention-write"),
+      threadId,
+    });
+    const staleAttention = yield* orchestrator
+      .dispatch({ ...command("after-delete"), attention })
+      .pipe(Effect.flip);
+    assert.propertyVal(staleAttention, "cause", ATTENTION_TURN_CHANGED_MESSAGE);
+    const ordinaryUpdate = yield* orchestrator
+      .dispatch({ ...command("metadata-after-delete"), title: "Deleted thread" })
+      .pipe(Effect.flip);
+    assert.propertyVal(ordinaryUpdate, "cause", `Thread ${threadId} is deleted.`);
   }).pipe(Effect.provide(layerTest)),
 );
 
