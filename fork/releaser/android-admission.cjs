@@ -1,11 +1,88 @@
-const { spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+
+class SupersededProbeError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.code = "ANDROID_SUPERSESSION_PROBE_FAILED";
+  }
+}
+
+async function markerPresent(marker) {
+  try {
+    if (!(await fs.promises.stat(marker)).isFile()) {
+      throw new Error("supersession marker is not a regular file");
+    }
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+const REMOTE_MARKER_MISSING = 3;
+const remoteMarkerProbe = `
+  const fs = require("node:fs");
+  (${markerPresent})(process.argv[1]).then(
+    (present) => { process.exitCode = present ? 0 : ${REMOTE_MARKER_MISSING}; },
+    (error) => { console.error(error.message); process.exitCode = 4; },
+  );
+`;
+const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+
+async function probeSuperseded(
+  marker,
+  { host, timeoutMs = 15000, execFileImpl = execFile, localHost } = {},
+) {
+  const local = host === undefined || host === (localHost ?? os.hostname());
+  try {
+    const file = local ? process.execPath : "ssh";
+    const args = local
+      ? ["-e", remoteMarkerProbe, "--", marker]
+      : [
+          "-o",
+          "BatchMode=yes",
+          "--",
+          host,
+          `/etc/t3-build/bin/node -e ${shellQuote(remoteMarkerProbe)} -- ${shellQuote(marker)}`,
+        ];
+    // Only a successful stat or explicit ENOENT is authoritative. SIGKILL bounds the
+    // transport even if it ignores ordinary termination.
+    return await new Promise((resolve, reject) => {
+      execFileImpl(
+        file,
+        args,
+        { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4096 },
+        (error, _stdout, stderr) => {
+          if (error === null) resolve(true);
+          else if (error.code === REMOTE_MARKER_MISSING) resolve(false);
+          else if (error.code === 4 && stderr.trim())
+            reject(new Error(stderr.trim(), { cause: error }));
+          else reject(error);
+        },
+      );
+    });
+  } catch (error) {
+    const where = `${marker} on ${local ? "this host" : host}`;
+    throw new SupersededProbeError(`Superseded probe failed for ${where}: ${error.message}`, {
+      cause: error,
+    });
+  }
+}
 
 // Local Linux flock operates on the inherited open file description. The
 // coordinator keeps it locked after flock exits, even across await submit().
-async function androidAdmission({ directory, inputs, running, waitSeconds, submit }) {
+async function androidAdmission({
+  directory,
+  inputs,
+  running,
+  waitSeconds,
+  submit,
+  assertEligible,
+}) {
   const key = createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const file = path.join(directory, key);
@@ -49,6 +126,9 @@ async function androidAdmission({ directory, inputs, running, waitSeconds, submi
     };
     const existing = readResult();
     if (existing !== undefined) {
+      // A caller superseded while it waited gets no shared success; the file stays for the
+      // next eligible caller instead of being consumed by this rejection.
+      if (assertEligible) await assertEligible();
       if (stat.nlink === 1) fs.unlinkSync(file);
       return existing;
     }
@@ -58,6 +138,9 @@ async function androidAdmission({ directory, inputs, running, waitSeconds, submi
     // this same inode. On failure the empty linked inode lets one waiter take over.
     const hadPartial = stat.size > 0;
     if (hadPartial) fs.ftruncateSync(fd, 0);
+    // Rechecked here, after any wait on the lock and immediately before submit spawns work:
+    // a follower that queued behind a failed leader must not take over once superseded.
+    if (assertEligible) await assertEligible();
     const output = await submit();
     const filtered = output
       .split("\n")
@@ -80,4 +163,4 @@ async function androidAdmission({ directory, inputs, running, waitSeconds, submi
   }
 }
 
-module.exports = { androidAdmission };
+module.exports = { androidAdmission, probeSuperseded, SupersededProbeError };

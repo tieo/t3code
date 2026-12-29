@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -283,6 +284,318 @@ test("a resultless successful leader keeps one generation through waiter takeove
   } finally {
     leaderFinish.resolve();
     takeoverFinish.resolve();
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+const MARKER = "/var/tmp/fork-release-superseded/abc1234";
+const probeWith = (script, { timeoutMs = 5000, host = "worker-a", localHost = "worker-b" } = {}) =>
+  admission.probeSuperseded(MARKER, {
+    host,
+    localHost,
+    timeoutMs,
+    execFileImpl: (program, _args, options, done) => {
+      NodeAssert.equal(program, host === localHost ? process.execPath : "ssh");
+      return NodeChildProcess.execFile(process.execPath, ["-e", script], options, done);
+    },
+  });
+const assertEligibleFor = (script, options) => async () => {
+  if (await probeWith(script, options)) throw new Error(`release superseded for ${MARKER}`);
+};
+
+test("the marker probe separates absence, presence, permission and connection failures", async () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "android-marker-"));
+  const locked = NodePath.join(directory, "locked");
+  const marker = NodePath.join(locked, "marker 'one'");
+  NodeFS.mkdirSync(locked);
+  const local = () => admission.probeSuperseded(marker);
+  const remote = () =>
+    admission.probeSuperseded(marker, {
+      host: "worker-a",
+      localHost: "worker-b",
+      execFileImpl: (program, args, options, done) => {
+        NodeAssert.equal(program, "ssh");
+        const command = args.at(-1).replace("/etc/t3-build/bin/node", "node");
+        return NodeChildProcess.execFile("bash", ["-c", command], options, done);
+      },
+    });
+  try {
+    NodeAssert.equal(await local(), false);
+    NodeAssert.equal(await remote(), false);
+    NodeFS.writeFileSync(marker, "");
+    NodeAssert.equal(await local(), true);
+    NodeAssert.equal(await remote(), true);
+    NodeFS.chmodSync(locked, 0);
+    if (process.getuid() !== 0) {
+      await NodeAssert.rejects(local, /EACCES/);
+      await NodeAssert.rejects(remote, /EACCES/);
+    }
+    await NodeAssert.rejects(probeWith("process.exit(255)"), /failed with code 255|Command failed/);
+  } finally {
+    NodeFS.chmodSync(locked, 0o700);
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a probe that ignores termination is killed at its deadline", async () => {
+  const timeoutMs = 150;
+  const started = Date.now();
+  await NodeAssert.rejects(
+    probeWith("process.on('SIGTERM', () => {}); setTimeout(() => {}, 4000)", { timeoutMs }),
+    (error) =>
+      error.code === "ANDROID_SUPERSESSION_PROBE_FAILED" &&
+      error.cause?.killed === true &&
+      error.cause?.signal === "SIGKILL",
+  );
+  NodeAssert.ok(Date.now() - started < 3500);
+});
+
+test("a gate failure during an asynchronous marker probe prevents submission", async () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "android-probe-stop-"));
+  const entered = Promise.withResolvers();
+  const releaseProbe = Promise.withResolvers();
+  let stopped;
+  try {
+    const attempt = admission.androidAdmission({
+      directory,
+      inputs,
+      waitSeconds: 30,
+      running: new Set(),
+      async assertEligible() {
+        entered.resolve();
+        await releaseProbe.promise;
+        if (stopped) throw stopped;
+      },
+      submit: () => NodeAssert.fail("submitted after the gate failed"),
+    });
+    await entered.promise;
+    stopped = new Error("gate failed during probe");
+    releaseProbe.resolve();
+    await NodeAssert.rejects(attempt, /gate failed during probe/);
+  } finally {
+    releaseProbe.resolve();
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("an eligible follower takes over a failed leader exactly once and shares with the next caller", async () => {
+  const directory = NodeFS.mkdtempSync(
+    NodePath.join(NodeOS.tmpdir(), "android-eligible-takeover-"),
+  );
+  let leases = 0;
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const call = (eligible, submit) =>
+    admission.androidAdmission({
+      directory,
+      inputs,
+      running: new Set(),
+      waitSeconds: 30,
+      assertEligible: eligible,
+      submit,
+    });
+  try {
+    const leader = call(assertEligibleFor("process.exit(3)"), async () => {
+      leases++;
+      entered.resolve();
+      await finish.promise;
+      throw new Error("leader failed");
+    });
+    await entered.promise;
+    const follower = call(assertEligibleFor("process.exit(3)"), async () => {
+      leases++;
+      return receipt;
+    });
+    const third = call(assertEligibleFor("process.exit(3)"), async () => {
+      leases++;
+      return receipt;
+    });
+    finish.resolve();
+    const [leaderResult, followerResult, thirdResult] = await Promise.allSettled([
+      leader,
+      follower,
+      third,
+    ]);
+    NodeAssert.equal(leaderResult.reason.message, "leader failed");
+    NodeAssert.equal(followerResult.value, receipt);
+    NodeAssert.equal(thirdResult.value, receipt);
+    NodeAssert.equal(leases, 2);
+    NodeAssert.deepEqual(NodeFS.readdirSync(directory), []);
+  } finally {
+    finish.resolve();
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a healthy leader's result is still shared with an eligible follower", async () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "android-healthy-leader-"));
+  let leases = 0;
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const options = {
+    directory,
+    inputs,
+    waitSeconds: 30,
+    assertEligible: assertEligibleFor("process.exit(3)"),
+  };
+  try {
+    const leader = admission.androidAdmission({
+      ...options,
+      running: new Set(),
+      submit: async () => {
+        leases++;
+        entered.resolve();
+        await finish.promise;
+        return receipt;
+      },
+    });
+    await entered.promise;
+    const follower = admission.androidAdmission({
+      ...options,
+      running: new Set(),
+      submit: () => NodeAssert.fail("eligible follower resubmitted"),
+    });
+    finish.resolve();
+    NodeAssert.equal(await leader, receipt);
+    NodeAssert.equal(await follower, receipt);
+    NodeAssert.equal(leases, 1);
+    NodeAssert.deepEqual(NodeFS.readdirSync(directory), []);
+  } finally {
+    finish.resolve();
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a follower superseded while blocked on a failed leader rejects at the probe and never spawns", async () => {
+  const directory = NodeFS.mkdtempSync(
+    NodePath.join(NodeOS.tmpdir(), "android-superseded-takeover-"),
+  );
+  let leases = 0;
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const call = (eligible, submit) =>
+    admission.androidAdmission({
+      directory,
+      inputs,
+      running: new Set(),
+      waitSeconds: 30,
+      assertEligible: eligible,
+      submit,
+    });
+  try {
+    const leader = call(assertEligibleFor("process.exit(3)"), async () => {
+      leases++;
+      entered.resolve();
+      await finish.promise;
+      throw new Error("leader failed");
+    });
+    await entered.promise;
+    // The marker appears on the worker while this follower waits on the lock: its
+    // eligibility probe now finds it, at takeover, before any spawn.
+    const follower = call(assertEligibleFor("process.exit(0)"), async () => {
+      leases++;
+      return receipt;
+    });
+    finish.resolve();
+    await NodeAssert.rejects(leader, /leader failed/);
+    await NodeAssert.rejects(follower, /superseded/);
+    NodeAssert.equal(leases, 1);
+    // The rejection published and consumed nothing: one eligible caller still takes over once.
+    NodeAssert.equal(
+      await call(assertEligibleFor("process.exit(3)"), async () => {
+        leases++;
+        return receipt;
+      }),
+      receipt,
+    );
+    NodeAssert.equal(leases, 2);
+    NodeAssert.deepEqual(NodeFS.readdirSync(directory), []);
+  } finally {
+    finish.resolve();
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a superseded follower receives no shared success from a healthy leader", async () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "android-superseded-share-"));
+  let leases = 0;
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const call = (eligible, submit) =>
+    admission.androidAdmission({
+      directory,
+      inputs,
+      running: new Set(),
+      waitSeconds: 30,
+      assertEligible: eligible,
+      submit,
+    });
+  try {
+    const leader = call(assertEligibleFor("process.exit(3)"), async () => {
+      leases++;
+      entered.resolve();
+      await finish.promise;
+      return receipt;
+    });
+    await entered.promise;
+    const follower = call(assertEligibleFor("process.exit(0)"), async () => {
+      leases++;
+      return receipt;
+    });
+    finish.resolve();
+    NodeAssert.equal(await leader, receipt);
+    await NodeAssert.rejects(follower, /superseded/);
+    NodeAssert.equal(leases, 1);
+  } finally {
+    finish.resolve();
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a probe error at takeover rejects without spawning, and an eligible caller then leads", async () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "android-probe-error-"));
+  let leases = 0;
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const call = (eligible, submit) =>
+    admission.androidAdmission({
+      directory,
+      inputs,
+      running: new Set(),
+      waitSeconds: 30,
+      assertEligible: eligible,
+      submit,
+    });
+  try {
+    const leader = call(assertEligibleFor("process.exit(3)"), async () => {
+      leases++;
+      entered.resolve();
+      await finish.promise;
+      throw new Error("leader failed");
+    });
+    await entered.promise;
+    const follower = call(assertEligibleFor("process.exit(255)"), async () => {
+      leases++;
+      return receipt;
+    });
+    finish.resolve();
+    await NodeAssert.rejects(leader, /leader failed/);
+    await NodeAssert.rejects(
+      follower,
+      (error) => error.code === "ANDROID_SUPERSESSION_PROBE_FAILED",
+    );
+    NodeAssert.equal(leases, 1);
+    NodeAssert.equal(
+      await call(assertEligibleFor("process.exit(3)"), async () => {
+        leases++;
+        return receipt;
+      }),
+      receipt,
+    );
+    NodeAssert.equal(leases, 2);
+    NodeAssert.deepEqual(NodeFS.readdirSync(directory), []);
+  } finally {
+    finish.resolve();
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
 });

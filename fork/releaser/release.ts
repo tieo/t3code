@@ -58,6 +58,9 @@ const MAX_CHECKS_CPUS = 12;
 // stuck queue shows well before a caller's two hour wait runs out.
 const MAX_QUEUE_MINUTES = 90;
 const QUEUE_GAVE_UP = 75;
+// Bounds one supersession marker probe (local test or ssh), so a hung ssh cannot hold the
+// Android admission lock or the release loop past this.
+const SUPERSEDED_PROBE_TIMEOUT_MS = 15000;
 
 const REQUEUE = "FORK_VALIDATION_REQUEUE";
 const {
@@ -2375,22 +2378,21 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     await Promise.allSettled(pending);
     throw error;
   };
-  const supersededOnWorker = (workerHost: string): boolean => {
+  const { probeSuperseded } = NodeModule.createRequire(import.meta.url)(
+    "./android-admission.cjs",
+  ) as {
+    probeSuperseded(marker: string, options: { host: string; timeoutMs: number }): Promise<boolean>;
+  };
+  const supersededOnWorker = (workerHost: string): Promise<boolean> => {
     const marker = `/var/tmp/fork-release-superseded/${sha.slice(0, 7)}`;
-    const result =
-      workerHost === NodeOS.hostname()
-        ? NodeChildProcess.spawnSync("test", ["-f", marker], { encoding: "utf8" })
-        : NodeChildProcess.spawnSync("ssh", [workerHost, `test -f ${marker}`], {
-            encoding: "utf8",
-          });
-    return result.status === 0;
+    return probeSuperseded(marker, { host: workerHost, timeoutMs: SUPERSEDED_PROBE_TIMEOUT_MS });
   };
   const worker = async (
     kind: "checks" | "archive" | "browser" | "android",
     workerHost = host,
     requiredImage?: string,
   ) => {
-    if (!dryRun && supersededOnWorker(workerHost)) {
+    if (!dryRun && (await supersededOnWorker(workerHost))) {
       throw new Error(
         `release ${sha.slice(0, 7)} superseded on ${workerHost}; aborting remaining phases`,
       );
@@ -2515,6 +2517,21 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         ],
         running,
         waitSeconds: MAX_QUEUE_MINUTES * 60,
+        // Admission runs this after any wait for the leader and immediately before
+        // submit spawns remote-run (and before a shared result is accepted): a
+        // follower superseded while blocked must neither spawn nor share success.
+        // Dry runs keep the entry check's skip; the stopped checks and launch's
+        // own stopped check still apply. A probe error fails here rather than
+        // reading as marker absence.
+        assertEligible: async () => {
+          if (stopped !== undefined) throw stopped;
+          if (!dryRun && (await supersededOnWorker(workerHost))) {
+            throw new Error(
+              `release ${sha.slice(0, 7)} superseded on ${workerHost}; aborting remaining phases`,
+            );
+          }
+          if (stopped !== undefined) throw stopped;
+        },
         submit,
       }) as Promise<string>;
     })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
