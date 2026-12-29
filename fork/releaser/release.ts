@@ -21,6 +21,9 @@ const ANDROID_PREFIX = "FORK_RELEASE_ANDROID ";
 // android.ts prints one such line per signed APK.
 const APK_PREFIX = "ANDROID_APK ";
 const ANDROID_RECEIPT = "receipt.txt";
+// The fork signing certificate android.ts verifies; a receipt signed by another key is rebuilt.
+const FORK_CERTIFICATE_SHA256 = "d92ef180f17c67929cd85c8d7667924d88110cd9a3411efd71963bb918068578";
+const TOOLCHAIN_PREFIX = "ANDROID_TOOLCHAIN ";
 const WEB = "@t3tools/web";
 // Asks before heavy-queue has two peaks of a step: four Chromium workers peaked at 6.8 GiB in the
 // release image, the archive at 7.3 GiB, the Android build at 10.4 GiB (both apps, two ABIs each).
@@ -33,7 +36,14 @@ const CHECK_MEM_RUNS = 10;
 // Before any run is recorded: the release checks peaked at 6.0 to 8.5 GiB in heavy-queue, whose
 // stable fork-checks label raises this once a run peaks higher.
 const CHECK_MEM_FALLBACK = 12;
-const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs", "receipts.cjs", "android.ts"];
+const TOOL_FILES = [
+  "release.ts",
+  "Containerfile",
+  "selection.cjs",
+  "receipts.cjs",
+  "android.ts",
+  "android-admission.cjs",
+];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
@@ -65,6 +75,7 @@ const {
   mergeSumsEntries,
   androidDeliveryPending,
   androidInputsChanged,
+  androidReceiptCandidates,
   archiveFromReceipts,
   askCeiling,
   checksCpuAsk,
@@ -1133,6 +1144,24 @@ function build(values: Map<string, string | true>): void {
       NodeFS.rmSync(file, { recursive: true, force: true });
     }
   }
+  // One Android build per commit on this host: a racing rerun waits here, then reuses the
+  // receipt the first build wrote instead of building the same APKs again. The receipt is
+  // written last inside the lock, so a killed build leaves nothing to reuse.
+  const cache = NodePath.join(root, "cache");
+  if (android && !values.has("android-locked")) {
+    NodeFS.mkdirSync(cache, { recursive: true });
+    run("flock", [
+      NodePath.join(cache, `android-${sha.slice(0, 12)}.lock`),
+      process.execPath,
+      NodeURL.fileURLToPath(import.meta.url),
+      "build",
+      "--android",
+      "--sha",
+      sha,
+      "--android-locked",
+    ]);
+    return;
+  }
   if (!NodeFS.existsSync(repo)) {
     run("git", ["clone", "--filter=blob:none", "--no-checkout", REPO_URL, repo]);
   }
@@ -1178,6 +1207,86 @@ function buildCheckout(
     );
     // A later commit gets a higher versionCode, so each release installs over the one before.
     const versionCode = String(Math.floor(Number(git("log", "-1", "--format=%ct", "HEAD")) / 60));
+    // Inside the per-commit lock: a build that raced this one may have finished and left its
+    // receipt since the caller last looked. Reuse only the exact build of this commit; the
+    // caller's finally removes the worktree either way.
+    const outs = NodePath.join(root, "out");
+    const kept = (NodeFS.existsSync(outs) ? NodeFS.readdirSync(outs) : [])
+      .filter((name) => name.startsWith(`android-${sha.slice(0, 12)}-`))
+      .map((name) => {
+        try {
+          return NodeFS.readFileSync(NodePath.join(outs, name, ANDROID_RECEIPT), "utf8");
+        } catch {
+          return "";
+        }
+      })
+      .join("\n");
+    // Reuse only under the current toolchain and only while the staged bytes still hash to the
+    // receipt; anything unverifiable (unknown tooling, missing or corrupt APK) rebuilds.
+    let toolchainSha256: string | null = null;
+    let gradleWrappers: { mobile: string; nitro: string } | null = null;
+    let buildScripts: { mobile: string; nitro: string } | null = null;
+    try {
+      const line = read(process.execPath, [
+        NodePath.join(HERE, "android.ts"),
+        "--toolchain",
+        worktree,
+      ])
+        .split("\n")
+        .find((entry) => entry.startsWith(TOOLCHAIN_PREFIX));
+      const parsed = JSON.parse(line?.slice(TOOLCHAIN_PREFIX.length) ?? "null") as {
+        toolchainSha256?: unknown;
+        gradleWrappers?: { mobile?: unknown; nitro?: unknown };
+        buildScripts?: { mobile?: unknown; nitro?: unknown };
+      };
+      const hex64 = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+      if (hex64(parsed.toolchainSha256)) toolchainSha256 = parsed.toolchainSha256 as string;
+      const wrappers = parsed.gradleWrappers;
+      if (wrappers && hex64(wrappers.mobile) && hex64(wrappers.nitro)) {
+        gradleWrappers = { mobile: wrappers.mobile as string, nitro: wrappers.nitro as string };
+      }
+      const scripts = parsed.buildScripts;
+      if (scripts && hex64(scripts.mobile) && hex64(scripts.nitro)) {
+        buildScripts = { mobile: scripts.mobile as string, nitro: scripts.nitro as string };
+      }
+    } catch {
+      toolchainSha256 = null;
+      gradleWrappers = null;
+      buildScripts = null;
+    }
+    // Hash every candidate receipt in its own directory; a missing directory or file simply
+    // leaves that candidate unverified, and another candidate can still be reused.
+    const staged: Record<string, string> = {};
+    for (const candidate of androidReceiptCandidates(kept, sha, ANDROID_PREFIX, APK_PREFIX)) {
+      for (const file of candidate.files) {
+        try {
+          staged[`${candidate.outDir}/${file.name}`] = NodeCrypto.createHash("sha256")
+            .update(NodeFS.readFileSync(NodePath.join(candidate.outDir, file.name)))
+            .digest("hex");
+        } catch {
+          // Missing staged APK: its absence from `staged` rejects that candidate below.
+        }
+      }
+    }
+    const reused: string | undefined = reusableAndroid(
+      kept,
+      sha,
+      ANDROID_PREFIX,
+      APK_PREFIX,
+      {
+        versionCode: Number(versionCode),
+        certificateSha256: FORK_CERTIFICATE_SHA256,
+        toolchainSha256,
+        gradleWrappers,
+        buildScripts,
+      },
+      staged,
+    );
+    if (reused) {
+      log(`Reusing the signed Android apps built earlier for ${sha}.`);
+      console.log(reused);
+      return;
+    }
     run(process.execPath, [
       NodePath.join(HERE, "android.ts"),
       worktree,
@@ -2244,7 +2353,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_THREAD_ID: agent };
       if (dryRun) delete env.REMOTE_RUN_PRIORITY;
       else env.REMOTE_RUN_PRIORITY = "release";
-      return new Promise<string>((resolve, reject) => {
+      const launch = (resolve: (text: string) => void, reject: (error: unknown) => void) => {
         if (stopped !== undefined) return reject(stopped);
         const child = NodeChildProcess.spawn(
           "remote-run",
@@ -2330,7 +2439,32 @@ async function release(values: Map<string, string | true>, validationKey?: strin
                 ),
               ),
         );
-      });
+      };
+      const submit = () => new Promise<string>(launch);
+      if (kind !== "android") return submit();
+      const { androidAdmission } = NodeModule.createRequire(import.meta.url)(
+        "./android-admission.cjs",
+      );
+      const tools = [...TOOL_FILES, "../connect-config.cjs"].map((name) =>
+        sha256(NodePath.join(stage, "tool", name)),
+      );
+      return androidAdmission({
+        directory: NodePath.join(NodeOS.homedir(), ".cache", "fork-release", "android-admission"),
+        // The lease binds the effective worker identity: host, node actually spawned, CPU
+        // ask, and requested variant, so distinct workers never share a generation.
+        inputs: [
+          workerHost,
+          sha,
+          requiredImage !== undefined ? "/etc/t3-build/bin/node" : node,
+          dryRun,
+          tools,
+          String(WORKER_CPUS),
+          process.env.APP_VARIANT ?? null,
+        ],
+        running,
+        waitSeconds: MAX_QUEUE_MINUTES * 60,
+        submit,
+      }) as Promise<string>;
     })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
   };
   const browserTests = async (checks: Promise<string>) => {
@@ -2382,19 +2516,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   };
   // The signed Android APKs of the commit, from the build host, as android.ts reported them.
   const androidApps = async () => {
-    const kept = NodeChildProcess.spawnSync(
-      "ssh",
-      [host, `cat scratch/fork-release/out/android-${sha.slice(0, 12)}-*/${ANDROID_RECEIPT}`],
-      { encoding: "utf8", timeout: 30_000 },
-    );
-    const reused: string | undefined = reusableAndroid(
-      kept.stdout ?? "",
-      sha,
-      ANDROID_PREFIX,
-      APK_PREFIX,
-    );
-    if (reused) log(`Reusing the signed Android apps built earlier for ${sha}.`);
-    const output = reused ?? (await worker("android"));
+    // No orchestrator-side reuse: a stored stamp cannot prove today's tooling. The worker
+    // probes the current Java, SDK, and wrappers under the per-commit lock and verifies the
+    // staged bytes before reusing; it builds whenever that verification cannot complete.
+    const output = await worker("android");
     const line = output.split("\n").find((entry) => entry.startsWith(ANDROID_PREFIX));
     if (!line) throw new Error(`The Android build on ${host} did not return a receipt`);
     const receipt: { sha: string; outDir: string } = JSON.parse(line.slice(ANDROID_PREFIX.length));

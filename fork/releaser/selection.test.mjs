@@ -1,4 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
 import { test } from "vite-plus/test";
 import ci from "../../.github/scripts/ci-changes.cjs";
 import selection from "./selection.cjs";
@@ -215,23 +216,478 @@ test("a validation set gets a smaller reservation only inside a measured set", (
 test("a rerun reuses only a finished Android build of the same commit", () => {
   const { reusableAndroid } = selection;
   const sha = "c".repeat(40);
-  const apk = (app, of = sha) =>
-    `ANDROID_APK ${JSON.stringify({ app, name: `${app}.apk`, sha: of, sha256: "d".repeat(64) })}`;
+  const cert = "d92ef180f17c67929cd85c8d7667924d88110cd9a3411efd71963bb918068578";
+  const toolchain = "a".repeat(64);
+  const wrappers = { mobile: "b".repeat(64), nitro: "c".repeat(64) };
+  const scripts = { mobile: "6".repeat(64), nitro: "7".repeat(64) };
+  const apk = (app, over = {}) =>
+    `ANDROID_APK ${JSON.stringify({
+      app,
+      name: `t3code-${app}-android-123.apk`,
+      sha,
+      sha256: "d".repeat(64),
+      packageId: app === "mobile" ? "com.t3tools.t3code" : "com.t3tools.nitrotrial",
+      versionCode: 123,
+      versionName: "0.1.0",
+      nativeCode: `'arm64-v8a', 'x86_64'`,
+      certificateSha256: cert,
+      toolchainSha256: toolchain,
+      gradleWrapperSha256: wrappers[app],
+      buildScriptSha256: scripts[app],
+      ...over,
+    })}`;
   const done = (of = sha) =>
     `FORK_RELEASE_ANDROID ${JSON.stringify({ sha: of, outDir: "/out/a" })}`;
-  const reuse = (text) => reusableAndroid(text, sha, "FORK_RELEASE_ANDROID ", "ANDROID_APK ");
+  const stagedBytes = {
+    "/out/a/t3code-mobile-android-123.apk": "d".repeat(64),
+    "/out/a/t3code-nitro-android-123.apk": "d".repeat(64),
+  };
+  const reuse = (text, expected, ...stagedArg) =>
+    reusableAndroid(
+      text,
+      sha,
+      "FORK_RELEASE_ANDROID ",
+      "ANDROID_APK ",
+      expected,
+      stagedArg.length > 0 ? stagedArg[0] : stagedBytes,
+    );
   const finished = [apk("mobile"), apk("nitro"), done()].join("\n");
+  const group = (mobile, nitro = apk("nitro")) => [mobile, nitro, done()].join("\n");
 
   NodeAssert.equal(reuse(`${finished}\n`), finished);
   NodeAssert.equal(reuse(""), undefined);
   // One app only, another commit's build, and a receipt cut short are skipped for a later one.
   NodeAssert.equal(reuse([apk("mobile"), done()].join("\n")), undefined);
-  NodeAssert.equal(
-    reuse([apk("mobile", "e".repeat(40)), apk("nitro"), done()].join("\n")),
-    undefined,
-  );
+  NodeAssert.equal(reuse(group(apk("mobile", { sha: "e".repeat(40) }))), undefined);
   NodeAssert.equal(reuse([apk("mobile"), apk("nitro"), done().slice(0, -5)].join("\n")), undefined);
   NodeAssert.equal(reuse([apk("mobile"), done(), finished].join("\n")), finished);
+  // The same app twice, a foreign package, a missing ABI, and split versionCodes are not the
+  // two signed apps of this commit, however finished the receipt looks.
+  NodeAssert.equal(reuse(group(apk("mobile"), apk("mobile"))), undefined);
+  NodeAssert.equal(reuse(group(apk("mobile", { packageId: "com.example.other" }))), undefined);
+  NodeAssert.equal(reuse(group(apk("mobile", { nativeCode: `'arm64-v8a'` }))), undefined);
+  NodeAssert.equal(reuse(group(apk("mobile"), apk("nitro", { versionCode: 124 }))), undefined);
+  NodeAssert.equal(
+    reuse(group(apk("mobile", { name: "t3code-mobile-android-999.apk" }))),
+    undefined,
+  );
+  // Signing and version identity are checked exactly when the caller names them.
+  const expected = { versionCode: 123, certificateSha256: cert };
+  NodeAssert.equal(reuse(finished, expected), finished);
+  NodeAssert.equal(
+    reuse(group(apk("mobile", { certificateSha256: "e".repeat(64) })), expected),
+    undefined,
+  );
+  NodeAssert.equal(reuse(finished, { ...expected, versionCode: 124 }), undefined);
+  NodeAssert.equal(reuse(finished, { ...expected, certificateSha256: "e".repeat(64) }), undefined);
+  // Toolchain identity: recorded on every APK line, equal across the pair, and pinned exactly
+  // when the caller names the current tooling. Unknown tooling (null) reuses nothing.
+  const tooling = { ...expected, toolchainSha256: toolchain };
+  NodeAssert.equal(reuse(finished, tooling), finished);
+  NodeAssert.equal(reuse(finished, { ...tooling, toolchainSha256: null }), undefined);
+  NodeAssert.equal(reuse(finished, { ...tooling, toolchainSha256: "b".repeat(64) }), undefined);
+  NodeAssert.equal(
+    reuse(group(apk("mobile", { toolchainSha256: "b".repeat(64) })), tooling),
+    undefined,
+  );
+  NodeAssert.equal(
+    reuse(
+      group(
+        apk("mobile", { toolchainSha256: undefined }),
+        apk("nitro", { toolchainSha256: undefined }),
+      ),
+    ),
+    undefined,
+  );
+  // Staged bytes: reuse needs both files present with exactly the recorded digests.
+  NodeAssert.equal(reuse(finished, tooling, {}), undefined);
+  NodeAssert.equal(
+    reuse(finished, tooling, { "/out/a/t3code-mobile-android-123.apk": "d".repeat(64) }),
+    undefined,
+  );
+  NodeAssert.equal(
+    reuse(finished, tooling, {
+      ...stagedBytes,
+      "/out/a/t3code-nitro-android-123.apk": "f".repeat(64),
+    }),
+    undefined,
+  );
+  NodeAssert.equal(reuse(finished, tooling, undefined), undefined);
+  // Gradle wrapper identity is per app, recorded on each APK line and pinned from the current
+  // probe. A changed distribution URL or wrapper jar for either app rebuilds, staged bytes or not.
+  const probed = { ...tooling, gradleWrappers: wrappers, buildScripts: scripts };
+  NodeAssert.equal(reuse(finished, probed), finished);
+  NodeAssert.equal(reuse(finished, { ...probed, gradleWrappers: null }), undefined);
+  NodeAssert.equal(
+    reuse(finished, { ...probed, gradleWrappers: { ...wrappers, mobile: "e".repeat(64) } }),
+    undefined,
+  );
+  NodeAssert.equal(
+    reuse(finished, { ...probed, gradleWrappers: { ...wrappers, nitro: "e".repeat(64) } }),
+    undefined,
+  );
+  NodeAssert.equal(reuse(group(apk("mobile", { gradleWrapperSha256: undefined }))), undefined);
+  // Build-script identity is per app and pinned from the probe the same way wrappers are.
+  NodeAssert.equal(reuse(finished, { ...probed, buildScripts: null }), undefined);
+  NodeAssert.equal(
+    reuse(finished, { ...probed, buildScripts: { ...scripts, mobile: "e".repeat(64) } }),
+    undefined,
+  );
+  NodeAssert.equal(
+    reuse(finished, { ...probed, buildScripts: { ...scripts, nitro: "e".repeat(64) } }),
+    undefined,
+  );
+  NodeAssert.equal(reuse(group(apk("mobile", { buildScriptSha256: undefined }))), undefined);
+  NodeAssert.equal(
+    reuse(group(apk("mobile"), apk("nitro", { gradleWrapperSha256: undefined }))),
+    undefined,
+  );
+  // A stale host stamp matching the receipt proves nothing. Only the current probe pins reuse:
+  // a changed Java runtime moves the probed toolchain digest, a changed SDK/build-tools
+  // revision moves it another way, and a changed wrapper moves that app's wrapper digest.
+  const staleStamp = { toolchainSha256: toolchain, gradleWrappers: wrappers };
+  NodeAssert.equal(staleStamp.toolchainSha256, toolchain);
+  NodeAssert.equal(reuse(finished, { ...probed, toolchainSha256: "f".repeat(64) }), undefined);
+  NodeAssert.equal(reuse(finished, { ...probed, toolchainSha256: "0".repeat(64) }), undefined);
+  NodeAssert.equal(
+    reuse(finished, { ...probed, gradleWrappers: { ...wrappers, mobile: "f".repeat(64) } }),
+    undefined,
+  );
+});
+
+test("staged bytes verify in each receipt's own directory, never another receipt's", () => {
+  const { reusableAndroid } = selection;
+  const sha = "c".repeat(40);
+  const cert = "d92ef180f17c67929cd85c8d7667924d88110cd9a3411efd71963bb918068578";
+  const apk = (app, wrapper) =>
+    `ANDROID_APK ${JSON.stringify({
+      app,
+      name: `t3code-${app}-android-123.apk`,
+      sha,
+      sha256: "d".repeat(64),
+      packageId: app === "mobile" ? "com.t3tools.t3code" : "com.t3tools.nitrotrial",
+      versionCode: 123,
+      versionName: "0.1.0",
+      nativeCode: `'arm64-v8a', 'x86_64'`,
+      certificateSha256: cert,
+      toolchainSha256: "a".repeat(64),
+      gradleWrapperSha256: wrapper,
+      buildScriptSha256: "6".repeat(64),
+    })}`;
+  const group = (outDir, wrapper) =>
+    [
+      apk("mobile", wrapper),
+      apk("nitro", wrapper),
+      `FORK_RELEASE_ANDROID ${JSON.stringify({ sha, outDir })}`,
+    ].join("\n");
+  const first = group("/out/first", "b".repeat(64));
+  const second = group("/out/missing", "e".repeat(64));
+  const kept = `${first}\n${second}`;
+  const expected = {
+    versionCode: 123,
+    certificateSha256: cert,
+    toolchainSha256: "a".repeat(64),
+    gradleWrappers: { mobile: "e".repeat(64), nitro: "e".repeat(64) },
+    buildScripts: { mobile: "6".repeat(64), nitro: "6".repeat(64) },
+  };
+  const stagedFor = (outDir) => ({
+    [`${outDir}/t3code-mobile-android-123.apk`]: "d".repeat(64),
+    [`${outDir}/t3code-nitro-android-123.apk`]: "d".repeat(64),
+  });
+  const args = [kept, sha, "FORK_RELEASE_ANDROID ", "ANDROID_APK "];
+  // Digests hashed from the first receipt's directory never authorize the second receipt.
+  NodeAssert.equal(reusableAndroid(...args, expected, stagedFor("/out/first")), undefined);
+  NodeAssert.equal(reusableAndroid(...args, expected, {}), undefined);
+  // Each receipt is judged on bytes from its own directory: corrupt first, valid second wins.
+  NodeAssert.equal(
+    reusableAndroid(...args, expected, {
+      ...stagedFor("/out/first"),
+      "/out/first/t3code-mobile-android-123.apk": "f".repeat(64),
+      ...stagedFor("/out/missing"),
+    }),
+    second,
+  );
+});
+
+test("replaying captured Android receipts builds only on an identity mismatch", () => {
+  const { reusableAndroid } = selection;
+  const sha = "c".repeat(40);
+  const cert = "d92ef180f17c67929cd85c8d7667924d88110cd9a3411efd71963bb918068578";
+  const toolchain = "a".repeat(64);
+  const wrappers = { mobile: "b".repeat(64), nitro: "c".repeat(64) };
+  const scripts = { mobile: "6".repeat(64), nitro: "7".repeat(64) };
+  const expected = {
+    versionCode: 123,
+    certificateSha256: cert,
+    toolchainSha256: toolchain,
+    gradleWrappers: wrappers,
+    buildScripts: scripts,
+  };
+  const stagedBytes = {
+    "/out/a/t3code-mobile-android-123.apk": "d".repeat(64),
+    "/out/a/t3code-nitro-android-123.apk": "d".repeat(64),
+  };
+  const apk = (app, over = {}) =>
+    `ANDROID_APK ${JSON.stringify({
+      app,
+      name: `t3code-${app}-android-123.apk`,
+      sha,
+      sha256: "d".repeat(64),
+      packageId: app === "mobile" ? "com.t3tools.t3code" : "com.t3tools.nitrotrial",
+      versionCode: 123,
+      versionName: "0.1.0",
+      nativeCode: `'arm64-v8a', 'x86_64'`,
+      certificateSha256: cert,
+      toolchainSha256: toolchain,
+      gradleWrapperSha256: wrappers[app],
+      buildScriptSha256: scripts[app],
+      ...over,
+    })}`;
+  const finished = (mobile, nitro = apk("nitro")) =>
+    [mobile, nitro, `FORK_RELEASE_ANDROID ${JSON.stringify({ sha, outDir: "/out/a" })}`].join("\n");
+  const captured = {
+    valid: finished(apk("mobile")),
+    duplicateApp: finished(apk("mobile"), apk("mobile")),
+    wrongSigning: finished(apk("mobile", { certificateSha256: "e".repeat(64) })),
+    otherVersion: finished(
+      apk("mobile", { versionCode: 124, name: "t3code-mobile-android-124.apk" }),
+    ),
+    otherCommit: finished(apk("mobile", { sha: "e".repeat(40) })),
+    otherWrapper: finished(apk("mobile", { gradleWrapperSha256: "e".repeat(64) })),
+    cutShort: finished(apk("mobile")).slice(0, -5),
+  };
+  // A fake build stands in for android.ts: it runs only where the receipt is not reusable, and
+  // its own finished receipt is what a concurrent rerun then reuses.
+  let builds = 0;
+  const resolve = (text) =>
+    reusableAndroid(text, sha, "FORK_RELEASE_ANDROID ", "ANDROID_APK ", expected, stagedBytes) ??
+    (() => {
+      builds += 1;
+      return captured.valid;
+    })();
+  NodeAssert.equal(resolve(`${captured.valid}\n`), captured.valid);
+  NodeAssert.equal(builds, 0);
+  for (const [name, text] of Object.entries(captured)) {
+    if (name !== "valid") NodeAssert.equal(resolve(`${text}\n`), captured.valid, name);
+  }
+  NodeAssert.equal(builds, 6);
+  // The build the mismatches paid for is reused afterwards, so a racing rerun builds nothing.
+  NodeAssert.equal(resolve(`${captured.valid}\n`), captured.valid);
+  NodeAssert.equal(builds, 6);
+});
+
+test("the receipt identity names the staged files a reuse must verify first", () => {
+  const { androidReceiptIdentity } = selection;
+  const sha = "c".repeat(40);
+  const cert = "d92ef180f17c67929cd85c8d7667924d88110cd9a3411efd71963bb918068578";
+  const apk = (app, sha256) =>
+    `ANDROID_APK ${JSON.stringify({
+      app,
+      name: `t3code-${app}-android-123.apk`,
+      sha,
+      sha256,
+      packageId: app === "mobile" ? "com.t3tools.t3code" : "com.t3tools.nitrotrial",
+      versionCode: 123,
+      versionName: "0.1.0",
+      nativeCode: `'arm64-v8a', 'x86_64'`,
+      certificateSha256: cert,
+      toolchainSha256: "a".repeat(64),
+      gradleWrapperSha256: app === "mobile" ? "b".repeat(64) : "c".repeat(64),
+      buildScriptSha256: app === "mobile" ? "6".repeat(64) : "7".repeat(64),
+    })}`;
+  const finished = [
+    apk("mobile", "d".repeat(64)),
+    apk("nitro", "e".repeat(64)),
+    `FORK_RELEASE_ANDROID ${JSON.stringify({ sha, outDir: "/out/staged" })}`,
+  ].join("\n");
+  NodeAssert.deepEqual(
+    androidReceiptIdentity(finished, sha, "FORK_RELEASE_ANDROID ", "ANDROID_APK "),
+    {
+      outDir: "/out/staged",
+      files: [
+        {
+          app: "mobile",
+          name: "t3code-mobile-android-123.apk",
+          sha256: "d".repeat(64),
+          gradleWrapperSha256: "b".repeat(64),
+          buildScriptSha256: "6".repeat(64),
+        },
+        {
+          app: "nitro",
+          name: "t3code-nitro-android-123.apk",
+          sha256: "e".repeat(64),
+          gradleWrapperSha256: "c".repeat(64),
+          buildScriptSha256: "7".repeat(64),
+        },
+      ],
+    },
+  );
+  NodeAssert.equal(
+    androidReceiptIdentity(finished, "f".repeat(40), "FORK_RELEASE_ANDROID ", "ANDROID_APK "),
+    undefined,
+  );
+  NodeAssert.equal(
+    androidReceiptIdentity("", sha, "FORK_RELEASE_ANDROID ", "ANDROID_APK "),
+    undefined,
+  );
+});
+
+test("fake workers: a same-host race builds once, a cross-worker race still duplicates", async () => {
+  const { reusableAndroid } = selection;
+  const sha = "c".repeat(40);
+  const cert = "d92ef180f17c67929cd85c8d7667924d88110cd9a3411efd71963bb918068578";
+  const expected = {
+    versionCode: 123,
+    certificateSha256: cert,
+    toolchainSha256: "a".repeat(64),
+    gradleWrappers: { mobile: "b".repeat(64), nitro: "c".repeat(64) },
+    buildScripts: { mobile: "6".repeat(64), nitro: "7".repeat(64) },
+  };
+  const digest = (bytes) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  };
+  // The per-host flock, as a promise chain: one holder at a time, waiters queue in order.
+  const mutex = () => {
+    let tail = Promise.resolve();
+    return (fn) => {
+      const run = tail.then(fn);
+      tail = run.catch(() => {});
+      return run;
+    };
+  };
+  const tick = async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  function worker() {
+    const store = { text: "", files: new Map(), failNext: false };
+    const state = { builds: 0, events: [] };
+    const build = async (gate, started) => {
+      state.builds += 1;
+      state.events.push("build-start");
+      started.resolve();
+      await gate.promise;
+      if (store.failNext) {
+        store.failNext = false;
+        state.events.push("build-failed");
+        throw new Error("fake build failed");
+      }
+      const lines = ["mobile", "nitro"].map((app) => {
+        const name = `t3code-${app}-android-123.apk`;
+        const bytes = `fake-apk:${app}:123`;
+        store.files.set(name, bytes);
+        return `ANDROID_APK ${JSON.stringify({
+          app,
+          name,
+          sha,
+          sha256: digest(bytes),
+          packageId: app === "mobile" ? "com.t3tools.t3code" : "com.t3tools.nitrotrial",
+          versionCode: 123,
+          versionName: "0.1.0",
+          nativeCode: `'arm64-v8a', 'x86_64'`,
+          certificateSha256: cert,
+          toolchainSha256: expected.toolchainSha256,
+          gradleWrapperSha256: expected.gradleWrappers[app],
+          buildScriptSha256: expected.buildScripts[app],
+        })}`;
+      });
+      store.text = [
+        ...lines,
+        `FORK_RELEASE_ANDROID ${JSON.stringify({ sha, outDir: "/out/fake" })}`,
+      ].join("\n");
+      state.events.push("build-done");
+      return store.text;
+    };
+    const resolveAndroid = (gate, started, lock) => {
+      const attempt = async () => {
+        const staged = Object.fromEntries(
+          [...store.files].map(([name, bytes]) => [`/out/fake/${name}`, digest(bytes)]),
+        );
+        const reused = reusableAndroid(
+          store.text,
+          sha,
+          "FORK_RELEASE_ANDROID ",
+          "ANDROID_APK ",
+          expected,
+          staged,
+        );
+        if (reused) {
+          state.events.push("reuse");
+          return reused;
+        }
+        return build(gate, started);
+      };
+      return lock ? lock(attempt) : attempt();
+    };
+    return { store, state, resolveAndroid };
+  }
+
+  // Same host, same lock: the second caller waits for the lease, then reuses. One build.
+  {
+    const w = worker();
+    const lock = mutex();
+    const gate = deferred();
+    const started = deferred();
+    const first = w.resolveAndroid(gate, started, lock);
+    await started.promise;
+    const second = w.resolveAndroid(gate, deferred(), lock);
+    await tick();
+    NodeAssert.equal(w.state.builds, 1);
+    gate.resolve();
+    NodeAssert.equal(await second, await first);
+    NodeAssert.equal(w.state.builds, 1);
+    NodeAssert.deepEqual(w.state.events, ["build-start", "build-done", "reuse"]);
+    // A later sequential run also reuses the staged bytes.
+    await w.resolveAndroid(gate, deferred(), lock);
+    NodeAssert.equal(w.state.builds, 1);
+    // Corrupt staged bytes are caught by digest and rebuilt, never reused.
+    w.store.files.set("t3code-mobile-android-123.apk", "corrupted");
+    await w.resolveAndroid(gate, deferred(), lock);
+    NodeAssert.equal(w.state.builds, 2);
+    await w.resolveAndroid(gate, deferred(), lock);
+    NodeAssert.equal(w.state.builds, 2);
+  }
+
+  // Cross-worker: separate stores and locks share nothing, so both build. The duplicate is
+  // measured here; no existing coordination crosses hosts, so none is invented.
+  {
+    const a = worker();
+    const b = worker();
+    const gateA = deferred();
+    const gateB = deferred();
+    const startedA = deferred();
+    const startedB = deferred();
+    const pa = a.resolveAndroid(gateA, startedA, mutex());
+    const pb = b.resolveAndroid(gateB, startedB, mutex());
+    await Promise.all([startedA.promise, startedB.promise]);
+    NodeAssert.equal(a.state.builds + b.state.builds, 2);
+    gateA.resolve();
+    gateB.resolve();
+    await Promise.all([pa, pb]);
+    NodeAssert.equal(a.state.builds + b.state.builds, 2);
+  }
+
+  // Failure recovery: a build that dies before its receipt leaves nothing to reuse, the lock
+  // frees, and the next caller builds.
+  {
+    const w = worker();
+    const lock = mutex();
+    const gate = deferred();
+    gate.resolve();
+    w.store.failNext = true;
+    await NodeAssert.rejects(w.resolveAndroid(gate, deferred(), lock), /fake build failed/);
+    NodeAssert.equal(w.state.builds, 1);
+    NodeAssert.equal(w.store.text, "");
+    await w.resolveAndroid(gate, deferred(), lock);
+    NodeAssert.equal(w.state.builds, 2);
+    await w.resolveAndroid(gate, deferred(), lock);
+    NodeAssert.equal(w.state.builds, 2);
+  }
 });
 
 test("each release step asks a quarter above its recorded peaks, held at the slice", () => {

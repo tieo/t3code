@@ -244,11 +244,11 @@ function smallValidationKey(remaining, fingerprint) {
 }
 
 // The reservation in GiB a key from smallValidationKey stands for.
-/**
- * The output of an earlier Android build of `sha` that finished, from the receipts its build kept
- * beside its APKs (each the APK lines, then the build's receipt line). Undefined when none did.
- */
-function reusableAndroid(text, sha, buildPrefix, apkPrefix) {
+const ANDROID_PACKAGES = { mobile: "com.t3tools.t3code", nitro: "com.t3tools.nitrotrial" };
+const ANDROID_ABIS = ["arm64-v8a", "x86_64"];
+
+// Each finished group in receipt text: the receipt line's JSON, its APK lines' JSON, and both raw.
+function* androidGroups(text, buildPrefix, apkPrefix) {
   let apks = [];
   for (const line of text.split("\n")) {
     if (line.startsWith(apkPrefix)) {
@@ -259,18 +259,110 @@ function reusableAndroid(text, sha, buildPrefix, apkPrefix) {
     const group = apks;
     apks = [];
     try {
-      const receipt = JSON.parse(line.slice(buildPrefix.length));
-      const built = group.map((entry) => JSON.parse(entry.slice(apkPrefix.length)));
-      if (
-        receipt.sha === sha &&
-        built.length === 2 &&
-        built.every((apk) => apk.sha === sha && /^[a-f0-9]{64}$/.test(apk.sha256))
-      ) {
-        return [...group, line].join("\n");
-      }
+      yield {
+        receipt: JSON.parse(line.slice(buildPrefix.length)),
+        built: group.map((entry) => JSON.parse(entry.slice(apkPrefix.length))),
+        text: [...group, line].join("\n"),
+      };
     } catch {
       // A receipt cut short by a full disk or a kill is no build to reuse.
     }
+  }
+}
+
+// The recorded identity of one build, consistent within itself: both apps, their packages and
+// file names, one versionCode, both ABIs, one certificate, one toolchain, all for `sha`.
+function androidIdentityMatches(receipt, built, sha) {
+  const apps = built.map((apk) => apk.app).toSorted();
+  return (
+    receipt.sha === sha &&
+    typeof receipt.outDir === "string" &&
+    receipt.outDir.length > 0 &&
+    apps.length === 2 &&
+    apps[0] === "mobile" &&
+    apps[1] === "nitro" &&
+    new Set(built.map((apk) => apk.versionCode)).size === 1 &&
+    new Set(built.map((apk) => apk.certificateSha256)).size === 1 &&
+    new Set(built.map((apk) => apk.toolchainSha256)).size === 1 &&
+    built.every(
+      (apk) =>
+        apk.sha === sha &&
+        /^[a-f0-9]{64}$/.test(apk.sha256) &&
+        apk.packageId === ANDROID_PACKAGES[apk.app] &&
+        apk.name === `t3code-${apk.app}-android-${apk.versionCode}.apk` &&
+        Number.isInteger(apk.versionCode) &&
+        apk.versionCode > 0 &&
+        /^[a-f0-9]{64}$/.test(apk.certificateSha256) &&
+        /^[a-f0-9]{64}$/.test(apk.toolchainSha256) &&
+        /^[a-f0-9]{64}$/.test(apk.gradleWrapperSha256) &&
+        /^[a-f0-9]{64}$/.test(apk.buildScriptSha256) &&
+        ANDROID_ABIS.every((abi) => apk.nativeCode?.includes(`'${abi}'`)),
+    )
+  );
+}
+
+/** Every finished build of `sha` in receipt text, each naming the staged files in its own directory. */
+function androidReceiptCandidates(text, sha, buildPrefix, apkPrefix) {
+  const candidates = [];
+  for (const { receipt, built } of androidGroups(text, buildPrefix, apkPrefix)) {
+    if (androidIdentityMatches(receipt, built, sha)) {
+      candidates.push({
+        outDir: receipt.outDir,
+        files: built.map(({ app, name, sha256, gradleWrapperSha256, buildScriptSha256 }) => ({
+          app,
+          name,
+          sha256,
+          gradleWrapperSha256,
+          buildScriptSha256,
+        })),
+      });
+    }
+  }
+  return candidates;
+}
+
+/** The first finished build of `sha` in receipt text, naming its staged files, or undefined. */
+function androidReceiptIdentity(text, sha, buildPrefix, apkPrefix) {
+  return androidReceiptCandidates(text, sha, buildPrefix, apkPrefix)[0];
+}
+
+/**
+ * An earlier finished build of `sha` whose staged bytes still verify, or undefined. `expected`
+ * pins version, certificate, toolchain, wrappers, and build scripts (null pin reuses nothing).
+ * `staged` maps "outDir/name" paths to digests hashed from that receipt's own directory.
+ */
+function reusableAndroid(text, sha, buildPrefix, apkPrefix, expected, staged) {
+  for (const { receipt, built, text: groupText } of androidGroups(text, buildPrefix, apkPrefix)) {
+    if (!androidIdentityMatches(receipt, built, sha)) continue;
+    const [versionCode] = built.map((apk) => apk.versionCode);
+    const [certificateSha256] = built.map((apk) => apk.certificateSha256);
+    const [toolchainSha256] = built.map((apk) => apk.toolchainSha256);
+    if (expected?.versionCode !== undefined && expected.versionCode !== versionCode) continue;
+    if (
+      expected?.certificateSha256 !== undefined &&
+      expected.certificateSha256 !== certificateSha256
+    )
+      continue;
+    if (expected && "toolchainSha256" in expected && expected.toolchainSha256 !== toolchainSha256)
+      continue;
+    // Wrapper and build-script identities are per app; a present pin (including null) must match both.
+    if (
+      expected &&
+      "gradleWrappers" in expected &&
+      (!expected.gradleWrappers ||
+        built.some((apk) => expected.gradleWrappers[apk.app] !== apk.gradleWrapperSha256))
+    )
+      continue;
+    if (
+      expected &&
+      "buildScripts" in expected &&
+      (!expected.buildScripts ||
+        built.some((apk) => expected.buildScripts[apk.app] !== apk.buildScriptSha256))
+    )
+      continue;
+    // Bytes count only from this receipt's own directory, never another receipt's staging.
+    if (!built.every((apk) => staged?.[`${receipt.outDir}/${apk.name}`] === apk.sha256)) continue;
+    return groupText;
   }
   return undefined;
 }
@@ -806,6 +898,8 @@ module.exports = {
   releasePriority,
   releaseUnitCollision,
   releaseProfile,
+  androidReceiptCandidates,
+  androidReceiptIdentity,
   reusableAndroid,
   selectSuites,
   stepMem,

@@ -11,19 +11,235 @@ import * as NodePath from "node:path";
 const SDK = NodeFS.realpathSync(
   process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || "/etc/t3-build/android-sdk",
 );
-const BUILD_TOOLS = NodePath.join(SDK, "build-tools/37.0.0");
+const BUILD_TOOLS_VERSION = "37.0.0";
+const BUILD_TOOLS = NodePath.join(SDK, `build-tools/${BUILD_TOOLS_VERSION}`);
 const KEY_DIR = NodePath.join(NodeOS.homedir(), ".config/t3-android-signing");
 // SHA-256 of the fork certificate (CN=T3 Code fork, O=tieo).
 const FORK_CERTIFICATE = "d92ef180f17c67929cd85c8d7667924d88110cd9a3411efd71963bb918068578";
 // The phone runs arm64-v8a and the emulators x86_64.
 const ABIS = ["arm64-v8a", "x86_64"];
 const APK_PREFIX = "ANDROID_APK ";
+const TOOLCHAIN_PREFIX = "ANDROID_TOOLCHAIN ";
+
+// The actual Java runtime Gradle will select: JAVA_HOME's java when set, else PATH java.
+function probeJava() {
+  const javaHome = process.env.JAVA_HOME || null;
+  const inHome = javaHome
+    ? [NodePath.join(javaHome, "bin", "java"), NodePath.join(javaHome, "bin", "java.exe")].find(
+        (candidate) => NodeFS.existsSync(candidate),
+      )
+    : undefined;
+  const executable = javaHome ? (inHome ?? NodePath.join(javaHome, "bin", "java")) : "java";
+  const result = NodeChildProcess.spawnSync(executable, ["-version"], { encoding: "utf8" });
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  const version = /version "([^"]+)"/.exec(output)?.[1];
+  if (result.error || result.status !== 0 || !version) {
+    throw new Error(
+      `cannot probe the selected Java runtime (${executable}): ${result.error ?? output}`,
+    );
+  }
+  return { javaHome, javaVersion: version, javaLine: output.trim().split("\n")[0] ?? "" };
+}
+
+function fileDigest(file: string): string {
+  return NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
+}
+
+// The installed SDK inputs actually selected: build-tools revision, every platform JAR byte
+// digest, and every NDK revision's properties digest. A missing platforms tree or JAR throws.
+function sdkIdentity() {
+  const properties = NodePath.join(BUILD_TOOLS, "source.properties");
+  const revision = /^Pkg\.Revision=(.+)$/m.exec(NodeFS.readFileSync(properties, "utf8"))?.[1];
+  if (!revision) throw new Error(`no Pkg.Revision in ${properties}`);
+  const installedBuildTools = NodeFS.readdirSync(NodePath.join(SDK, "build-tools"))
+    .filter((name) => /^\d+\.\d+/.test(name))
+    .sort();
+  const platformJars = NodeFS.readdirSync(NodePath.join(SDK, "platforms"))
+    .sort()
+    .map((name) => [name, fileDigest(NodePath.join(SDK, "platforms", name, "android.jar"))]);
+  if (platformJars.length === 0) throw new Error(`no Android platforms under ${SDK}`);
+  const ndkDir = NodePath.join(SDK, "ndk");
+  const ndk = NodeFS.existsSync(ndkDir)
+    ? NodeFS.readdirSync(ndkDir)
+        .sort()
+        .map((name) => {
+          const revisionDir = NodePath.join(ndkDir, name);
+          const file = NodePath.join(revisionDir, "source.properties");
+          return [
+            name,
+            NodeFS.existsSync(file) ? fileDigest(file) : null,
+            ndkCompilerIdentity(revisionDir),
+          ];
+        })
+    : null;
+  const legacyNdk = NodePath.join(SDK, "ndk-bundle", "source.properties");
+  if (ndk && NodeFS.existsSync(legacyNdk)) ndk.push(["ndk-bundle", fileDigest(legacyNdk)]);
+  return {
+    sdk: SDK,
+    buildTools: BUILD_TOOLS_VERSION,
+    buildToolsRevision: revision,
+    installedBuildTools,
+    platformJars,
+    ndk,
+  };
+}
+
+// The actual Gradle wrapper of one app: its distribution URL and wrapper jar digest.
+function gradleWrapperDigest(appDir: string): string {
+  const wrapper = NodePath.join(appDir, "android/gradle/wrapper");
+  const properties = NodePath.join(wrapper, "gradle-wrapper.properties");
+  const distributionUrl = /^distributionUrl=(.+)$/m.exec(
+    NodeFS.readFileSync(properties, "utf8"),
+  )?.[1];
+  if (!distributionUrl) throw new Error(`no distributionUrl in ${properties}`);
+  const jarSha256 = NodeCrypto.createHash("sha256")
+    .update(NodeFS.readFileSync(NodePath.join(wrapper, "gradle-wrapper.jar")))
+    .digest("hex");
+  return NodeCrypto.createHash("sha256")
+    .update(`gradle-wrapper\n${distributionUrl}\n${jarSha256}`)
+    .digest("hex");
+}
+
+// The active compiler and linker bytes of one NDK revision. Aliases resolve to their real
+// binary and are hashed once; a revision with a prebuilt tree but no compiler fails closed.
+function ndkCompilerIdentity(revisionDir: string) {
+  const prebuiltRoot = NodePath.join(revisionDir, "toolchains/llvm/prebuilt");
+  if (!NodeFS.existsSync(prebuiltRoot)) return null;
+  const byRealpath = new Map<string, string>();
+  const digestOf = (file: string) => {
+    const real = NodeFS.realpathSync(file);
+    if (!byRealpath.has(real)) byRealpath.set(real, fileDigest(real));
+    return [NodePath.basename(real), NodeFS.statSync(real).size, byRealpath.get(real)];
+  };
+  const entries: Array<Array<unknown>> = [];
+  for (const host of NodeFS.readdirSync(prebuiltRoot).sort()) {
+    const bin = NodePath.join(prebuiltRoot, host, "bin");
+    if (!NodeFS.existsSync(bin)) continue;
+    for (const name of ["clang", "clang++", "ld.lld", "ld"]) {
+      const file = NodePath.join(bin, name);
+      let stat: NodeFS.Stats | undefined;
+      try {
+        stat = NodeFS.lstatSync(file);
+      } catch {
+        entries.push([host, name, null, null]);
+        continue;
+      }
+      entries.push([
+        host,
+        name,
+        stat.isSymbolicLink() ? NodeFS.readlinkSync(file) : null,
+        digestOf(file),
+      ]);
+    }
+  }
+  if (!entries.some((entry) => entry[3])) {
+    throw new Error(`no compiler or linker under ${prebuiltRoot}`);
+  }
+  return entries;
+}
+
+// The app's own build scripts as generated or checked in, before any build-time edits.
+function buildScriptDigest(appDir: string): string {
+  const android = NodePath.join(appDir, "android");
+  const candidates = [
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "gradle.properties",
+    "app/build.gradle",
+    "app/build.gradle.kts",
+  ];
+  const lines = candidates
+    .filter((name) => NodeFS.existsSync(NodePath.join(android, name)))
+    .map((name) => `${name}:${fileDigest(NodePath.join(android, name))}`);
+  return NodeCrypto.createHash("sha256").update(lines.join("\n")).digest("hex");
+}
+
+// Toolchain inputs outside the wrapper files. Any missing or ambiguous input throws: no probe, no reuse.
+function toolchainBase(checkoutDir: string) {
+  const manifest = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(checkoutDir, "package.json"), "utf8"),
+  ) as {
+    packageManager?: unknown;
+  };
+  const identity = {
+    ...sdkIdentity(),
+    packageManager: String(manifest.packageManager ?? ""),
+    node: process.version,
+    // The caller's requested variant, before the build env pins production: distinct variants never reuse.
+    appVariant: process.env.APP_VARIANT ?? null,
+    showcaseCaptureBuild: process.env.T3_SHOWCASE_CAPTURE_BUILD ?? null,
+    ...probeJava(),
+  };
+  const toolchainSha256 = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(identity))
+    .digest("hex");
+  return { ...identity, toolchainSha256 };
+}
 
 const APPS = {
   mobile: { dir: "apps/mobile", packageId: "com.t3tools.t3code" },
   nitro: { dir: "apps/mobile-nitro", packageId: "com.t3tools.nitrotrial" },
 } as const;
 
+// Current-worker probe: measure this host now (installing and generating the mobile wrapper when
+// absent), never a stored stamp. Fails before any preparation when java or the SDK cannot be read.
+if (process.argv[2] === "--toolchain") {
+  const dir = NodePath.resolve(process.argv[3] ?? ".");
+  const base = toolchainBase(dir);
+  const manifest = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, "package.json"), "utf8")) as {
+    packageManager?: unknown;
+  };
+  const pnpmManager = String(manifest.packageManager ?? "");
+  const probeEnv = {
+    ...process.env,
+    PATH: `${NodePath.join(dir, "node_modules/.bin")}:${NodePath.dirname(process.execPath)}:/etc/t3-build/bin:${process.env.PATH ?? ""}`,
+    ANDROID_HOME: SDK,
+    ANDROID_SDK_ROOT: SDK,
+    APP_VARIANT: "production",
+    T3CODE_MOBILE_UPDATES_ENABLED: "0",
+    EXPO_NO_GIT_STATUS: "1",
+    EXPO_NO_TELEMETRY: "1",
+    CI: "true",
+  };
+  const probeRun = (cwd: string, args: string[]) => {
+    const result = NodeChildProcess.spawnSync("corepack", [pnpmManager, ...args], {
+      cwd,
+      env: probeEnv,
+      stdio: "inherit",
+    });
+    if (result.status !== 0)
+      throw new Error(`corepack ${args[0]} exited ${result.status ?? result.signal}`);
+  };
+  if (!NodeFS.existsSync(NodePath.join(dir, "node_modules/.pnpm"))) {
+    probeRun(dir, ["install", "--frozen-lockfile", "--prefer-offline"]);
+  }
+  const mobileDir = NodePath.join(dir, APPS.mobile.dir);
+  if (
+    !NodeFS.existsSync(NodePath.join(mobileDir, "android/gradle/wrapper/gradle-wrapper.properties"))
+  ) {
+    probeRun(mobileDir, [
+      "exec",
+      "expo",
+      "prebuild",
+      "--clean",
+      "--platform",
+      "android",
+      "--no-install",
+    ]);
+  }
+  const gradleWrappers = {
+    mobile: gradleWrapperDigest(mobileDir),
+    nitro: gradleWrapperDigest(NodePath.join(dir, APPS.nitro.dir)),
+  };
+  const buildScripts = {
+    mobile: buildScriptDigest(mobileDir),
+    nitro: buildScriptDigest(NodePath.join(dir, APPS.nitro.dir)),
+  };
+  console.log(TOOLCHAIN_PREFIX + JSON.stringify({ ...base, gradleWrappers, buildScripts }));
+  process.exit(0);
+}
 const [checkoutArg, versionCode, outArg, cpuArg] = process.argv.slice(2);
 const cpus = Number(cpuArg);
 if (
@@ -81,7 +297,7 @@ function read(command: string, args: ReadonlyArray<string>): string {
 }
 
 // The React Native app takes its versionCode from Expo's generated Gradle file.
-function buildMobile(dir: string): string {
+function buildMobile(dir: string): { unsigned: string; buildScriptSha256: string } {
   run(dir, pnpm[0]!, [
     ...pnpm.slice(1),
     "exec",
@@ -92,6 +308,7 @@ function buildMobile(dir: string): string {
     "android",
     "--no-install",
   ]);
+  const buildScriptSha256 = buildScriptDigest(dir);
   const gradleFile = NodePath.join(dir, "android/app/build.gradle");
   let gradle = NodeFS.readFileSync(gradleFile, "utf8");
   const codes = gradle.match(/^\s*versionCode\s+\d+\s*$/gm) ?? [];
@@ -118,12 +335,15 @@ function buildMobile(dir: string): string {
   const android = NodePath.join(dir, "android");
   run(android, "./gradlew", [...gradleArgs("2048m"), "app:createBundleReleaseJsAndAssets"]);
   run(android, "./gradlew", [...gradleArgs("2560m"), "app:assembleRelease"]);
-  return NodePath.join(android, "app/build/outputs/apk/release/app-release.apk");
+  return {
+    unsigned: NodePath.join(android, "app/build/outputs/apk/release/app-release.apk"),
+    buildScriptSha256,
+  };
 }
 
 // Nitro's Gradle build signs its release with the debug key; the fork key replaces that signature.
 // Its versionCode comes from the nitroVersionCode Gradle property, passed with -P below.
-function buildNitro(dir: string): string {
+function buildNitro(dir: string): { unsigned: string; buildScriptSha256: string } {
   run(dir, "nix", [
     "shell",
     "--offline",
@@ -135,6 +355,7 @@ function buildNitro(dir: string): string {
     "run",
     "prepare:native",
   ]);
+  const buildScriptSha256 = buildScriptDigest(dir);
   const android = NodePath.join(dir, "android");
   const gradleFile = NodePath.join(android, "app/build.gradle.kts");
   const gradle = NodeFS.readFileSync(gradleFile, "utf8");
@@ -149,7 +370,10 @@ function buildNitro(dir: string): string {
     `-PnitroVersionCode=${versionCode}`,
     ":app:assembleRelease",
   ]);
-  return NodePath.join(android, "app/build/outputs/apk/release/app-release.apk");
+  return {
+    unsigned: NodePath.join(android, "app/build/outputs/apk/release/app-release.apk"),
+    buildScriptSha256,
+  };
 }
 
 const sha = read("git", ["-C", checkout, "rev-parse", "HEAD"]).trim();
@@ -178,10 +402,14 @@ NodeFS.writeFileSync(
 }
 `,
 );
+// Fail fast when this host's Java or SDK cannot be probed; the digest binds both into every receipt.
+const toolchainIdentity = toolchainBase(checkout);
 
 run(checkout, pnpm[0]!, [...pnpm.slice(1), "install", "--frozen-lockfile", "--prefer-offline"]);
 for (const [app, { dir, packageId }] of Object.entries(APPS)) {
-  const unsigned = (app === "mobile" ? buildMobile : buildNitro)(NodePath.join(checkout, dir));
+  const { unsigned, buildScriptSha256 } = (app === "mobile" ? buildMobile : buildNitro)(
+    NodePath.join(checkout, dir),
+  );
   const target = NodePath.join(out, `t3code-${app}-android-${versionCode}.apk`);
   const tmp = NodeFS.mkdtempSync(NodePath.join(out, ".signing-"));
   try {
@@ -231,6 +459,9 @@ for (const [app, { dir, packageId }] of Object.entries(APPS)) {
         versionName: name[3],
         nativeCode,
         certificateSha256: certificate,
+        gradleWrapperSha256: gradleWrapperDigest(NodePath.join(checkout, dir)),
+        buildScriptSha256,
+        toolchainSha256: toolchainIdentity.toolchainSha256,
       });
     console.log(line);
     NodeFS.appendFileSync(NodePath.join(out, "apks.txt"), `${line}\n`);
