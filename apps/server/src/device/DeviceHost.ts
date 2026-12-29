@@ -12,6 +12,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
+import type {
+  EmulatorOwnershipListing,
+  OwnedEmulatorStopResult,
+  OwnedEmulatorUnit,
+} from "./emulatorUnits.ts";
 
 export class DeviceHostError extends Schema.TaggedError<DeviceHostError>()("DeviceHostError", {
   hostId: Schema.String,
@@ -152,6 +157,12 @@ export interface DeviceOperations {
    * whatever the last listing said, so opening a listed device needs no new listing.
    */
   readonly fixedIdPlatforms?: ReadonlyArray<DevicePlatform>;
+  /** Lists T3-owned Android emulator scopes on this host, fenced by invocation id. */
+  readonly listOwnedEmulators?: () => Effect.Effect<EmulatorOwnershipListing>;
+  /** Stops one observed T3-owned Android emulator scope only while its fence still matches. */
+  readonly stopOwnedEmulator?: (
+    observed: OwnedEmulatorUnit,
+  ) => Effect.Effect<OwnedEmulatorStopResult>;
 }
 
 export interface DeviceHostReady {

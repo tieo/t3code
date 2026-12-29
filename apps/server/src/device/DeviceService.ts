@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type DeviceActionInput,
   type DeviceCloseInput,
@@ -298,6 +298,19 @@ export class DeviceService extends Context.Service<
       claim: DeviceSession,
       idle: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean, DeviceError>;
+    /**
+     * Stops T3-owned Android emulators on ready hosts whose owning thread has finished and that no
+     * other thread has open. Never starts a host or stops an emulator without an exact unit fence.
+     */
+    readonly releaseOwnedIdleEmulators: (
+      isOwnerFinished: (threadId: ThreadId) => Effect.Effect<boolean>,
+    ) => Effect.Effect<
+      ReadonlyArray<{
+        readonly hostId: DeviceHostId;
+        readonly unit: string;
+        readonly serial: string;
+      }>
+    >;
   }
 >()("t3/device/DeviceService") {}
 
@@ -1427,6 +1440,116 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
   });
 
+  const releaseOwnedIdleEmulators: DeviceService["Service"]["releaseOwnedIdleEmulators"] =
+    Effect.fn("DeviceService.releaseOwnedIdleEmulators")(function* (isOwnerFinished) {
+      const stopped: Array<{
+        readonly hostId: DeviceHostId;
+        readonly unit: string;
+        readonly serial: string;
+      }> = [];
+      const refreshHosts: Array<DeviceReadiness> = [];
+      for (const host of hosts.values()) {
+        const ready = yield* host.current;
+        if (
+          !ready ||
+          ready.devices.listOwnedEmulators === undefined ||
+          ready.devices.stopOwnedEmulator === undefined
+        ) {
+          continue;
+        }
+        const listing = yield* ready.devices.listOwnedEmulators();
+        if (listing.status !== "ok") {
+          yield* Effect.logWarning("Could not list owned Android emulators for idle cleanup", {
+            hostId: host.id,
+            detail: listing.detail,
+          });
+          continue;
+        }
+        const stopOwned = ready.devices.stopOwnedEmulator;
+        let stoppedOnHost = false;
+        for (const unit of listing.units) {
+          if (unit.threadId === undefined) continue;
+          const ownerThreadId = ThreadId.make(unit.threadId);
+          if (!(yield* isOwnerFinished(ownerThreadId))) continue;
+          const didStop = yield* lifecycleLock.withPermit(
+            Effect.gen(function* () {
+              const { state } = yield* SynchronizedRef.get(stateRef);
+              const deviceId = DeviceId.make(unit.serial);
+              if (
+                state.sessions.some(
+                  (session) =>
+                    session.hostId === host.id &&
+                    session.deviceId === deviceId &&
+                    session.threadId !== ownerThreadId,
+                )
+              ) {
+                return false;
+              }
+              if (!(yield* isOwnerFinished(ownerThreadId))) return false;
+              const ownerSessions = state.sessions.filter(
+                (session) =>
+                  session.hostId === host.id &&
+                  session.deviceId === deviceId &&
+                  session.threadId === ownerThreadId,
+              );
+              if (ready.releaseAgentSession) {
+                for (const session of ownerSessions) {
+                  const name = yield* agentDeviceSession(
+                    session.threadId,
+                    session.hostId,
+                    session.deviceId,
+                  ).pipe(Effect.provideService(Digest.Digest, digest));
+                  yield* ready
+                    .releaseAgentSession(name, session.deviceId)
+                    .pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning(
+                          "Could not release owner agent-device session before idle emulator stop",
+                          { hostId: host.id, deviceId, threadId: ownerThreadId, cause },
+                        ),
+                      ),
+                    );
+                }
+              }
+              const result = yield* stopOwned(unit);
+              if (result.status !== "stopped") {
+                if (result.status === "failed") {
+                  yield* Effect.logWarning("Could not stop idle owned Android emulator", {
+                    hostId: host.id,
+                    unit: unit.unit,
+                    serial: unit.serial,
+                    detail: result.detail,
+                  });
+                }
+                return false;
+              }
+              yield* publish((current) => ({
+                ...current,
+                sessions: current.sessions.filter((session) => !ownerSessions.includes(session)),
+                devices: current.devices.map((device) =>
+                  device.hostId === host.id && device.id === deviceId
+                    ? { ...device, booted: false }
+                    : device,
+                ),
+              }));
+              return true;
+            }),
+          );
+          if (didStop) {
+            stoppedOnHost = true;
+            stopped.push({ hostId: host.id, unit: unit.unit, serial: unit.serial });
+          }
+        }
+        if (stoppedOnHost) {
+          refreshHosts.push({ hostId: host.id, ...ready });
+        }
+      }
+      for (const ready of refreshHosts) {
+        yield* refreshAfterShutdown(ready, "android");
+      }
+      return stopped;
+    });
+
   const locate = <T extends { readonly hostId: DeviceHostId }>(
     state: DeviceServiceState,
     input: { readonly hostId?: DeviceHostId | undefined; readonly deviceId: DeviceId },
@@ -1664,6 +1787,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       sessionsForThread,
       agentClaims,
       releaseIdleClaim,
+      releaseOwnedIdleEmulators,
     }),
     setHostStatus,
     syncSettings,

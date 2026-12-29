@@ -42,6 +42,23 @@ function at(offsetMs: number): DateTime.Utc {
   return DateTime.makeUnsafe(NOW_MS + offsetMs);
 }
 
+describe("emulator owner completion", () => {
+  it("waits for settlement and pending work even after the visible turn has ended", () => {
+    const finished = ThreadSettlementService.emulatorOwnerFinished;
+    expect(finished(shell({ status: "completed" }))).toBe(false);
+    expect(finished(shell({ settledOverride: "settled" }))).toBe(true);
+    expect(finished(shell({ archivedAt: at(0) }))).toBe(true);
+    expect(finished(shell({ deletedAt: at(0) }))).toBe(true);
+    expect(finished(shell({ settledOverride: "settled", handoffBlocked: true }))).toBe(false);
+    expect(finished(shell({ settledOverride: "settled", activityRunStatus: "preparing" }))).toBe(
+      false,
+    );
+    expect(
+      finished(shell({ settledOverride: "settled", activeRunId: RunId.make("continued") })),
+    ).toBe(false);
+  });
+});
+
 type SettlementShell = OrchestrationV2ThreadShell &
   Pick<
     ProjectionStore.ProjectionSettlementCandidate,

@@ -729,5 +729,18 @@ export const makeDeviceHubOperations = (options: {
       );
 
   // serve-sim's start boots a simulator that is off and waits for its boot to finish.
-  return { list, boot, attach, shutdown, screenshot, fixedIdPlatforms: ["ios"] };
+  return {
+    list,
+    boot,
+    attach,
+    shutdown,
+    screenshot,
+    fixedIdPlatforms: ["ios"],
+    ...(options.emulatorUnits?.kind === "own"
+      ? {
+          listOwnedEmulators: options.emulatorUnits.listOwned,
+          stopOwnedEmulator: options.emulatorUnits.stopOwned,
+        }
+      : {}),
+  };
 };

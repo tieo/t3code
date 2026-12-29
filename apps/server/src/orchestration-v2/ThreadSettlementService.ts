@@ -1,6 +1,7 @@
 import {
   LAST_TURN_WAIT_HOLD_MS,
   backgroundTaskOwesWake,
+  backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   jobHoldsCompletion,
   isPullRequestWatchTask,
@@ -35,6 +36,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as DeviceService from "../device/DeviceService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import {
   ATTENTION_TURN_CHANGED_MESSAGE,
@@ -371,6 +373,31 @@ export function hasActionableNextStep(
   return ACTIONABLE_NEXT_STEP.test(thread.latestAssistantTextTail ?? "");
 }
 
+export function emulatorOwnerFinished(
+  owner: Pick<
+    OrchestrationV2ThreadShell,
+    | "activeRunId"
+    | "activityRunStatus"
+    | "archivedAt"
+    | "deletedAt"
+    | "handoffBlocked"
+    | "pendingBackgroundTasks"
+    | "pendingRuntimeRequest"
+    | "settledOverride"
+  >,
+): boolean {
+  return (
+    (owner.settledOverride === "settled" ||
+      owner.archivedAt !== null ||
+      owner.deletedAt !== null) &&
+    owner.activeRunId === null &&
+    owner.activityRunStatus == null &&
+    owner.handoffBlocked !== true &&
+    owner.pendingRuntimeRequest === null &&
+    !backgroundWorkHoldsCompletion(owner.pendingBackgroundTasks ?? [])
+  );
+}
+
 export function threadWaitSnoozeUntil(
   thread: ProjectionStore.ProjectionSettlementCandidate,
   nowMs: number,
@@ -626,6 +653,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const devices = yield* Effect.serviceOption(DeviceService.DeviceService);
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
   // a minute, so these threads' next lookup reads the host fresh.
   const shellClosedThreads = new Set<ThreadId>();
@@ -1639,6 +1667,54 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const isEmulatorOwnerFinished = Effect.fn("ThreadSettlementServiceV2.isEmulatorOwnerFinished")(
+    function* (threadId: ThreadId) {
+      const owner = yield* projections.getThreadShell(threadId);
+      if (owner === null) return false;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      if (threadHasQueuedTurnStart(owner, nowMs)) return false;
+      if (!emulatorOwnerFinished(owner)) return false;
+      const jobs = yield* projections.getThreadJobHolds(threadId);
+      return !jobs.some(jobHoldsCompletion);
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not check emulator owner state", {
+            threadId,
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as(false)),
+        ),
+      ),
+  );
+
+  let emulatorCleanupPending = false;
+  const emulatorCleanups = yield* makeDrainableWorker(() => {
+    emulatorCleanupPending = false;
+    return Option.match(devices, {
+      onNone: () => Effect.void,
+      onSome: (deviceService) =>
+        deviceService.releaseOwnedIdleEmulators(isEmulatorOwnerFinished).pipe(
+          Effect.asVoid,
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Releasing idle owned emulators failed", {
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+    });
+  });
+  const enqueueEmulatorCleanup = () =>
+    Option.isNone(devices)
+      ? Effect.void
+      : Effect.suspend(() => {
+          if (emulatorCleanupPending) return Effect.void;
+          emulatorCleanupPending = true;
+          return emulatorCleanups.enqueue(undefined);
+        });
+
   const isForegroundItem = makeForegroundWorkTracker();
   const processEvent = (event: OrchestrationV2DomainEvent) => {
     const foreground = isForegroundItem(event);
@@ -1648,6 +1724,7 @@ export const make = Effect.gen(function* () {
         return FiberMap.remove(deadlines, event.threadId).pipe(
           Effect.andThen(cleanUpSettledThread(event.threadId)),
           Effect.andThen(retryHeldSettleScripts),
+          Effect.andThen(enqueueEmulatorCleanup()),
           Effect.andThen(enqueueFullSweep()),
         );
       case "thread.archived":
@@ -1655,6 +1732,7 @@ export const make = Effect.gen(function* () {
         terminalHolds.delete(event.threadId);
         return FiberMap.remove(deadlines, event.threadId).pipe(
           Effect.andThen(retryHeldSettleScripts),
+          Effect.andThen(enqueueEmulatorCleanup()),
           Effect.andThen(enqueueFullSweep()),
         );
       case "thread.metadata-updated":
@@ -1670,7 +1748,7 @@ export const make = Effect.gen(function* () {
       case "thread.issue-synced":
       case "provider-session.detached":
       case "run.background-work-cancelled":
-        return enqueueThread(event.threadId);
+        return enqueueThread(event.threadId).pipe(Effect.andThen(enqueueEmulatorCleanup()));
       // Sweep only when the work can have ended: progress updates cannot settle anything.
       case "subagent.updated":
         return isOrchestrationV2WorkActive(event.payload.status)
@@ -1693,7 +1771,7 @@ export const make = Effect.gen(function* () {
           shellClosedThreads.add(event.threadId);
         }
         return !foreground && turnItemUpdateCanEndBackgroundWork(item)
-          ? enqueueThread(event.threadId)
+          ? enqueueThread(event.threadId).pipe(Effect.andThen(enqueueEmulatorCleanup()))
           : Effect.void;
       }
       case "provider-session.updated":
@@ -1733,7 +1811,26 @@ export const make = Effect.gen(function* () {
       }),
       (unsubscribe) => Effect.sync(unsubscribe),
     );
-    yield* forkParked(Stream.runForEach(releases, enqueueThread));
+    yield* forkParked(
+      Stream.runForEach(releases, (threadId) =>
+        enqueueThread(threadId).pipe(Effect.andThen(enqueueEmulatorCleanup())),
+      ),
+    );
+    if (Option.isSome(devices)) {
+      const deviceService = devices.value;
+      const initialDeviceState = yield* deviceService.state;
+      let previousSessions = initialDeviceState.sessions;
+      const deviceSubscription = yield* deviceService.subscribe;
+      yield* forkParked(
+        Stream.fromSubscription(deviceSubscription).pipe(
+          Stream.runForEach((next) => {
+            const retired = previousSessions.some((session) => !next.sessions.includes(session));
+            previousSessions = next.sessions;
+            return retired ? enqueueEmulatorCleanup() : Effect.void;
+          }),
+        ),
+      );
+    }
     const settingsChanges = yield* settingsService.subscribeChanges;
     const mergedPullRequests = yield* pullRequests.subscribeMerges;
     const events = orchestrator.streamReactorEvents("withTurnItems");
@@ -1746,6 +1843,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* forkParked(enqueueFullSweep());
+    yield* forkParked(enqueueEmulatorCleanup());
     yield* forkParked(
       Stream.runForEach(settingsChanges, (settings) => {
         const key = autoSettlementSettingsKey(settings);
@@ -1769,6 +1867,9 @@ export const make = Effect.gen(function* () {
 
   return {
     start,
-    drain: Effect.andThen(fullSweeps.drain, FiberSet.awaitEmpty(threadSweeps)),
+    drain: Effect.andThen(
+      fullSweeps.drain,
+      Effect.andThen(FiberSet.awaitEmpty(threadSweeps), emulatorCleanups.drain),
+    ),
   } satisfies ThreadSettlementServiceV2["Service"];
 });
