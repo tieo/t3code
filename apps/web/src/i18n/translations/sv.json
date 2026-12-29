@@ -2503,6 +2503,7 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Spara aktuell vy…",
   "339470bb57105486": "Vik enheten",
+  "339d87ba0cf03367": "Tidsgränsen för rösttranskribering överskreds. Försök igen.",
   "33a1468c910c1c59": "Tidsgränsen nåddes när sessionstoken för T3 Connect skulle hämtas.",
   "33a5b339776a29de": "Publicera agentaktivitet",
   "33b60e0f1fb5dd0a": "Ändra reläinställningar eller koppla från T3 Connect.",

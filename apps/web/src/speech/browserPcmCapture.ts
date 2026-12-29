@@ -280,7 +280,13 @@ export function createBrowserPcmCapture(
                 : translatableMessage(msg("Could not prepare voice transcription."))),
               cause,
             });
-            if (canStream()) input.onError(messageFromError(error));
+            const failureCode =
+              isVoiceTranscriptionError(cause) && cause.code === "unavailable"
+                ? "unavailable"
+                : isVoiceTranscriptionError(cause) && cause.code === "unsupported-locale"
+                  ? "language-unsupported"
+                  : "start-failed";
+            if (canStream()) input.onError({ ...messageFromError(error), code: failureCode });
             throw error;
           });
         void pending.catch(() => {});

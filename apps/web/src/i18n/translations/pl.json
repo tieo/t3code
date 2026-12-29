@@ -2709,6 +2709,7 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Zapisz bieżący widok…",
   "339470bb57105486": "Złóż urządzenie",
+  "339d87ba0cf03367": "Przekroczono limit czasu transkrypcji głosu. Spróbuj ponownie.",
   "33a1468c910c1c59": "Przekroczono limit czasu podczas uzyskiwania tokena sesji T3 Connect.",
   "33a5b339776a29de": "Publikuj aktywność agenta",
   "33b60e0f1fb5dd0a": "Aktualizowanie preferencji Relay lub odwiązywanie T3 Connect.",

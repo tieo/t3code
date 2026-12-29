@@ -38,6 +38,7 @@ import {
   forgetRecording,
   keepRecording,
   keptRecordingScope,
+  markKeptRecordingAttempt,
   releaseKeptRecording,
   takeKeptRecordings,
 } from "./keptRecordings";
@@ -176,7 +177,11 @@ export class VoiceInputSession {
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   /** Kept recordings waiting for their draft's editor, oldest first. */
-  private parked: Array<{ readonly uri: string; readonly ownerKey: string }> = [];
+  private parked: Array<{
+    readonly uri: string;
+    readonly ownerKey: string;
+    readonly attempts?: number;
+  }> = [];
   /** The last editor seen for each draft, so a kept recording can land in it. */
   private readonly offeredTargets = new Map<string, VoiceInputTarget>();
   private retryTimer: number | null = null;
@@ -330,7 +335,7 @@ export class VoiceInputSession {
         platform.deleteRecording(uri);
       },
       keepRecording: (uri, ownerKey) => {
-        const write = keepRecording(uri, ownerKey, scope);
+        const write = keepRecording(uri, ownerKey, scope).then(() => markKeptRecordingAttempt(uri));
         this.keeping.add(write);
         void write.finally(() => this.keeping.delete(write));
         this.onKeep?.();
@@ -446,18 +451,25 @@ export class VoiceInputSession {
     if (index < 0) return;
     const [next] = this.parked.splice(index, 1);
     const target = this.offeredTargets.get(next!.ownerKey)!;
-    if (!this.controller.restoreRecording(next!.uri, next!.ownerKey)) {
+    if (
+      !this.controller.restoreRecording(next!.uri, next!.ownerKey, {
+        failed: (next!.attempts ?? 0) >= 1,
+      })
+    ) {
       this.parked.unshift(next!);
       return;
     }
     this.target = target;
     this.publish({ ...this.snapshot, target });
-    void this.controller.start();
+    if ((next!.attempts ?? 0) < 1) {
+      void this.controller.start();
+    }
   }
 
   private scheduleRetry(): void {
     if (this.retryTimer !== null || this.disposed) return;
-    const delay = RETRY_DELAYS_MS[Math.min(this.retryAttempt, RETRY_DELAYS_MS.length - 1)]!;
+    if (this.retryAttempt >= RETRY_DELAYS_MS.length) return;
+    const delay = RETRY_DELAYS_MS[this.retryAttempt]!;
     this.retryAttempt += 1;
     this.retryTimer = window.setTimeout(() => {
       this.retryTimer = null;

@@ -1494,6 +1494,7 @@
   "3375e0b082bbf09f": "Rate T3 Code",
   "338147cdb95ab166": "Continue on another machine",
   "3399ff8d8652ca56": "Threads stay in their current lists.",
+  "339d87ba0cf03367": "Voice transcription timed out. Try again.",
   "33a1468c910c1c59": "Timed out obtaining the T3 Connect session token.",
   "33acdacef7e0371e": "Pulling latest changes",
   "33b3a991b631fde5": ["Open side chat ", ["title"]],

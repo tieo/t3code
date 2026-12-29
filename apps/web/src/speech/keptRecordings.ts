@@ -13,6 +13,8 @@ export type KeptRecording = {
   readonly ownerKey: string;
   readonly audio: Blob;
   readonly createdAt: number;
+  /** Number of failed or interrupted transcription attempts; prevents auto-retry loops on reload. */
+  readonly attempts?: number;
 };
 
 const DATABASE = "t3code-voice";
@@ -125,13 +127,32 @@ export function forgetRecording(uri: string): void {
     .finally(() => release(id));
 }
 
+/** Increments the attempt count of a kept recording so a subsequent reload does not auto-loop. */
+export function markKeptRecordingAttempt(uri: string): Promise<void> {
+  const id = idsByUri.get(uri);
+  if (id === undefined) return Promise.resolve();
+  return store("readwrite")
+    .then(async (recordings) => {
+      const existing = (await requestOf(recordings.get(id))) as KeptRecording | undefined;
+      if (!existing || forgotten.has(id)) return;
+      await requestOf(recordings.put({ ...existing, attempts: (existing.attempts ?? 0) + 1 }));
+    })
+    .catch((error: unknown) => {
+      reportClientError({ kind: "voice-recording-not-kept", error });
+    });
+}
+
 /**
  * Hands this page the recordings kept for `scope` that no page here holds yet, oldest first, each
  * as a blob URL that `forgetRecording` ends.
  */
-export async function takeKeptRecordings(
-  scope: string,
-): Promise<ReadonlyArray<{ readonly uri: string; readonly ownerKey: string }>> {
+export async function takeKeptRecordings(scope: string): Promise<
+  ReadonlyArray<{
+    readonly uri: string;
+    readonly ownerKey: string;
+    readonly attempts: number;
+  }>
+> {
   let records: KeptRecording[];
   try {
     records = await requestOf((await store("readonly")).getAll() as IDBRequest<KeptRecording[]>);
@@ -140,12 +161,16 @@ export async function takeKeptRecordings(
     return [];
   }
   const held = new Set(idsByUri.values());
-  const taken: Array<{ readonly uri: string; readonly ownerKey: string }> = [];
+  const taken: Array<{
+    readonly uri: string;
+    readonly ownerKey: string;
+    readonly attempts: number;
+  }> = [];
   for (const record of records.toSorted((a, b) => a.createdAt - b.createdAt)) {
     if (record.scope !== scope || held.has(record.id) || !(await hold(record.id))) continue;
     const uri = URL.createObjectURL(record.audio);
     idsByUri.set(uri, record.id);
-    taken.push({ uri, ownerKey: record.ownerKey });
+    taken.push({ uri, ownerKey: record.ownerKey, attempts: record.attempts ?? 0 });
   }
   return taken;
 }

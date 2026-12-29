@@ -43,6 +43,7 @@ import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environment
 import { VoiceTranscriptionError } from "./transcription.ts";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
+const TRANSCRIPTION_TIMEOUT_MS = 130_000;
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isCloudSpeechError = Schema.is(CloudSpeechError);
@@ -351,9 +352,9 @@ export const transcribeEnvironmentPcm = (
     group: "voice",
     prepared,
     method: "POST",
-    path: (urls) => urls.transcribe(),
     canSend,
-    timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
+    timeoutMs: TRANSCRIPTION_TIMEOUT_MS,
+    path: (urls) => urls.transcribe(),
     run: ({ client, headers }) =>
       client.transcribe({
         headers,

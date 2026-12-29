@@ -811,4 +811,84 @@ describe("a recording is never lost to a dropped connection", () => {
     expect(harness.commits.at(-1)?.text).toBe("hello fresh words");
     expect(harness.controller.currentState.phase).toBe("idle");
   });
+
+  // state:svc.lifecycle=running,restart-mid-action
+  it("exits transcribing with a retryable error when transcription times out and lets a retry run", async () => {
+    const hung = deferred<string>();
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockImplementationOnce((_uri, { signal }) => {
+        void signal;
+        return hung.promise;
+      })
+      .mockResolvedValueOnce("recovered after timeout");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      transcriptionTimeoutMs: 25,
+      getTranscriber: () => ({
+        prepare: async () => preparedTranscription(transcribe),
+      }),
+    });
+
+    await harness.controller.start();
+    await harness.controller.stop();
+
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorAction: "retry",
+      errorCode: "transcription-failed",
+    });
+    expect(harness.controller.hasRetainedRecording).toBe(true);
+    expect(harness.deleted).toEqual([]);
+
+    // Retry must not fail with voice-operation-busy even though the timed-out promise never settled.
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("idle");
+    expect(harness.commits.at(-1)?.text).toBe("hello recovered after timeout");
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+    hung.resolve("late");
+  });
+
+  it("immediately deletes retained audio when cancelled during a hung transcription", async () => {
+    const hung = deferred<string>();
+    const entered = deferred<AbortSignal>();
+    const harness = createHarness({
+      retryFailedRecording: true,
+      transcriptionTimeoutMs: 5_000,
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedTranscription((_uri, { signal }) => {
+            entered.resolve(signal);
+            return hung.promise;
+          }),
+      }),
+    });
+
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    const signal = await entered.promise;
+
+    harness.controller.cancel();
+    expect(signal.aborted).toBe(true);
+    expect(harness.controller.currentState.phase).toBe("idle");
+    expect(harness.controller.hasRetainedRecording).toBe(false);
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+
+    hung.resolve("late");
+    await stopping;
+  });
+
+  it("restores a previously failed recording in recoverable error state without auto-starting", () => {
+    const harness = createHarness({ retryFailedRecording: true });
+    expect(
+      harness.controller.restoreRecording("blob:kept-1", "environment:thread", { failed: true }),
+    ).toBe(true);
+    expect(harness.controller.hasRetainedRecording).toBe(true);
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorAction: "retry",
+      errorCode: "transcription-failed",
+    });
+    expect(harness.recorder.record).not.toHaveBeenCalled();
+  });
 });

@@ -2581,6 +2581,7 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Guardar vista actual…",
   "339470bb57105486": "Plegar dispositivo",
+  "339d87ba0cf03367": "La transcripción de voz agotó el tiempo de espera. Inténtalo de nuevo.",
   "33a1468c910c1c59": "Se agotó el tiempo al obtener el token de sesión de T3 Connect.",
   "33a5b339776a29de": "Publicar la actividad de los agentes",
   "33b60e0f1fb5dd0a": "Cambia las preferencias del relé o desvincula T3 Connect.",

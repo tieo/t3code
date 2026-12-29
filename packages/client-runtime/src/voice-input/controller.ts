@@ -130,6 +130,8 @@ export type VoiceInputControllerDependencies = {
   readonly deleteRecording: (uri: string) => void;
   /** Keep a recording whose transcription failed so the next start retries it without recording again. */
   readonly retryFailedRecording?: boolean;
+  /** Bounds how long a live-stream finish or upload transcription can stay in "transcribing". */
+  readonly transcriptionTimeoutMs?: number;
   /**
    * Stores a finished recording outside this controller (a database, a file) until it is
    * transcribed; `deleteRecording` ends that. Called before each transcription attempt, so a
@@ -313,8 +315,43 @@ type VoiceInputSession = {
   readonly release: () => void;
 };
 
+const DEFAULT_TRANSCRIPTION_TIMEOUT_MS = 120_000;
+const RELEASE_WAIT_TIMEOUT_MS = 5_000;
+
 let activeSession: VoiceInputSession | null = null;
 let activeTranscriptionOperation: Promise<unknown> | null = null;
+
+function transcriptionTimeoutError(): VoiceTranscriptionError {
+  return new VoiceTranscriptionError({
+    code: "transcription-failed",
+    ...translatableMessage(msg("Voice transcription timed out. Try again.")),
+  });
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  onTimeout?: () => void,
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
+  return new Promise<T>((resolve, reject) => {
+    // oxlint-disable-next-line effecttsgo/global-timers -- plain promise timeout outside an Effect runtime; cleared when the promise settles
+    const timer = setTimeout(() => {
+      onTimeout?.();
+      reject(transcriptionTimeoutError());
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
 
 function acquireSession(): VoiceInputSession | null {
   if (activeSession) return null;
@@ -334,17 +371,29 @@ function releaseSession(token: VoiceInputSession | null): void {
   }
 }
 
-async function runTranscriptionOperation<T>(operation: () => Promise<T>): Promise<T> {
+async function runTranscriptionOperation<T>(
+  operation: () => Promise<T>,
+  options?: { readonly timeoutMs?: number; readonly onTimeout?: () => void },
+): Promise<T> {
   if (activeTranscriptionOperation) {
     throw new Error("voice-operation-busy");
   }
 
   const promise = operation();
   activeTranscriptionOperation = promise;
+  const clear = () => {
+    if (activeTranscriptionOperation === promise) activeTranscriptionOperation = null;
+  };
   try {
+    if (options?.timeoutMs !== undefined) {
+      return await withTimeout(promise, options.timeoutMs, () => {
+        clear();
+        options.onTimeout?.();
+      });
+    }
     return await promise;
   } finally {
-    if (activeTranscriptionOperation === promise) activeTranscriptionOperation = null;
+    clear();
   }
 }
 
@@ -409,6 +458,7 @@ export class VoiceInputController {
   private capturedDraft: VoiceDraftSnapshot | null = null;
   private recordingUri: string | null = null;
   private readonly ownedRecordingUris = new Set<string>();
+  private readonly deletedDuringOperation = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
   /** The connection the current recording was prepared on was replaced. */
@@ -641,11 +691,18 @@ export class VoiceInputController {
   }
 
   /** Adopts a recording kept from an earlier page or session; the next start transcribes it. */
-  restoreRecording(uri: string, ownerKey: string): boolean {
+  restoreRecording(
+    uri: string,
+    ownerKey: string,
+    options?: { readonly failed?: boolean },
+  ): boolean {
     if (this.retryRecording || (this.state.phase !== "idle" && this.state.phase !== "error"))
       return false;
     this.retryRecording = { uri, ownerKey, transcription: null };
     this.ownedRecordingUris.add(uri);
+    if (options?.failed) {
+      this.setError(msg("Could not transcribe this recording."), "retry", "transcription-failed");
+    }
     return true;
   }
 
@@ -664,6 +721,8 @@ export class VoiceInputController {
         this.setState(IDLE_STATE);
         return;
       case "preparing":
+        this.retryRecording = null;
+        this.deleteOwnedRecordings();
         this.invalidateOperation();
         this.setState(IDLE_STATE);
         return;
@@ -672,6 +731,8 @@ export class VoiceInputController {
         return;
       case "transcribing":
       case "post-processing":
+        this.retryRecording = null;
+        this.deleteOwnedRecordings();
         this.invalidateOperation();
         this.setState(IDLE_STATE);
         return;
@@ -859,16 +920,26 @@ export class VoiceInputController {
 
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
+      const timeoutMs =
+        this.dependencies.transcriptionTimeoutMs ?? DEFAULT_TRANSCRIPTION_TIMEOUT_MS;
+      const abortOnTimeout = () => {
+        this.transcriptionAbortController?.abort();
+      };
       let transcript: string;
       try {
         let liveText: string | null = null;
         try {
-          const live = this.liveTranscription ? await this.liveTranscription : null;
+          const live = this.liveTranscription
+            ? await withTimeout(this.liveTranscription, timeoutMs, abortOnTimeout)
+            : null;
           if (live && "error" in live) throw live.error;
           liveText = live?.text ?? null;
           const stream = transcription.streaming;
           if (liveText === null && stream) {
-            liveText = await runTranscriptionOperation(() => stream.finish({ signal }));
+            liveText = await runTranscriptionOperation(() => stream.finish({ signal }), {
+              timeoutMs,
+              onTimeout: abortOnTimeout,
+            });
           }
         } catch (streamError) {
           if (!recordingUri || signal.aborted || !this.isCurrent(operationToken)) throw streamError;
@@ -876,8 +947,9 @@ export class VoiceInputController {
         }
         transcript =
           liveText ??
-          (await runTranscriptionOperation(() =>
-            transcription.transcribe(recordingUri!, { signal }),
+          (await runTranscriptionOperation(
+            () => transcription.transcribe(recordingUri!, { signal }),
+            { timeoutMs, onTimeout: abortOnTimeout },
           ));
       } catch (error) {
         if (this.isCurrent(operationToken)) {
@@ -890,6 +962,12 @@ export class VoiceInputController {
             // A connection that never got ready is prepared again by the retry.
             const prepared = errorCode(error) === "preparation-failed" ? null : transcription;
             this.retainForRetry(recordingUri, capturedDraft.ownerKey, prepared);
+          }
+          this.setFailure(transcriptionFailure(error), "retry");
+        } else if (this.isPhase("transcribing")) {
+          // Never leave the composer stranded on "Transcribing..." if invalidation did not transition phase.
+          if (recordingUri) {
+            this.retainForRetry(recordingUri, capturedDraft.ownerKey, null);
           }
           this.setFailure(transcriptionFailure(error), "retry");
         }
@@ -974,6 +1052,11 @@ export class VoiceInputController {
         const owner = this.capturedDraft?.ownerKey;
         if (uri && owner) this.retainForRetry(uri, owner, null);
         this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
+      } else if (this.isPhase("transcribing")) {
+        const uri = this.recordingUri;
+        const owner = this.capturedDraft?.ownerKey;
+        if (uri && owner) this.retainForRetry(uri, owner, null);
+        this.setError(msg("Could not finish voice recording."), "retry", "finish-failed");
       }
     } finally {
       this.finishing = false;
@@ -1002,10 +1085,13 @@ export class VoiceInputController {
         await this.dependencies.recorder.stop();
       } catch {}
     }
-    await this.liveTranscription;
-    this.liveTranscription = null;
+    if (this.liveTranscription) {
+      await withTimeout(this.liveTranscription, RELEASE_WAIT_TIMEOUT_MS).catch(() => undefined);
+      this.liveTranscription = null;
+    }
     this.recordingUri = null;
     this.deleteOwnedRecordings();
+    this.deletedDuringOperation.clear();
     await this.releaseAudioSession();
     releaseSession(this.sessionToken);
     this.sessionToken = null;
@@ -1019,7 +1105,8 @@ export class VoiceInputController {
 
   private deleteOwnedRecordings(): void {
     for (const uri of this.ownedRecordingUris) {
-      if (uri === this.retryRecording?.uri) continue;
+      if (uri === this.retryRecording?.uri || this.deletedDuringOperation.has(uri)) continue;
+      this.deletedDuringOperation.add(uri);
       try {
         this.dependencies.deleteRecording(uri);
       } catch {}
@@ -1051,6 +1138,10 @@ export class VoiceInputController {
 
   private isCurrent(operationToken: number): boolean {
     return operationToken === this.operationToken;
+  }
+
+  private isPhase(phase: VoiceInputPhase): boolean {
+    return this.state.phase === phase;
   }
 
   private setError(

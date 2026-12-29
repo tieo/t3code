@@ -2472,6 +2472,7 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Save current view…",
   "339470bb57105486": "Fold device",
+  "339d87ba0cf03367": "音声の文字起こしがタイムアウトしました。もう一度お試しください。",
   "33a1468c910c1c59": "Timed out obtaining the T3 Connect session token.",
   "33a5b339776a29de": "Publish agent activity",
   "33b60e0f1fb5dd0a": "Update relay preferences or unlink T3 Connect.",

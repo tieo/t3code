@@ -114,6 +114,7 @@ type SpeechControlsProps = {
   download?: DownloadProgress | undefined;
   onStart(): void;
   onStop(): void;
+  onCancel?: (() => void) | undefined;
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
   onPrewarm?: (() => void) | undefined;
 };
@@ -131,6 +132,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
+  const cancellable =
+    (phase === "preparing" || phase === "transcribing") && Boolean(props.onCancel);
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
   const retries =
     !props.rawAudio && phase === "error" && props.state.errorCode === "transcription-failed";
@@ -152,6 +155,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const showsShortcut = (idle || recording) && props.shortcutLabel;
   const onClick = () => {
     if (recording) props.onStop();
+    else if (cancellable) props.onCancel?.();
     else if (idle && !props.disabled) props.onStart();
   };
 
@@ -162,15 +166,15 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           type="button"
           size={props.size === "compact" ? "icon-xs" : "icon-sm"}
           variant="ghost"
-          aria-label={label}
+          aria-label={cancellable ? gt`Cancel` : label}
           aria-busy={!idle && !recording ? true : undefined}
-          aria-disabled={!idle && !recording ? true : undefined}
+          aria-disabled={!idle && !recording && !cancellable ? true : undefined}
           disabled={idle && props.disabled}
           onPointerDown={keepFocus}
           onPointerEnter={idle ? props.onPrewarm : undefined}
           onFocus={idle ? props.onPrewarm : undefined}
           onClick={onClick}
-          className="shrink-0"
+          className="group shrink-0"
         />
       }
       label={
@@ -179,11 +183,33 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             {label}
             {showsShortcut ? ` (${props.shortcutLabel})` : ""}
           </div>
-          {recording ? <div>{gt`Esc discards the recording`}</div> : null}
+          {recording ? (
+            <div>{gt`Esc discards the recording`}</div>
+          ) : cancellable ? (
+            <div>{gt`Cancel`}</div>
+          ) : null}
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {idle ? (
+        <MicIcon />
+      ) : recording ? (
+        <StopGlyph />
+      ) : cancellable ? (
+        <>
+          <Spinner
+            aria-hidden
+            size="sm"
+            className="group-hover:hidden group-focus-visible:hidden"
+          />
+          <XIcon
+            aria-hidden
+            className="hidden size-3.5 group-hover:block group-focus-visible:block"
+          />
+        </>
+      ) : (
+        <Spinner aria-hidden size="sm" />
+      )}
     </SharedTooltipTrigger>
   );
 }

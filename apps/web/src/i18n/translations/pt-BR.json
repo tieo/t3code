@@ -2562,6 +2562,7 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "3392a38671707f35": "Salvar visualização atual…",
   "339470bb57105486": "Dobrar o dispositivo",
+  "339d87ba0cf03367": "A transcrição de voz atingiu o tempo limite. Tente novamente.",
   "33a1468c910c1c59": "Tempo esgotado ao obter o token de sessão do T3 Connect.",
   "33a5b339776a29de": "Publicar atividade dos agentes",
   "33b60e0f1fb5dd0a": "Atualize as preferências do relay ou desvincule o T3 Connect.",
