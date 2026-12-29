@@ -11,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { expect, it } from "vite-plus/test";
 
-import { ancestorCgroupRoom, memoryGate } from "./lib/memory-gate.ts";
+import { ancestorCgroupLimits, ancestorCgroupRoom, memoryGate } from "./lib/memory-gate.ts";
 
 const check = (args: ReadonlyArray<string>, availableGiB: string) =>
   NodeChildProcess.spawnSync(
@@ -74,6 +74,9 @@ effectIt.effect("counts the room left in a shared parent slice, not only the job
     const procCgroup = path.join(root, "self-cgroup");
     yield* fs.writeFileString(procCgroup, "0::/batch.slice/job.scope\n");
     expect(yield* ancestorCgroupRoom(procCgroup, root)).toBe(3 * GiB);
+    yield* fs.writeFileString(path.join(root, "batch.slice", "memory.high"), `${13 * GiB}\n`);
+    expect(yield* ancestorCgroupLimits(procCgroup, root)).toEqual({ max: 3 * GiB, high: 2 * GiB });
+    expect(yield* ancestorCgroupRoom(procCgroup, root)).toBe(2 * GiB);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
