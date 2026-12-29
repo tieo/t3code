@@ -1539,6 +1539,45 @@ export const T3JobId = TrimmedNonEmptyString.check(Schema.isPattern(/^t3job-[0-9
 );
 export type T3JobId = typeof T3JobId.Type;
 
+export const ThreadTendingObservation = Schema.Struct({
+  generation: NonNegativeInt,
+  latestRunId: Schema.NullOr(RunId),
+  snooze: Schema.NullOr(
+    Schema.Struct({
+      reason: Schema.NullOr(TrimmedNonEmptyString),
+      since: Schema.NullOr(IsoDateTime),
+      until: IsoDateTime,
+    }),
+  ),
+});
+export type ThreadTendingObservation = typeof ThreadTendingObservation.Type;
+
+export const ThreadTendingInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: ThreadId,
+  operation: Schema.Union([
+    Schema.Struct({ action: Schema.Literal("observe") }),
+    Schema.Struct({
+      action: Schema.Literals(["unsnooze", "settle"]),
+      expected: ThreadTendingObservation,
+    }),
+    Schema.Struct({
+      action: Schema.Literal("resume"),
+      expected: ThreadTendingObservation,
+      receipt: Schema.Struct({ jobId: T3JobId, endedAt: IsoDateTime }),
+    }),
+  ]),
+});
+export type ThreadTendingInput = typeof ThreadTendingInput.Type;
+
+export const ThreadTendingResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("observed"), observation: ThreadTendingObservation }),
+  Schema.Struct({
+    status: Schema.Literals(["applied", "already_applied"]),
+    sequence: NonNegativeInt,
+  }),
+]);
+
 export const T3_JOB_DEFAULT_MAX_RUN_MINUTES = 360;
 export const T3_JOB_DEFAULT_EXECUTION_MINUTES = 120;
 const T3_JOB_MAX_RUN_MINUTES = 24 * 60;

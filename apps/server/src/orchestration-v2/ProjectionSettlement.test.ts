@@ -1072,6 +1072,96 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
   }).pipe(Effect.provide(layerSql)),
 );
 
+it.effect.each([
+  { name: "machine repeat count", previousRun: 171, failedRun: 172, kind: "result" },
+  { name: "machine repeat reminder", previousRun: 36, failedRun: 37, kind: "input" },
+] as const)(
+  "keeps earlier $kind attention when a $name receives a terminal stream failure",
+  ({ name, previousRun, failedRun, kind }) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* createThread(name);
+      const completedRunId = yield* createRun(threadId, "completed", previousRun);
+      const attention = {
+        runId: completedRunId,
+        sourceRunId: completedRunId,
+        kind,
+        summary: "Previous run needs review",
+      };
+      yield* store.apply({
+        id: EventId.make(`event:attention:${threadId}`),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: old,
+        payload: { ...(yield* store.getThread(threadId)), attention },
+      });
+      const runId = yield* createRun(threadId, "failed", failedRun);
+      const messageId = MessageId.make(`message:${runId}`);
+      yield* store.apply({
+        id: EventId.make(`event:${messageId}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          id: messageId,
+          threadId,
+          runId,
+          nodeId: null,
+          role: "user",
+          text: "Repeat finding from the scheduled monitor.",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "mcp",
+          createdAt: old,
+          updatedAt: old,
+        },
+      });
+
+      const failure = {
+        class: "unknown",
+        message: "The provider event stream closed unexpectedly.",
+        code: null,
+        retryable: null,
+      } as const;
+      yield* store.apply({
+        id: EventId.make(`event:failure:${runId}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: old,
+        payload: {
+          id: TurnItemId.make(`item:failure:${runId}`),
+          type: "error",
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: failedRun * 100,
+          status: "failed",
+          title: null,
+          startedAt: old,
+          completedAt: old,
+          updatedAt: old,
+          failure,
+        },
+      });
+
+      const shell = yield* store.getThreadShell(threadId);
+      assert.equal(shell?.status, "failed");
+      assert.equal(shell?.lastErrorClass, "unknown");
+      assert.deepEqual(shell?.attention, attention);
+      assert.deepEqual(shell?.unansweredMessageIds ?? [], []);
+      assert.isNull(shell?.pendingRuntimeRequest);
+      const [candidate] = yield* store.getSettlementCandidates(threadId);
+      assert.equal(candidate?.latestRunId, runId);
+      assert.equal(candidate?.humanPrompt, false);
+    }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect(
   "keeps failed human prompts visible across unrelated turns until answered, repeated or dismissed",
   () =>
@@ -1083,6 +1173,7 @@ it.effect(
         text: string,
         seconds: number,
         role: "user" | "assistant" = "user",
+        source?: "mobile",
       ) {
         const id = MessageId.make(role === "user" ? `message:${runId}` : `answer:${runId}`);
         const at = DateTime.add(old, { seconds });
@@ -1101,7 +1192,7 @@ it.effect(
             attachments: [],
             streaming: false,
             createdBy: role === "user" ? "user" : "agent",
-            creationSource: role === "user" ? "web" : "provider",
+            creationSource: source ?? (role === "user" ? "web" : "provider"),
             createdAt: at,
             updatedAt: at,
           },
@@ -1109,7 +1200,7 @@ it.effect(
         return id;
       });
       const first = yield* createRun(threadId, "failed", 233);
-      const question = yield* message(first, "What is the inbox?", 1);
+      const question = yield* message(first, "What is the inbox?", 1, "user", "mobile");
       const request = yield* message(
         yield* createRun(threadId, "failed", 234),
         "Share the tips",

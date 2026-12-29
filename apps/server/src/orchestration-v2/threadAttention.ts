@@ -69,6 +69,7 @@ export function decideThreadAttention(input: {
   readonly runId: RunId;
   readonly completedAtMs?: number;
   readonly human: boolean;
+  readonly hasHumanParticipation?: boolean | undefined;
   readonly text: string;
   readonly hasOutput: boolean;
   readonly declaration?: typeof ThreadAttentionDeclaration.Type | undefined;
@@ -123,8 +124,16 @@ export function decideThreadAttention(input: {
 
   if (vote === "result") {
     if (receipt) return current("maybe");
-    if (declaredSummary) return current("result", declaredSummary);
-    if (human || input.hasOutput) return current("result");
+    if (human || input.hasOutput) return current("result", declaredSummary);
+    // Automated/inter-agent turns without review output collapse into Maybe unless
+    // the thread has human participation and the reply explicitly asks for review.
+    if (
+      input.hasHumanParticipation !== false &&
+      declaredSummary &&
+      needsReview({ latestAssistantTextTail: text })
+    ) {
+      return current("result", declaredSummary);
+    }
     return current("maybe");
   }
 

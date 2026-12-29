@@ -1525,6 +1525,7 @@ describe("delegated limit recovery sweep", () => {
     expect(
       decideThreadAttention({
         ...receipt,
+        human: true,
         previous,
         text: "The second build is live.",
         declaration: { runId, vote: "result", summary: "The second build is live." },
@@ -1617,6 +1618,7 @@ describe("delegated limit recovery sweep", () => {
     expect(
       decideThreadAttention({
         ...repeated,
+        human: true,
         text: "No changes. The new tab is live.",
         declaration: { runId: previousId, vote: "result", summary: "The new tab is live." },
       }).kind,
@@ -1716,6 +1718,84 @@ describe("delegated limit recovery sweep", () => {
         hasOutput: false,
       }).kind,
     ).toBe("result");
+    // Inter-agent Done relays and automated check/job receipts without review output or
+    // an explicit review request collapse into Maybe even on human-participated threads.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Checked origin/main (bcbe0f18): d0aaa2b0 already has two concurrent verification commits on main. Sent confirmation directly to Neuland.",
+        hasOutput: false,
+        declaration: {
+          runId,
+          vote: "result",
+          summary:
+            "Confirmed d0aaa2b0 is already verified on origin/main by e6dd251b and 84773975 (verified.cjs exit 0) and notified [Neuland].",
+        },
+      }).kind,
+    ).toBe("maybe");
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Both items from where the thread stopped are now resolved and verified: interrupted waste/repeats alert routed to Codeguard.",
+        hasOutput: false,
+        declaration: {
+          runId,
+          vote: "result",
+          summary:
+            "Checked the interrupted waste/repeats alert (false positive; routed to Codeguard).",
+        },
+      }).kind,
+    ).toBe("maybe");
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Selective recovery is complete and verified against the live archive.",
+        hasOutput: false,
+        declaration: {
+          runId,
+          vote: "result",
+          summary: "All 476 selected House of Homelite threads are recovered and verified.",
+        },
+      }).kind,
+    ).toBe("maybe");
+    // Automated turns that explicitly ask for user review or produce review output stay result;
+    // structured input asks stay input.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Updated the tax loss review; ready for your review.",
+        hasOutput: false,
+        declaration: { runId, vote: "result", summary: "Updated the tax loss review." },
+      }),
+    ).toMatchObject({ kind: "result", summary: "Updated the tax loss review." });
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: false,
+        text: "Rendered the layout comparison mock.",
+        hasOutput: true,
+        declaration: { runId, vote: "result", summary: "Rendered the layout comparison mock." },
+      }),
+    ).toMatchObject({ kind: "result", summary: "Rendered the layout comparison mock." });
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: false,
+        text: "Confirm Thunderbird push folders on your phone.",
+        hasOutput: false,
+        declaration: { runId, vote: "input", summary: "Confirm Thunderbird push folders." },
+      }),
+    ).toMatchObject({ kind: "input", summary: "Confirm Thunderbird push folders." });
   });
 
   it.effect(
@@ -1883,6 +1963,186 @@ describe("delegated limit recovery sweep", () => {
           ),
         ),
       );
+    }),
+  );
+});
+
+describe("checkAutomationSettlement", () => {
+  const threadId = ThreadId.make("thread-automation");
+  const runId = RunId.make("run-automation");
+
+  const candidate = (
+    overrides: Partial<SettlementShell> = {},
+  ): ProjectionStore.ProjectionSettlementCandidate =>
+    shell({
+      id: threadId,
+      status: "completed",
+      latestRunId: runId,
+      latestRunCompletedAt: at(-60_000),
+      updatedAt: at(-60_000),
+      hasHumanParticipation: false,
+      ...overrides,
+    });
+
+  const assistant = (overrides: { readonly runId?: RunId; readonly text?: string } = {}) => ({
+    role: "assistant" as const,
+    createdBy: "agent" as const,
+    streaming: false,
+    text: overrides.text ?? "Health check passed.",
+    updatedAt: at(-60_000),
+    runId: overrides.runId ?? runId,
+    attachments: [] as const,
+  });
+
+  const check = (options: {
+    readonly candidate?: ProjectionStore.ProjectionSettlementCandidate;
+    readonly expectedRunId?: RunId;
+    readonly messages?: ReadonlyArray<ReturnType<typeof assistant>>;
+    readonly terminalActive?: boolean;
+  }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const candidates = options.candidate === undefined ? [] : [options.candidate];
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const layer = Layer.mergeAll(
+          NodeCrypto.layer,
+          NodeServices.layer,
+          ServerSettings.layerTest({}),
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            streamDomainEvents: Stream.empty,
+            streamReactorEvents: () => Stream.empty,
+            dispatch: (command: OrchestrationV2ServerCommand) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+              }),
+          } as unknown as Orchestrator.OrchestratorV2["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getSettlementCandidates: (id?: ThreadId) =>
+              Effect.succeed(
+                id === undefined ? candidates : candidates.filter((entry) => entry.id === id),
+              ),
+            getThreadShell: () => Effect.succeed(null),
+            getThreadJobHolds: () => Effect.succeed([]),
+            getLimitRecoveryCandidates: () => Effect.succeed([]),
+            getThreadsWithPullRequests: () => Effect.succeed([]),
+            hasRunInterruptRequest: () => Effect.succeed(false),
+            getThreadRecords: () => Effect.succeed({ messages: options.messages ?? [] }),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          Layer.succeed(ProjectStore.ProjectStoreV2, {
+            listShells: () => Effect.succeed([]),
+          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          Layer.succeed(GitManager.GitManager, {} as unknown as GitManager.GitManager["Service"]),
+          Layer.succeed(PullRequestService.PullRequestService, {
+            subscribeMerges: Effect.succeed(Stream.empty),
+            subscribeRefreshes: Stream.empty,
+          } as unknown as PullRequestService.PullRequestService["Service"]),
+          Layer.succeed(
+            RepositoryIdentityResolver.RepositoryIdentityResolver,
+            {} as unknown as RepositoryIdentityResolver.RepositoryIdentityResolver["Service"],
+          ),
+          Layer.succeed(TerminalManager.TerminalManager, {
+            hasActiveSubprocess: () => Effect.succeed(options.terminalActive ?? false),
+            subscribeMetadata: () => Effect.succeed(() => {}),
+          } as unknown as TerminalManager.TerminalManager["Service"]),
+          Layer.succeed(
+            ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+            {} as unknown as ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"],
+          ),
+          Layer.succeed(PendingSettleScripts.PendingSettleScripts, {
+            has: () => false,
+            isQueued: () => false,
+            isPersisted: () => Effect.succeed(false),
+            track: () => (effect) => effect,
+            unstarted: [],
+            enqueue: () => Effect.succeed(false),
+            settle: () => Effect.void,
+          }),
+        );
+        return yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.make;
+          return yield* service.checkAutomationSettlement(threadId, options.expectedRunId ?? runId);
+        }).pipe(Effect.provide(layer));
+      }),
+    );
+
+  it.effect("allows the expected run of a machine-only top-level thread", () =>
+    Effect.gen(function* () {
+      expect(yield* check({ candidate: candidate(), messages: [assistant()] })).toBe(true);
+    }),
+  );
+
+  it.effect("refuses an assistant result from another run", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* check({
+          candidate: candidate(),
+          messages: [assistant({ runId: RunId.make("run-earlier") })],
+        }),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("refuses when the latest run is not the expected run", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* check({
+          candidate: candidate(),
+          expectedRunId: RunId.make("run-other"),
+          messages: [assistant()],
+        }),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("refuses a decision question through the shared evidence gate", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* check({
+          candidate: candidate(),
+          messages: [assistant({ text: "Should I merge this now?" })],
+        }),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("refuses not-done evidence through the shared gate", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* check({
+          candidate: candidate(),
+          messages: [assistant({ text: "The work is not done yet." })],
+        }),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("refuses a delegated thread instead of taking the gate bypass", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* check({
+          candidate: candidate({
+            lineage: {
+              rootThreadId: ThreadId.make("thread-parent"),
+              parentThreadId: ThreadId.make("thread-parent"),
+              relationshipToParent: "subagent",
+            },
+          }),
+          messages: [assistant()],
+        }),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("refuses while a terminal subprocess is live", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* check({
+          candidate: candidate(),
+          messages: [assistant()],
+          terminalActive: true,
+        }),
+      ).toBe(false);
     }),
   );
 });

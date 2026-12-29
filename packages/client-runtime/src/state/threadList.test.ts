@@ -119,4 +119,39 @@ describe("partitionThreadList", () => {
       "running",
     ]);
   });
+
+  it("collapses 0-item idle agent/system threads into Maybe while keeping user drafts active", () => {
+    const idleAgent = shell("morning-wake-up", null) as unknown as Record<string, unknown>;
+    idleAgent.latestRun = null;
+    idleAgent.latestUserMessageAt = null;
+    idleAgent.latestUserAuthoredMessageAt = null;
+    idleAgent.source = { createdBy: "agent", pendingRuntimeRequest: null };
+
+    const idleSystem = shell("system-empty", null) as unknown as Record<string, unknown>;
+    idleSystem.latestRun = null;
+    idleSystem.latestUserMessageAt = null;
+    idleSystem.latestUserAuthoredMessageAt = null;
+    idleSystem.source = { createdBy: "system", pendingRuntimeRequest: null };
+
+    const userDraft = shell("user-draft", null) as unknown as Record<string, unknown>;
+    userDraft.latestRun = null;
+    userDraft.latestUserMessageAt = null;
+    userDraft.latestUserAuthoredMessageAt = null;
+    userDraft.source = { createdBy: "user", pendingRuntimeRequest: null };
+
+    const partition = partitionThreadList({
+      threads: [
+        idleAgent as unknown as EnvironmentThreadShell,
+        idleSystem as unknown as EnvironmentThreadShell,
+        userDraft as unknown as EnvironmentThreadShell,
+      ],
+      now: "2026-12-29T13:45:00.000Z",
+    });
+
+    expect(partition.maybeThreads.map((thread) => thread.id)).toEqual([
+      "morning-wake-up",
+      "system-empty",
+    ]);
+    expect(partition.activeThreads.map((thread) => thread.id)).toEqual(["user-draft"]);
+  });
 });

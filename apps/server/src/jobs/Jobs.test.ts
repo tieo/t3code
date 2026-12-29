@@ -358,6 +358,62 @@ it.effect("wakes once per completed job across restarts and retries", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("guarded tending accepts only a matching terminal job receipt", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const sql = yield* SqlClient.SqlClient;
+      const job = yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        receiptOnlyOnSuccess: true,
+      });
+      const clock = yield* DateTime.now;
+      const endedAt = DateTime.formatIso(clock);
+      const later = DateTime.formatIso(DateTime.add(clock, { minutes: 1 }));
+      const input = {
+        jobId: job.jobId,
+        endedAt,
+        threadId,
+        expected: {
+          generation: 1,
+          latestRunId: null,
+          snooze: { reason: "signal:job", since: endedAt, until: endedAt },
+        },
+      };
+      const running = yield* jobs.resumeFromReceipt(input).pipe(Effect.flip);
+      assert.equal(running._tag, "JobsError");
+      yield* sql`UPDATE t3_jobs SET state = 'exited', ended_at = ${endedAt}, exit_code = 0,
+        wake = 'none' WHERE job_id = ${job.jobId}`;
+      const silent = yield* jobs.resumeFromReceipt(input).pipe(Effect.flip);
+      assert.equal(silent._tag, "JobsError");
+      yield* sql`UPDATE t3_jobs SET state = 'timed_out', exit_code = 124, wake = 'pending',
+        wake_next_at = ${later} WHERE job_id = ${job.jobId}`;
+      const waiting = yield* jobs.resumeFromReceipt(input).pipe(Effect.flip);
+      assert.equal(waiting._tag, "JobsError");
+      yield* sql`UPDATE t3_jobs SET wake_next_at = ${endedAt} WHERE job_id = ${job.jobId}`;
+      const wrongTime = yield* jobs
+        .resumeFromReceipt({ ...input, endedAt: "2000-01-01T00:00:00.000Z" })
+        .pipe(Effect.flip);
+      assert.equal(wrongTime._tag, "JobsError");
+      const wrongThread = yield* jobs
+        .resumeFromReceipt({ ...input, threadId: ThreadId.make("thread:other-job-owner") })
+        .pipe(Effect.flip);
+      assert.equal(wrongThread._tag, "JobsError");
+      assert.isEmpty(dispatched);
+      yield* jobs.resumeFromReceipt(input);
+      yield* jobs.sweep;
+      assert.deepEqual(
+        dispatched.map((command) => command.commandId),
+        [`command:t3-job:${job.jobId}`],
+      );
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, launches: false })));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("defers a completed job's wake until server activation", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();
