@@ -6241,6 +6241,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // Only these start settles leave the message owed a redelivery: the breaker, the stale-start
+  // sweep, the start timeout, and process-loss terminalization, whose messages are defined
+  // beside those paths. Provider, usage-limit, and seat-move failures settle through their
+  // own holds and retries, so redelivering there would replay a message another mechanism
+  // already owns.
+  const startSettleRecoveryMessages = [
+    "T3 Code gave up starting this turn after it stopped making progress. Send the message again; if it keeps failing, check the server logs.",
+    "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.",
+  ] as const;
+  const isStartSettleRecoveryFailure = (message: string) =>
+    message.startsWith("start circuit breaker open") ||
+    message.startsWith("Provider turn start timed out after") ||
+    startSettleRecoveryMessages.some((candidate) => candidate === message);
+
   // A run that failed before it started (breaker settle, stale-start sweep, start timeout)
   // leaves its primary message marked handled without the provider ever seeing it. Redeliver
   // that message once as a queued follow-up of the failed run; the normal start gates decide
@@ -6249,11 +6263,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (threadId: ThreadId, run: OrchestrationV2Run) {
       if (run.status !== "failed" || run.startedAt !== null) return;
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) return;
-      const { runs, messages } = yield* projectionStore.getThreadRecords(
+      const shell = yield* projectionStore.getThreadShell(threadId);
+      if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return;
+      if (
+        shell.snoozedUntil !== undefined &&
+        shell.snoozedUntil !== null &&
+        DateTime.toEpochMillis(shell.snoozedUntil) > DateTime.toEpochMillis(yield* DateTime.now)
+      ) {
+        return;
+      }
+      const { runs, messages, turnItems } = yield* projectionStore.getThreadRecords(
         threadId,
-        ["runs", "messages"],
-        { messageIds: [run.userMessageId] },
+        ["runs", "messages", "turnItems"],
+        { messageIds: [run.userMessageId], turnItemRunIds: [run.id] },
       );
+      const startFailure = turnItems
+        .flatMap((item) => (item.type === "error" ? [item] : []))
+        .sort((left, right) => left.ordinal - right.ordinal)
+        .at(-1);
+      if (
+        startFailure === undefined ||
+        startFailure.title !== "Turn failed to start" ||
+        !isStartSettleRecoveryFailure(startFailure.failure.message)
+      ) {
+        return;
+      }
       const message = messages.find((candidate) => candidate.id === run.userMessageId);
       if (message === undefined || message.runId !== run.id) return;
       const sameMessageRuns = runs.filter(

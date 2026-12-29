@@ -6455,6 +6455,48 @@ it.effect("redelivers a never-started failed run's message once, and not when al
       createdBy: "user",
       creationSource: "web",
     });
+    const startFailureEvent = (
+      threadId: ThreadId,
+      run: {
+        id: RunId;
+        rootNodeId: NodeId | null;
+        providerInstanceId: ProviderInstanceId;
+        providerThreadId: ProviderThreadId | null;
+        ordinal: number;
+      },
+      suffix: string,
+    ) => ({
+      id: EventId.make(`failed-start-recovery-start-failure:${suffix}`),
+      type: "turn-item.updated" as const,
+      threadId,
+      runId: run.id,
+      nodeId: run.rootNodeId!,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`failed-start-recovery-start-failure:${suffix}`),
+        type: "error" as const,
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: run.ordinal * 100 + 50,
+        status: "failed" as const,
+        title: "Turn failed to start",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        failure: {
+          class: "provider_error" as const,
+          message: "start circuit breaker open: host red",
+          code: null,
+          retryable: null,
+        },
+      },
+    });
     const recoverRun = (yield* projections.getThreadProjection(recoverThreadId)).runs.find(
       (run) => run.userMessageId === recoverMessageId,
     )!;
@@ -6463,6 +6505,7 @@ it.effect("redelivers a never-started failed run's message once, and not when al
     yield* eventSink
       .write({
         events: [
+          startFailureEvent(recoverThreadId, recoverRun, "redeliver"),
           {
             id: EventId.make("failed-start-recovery-redeliver:failed"),
             type: "run.updated",
@@ -6550,6 +6593,7 @@ it.effect("redelivers a never-started failed run's message once, and not when al
     yield* eventSink
       .write({
         events: [
+          startFailureEvent(answeredThreadId, answeredRun, "answered"),
           {
             id: EventId.make("failed-start-recovery-answered:failed"),
             type: "run.updated",
