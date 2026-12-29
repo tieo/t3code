@@ -2536,21 +2536,12 @@ export const layerWithOptions = (
           const entries = [...(yield* Ref.get(sessions)).values()];
           const total = entries.reduce((sum, entry) => sum + estimate(entry), 0);
           if (total <= budget) return;
-          // A listening agent server pins past the idle cap above; the resident
-          // budget must not evict what the pin path explicitly protects.
-          const listeningProviderSessionIds = new Set<ProviderSessionId>();
-          for (const entry of entries) {
-            if (yield* hasListeningAgentServerFor(entry.attachedThreadIds)) {
-              listeningProviderSessionIds.add(entry.runtime.providerSessionId);
-            }
-          }
           const victim = entries
             .filter(
               (entry) =>
                 entry.busyTurns.size === 0 &&
                 entry.openScopes.size === 0 &&
                 entry.runtime.providerSessionId !== justOpened &&
-                !listeningProviderSessionIds.has(entry.runtime.providerSessionId) &&
                 !keptProviderSessionIds.has(entry.runtime.providerSessionId),
             )
             .sort(
@@ -2567,6 +2558,7 @@ export const layerWithOptions = (
             gracefulSubscribers: true,
             onlyIfRuntime: victim.runtime,
             keepIfBusyOrOpen: true,
+            keepIf: hasListeningAgentServerFor(victim.attachedThreadIds),
           }).pipe(Effect.ignoreCause);
           const stillLive = (yield* Ref.get(sessions)).get(sessionKey(victimId));
           if (stillLive?.runtime === victim.runtime) {
@@ -4931,6 +4923,9 @@ export const layerWithOptions = (
                 latestOpenGeneration.set(key, entry.openGeneration);
                 return updated;
               });
+              // Held from publication, not from return: the attach below yields, and a
+              // resident eviction must not take a session whose open has not returned.
+              yield* holdOpen(entry);
               yield* dropReservation;
               // Deletion plans and commits under this lock: it either sees this attachment and
               // detaches it, or committed first and this open must not outlive the thread.
@@ -4983,7 +4978,6 @@ export const layerWithOptions = (
               yield* enforceResidentBudget(input.providerSessionId).pipe(Effect.ignore);
               if (runtime.releaseOnNetworkChange)
                 entry.internetAddressByThread.set(input.threadId, yield* internetAddress);
-              yield* holdOpen(entry);
               return exposedRuntime;
             }),
           ),

@@ -4071,7 +4071,7 @@ it.effect(
         );
         assert.isTrue(yield* manager.isLive(first.providerSessionId));
 
-        // Opening the second session snapshots every session for the budget, then blocks
+        // Opening the second session selects an eviction candidate, then blocks
         // on the listening-server check below. Claim the first for a turn start in that
         // window: its snapshot still reads idle, its live entry is busy.
         yield* Ref.set(listeningArmed, true);
