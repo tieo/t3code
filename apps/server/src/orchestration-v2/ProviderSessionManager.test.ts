@@ -1576,106 +1576,108 @@ it.effect.each([false, true])(
     }),
 );
 
-it.effect("interrupts a provider turn silent for a full window and leaves a reporting turn alone", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-provider-session-manager-silent-turn");
-      const providerSessionId = idAllocator.derive.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-      });
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-      const providerThread = makeProviderThread({
-        idAllocator,
-        threadId,
-        providerSessionId,
-        now,
-      });
-      yield* eventSink.write({
-        events: [
-          {
-            id: yield* idAllocator.allocate.event({ threadId }),
-            type: "provider-thread.updated",
-            threadId,
-            driver: CODEX_DRIVER,
-            occurredAt: now,
-            payload: providerThread,
-          },
-        ],
-      });
-      const runtime = yield* manager.open({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      yield* runtime.resumeThread({ providerThread });
-      const subscription = yield* runtime.subscribeEvents!();
-      const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
-      assert.isDefined(adapterQueue);
-      const offerAndWait = (event: ProviderAdapter.ProviderAdapterEvent) =>
-        Effect.gen(function* () {
-          const seen = yield* subscription.events.pipe(
-            Stream.filter((candidate) => candidate.type === event.type),
-            Stream.runHead,
-            Effect.forkScoped,
-          );
-          yield* Queue.offer(adapterQueue!, event);
-          yield* Fiber.join(seen);
+it.effect(
+  "interrupts a provider turn silent for a full window and leaves a reporting turn alone",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-silent-turn");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
         });
-      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
-      const makeTurn = (nativeTurnId: string, ordinal: number) => ({
-        id: idAllocator.derive.providerTurn({ driver: CODEX_DRIVER, nativeTurnId }),
-        providerThreadId: providerThread.id,
-        nodeId: idAllocator.derive.rootNode({ runId }),
-        runAttemptId: null,
-        nativeTurnRef: null,
-        ordinal,
-        status: "running" as const,
-        startedAt: now,
-        completedAt: null,
-      });
-      const silentTurn = makeTurn("silent-turn", 1);
-      yield* offerAndWait({
-        type: "provider_turn.updated",
-        driver: CODEX_DRIVER,
-        threadId,
-        providerTurn: silentTurn,
-      });
-      yield* TestClock.adjust("29 minutes");
-      assert.equal((yield* Ref.get(state)).interruptCount, 0);
-      yield* TestClock.adjust("2 minutes");
-      assert.equal((yield* Ref.get(state)).interruptCount, 1);
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        const subscription = yield* runtime.subscribeEvents!();
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        const offerAndWait = (event: ProviderAdapter.ProviderAdapterEvent) =>
+          Effect.gen(function* () {
+            const seen = yield* subscription.events.pipe(
+              Stream.filter((candidate) => candidate.type === event.type),
+              Stream.runHead,
+              Effect.forkScoped,
+            );
+            yield* Queue.offer(adapterQueue!, event);
+            yield* Fiber.join(seen);
+          });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const makeTurn = (nativeTurnId: string, ordinal: number) => ({
+          id: idAllocator.derive.providerTurn({ driver: CODEX_DRIVER, nativeTurnId }),
+          providerThreadId: providerThread.id,
+          nodeId: idAllocator.derive.rootNode({ runId }),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal,
+          status: "running" as const,
+          startedAt: now,
+          completedAt: null,
+        });
+        const silentTurn = makeTurn("silent-turn", 1);
+        yield* offerAndWait({
+          type: "provider_turn.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          providerTurn: silentTurn,
+        });
+        yield* TestClock.adjust("29 minutes");
+        assert.equal((yield* Ref.get(state)).interruptCount, 0);
+        yield* TestClock.adjust("2 minutes");
+        assert.equal((yield* Ref.get(state)).interruptCount, 1);
 
-      // A turn that keeps reporting progress is never stopped, however long it runs.
-      const reportingTurn = makeTurn("reporting-turn", 2);
-      yield* offerAndWait({
-        type: "provider_turn.updated",
-        driver: CODEX_DRIVER,
-        threadId,
-        providerTurn: reportingTurn,
-      });
-      yield* TestClock.adjust("29 minutes");
-      yield* offerAndWait({
-        type: "provider_thread.updated",
-        driver: CODEX_DRIVER,
-        providerThread: { ...providerThread, updatedAt: now },
-      });
-      yield* TestClock.adjust("29 minutes");
-      assert.equal((yield* Ref.get(state)).interruptCount, 1);
-      // One full quiet window after the last progress stops it, exactly once.
-      yield* TestClock.adjust("2 minutes");
-      assert.equal((yield* Ref.get(state)).interruptCount, 2);
-      yield* TestClock.adjust("31 minutes");
-      assert.equal((yield* Ref.get(state)).interruptCount, 2);
-    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 10 * 60 * 60_000 })));
-  }),
+        // A turn that keeps reporting progress is never stopped, however long it runs.
+        const reportingTurn = makeTurn("reporting-turn", 2);
+        yield* offerAndWait({
+          type: "provider_turn.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          providerTurn: reportingTurn,
+        });
+        yield* TestClock.adjust("29 minutes");
+        yield* offerAndWait({
+          type: "provider_thread.updated",
+          driver: CODEX_DRIVER,
+          providerThread: { ...providerThread, updatedAt: now },
+        });
+        yield* TestClock.adjust("29 minutes");
+        assert.equal((yield* Ref.get(state)).interruptCount, 1);
+        // One full quiet window after the last progress stops it, exactly once.
+        yield* TestClock.adjust("2 minutes");
+        assert.equal((yield* Ref.get(state)).interruptCount, 2);
+        yield* TestClock.adjust("31 minutes");
+        assert.equal((yield* Ref.get(state)).interruptCount, 2);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 10 * 60 * 60_000 })));
+    }),
 );
 
 const NO_MAC = "00:00:00:00:00:00";

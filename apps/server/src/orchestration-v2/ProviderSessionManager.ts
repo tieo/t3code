@@ -4021,7 +4021,11 @@ export const layerWithOptions = (
             const item = event.turnItem;
             const providerTurnId = item.providerTurnId;
             const itemProviderThreadId = item.providerThreadId;
-            if (providerTurnId === null || itemProviderThreadId === null || itemProviderThreadId === undefined)
+            if (
+              providerTurnId === null ||
+              itemProviderThreadId === null ||
+              itemProviderThreadId === undefined
+            )
               return {};
             if (item.status === "running") {
               const existing = silentTurns.get(providerTurnId);

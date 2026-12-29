@@ -34,13 +34,19 @@ it("classifies only safety refusals as terminal for automated retries", () => {
   assert.isTrue(
     isSafetyRefusalProviderFailure({
       code: null,
-      message: "This request was blocked by our safety systems. Reason: Potentially unintended activity.",
+      message:
+        "This request was blocked by our safety systems. Reason: Potentially unintended activity.",
     }),
   );
   assert.isFalse(
-    isSafetyRefusalProviderFailure({ code: "responseStreamDisconnected", message: "connection lost" }),
+    isSafetyRefusalProviderFailure({
+      code: "responseStreamDisconnected",
+      message: "connection lost",
+    }),
   );
-  assert.isFalse(isSafetyRefusalProviderFailure({ code: "provider_failed", message: "Provider failed." }));
+  assert.isFalse(
+    isSafetyRefusalProviderFailure({ code: "provider_failed", message: "Provider failed." }),
+  );
   assert.isFalse(isSafetyRefusalProviderFailure(null));
   assert.isFalse(isSafetyRefusalProviderFailure(undefined));
 });
