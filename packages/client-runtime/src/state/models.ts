@@ -512,6 +512,8 @@ export function resolveThreadProviderStack(
 /**
  * Both shell and detail timers count from the activity-owning run's work
  * start, never last activity. A wake keeps the start of the work it continues.
+ * Waiting for a start is not work: a run that has not started (startedAt
+ * null) has no working start, however long ago it was requested.
  */
 export function resolveThreadWorkingStartedAt(input: {
   readonly latestRun: Pick<
@@ -525,7 +527,7 @@ export function resolveThreadWorkingStartedAt(input: {
   if (input.runtime?.activityStartedAt !== undefined) return valid(input.runtime.activityStartedAt);
   const run = input.latestRun;
   if (run?.completedAt === null && run.runId === input.runtime?.activeRunId) {
-    return valid(run.startedAt) ?? valid(run.requestedAt);
+    return valid(run.startedAt);
   }
   return null;
 }

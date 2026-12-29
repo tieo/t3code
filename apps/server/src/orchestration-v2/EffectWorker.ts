@@ -589,7 +589,8 @@ export const layerExecutorWithOptions = (
           deferred: true,
         });
       }
-      yield* clearStartDeferral(effect, runId);
+      // The run-visible deferral stays until the provider turn exists: clearing
+      // it here would blank the waiting reason if the start below defers again.
       const automaticWake = runMessage !== undefined && isAutomaticWakeMessage(runMessage);
       if (automaticWake) {
         const health = readHealth();
@@ -676,15 +677,14 @@ export const layerExecutorWithOptions = (
             deferred: true,
           });
         }
-        // Admitted past the wake caps: drop any wake deferral streak and its
-        // run-visible deferral, mirroring the pressure gate's clear.
+        // Admitted past the wake caps: drop the wake deferral streak. The
+        // run-visible deferral clears only once the provider turn starts.
         yield* Ref.update(wakeDeferrals, (counts) => {
           if (!counts.has(effect.id)) return counts;
           const updated = new Map(counts);
           updated.delete(effect.id);
           return updated;
         });
-        yield* clearStartDeferral(effect, runId);
       }
       const releaseWakeSlot = automaticWake
         ? Ref.update(wakeLimiter, releaseWakeBurstSlot)
@@ -693,6 +693,7 @@ export const layerExecutorWithOptions = (
         .start({ threadId: effect.threadId, runId, willRetry, launchSlot })
         .pipe(
           Effect.ensuring(releaseWakeSlot),
+          Effect.tap(() => clearStartDeferral(effect, runId)),
           Effect.tap(() => Ref.set(startBreaker, recordStartSuccess())),
           Effect.catchIf(
             (failure) => failure.admissionDeferred === true,

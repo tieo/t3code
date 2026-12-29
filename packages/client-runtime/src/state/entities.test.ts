@@ -262,6 +262,31 @@ describe("V2 client presentation", () => {
     }
   });
 
+  it("does not count waiting time as working time for a run that has not started", () => {
+    const runId = RunId.make("run-not-started");
+    const requestedAt = "2026-06-20T00:00:00.000Z";
+    // startedAt null (still deferring/starting) with a requestedAt long past:
+    // no working start exists, so the timer must not count from requestedAt.
+    expect(
+      resolveThreadWorkingStartedAt({
+        latestRun: { runId, requestedAt, startedAt: null, completedAt: null },
+        runtime: { activeRunId: runId, activityStartedAt: undefined },
+      }),
+    ).toBeNull();
+    // Neighboring control: once the run has started, its start counts.
+    expect(
+      resolveThreadWorkingStartedAt({
+        latestRun: {
+          runId,
+          requestedAt,
+          startedAt: "2026-06-20T00:16:36.000Z",
+          completedAt: null,
+        },
+        runtime: { activeRunId: runId, activityStartedAt: undefined },
+      }),
+    ).toBe("2026-06-20T00:16:36.000Z");
+  });
+
   it("parks waiting runtime for a post-settlement roster without hiding active running work", () => {
     const runId = RunId.make("run-background-presentation");
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
