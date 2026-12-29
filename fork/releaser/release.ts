@@ -366,7 +366,7 @@ const SUITE_COMMANDS: Record<
       "test:cached",
       "--",
       "--concurrency",
-      String(Math.max(BUILD_CPUS, NodeOS.availableParallelism())),
+      String(Math.min(BUILD_CPUS, NodeOS.availableParallelism())),
       "apps/server",
     ],
     root,
@@ -2518,12 +2518,9 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         ],
         running,
         waitSeconds: MAX_QUEUE_MINUTES * 60,
-        // Admission runs this after any wait for the leader and immediately before
-        // submit spawns remote-run (and before a shared result is accepted): a
-        // follower superseded while blocked must neither spawn nor share success.
-        // Dry runs keep the entry check's skip; the stopped checks and launch's
-        // own stopped check still apply. A probe error fails here rather than
-        // reading as marker absence.
+        // Recheck after leader wait and before remote-run spawns or shares success:
+        // a superseded follower must neither spawn nor share success; probe errors
+        // fail closed rather than reading as marker absence.
         assertEligible: async () => {
           if (stopped !== undefined) throw stopped;
           if (!dryRun && (await supersededOnWorker(workerHost))) {

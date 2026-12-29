@@ -1894,17 +1894,19 @@ it.effect(
               call: (tool, rawArgs) =>
                 Effect.gen(function* () {
                   if (tool !== "t3_thread_send") return yield* Effect.die(`unexpected ${tool}`);
-                  const receipt = yield* service.sendToThread(scope, rawArgs as never);
+                  const receipt = yield* service
+                    .sendToThread(scope, rawArgs as never)
+                    .pipe(
+                      Effect.mapError((error) => new AcpMcpBridgeError({ message: error.message })),
+                    );
                   options.capturedReceipts?.push({
                     messageId: receipt.messageId,
                     runId: receipt.runId,
                   });
                   if (options.dropResponse === true) {
-                    return yield* Effect.fail(
-                      new AcpMcpBridgeError({
-                        message: "Simulated dropped response after commit.",
-                      }),
-                    );
+                    return yield* new AcpMcpBridgeError({
+                      message: "Simulated dropped response after commit.",
+                    });
                   }
                   return { structuredContent: receipt };
                 }),
