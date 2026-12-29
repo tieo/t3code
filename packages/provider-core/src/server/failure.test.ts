@@ -22,9 +22,28 @@ import {
   MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
   ContextHandoffBudgetError,
   ContextHandoffBackgroundWorkError,
+  isSafetyRefusalProviderFailure,
 } from "./failure.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+
+it("classifies only safety refusals as terminal for automated retries", () => {
+  assert.isTrue(
+    isSafetyRefusalProviderFailure({ code: "misalignmentPolicyViolation", message: "blocked" }),
+  );
+  assert.isTrue(
+    isSafetyRefusalProviderFailure({
+      code: null,
+      message: "This request was blocked by our safety systems. Reason: Potentially unintended activity.",
+    }),
+  );
+  assert.isFalse(
+    isSafetyRefusalProviderFailure({ code: "responseStreamDisconnected", message: "connection lost" }),
+  );
+  assert.isFalse(isSafetyRefusalProviderFailure({ code: "provider_failed", message: "Provider failed." }));
+  assert.isFalse(isSafetyRefusalProviderFailure(null));
+  assert.isFalse(isSafetyRefusalProviderFailure(undefined));
+});
 
 it("redacts credentials and URL secrets from provider failures", () => {
   const failure = makeProviderFailure({

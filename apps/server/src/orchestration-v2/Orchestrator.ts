@@ -320,7 +320,10 @@ import type { ThreadJobHold } from "@t3tools/shared/orchestrationV2PendingBackgr
 import * as Clock from "effect/Clock";
 import * as Fiber from "effect/Fiber";
 import { type DelegateLimitHold, delegateLimitHold } from "./DelegatedLimitWait.ts";
-import { isOversizedProviderRequest } from "@t3tools/provider-core/server/failure";
+import {
+  isOversizedProviderRequest,
+  isSafetyRefusalProviderFailure,
+} from "@t3tools/provider-core/server/failure";
 import { asStartRetryItem, settleStartRetryItem, startRetryItemId } from "./StartRetry.ts";
 import {
   isJobResultMessage,
@@ -1326,6 +1329,7 @@ function trailingProviderFailures(
       failure.class === "validation_error" ||
       failure.class === "usage_limit" ||
       isOversizedProviderRequest(failure) ||
+      isSafetyRefusalProviderFailure(failure) ||
       isStoredSeatFailure(failure)
     )
       break;
@@ -3929,7 +3933,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? failedRun.id
           : options?.failedRunId;
       const latestFailure = latestRootProviderFailure(failedRun, projection.turnItems);
-      const oversized = isOversizedProviderRequest(latestFailure);
+      const oversized =
+        isOversizedProviderRequest(latestFailure) || isSafetyRefusalProviderFailure(latestFailure);
       const refusedSeat = isStoredSeatFailure(latestFailure);
       const sameRefusedModel =
         refusedSeat && failedRun?.modelSelection.model === modelSelection.model;
@@ -4008,6 +4013,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerFailed &&
           holdReason === "failure" &&
           !isOversizedProviderRequest(failure) &&
+          !isSafetyRefusalProviderFailure(failure) &&
           !isStoredSeatFailure(failure) &&
           failedRun !== null &&
           heldNow.length > 0
@@ -5764,6 +5770,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       held.length === 0 ||
       held.some((run) => run.queueHoldReason !== "failure" || run.queueRetryAt === undefined) ||
       isOversizedProviderRequest(latestRootProviderFailure(source, turnItems)) ||
+      isSafetyRefusalProviderFailure(latestRootProviderFailure(source, turnItems)) ||
       thread.archivedAt !== null ||
       thread.deletedAt !== null
     ) {
@@ -12124,6 +12131,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             !isProviderWakeRun(projection, latestRun)
               ? latestRun.status === "failed" &&
                 isOversizedProviderRequest(
+                  latestRootProviderFailure(latestRun, projection.turnItems),
+                ) ||
+                isSafetyRefusalProviderFailure(
                   latestRootProviderFailure(latestRun, projection.turnItems),
                 )
                 ? latestRun

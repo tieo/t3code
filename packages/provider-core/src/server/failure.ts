@@ -69,6 +69,23 @@ const REQUEST_TOO_LARGE_LIMIT = /^\s*Request too large \(max \d+\s*[KMG]i?B\)/iu
 const REQUEST_TOO_LARGE_MESSAGE =
   "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.";
 
+// A safety refusal is deterministic for the same request: retrying it fails identically,
+// so automated queue retries must stop and the refusal stands as the run's one answer.
+const SAFETY_REFUSAL_MESSAGE_PREFIX = "This request was blocked by our safety systems";
+
+export function isSafetyRefusalProviderFailure(
+  failure:
+    | { readonly code?: string | null; readonly message?: string | undefined }
+    | null
+    | undefined,
+): boolean {
+  const { code, message } = failure ?? {};
+  return (
+    code === "misalignmentPolicyViolation" ||
+    (message !== undefined && message.startsWith(SAFETY_REFUSAL_MESSAGE_PREFIX))
+  );
+}
+
 export function isOversizedProviderRequest(
   failure:
     | { readonly code?: string | null; readonly message?: string | undefined }

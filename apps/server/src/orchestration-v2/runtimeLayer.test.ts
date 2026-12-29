@@ -6065,6 +6065,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
+  // state:agent.session=running,queued
   it.effect.each([
     "no",
     "Stop",
@@ -6072,6 +6073,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     "restart continuation",
     "oversized queued",
     "oversized later",
+    "safety refusal",
   ] as const)(
     "retries a queue a provider failure held after 1, 5 and 15 minutes (ended by: %s)",
     (endedBy) =>
@@ -6103,6 +6105,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           worktreePath: process.cwd(),
         });
         const oversized = endedBy === "oversized queued" || endedBy === "oversized later";
+        const safety = endedBy === "safety refusal";
         const initialMessages = endedBy === "oversized later" ? [0] : [0, 1, 2, 3, 4];
         for (const index of initialMessages) {
           yield* orchestrator.dispatch({
@@ -6143,6 +6146,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const failAtProvider = Effect.fn("failAtProvider")(function* (
           runId: RunId,
           oversizedFailure = oversized,
+          safetyFailure = safety,
         ) {
           const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
             (candidate) => candidate.id === runId,
@@ -6176,10 +6180,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   updatedAt: now,
                   failure: {
                     class: "provider_error",
-                    message: oversizedFailure
-                      ? "Claude stopped: an image in the conversation could not be processed."
-                      : "Provider failed.",
-                    code: oversizedFailure ? "api_error_413" : "provider_failed",
+                    message: safetyFailure
+                      ? "This request was blocked by our safety systems. Reason: Potentially unintended activity."
+                      : oversizedFailure
+                        ? "Claude stopped: an image in the conversation could not be processed."
+                        : "Provider failed.",
+                    code: safetyFailure
+                      ? "misalignmentPolicyViolation"
+                      : oversizedFailure
+                        ? "api_error_413"
+                        : "provider_failed",
                     retryable: null,
                   },
                 },
@@ -6199,7 +6209,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           // The hold and its retry notice land in one write.
           if (endedBy === "oversized queued") {
             yield* Queue.take(heldRuns);
-          } else if (!oversizedFailure) {
+          } else if (!oversizedFailure && !safetyFailure) {
             while ((yield* Queue.take(noticedRunIds)) !== runId) {}
           }
           return { now, projection: yield* orchestrator.getThreadProjection(threadId) };
@@ -6238,8 +6248,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               })),
           });
         }
-        if (oversized) {
+        if (oversized || safety) {
           yield* failAtProvider(failedRunId);
+          if (safety) {
+            // The refusal stands as the failed run's one answer.
+            const afterSafety = yield* orchestrator.getThreadProjection(threadId);
+            const refusals = afterSafety.turnItems.filter(
+              (item) =>
+                item.type === "error" &&
+                item.runId === failedRunId &&
+                item.failure.code === "misalignmentPolicyViolation",
+            );
+            assert.lengthOf(refusals, 1);
+          }
           assert.isTrue(
             Option.isNone(yield* outbox.get(`effect:queue.failure-retry:${failedRunId}`)),
           );
