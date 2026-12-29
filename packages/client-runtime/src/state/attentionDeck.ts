@@ -166,12 +166,14 @@ export function attentionDeck(
     }
     if (thread.hasActionableProposedPlan) add("plan", preview);
     if (thread.settledOverride === "settled") continue;
+    // A failed agent wake has no human request. The server tracks unanswered user messages.
     if (
       latestRun?.status === "failed" &&
+      source.unansweredMessageIds?.length &&
       thread.runtime?.lastErrorClass !== "usage_limit" &&
       thread.runtime?.lastErrorClass !== "seat_unavailable"
     ) {
-      add("failure", thread.runtime?.lastError ?? preview);
+      add("failure", thread.title);
     } else if (source.attention && source.attention.runId === latestRun?.runId) {
       const attentionPreview = activeThreadAttentionSummary(thread)?.summary ?? preview;
       if (source.attention.kind === "result") add("result", attentionPreview);
@@ -226,6 +228,14 @@ export function createCardsAtoms(
       return Atom.make((get) => {
         const deck = get(source);
         const items = deck.items.map((card) => {
+          if (card.kind === "failure") {
+            const id = card.thread.source.unansweredMessageIds?.at(-1);
+            const row = get(sources.visibleTurnItemsAtom(card)).findLast(
+              ({ item }) => item.type === "user_message" && item.messageId === id,
+            );
+            const text = row?.item.type === "user_message" ? row.item.text.trim() : "";
+            return text ? { ...card, preview: text } : card;
+          }
           if ((card.kind !== "result" && card.kind !== "input") || card.preview !== card.title)
             return card;
           const answer = completedAnswer(card, get(sources.visibleTurnItemsAtom(card)));
