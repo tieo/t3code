@@ -26,6 +26,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import { T3JobId } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -49,6 +50,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import { tendingObservation, ThreadTendingGuard } from "./ThreadTendingState.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -4391,6 +4393,67 @@ it.effect("keeps a sidebar correction through replay and rejects a late declarat
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("guarded tending refuses stale and mismatched snoozes at the same clock tick", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:guarded-tending");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-guarded-tending"),
+      threadId,
+      projectId: ProjectId.make("project:guarded-tending"),
+      title: "Guarded tending",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const snooze = {
+      type: "thread.snooze",
+      threadId,
+      snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+      snoozeReason: "signal:job",
+    } as const;
+    const observe = Effect.gen(function* () {
+      const shell = yield* projections.getThreadShell(threadId);
+      assert.isNotNull(shell);
+      const generation = yield* eventSink.latestSequence({ threadId });
+      return tendingObservation(shell!, generation);
+    });
+    const wake = (id: string, expected: Effect.Success<typeof observe>) => {
+      const commandId = CommandId.make(id);
+      return orchestrator
+        .dispatch({ type: "thread.unsnooze", threadId, commandId })
+        .pipe(Effect.provideService(ThreadTendingGuard, { commandId, expected }));
+    };
+
+    yield* orchestrator.dispatch({ ...snooze, commandId: CommandId.make("original-snooze") });
+    const original = yield* observe;
+    yield* orchestrator.dispatch({ ...snooze, commandId: CommandId.make("replacement-snooze") });
+    const replacement = yield* observe;
+    assert.deepEqual(original.snooze, replacement.snooze);
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(wake("stale-wake", original))));
+    assert.deepEqual(yield* observe, replacement);
+    assert.isTrue(
+      Exit.isFailure(
+        yield* Effect.exit(
+          wake("wrong-reason", {
+            ...replacement,
+            snooze: { ...replacement.snooze!, reason: "wrong" },
+          }),
+        ),
+      ),
+    );
+    yield* wake("fresh-wake", replacement);
+    assert.isNull((yield* observe).snooze);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const jobReceiptCommand = (threadId: ThreadId, index: number) => {
   const jobId = "t3job-" + String(index).padStart(12, "0");
   const text = "T3 job " + jobId + " Full output: /logs/" + index;
@@ -4412,6 +4475,67 @@ const jobReceiptCommand = (threadId: ThreadId, index: number) => {
     creationSource: "server",
   } as const;
 };
+
+it.effect("guarded tending delivers one exact job wake across concurrent retries", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:guarded-job-wake");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:guarded-job-wake"));
+    const jobId = T3JobId.make("t3job-000000000005");
+    const now = yield* DateTime.now;
+    const command = jobReceiptCommand(threadId, 5);
+    const deliver = Effect.gen(function* () {
+      const shell = yield* projections.getThreadShell(threadId);
+      assert.isNotNull(shell);
+      const expected = tendingObservation(shell!, yield* eventSink.latestSequence({ threadId }));
+      return orchestrator.dispatch(command).pipe(
+        Effect.provideService(ThreadTendingGuard, {
+          commandId: command.commandId,
+          expected,
+          jobId,
+        }),
+      );
+    });
+    const guarded = yield* deliver;
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(guarded)));
+
+    yield* projections.apply({
+      id: EventId.make("guarded-job-wake:completed"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      threadId,
+      commandId: CommandId.make("guarded-job-snooze"),
+      snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+      snoozeReason: "signal:job",
+    });
+    yield* sql`CREATE TABLE t3_jobs (job_id TEXT, thread_id TEXT, label TEXT, state TEXT, wake TEXT, ended_at TEXT)`;
+    yield* sql`INSERT INTO t3_jobs VALUES (${jobId}, ${threadId}, NULL, 'exited', 'pending', ${DateTime.formatIso(now)})`;
+
+    const dispatch = yield* deliver;
+    const results = yield* Effect.all([dispatch, dispatch], { concurrency: "unbounded" });
+    assert.lengthOf(
+      results.filter((result) => result.replayed),
+      1,
+    );
+    assert.equal(results[0].sequence, results[1].sequence);
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.isNull(projection.thread.snoozedUntil);
+    assert.lengthOf(
+      projection.messages.filter((message) => message.id === command.messageId),
+      1,
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("recovers queued job receipts without crossing holds or changed settings", () =>
   Effect.gen(function* () {

@@ -245,6 +245,11 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import {
+  sameTendingObservation,
+  tendingObservation,
+  ThreadTendingGuard,
+} from "./ThreadTendingState.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   DispatchModeLimit,
@@ -23042,6 +23047,96 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
+  const assertTendingState = Effect.fn("OrchestratorV2.assertTendingState")(function* (
+    command: DispatchCommand,
+    guard: NonNullable<typeof ThreadTendingGuard.Service>,
+  ) {
+    const threadId = commandThreadId(command);
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const [shell, generation] = yield* Effect.all([
+      projectionStore.getThreadShell(threadId).pipe(mapDispatchError(command)),
+      eventSink.latestSequence({ threadId }).pipe(mapDispatchError(command)),
+    ]);
+    if (
+      shell === null ||
+      !sameTendingObservation(tendingObservation(shell, generation), guard.expected)
+    ) {
+      return yield* refuse("The thread changed since it was observed.");
+    }
+    const settling = command.type === "thread.auto-settle";
+    if (
+      shell.deletedAt !== null ||
+      shell.archivedAt !== null ||
+      shell.handoff?.state === "departing" ||
+      shell.handoff?.state === "departed" ||
+      shell.lineage.relationshipToParent === "subagent" ||
+      shell.pinnedAt != null ||
+      shell.settledOverride !== null ||
+      shell.settledAt !== null ||
+      (settling && (shell.autoSettleDisabledAt != null || shell.status !== "completed"))
+    ) {
+      return yield* refuse(
+        "The thread is closed, pinned, overridden, or ineligible for settlement.",
+      );
+    }
+    if (!settling && guard.expected.snooze === null) {
+      return yield* refuse("The thread has no matching snooze.");
+    }
+    const records = yield* loadSnoozeRecords(command);
+    if (
+      threadHasUnfinishedWork(records) ||
+      shell.activeRunId !== null ||
+      shell.blockedOnThreadWait ||
+      shell.pendingRuntimeRequest !== null ||
+      (shell.pendingGuestMessageCount ?? 0) > 0 ||
+      (shell.pendingBackgroundTasks?.length ?? 0) > 0 ||
+      (shell.unansweredMessageIds?.length ?? 0) > 0 ||
+      shell.hasActionableProposedPlan ||
+      (shell.lastResultAt != null &&
+        (shell.lastVisitedAt == null ||
+          DateTime.isGreaterThan(shell.lastResultAt, shell.lastVisitedAt)))
+    ) {
+      return yield* refuse("The thread still has active, queued, unanswered, or result work.");
+    }
+    if (protectsReview(shell.attention)) {
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const [candidate] = yield* projectionStore
+        .getSettlementCandidates(threadId)
+        .pipe(mapDispatchError(command));
+      const snoozedUntilMs =
+        shell.snoozedUntil == null ? 0 : DateTime.toEpochMillis(shell.snoozedUntil);
+      const dueAt = resultReadDueAt({
+        attention: shell.attention,
+        runId: shell.latestRunId,
+        completedAt: shell.latestRunCompletedAt,
+        lastVisitedAt: shell.lastVisitedAt,
+        openedAt: shell.opens?.openedAt,
+        wokeAtMs: Math.max(
+          records.thread.lastSnoozeWakeAt == null
+            ? 0
+            : DateTime.toEpochMillis(records.thread.lastSnoozeWakeAt),
+          snoozedUntilMs <= nowMs ? snoozedUntilMs : 0,
+        ),
+        text: candidate?.latestAssistantTextTail,
+      });
+      if (candidate === undefined || dueAt === null || dueAt > nowMs) {
+        return yield* refuse("The thread still needs the user's attention.");
+      }
+    }
+    const jobs = yield* projectionStore.getThreadJobHolds(threadId).pipe(mapDispatchError(command));
+    if (guard.jobId !== undefined && !jobs.some((job) => job.jobId === guard.jobId)) {
+      return yield* refuse("The job no longer owes this thread a wake.");
+    }
+    if (jobs.some((job) => job.running || job.jobId !== guard.jobId)) {
+      return yield* refuse("The thread has another unresolved job.");
+    }
+  });
+
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
    * subagents for a delete, side chats for an archive or unarchive.
@@ -23051,6 +23146,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     pendingRestartStop?: PendingRestartStop,
+    tendingGuard?: NonNullable<typeof ThreadTendingGuard.Service>,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
@@ -23092,11 +23188,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
     }
 
+    if (tendingGuard !== undefined) yield* assertTendingState(command, tendingGuard);
+
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
     // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
     // A steer follow-up takes its place first and starts the queue after it commits. A send that
     // beats the run-end reaction places the ended run's unread steers before it starts anything.
     if (
+      tendingGuard === undefined &&
       command.type === "message.dispatch" &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
@@ -23124,6 +23223,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
+      Effect.tap((planned) => {
+        if (tendingGuard === undefined) return Effect.void;
+        const applied =
+          command.type === "message.dispatch"
+            ? planned.events.some(
+                (event) =>
+                  event.type === "run.created" &&
+                  event.payload.userMessageId === command.messageId &&
+                  event.payload.queueHeld !== true,
+              )
+            : planned.events.length > 0;
+        return applied
+          ? Effect.void
+          : Effect.fail(
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "The guarded action could not be applied to this thread.",
+              }),
+            );
+      }),
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
@@ -23161,6 +23281,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
+          // A guarded refusal must leave the regular job wake free to retry.
+          if (tendingGuard !== undefined) return yield* cause;
           // Refusals depend on modes or an open question the user can change; a recorded rejection
           // would block the retry.
           if (
@@ -23649,6 +23771,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+    const guard = yield* ThreadTendingGuard;
+    const tendingGuard = guard?.commandId === command.commandId ? guard : undefined;
     // Releasing a held queue before the restart decision would resend what the provider got;
     // the sender's pending state shows the wait, which the shared read budget bounds.
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
@@ -23664,6 +23788,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
     if (
+      tendingGuard === undefined &&
       command.type === "message.dispatch" &&
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active")
@@ -23672,7 +23797,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command),
+      dispatchWithReceiptEffect(command, [], undefined, undefined, tendingGuard),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.

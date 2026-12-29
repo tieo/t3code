@@ -22,6 +22,8 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
+  ThreadTendingInput,
+  ThreadTendingResult,
   clampedPositiveInt,
 } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -45,6 +47,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadTending from "../../../orchestration-v2/ThreadTending.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import {
   OrchestratorMcpQueueCancelAllResult,
@@ -99,6 +102,19 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   ],
 })
   .annotate(Tool.Title, "Organize a thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true);
+
+const ThreadTendTool = Tool.make("t3_thread_tend", {
+  description:
+    "Apply guarded thread automation. Observe returns the exact thread generation, run, and snooze identity. Copy the observation into expected for unsnooze, resume, or settle. Resume also needs the terminal jobId and endedAt from t3_job_list. Settle requires the existing settlement evidence gate.",
+  parameters: ThreadTendingInput,
+  success: ThreadTendingResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [ThreadTending.ThreadTending],
+})
+  .annotate(Tool.Title, "Apply guarded thread automation")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, true);
 
@@ -340,6 +356,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
+  ThreadTendTool,
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,

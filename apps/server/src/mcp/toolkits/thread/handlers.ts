@@ -44,6 +44,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import * as ThreadTending from "../../../orchestration-v2/ThreadTending.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 /** Whether the instance's driver applies a thread's compaction window; null for an unknown instance. */
@@ -800,6 +801,22 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
       }),
     ),
+  ),
+  t3_thread_tend: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const tending = yield* ThreadTending.ThreadTending;
+        return yield* tending
+          .run(input)
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "ThreadTendingError" || error._tag === "JobsError"
+                ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
+                : dispatchFailure(error),
+            ),
+          );
+      }),
   ),
   t3_thread_organize: McpToolAccess.writesThreads(
     (input) => input.threadIds ?? [input.threadId],

@@ -277,6 +277,7 @@ import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
+import * as ThreadTending from "./orchestration-v2/ThreadTending.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
 import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
@@ -725,11 +726,13 @@ const layerOrchestrationApplication = Layer.merge(
   NativeChildWorkQuery.layer,
 ).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationV2Runtime));
 
-const layerThreadSettlementWorker = Layer.effectDiscard(
+const layerThreadSettlementWorker = Layer.effect(
+  ThreadTending.SettlementEvidence,
   Effect.gen(function* () {
     const jobs = yield* Jobs.Jobs;
     const service = yield* ThreadSettlementService.make;
     yield* service.start(jobs.releases);
+    return service.checkAutomationSettlement;
   }),
 ).pipe(Layer.provide(layerPullRequestService), Layer.provide(ProjectionStoreV2.layer));
 
@@ -1091,7 +1094,9 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
   ),
-  Layer.merge(McpHttpServer.layer, layerThreadSettlementWorker).pipe(
+  McpHttpServer.layer.pipe(
+    Layer.provide(ThreadTending.layer),
+    Layer.provide(layerThreadSettlementWorker),
     Layer.provide(RuntimeLayer.layerEventSink),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
