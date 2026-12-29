@@ -697,29 +697,49 @@ const make = Effect.gen(function* () {
       const executable = yield* previewBrowser.installed;
       if (Option.isNone(executable)) return undefined;
       const heights: Array<readonly [number, number]> = [];
+      let phase = "waiting for a browser slot";
+      let timedOut = false;
       const text = yield* launching(executable.value, (noSandbox) =>
-        HeadlessChrome.measureHtmlRender({
-          executable: executable.value,
-          noSandbox,
-          html,
-          widths: MEASURE_WIDTHS,
-          onHeight: (width, height) => heights.push([width, height]),
-          urlFragment: MEASURE_FRAGMENT,
-        }).pipe(Effect.provideContext(services)),
+        Effect.sync(() => {
+          phase = "starting browser";
+        }).pipe(
+          Effect.andThen(
+            HeadlessChrome.measureHtmlRender({
+              executable: executable.value,
+              noSandbox,
+              html,
+              widths: MEASURE_WIDTHS,
+              onHeight: (width, height) => heights.push([width, height]),
+              onPhase: (next) => {
+                phase = next;
+              },
+              urlFragment: MEASURE_FRAGMENT,
+            }).pipe(Effect.provideContext(services)),
+          ),
+        ),
       ).pipe(
         Effect.timeoutOrElse({
           duration: MEASURE_TIMEOUT,
-          orElse: () => {
-            // All widths can be ready while the optional text reply is still in flight.
-            if (heights.length === MEASURE_WIDTHS.length) return Effect.succeed("");
-            return Effect.fail(
-              new HeadlessChrome.HtmlRenderBrowserError({
-                reason: `measuring took longer than ${MEASURE_TIMEOUT}`,
-              }),
-            );
-          },
+          orElse: () =>
+            Effect.sync(() => {
+              timedOut = true;
+            }).pipe(Effect.as("")),
         }),
       );
+      if (timedOut && heights.length === 0) {
+        return yield* new HeadlessChrome.HtmlRenderBrowserError({
+          reason: `measuring took longer than ${MEASURE_TIMEOUT} while ${phase}`,
+        });
+      }
+      // Widths measured before the timeout still fit the frame; dropping them lost the
+      // whole sample set. All widths done means only the optional text read ran out.
+      if (timedOut && heights.length < MEASURE_WIDTHS.length) {
+        yield* Effect.logWarning("HTML render measurement timed out; keeping partial heights.", {
+          phase,
+          measuredWidths: heights.length,
+          requestedWidths: MEASURE_WIDTHS.length,
+        });
+      }
       return { heights: heights.toSorted(([left], [right]) => left - right), text };
     },
     Effect.catch((cause) =>
