@@ -1,3 +1,5 @@
+import { LegendList } from "@legendapp/list/react-native";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar";
 import { MessageAttachmentList } from "./ThreadFeed";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -17,15 +19,7 @@ import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
-import {
-  Modal,
-  FlatList,
-  Pressable,
-  Keyboard,
-  ScrollView,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Modal, Pressable, Keyboard, ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -202,7 +196,11 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
               onClose={() => setList(false)}
               closeAccessibilityLabel={gt`Close`}
             />
-            <FlatList
+            <LegendList
+              renderScrollComponent={NativeScrollView}
+              className="flex-1"
+              extraData={{ selectedKey: card?.key, m }}
+              estimatedItemSize={104}
               data={items}
               keyExtractor={(item) => item.key}
               contentContainerStyle={{ padding: 8, paddingBottom: bottom + 8 }}

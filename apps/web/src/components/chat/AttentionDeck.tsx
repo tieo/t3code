@@ -44,7 +44,7 @@ import {
   UserRoundIcon,
   XIcon,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -119,7 +119,7 @@ export default function AttentionDeckDialog({
   scope?: ScopedThreadRef;
   onClose: () => void;
 }) {
-  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
+  const deck = useAtomValue(cardsDeckAtom(scope));
   return <AttentionDeckView deck={deck} onClose={onClose} />;
 }
 
@@ -360,7 +360,7 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
                     {kind}
                   </span>
                   <span
-                    className="line-clamp-4 w-full text-sm leading-[19px] font-medium wrap-anywhere"
+                    className="line-clamp-4 w-full text-sm leading-4.75 font-medium wrap-anywhere"
                     dir="auto"
                   >
                     {label}
