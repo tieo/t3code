@@ -8,7 +8,7 @@ import {
   attentionCardPreview,
   cardKinds,
   attentionPage,
-  createAttentionTextAtom,
+  createAttentionBodyAtom,
   type AttentionCard,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -290,8 +290,24 @@ export function CardsScreen() {
 
 function ResultMarkdown({ card }: { card: AttentionCard }) {
   useAtomMount(environmentThreadDetails.threadAtom(card));
+  const m = useMessages();
+  const theme = useTheme();
   const body = useAtomValue(
-    useMemo(() => createAttentionTextAtom(card, environmentThreadDetails), [card]),
+    useMemo(() => createAttentionBodyAtom(card, environmentThreadDetails), [card]),
   );
-  return <MessageMarkdown threadRef={card} text={body} />;
+  if (body.status === "loading") {
+    return (
+      <Text fontSize={14} color={theme.secondary}>
+        {m(msg("Loading…"))}
+      </Text>
+    );
+  }
+  if (body.status === "missing") {
+    return (
+      <Text fontSize={14} color={theme.secondary}>
+        {m(msg("Message unavailable here. Open the thread to inspect it."))}
+      </Text>
+    );
+  }
+  return <MessageMarkdown threadRef={card} text={body.text} />;
 }

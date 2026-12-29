@@ -161,6 +161,7 @@
   "02ec80299165619d": [["count", "plural", { "one": [["count"], " leverantörsuppdatering misslyckades"], "other": [["count"], " leverantörsuppdateringar misslyckades"] }]],
   "02f1544098540869": "I kö",
   "02f1d50d9fd962cd": ["Öppna repot ", ["repository"]],
+  "02f762e32f9573f3": "Meddelandet är inte tillgängligt här. Öppna tråden för att se det.",
   "02f954df6654aca8": "Pullar de senaste ändringarna...",
   "03061f8b23d9e122": "Google-konto",
   "03076419aa017a3f": "Uppgifter som en modell lämnat till en annan",

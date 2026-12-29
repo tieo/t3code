@@ -332,6 +332,46 @@ export function reportSlowThreadSync(input: {
   );
 }
 
+const missingAttentionCardBodyReports = new Set<string>();
+
+/**
+ * Reports once per card key when an open attention card has no resolved message body after its
+ * thread projection loaded, so blank-card regressions reach GlitchTip with structural metadata.
+ */
+export function reportMissingAttentionCardBody(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly cardKey: string;
+  readonly cardKind: string;
+  readonly hasUnansweredMessageId: boolean;
+  readonly hasSourceRunId: boolean;
+  readonly messageCount: number;
+  readonly visibleItemCount: number;
+}): void {
+  if (installed === null || !installed.enabled()) return;
+  if (missingAttentionCardBodyReports.has(input.cardKey)) return;
+  missingAttentionCardBodyReports.add(input.cardKey);
+  installed.report(
+    {
+      kind: "cards-missing-body",
+      level: "error",
+      state: true,
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
+      message: `attention card (${input.cardKind}) rendered without resolved body after projection load`,
+      tags: {
+        thread: input.threadId,
+        cardKind: input.cardKind,
+        hasUnansweredMessageId: String(input.hasUnansweredMessageId),
+        hasSourceRunId: String(input.hasSourceRunId),
+        messageCount: String(input.messageCount),
+        visibleItemCount: String(input.visibleItemCount),
+      },
+      fingerprint: ["cards-missing-body", input.cardKind],
+    },
+    input.environmentId,
+  );
+}
+
 const isNotConnected = (error: unknown) =>
   typeof error === "object" &&
   error !== null &&

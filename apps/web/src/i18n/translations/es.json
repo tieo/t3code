@@ -165,6 +165,7 @@
   "02ec80299165619d": [["count", "plural", { "one": ["Falló ", ["count"], " actualización de proveedor"], "other": ["Fallaron ", ["count"], " actualizaciones de proveedores"] }]],
   "02f1544098540869": "En cola",
   "02f1d50d9fd962cd": ["Abrir el repositorio ", ["repository"]],
+  "02f762e32f9573f3": "Mensaje no disponible aquí. Abre el hilo para verlo.",
   "02f954df6654aca8": "Obteniendo los últimos cambios...",
   "03061f8b23d9e122": "Cuenta de Google",
   "03076419aa017a3f": "Tareas que cada modelo pasó a otro",

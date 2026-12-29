@@ -183,6 +183,7 @@
   "02ec80299165619d": [["count", "plural", { "few": [["count"], " aktualizacje dostawców nie powiodły się"], "many": [["count"], " aktualizacji dostawców nie powiodło się"], "one": [["count"], " aktualizacja dostawcy nie powiodła się"], "other": [["count"], " aktualizacji dostawców nie powiodło się"] }]],
   "02f1544098540869": "W kolejce",
   "02f1d50d9fd962cd": ["Otwórz repozytorium ", ["repository"]],
+  "02f762e32f9573f3": "Wiadomość jest tutaj niedostępna. Otwórz wątek, aby ją sprawdzić.",
   "02f954df6654aca8": "Pobieranie najnowszych zmian...",
   "03061f8b23d9e122": "Konto Google",
   "03076419aa017a3f": "Zadania przekazane między modelami",

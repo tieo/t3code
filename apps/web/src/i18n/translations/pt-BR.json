@@ -161,6 +161,7 @@
   "02ec80299165619d": [["count", "plural", { "one": [["count"], " atualização de provedor falhou"], "other": [["count"], " atualizações de provedores falharam"] }]],
   "02f1544098540869": "Na fila",
   "02f1d50d9fd962cd": ["Abrir o repositório ", ["repository"]],
+  "02f762e32f9573f3": "Mensagem indisponível aqui. Abra a thread para vê-la.",
   "02f954df6654aca8": "Fazendo pull das alterações mais recentes...",
   "03061f8b23d9e122": "Conta Google",
   "03076419aa017a3f": "Tarefas que um modelo passou a outro",

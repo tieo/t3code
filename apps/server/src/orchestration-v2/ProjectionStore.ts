@@ -7529,6 +7529,59 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE run.thread_id = ${threadId}
                     AND run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     AND message.thread_id = ${threadId}
+                  ${
+                    thread.attention?.sourceRunId !== undefined ||
+                    thread.attention?.runId !== undefined
+                      ? sql`
+                  UNION
+                  SELECT message.payload_json, message.created_at, message.message_id
+                  FROM json_each(${encodeIdList([
+                    ...new Set(
+                      [thread.attention.sourceRunId, thread.attention.runId].filter(
+                        (id): id is RunId => id !== undefined,
+                      ),
+                    ),
+                  ])}) AS target_run
+                  CROSS JOIN orchestration_v2_projection_messages AS message
+                    ON message.message_id = (
+                      SELECT candidate.message_id
+                      FROM orchestration_v2_projection_messages AS candidate
+                        INDEXED BY orchestration_v2_projection_messages_run_idx
+                      WHERE candidate.run_id = target_run.value
+                        AND candidate.thread_id = ${threadId}
+                        AND candidate.role = 'assistant'
+                        AND candidate.streaming = 0
+                      ORDER BY candidate.created_at DESC, candidate.message_id DESC
+                      LIMIT 1
+                    )
+                  WHERE message.thread_id = ${threadId}`
+                      : sql``
+                  }
+                  ${
+                    thread.settledOverride !== "settled"
+                      ? sql`
+                  UNION
+                  SELECT message.payload_json, message.created_at, message.message_id
+                  FROM orchestration_v2_projection_runs AS f
+                  JOIN orchestration_v2_projection_messages AS message
+                    ON message.message_id = json_extract(f.payload_json, '$.userMessageId')
+                    AND message.run_id = f.run_id
+                  WHERE f.thread_id = ${threadId}
+                    AND f.status = 'failed'
+                    AND COALESCE(f.completed_at, f.requested_at) > COALESCE(${thread.dismissedFailuresThrough ?? null}, '')
+                    AND message.thread_id = ${threadId}
+                    AND message.role = 'user'
+                    AND message.streaming = 0
+                    AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                    AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+                    AND (trim(json_extract(message.payload_json, '$.text')) <> '' OR json_array_length(message.payload_json, '$.attachments') > 0)
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_messages a
+                      WHERE a.run_id = f.run_id AND a.role = 'assistant' AND a.streaming = 0
+                        AND (trim(json_extract(a.payload_json, '$.text')) <> '' OR json_array_length(a.payload_json, '$.attachments') > 0)
+                    )`
+                      : sql``
+                  }
                 )
                 ORDER BY created_at ASC, message_id ASC
               `,
@@ -7767,6 +7820,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
           }
           if (latestRun !== undefined) latestAssistantRunIds.add(latestRun.id);
+          if (thread.attention?.sourceRunId !== undefined) {
+            latestAssistantRunIds.add(thread.attention.sourceRunId);
+          }
+          if (thread.attention?.runId !== undefined) {
+            latestAssistantRunIds.add(thread.attention.runId);
+          }
           const extraRunIdsForUserMessage = new Set<string>();
           for (const providerThread of providerThreads) {
             for (const task of providerThread.pendingBackgroundTasks ?? []) {
@@ -7843,6 +7902,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ORDER BY message.created_at ASC, message.message_id ASC
                     LIMIT 1
                   )
+                `);
+          }
+          if (thread.settledOverride !== "settled") {
+            branches.push(sql`
+                  SELECT message.payload_json, message.created_at, message.message_id
+                  FROM orchestration_v2_projection_runs AS f
+                  JOIN orchestration_v2_projection_messages AS message
+                    ON message.message_id = json_extract(f.payload_json, '$.userMessageId')
+                    AND message.run_id = f.run_id
+                  WHERE f.thread_id = ${threadId}
+                    AND f.status = 'failed'
+                    AND COALESCE(f.completed_at, f.requested_at) > COALESCE(${thread.dismissedFailuresThrough ?? null}, '')
+                    AND message.thread_id = ${threadId}
+                    AND message.role = 'user'
+                    AND message.streaming = 0
+                    AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                    AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+                    AND (trim(json_extract(message.payload_json, '$.text')) <> '' OR json_array_length(message.payload_json, '$.attachments') > 0)
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_messages a
+                      WHERE a.run_id = f.run_id AND a.role = 'assistant' AND a.streaming = 0
+                        AND (trim(json_extract(a.payload_json, '$.text')) <> '' OR json_array_length(a.payload_json, '$.attachments') > 0)
+                    )
                 `);
           }
           // Drive all per-run latest-assistant lookups through the run index so queued runs

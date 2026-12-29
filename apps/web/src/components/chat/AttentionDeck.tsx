@@ -13,7 +13,7 @@ import {
   attentionCardLabel,
   cardKinds,
   attentionPage,
-  createAttentionTextAtom,
+  createAttentionBodyAtom,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { nextMissingQuestion } from "@t3tools/client-runtime/state/pending-user-input";
@@ -412,7 +412,7 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
   const gt = useGT();
   const { thread, environmentId, threadId, questionIndex, requests, requestId } = card;
   const ref = { environmentId, threadId };
-  const text = useAtomValue(createAttentionTextAtom(card, environmentThreadDetails));
+  const body = useAtomValue(createAttentionBodyAtom(card, environmentThreadDetails));
   const activeEnvironment = useEnvironment(environmentId);
   const serverConfig = activeEnvironment?.serverConfig ?? null;
   const supportsQuestionAttachments = serverConfig != null;
@@ -620,9 +620,15 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
               respondingRequestIds={handlers.respondingRequestIds}
               onRespondToApproval={handlers.onRespondToApproval}
             />
+          ) : body.status === "loading" ? (
+            <div className="text-sm text-muted-foreground">{gt`Loading…`}</div>
+          ) : body.status === "missing" ? (
+            <div className="text-sm text-muted-foreground">
+              {gt`Message unavailable here. Open the thread to inspect it.`}
+            </div>
           ) : (
             <ChatMarkdown
-              text={text}
+              text={body.text}
               threadRef={ref}
               cwd={thread.worktreePath ?? undefined}
               lineBreaks

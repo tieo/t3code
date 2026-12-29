@@ -1273,6 +1273,20 @@ it.effect(
         return (yield* store.getThreadShell(threadId))?.unansweredMessageIds ?? [];
       });
       assert.deepEqual(yield* pending, [question, request]);
+      // state:svc.scale=one,beyond-limit
+      const prunedWindow = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: 1,
+        pruneOffWindowMessages: true,
+      });
+      const unprunedWindow = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: 1,
+      });
+      for (const windowed of [prunedWindow, unprunedWindow]) {
+        assert.isNotNull(windowed);
+        const messageIds = windowed.projection.messages.map((row) => row.id);
+        assert.isTrue(messageIds.includes(question));
+        assert.isTrue(messageIds.includes(request));
+      }
       const candidate = (yield* store.getSettlementCandidates()).find((row) => row.id === threadId);
       assert.isDefined(candidate);
       assert.deepEqual(candidate.unansweredMessageIds, [question, request]);

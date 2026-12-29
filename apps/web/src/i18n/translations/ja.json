@@ -159,6 +159,7 @@
   "02ec80299165619d": [["count", "plural", { "one": [["count"], " provider updates failed"], "other": [["count"], " provider updates failed"] }]],
   "02f1544098540869": "Queued",
   "02f1d50d9fd962cd": ["Open ", ["repository"], " repository"],
+  "02f762e32f9573f3": "ここではメッセージを表示できません。スレッドを開いて確認してください。",
   "02f954df6654aca8": "Pulling latest changes...",
   "03061f8b23d9e122": "Google account",
   "03076419aa017a3f": "モデルが別のモデルに渡したタスク",

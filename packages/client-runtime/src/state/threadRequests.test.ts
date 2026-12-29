@@ -2,9 +2,11 @@ import {
   attentionCardLabel,
   attentionDeck,
   attentionPage,
+  createAttentionBodyAtom,
   createAttentionCountAtom,
   createCardsAtoms,
 } from "./attentionDeck.ts";
+import { installClientErrorReporting } from "../errorReporting.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
@@ -827,6 +829,50 @@ it("includes a request for a reply without a runtime question and leaves routine
       "Check the screenshot",
       "Preview ready",
     ]);
+    const [missingFailure, resolvedFailure] = retained;
+    if (!missingFailure || !resolvedFailure) throw new Error("Missing failure cards");
+    expect(
+      registry.get(
+        createAttentionBodyAtom(resolvedFailure, {
+          quietThreadAtom: () => details,
+          visibleTurnItemsAtom: () => Atom.make(projection.visibleTurnItems),
+        }),
+      ),
+    ).toEqual({ text: "Check the screenshot", status: "ready" });
+    expect(
+      registry.get(
+        createAttentionBodyAtom(missingFailure, {
+          quietThreadAtom: () => Atom.make(null),
+          visibleTurnItemsAtom: () => Atom.make([]),
+        }),
+      ),
+    ).toEqual({ text: "", status: "loading" });
+    const reports: Array<{ kind: string; tags?: Readonly<Record<string, string>> | undefined }> =
+      [];
+    installClientErrorReporting({
+      enabled: () => true,
+      setActive: () => {},
+      observe: () => {},
+      report: (entry) => reports.push({ kind: entry.kind, tags: entry.tags }),
+    });
+    try {
+      const missingAtom = createAttentionBodyAtom(missingFailure, {
+        quietThreadAtom: () => details,
+        visibleTurnItemsAtom: () => Atom.make([]),
+      });
+      expect(registry.get(missingAtom)).toEqual({ text: "", status: "missing" });
+      expect(registry.get(missingAtom)).toEqual({ text: "", status: "missing" });
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.kind).toBe("cards-missing-body");
+      expect(reports[0]?.tags?.cardKind).toBe("failure");
+    } finally {
+      installClientErrorReporting({
+        enabled: () => false,
+        setActive: () => {},
+        observe: () => {},
+        report: () => {},
+      });
+    }
   } finally {
     registry.dispose();
   }

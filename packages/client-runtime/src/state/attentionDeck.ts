@@ -5,6 +5,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import { reportMissingAttentionCardBody } from "../errorReporting.ts";
 import type { EnvironmentThreadShell, EnvironmentThreadStructure } from "./models.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -219,7 +220,7 @@ export function createAttentionCountAtom(deckAtom: Atom.Atom<AttentionDeck>) {
 
 export function createCardsAtoms(
   sources: Omit<Parameters<typeof createAttentionDeckAtom>[0], "scope"> &
-    Parameters<typeof createAttentionTextAtom>[1],
+    Parameters<typeof createAttentionBodyAtom>[1],
 ) {
   const globalDeck = createAttentionDeckAtom(sources);
   return {
@@ -231,21 +232,20 @@ export function createCardsAtoms(
         const deck = get(source);
         const items = deck.items.map((card) => {
           if (card.kind === "failure") {
-            const id = card.unansweredMessageId;
-            const message = get(sources.quietThreadAtom(card))?.projection.messages.findLast(
-              (candidate) => candidate.id === id && candidate.role === "user",
+            const prompt = unansweredPromptText(
+              card,
+              get(sources.quietThreadAtom(card))?.projection.messages,
+              get(sources.visibleTurnItemsAtom(card)),
             );
-            const prompt = message?.text.trim();
-            if (prompt) return { ...card, preview: prompt };
-            const row = get(sources.visibleTurnItemsAtom(card)).findLast(
-              ({ item }) => item.type === "user_message" && item.messageId === id,
-            );
-            const text = row?.item.type === "user_message" ? row.item.text.trim() : "";
-            return text ? { ...card, preview: text } : card;
+            return prompt ? { ...card, preview: prompt } : card;
           }
           if ((card.kind !== "result" && card.kind !== "input") || card.preview !== card.title)
             return card;
-          const answer = completedAnswer(card, get(sources.visibleTurnItemsAtom(card)));
+          const answer = completedAnswer(
+            card,
+            get(sources.visibleTurnItemsAtom(card)),
+            get(sources.quietThreadAtom(card))?.projection.messages,
+          );
           const preview = answer?.trim().split(/\n\s*\n/, 1)[0];
           return preview ? { ...card, preview } : card;
         });
@@ -284,29 +284,102 @@ export function attentionPage(
   };
 }
 
-// A short shell preview may belong to a later receipt. Read just the selected run's answer.
-export function createAttentionTextAtom(
+export interface AttentionCardBody {
+  readonly text: string;
+  readonly status: "ready" | "loading" | "missing";
+}
+
+// A short shell preview may belong to a later receipt. Read just the selected run's answer,
+// and distinguish loading vs genuinely missing bodies so blank cards never fail silently.
+export function createAttentionBodyAtom(
   card: AttentionCard,
   details: {
+    readonly quietThreadAtom: (
+      ref: ScopedThreadRef,
+    ) => Atom.Atom<EnvironmentThreadStructure | null>;
     readonly visibleTurnItemsAtom: (
       ref: ScopedThreadRef,
     ) => Atom.Atom<OrchestrationV2ThreadProjection["visibleTurnItems"]>;
   },
-) {
-  if (card.kind !== "input" && card.kind !== "result") return Atom.make(card.preview);
+): Atom.Atom<AttentionCardBody> {
+  if (card.kind !== "failure" && card.kind !== "input" && card.kind !== "result") {
+    return Atom.make<AttentionCardBody>({ text: card.preview, status: "ready" });
+  }
   if (
     card.kind === "input" &&
     card.thread.pendingBackgroundTasks.some((task) => task.needsUserAction)
-  )
-    return Atom.make(card.preview);
-  return Atom.make(
-    (get) => completedAnswer(card, get(details.visibleTurnItemsAtom(card))) ?? card.preview,
-  ).pipe(Atom.setIdleTTL(0));
+  ) {
+    return Atom.make<AttentionCardBody>({ text: card.preview, status: "ready" });
+  }
+  return Atom.make<AttentionCardBody>((get) => {
+    const structure = get(details.quietThreadAtom(card));
+    const messages = structure?.projection.messages;
+    const items = get(details.visibleTurnItemsAtom(card));
+    const resolved =
+      card.kind === "failure"
+        ? unansweredPromptText(card, messages, items)
+        : completedAnswer(card, items, messages);
+    if (resolved) return { text: resolved, status: "ready" };
+    if (card.preview.trim().length > 0 && card.preview !== card.title) {
+      return { text: card.preview, status: "ready" };
+    }
+    if (structure === null) return { text: "", status: "loading" };
+    reportMissingAttentionCardBody({
+      environmentId: card.environmentId,
+      threadId: card.threadId,
+      cardKey: card.key,
+      cardKind: card.kind,
+      hasUnansweredMessageId: card.unansweredMessageId !== undefined,
+      hasSourceRunId:
+        (card.thread.source.attention?.sourceRunId ?? card.thread.source.attention?.runId) !==
+        undefined,
+      messageCount: messages?.length ?? 0,
+      visibleItemCount: items.length,
+    });
+    return { text: "", status: "missing" };
+  }).pipe(Atom.setIdleTTL(0));
+}
+
+export function createAttentionTextAtom(
+  card: AttentionCard,
+  details: Parameters<typeof createAttentionBodyAtom>[1],
+) {
+  const bodyAtom = createAttentionBodyAtom(card, details);
+  return Atom.make((get) => {
+    const body = get(bodyAtom);
+    return body.status === "ready" ? body.text : card.preview;
+  }).pipe(Atom.setIdleTTL(0));
+}
+
+function unansweredPromptText(
+  card: AttentionCard,
+  messages: OrchestrationV2ThreadProjection["messages"] | undefined,
+  items: OrchestrationV2ThreadProjection["visibleTurnItems"],
+): string | null {
+  const id = card.unansweredMessageId;
+  if (!id) return null;
+  const message = messages?.findLast(
+    (candidate) => candidate.id === id && candidate.role === "user",
+  );
+  if (message) {
+    const text = message.text.trim();
+    if (text) return text;
+    if (message.attachments && message.attachments.length > 0) {
+      return message.attachments.map((attachment) => attachment.name).join(", ");
+    }
+  }
+  const row = items.findLast(({ item }) => item.type === "user_message" && item.messageId === id);
+  if (row?.item.type === "user_message") {
+    const text = row.item.text.trim();
+    if (text) return text;
+  }
+  return null;
 }
 
 function completedAnswer(
   card: AttentionCard,
   items: OrchestrationV2ThreadProjection["visibleTurnItems"],
+  messages?: OrchestrationV2ThreadProjection["messages"],
 ) {
   const attention = card.thread.source.attention;
   const runId = attention?.sourceRunId ?? attention?.runId;
@@ -318,5 +391,13 @@ function completedAnswer(
       item.status === "completed" &&
       item.text.trim().length > 0,
   );
-  return row?.item.type === "assistant_message" ? row.item.text : null;
+  if (row?.item.type === "assistant_message") return row.item.text;
+  const message = messages?.findLast(
+    (candidate) =>
+      candidate.runId === runId &&
+      candidate.role === "assistant" &&
+      !candidate.streaming &&
+      candidate.text.trim().length > 0,
+  );
+  return message ? message.text : null;
 }

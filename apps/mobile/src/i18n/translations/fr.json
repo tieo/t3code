@@ -104,6 +104,7 @@
   "02e51bc910b0155a": "Every agent in this environment gets it.",
   "02ecdb6724c5e839": [["count", "plural", { "one": [["count"], " approuvé"], "other": [["count"], " approuvés"] }]],
   "02f1544098540869": "En file d’attente",
+  "02f762e32f9573f3": "Message indisponible ici. Ouvrez le fil pour le consulter.",
   "02fa63f2f6e7a6ab": [["count", "plural", { "one": "Choisissez un projet pour le fichier que vous avez partagé", "other": ["Choisissez un projet pour les ", ["count"], " fichiers que vous avez partagés"] }]],
   "0302492a8e7eef53": "Insérer une nouvelle ligne",
   "030538df41d600c2": ["Rouvrez cette ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }], " avant de la fusionner."],

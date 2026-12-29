@@ -165,6 +165,7 @@
   "02ec80299165619d": [["count", "plural", { "one": ["Échec de ", ["count"], " mise à jour de fournisseur"], "other": ["Échec de ", ["count"], " mises à jour de fournisseurs"] }]],
   "02f1544098540869": "En file d’attente",
   "02f1d50d9fd962cd": ["Ouvrir le dépôt ", ["repository"]],
+  "02f762e32f9573f3": "Message indisponible ici. Ouvrez le fil pour le consulter.",
   "02f954df6654aca8": "Récupération des dernières modifications...",
   "03061f8b23d9e122": "Compte Google",
   "03076419aa017a3f": "Tâches confiées par un modèle à un autre",

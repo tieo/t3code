@@ -122,6 +122,7 @@
   "02e51bc910b0155a": "Every agent in this environment gets it.",
   "02ecdb6724c5e839": [["count", "plural", { "one": [["count"], " zatwierdził"], "other": [["count"], " zatwierdziło"] }]],
   "02f1544098540869": "W kolejce",
+  "02f762e32f9573f3": "Wiadomość jest tutaj niedostępna. Otwórz wątek, aby ją sprawdzić.",
   "02fa63f2f6e7a6ab": [["count", "plural", { "other": ["Wybierz projekt dla ", ["count"], " udostępnionych plików"] }]],
   "0302492a8e7eef53": "Wstaw nową linię",
   "030538df41d600c2": ["Otwórz ponownie ten ", ["term", "select", { "cr": "zgłoszenie zmiany", "mr": "merge request", "other": "pull request" }], " przed scaleniem."],

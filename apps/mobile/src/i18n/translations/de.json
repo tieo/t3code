@@ -111,6 +111,7 @@
   "02e51bc910b0155a": "Every agent in this environment gets it.",
   "02ecdb6724c5e839": [["count", "plural", { "one": [["count"], " genehmigt"], "other": [["count"], " genehmigt"] }]],
   "02f1544098540869": "In der Warteschlange",
+  "02f762e32f9573f3": "Nachricht hier nicht verfügbar. Öffne den Thread, um sie anzusehen.",
   "02fa63f2f6e7a6ab": [["count", "plural", { "one": ["Wähle ein Projekt für die ", ["count"], " geteilte Datei"], "other": ["Wähle ein Projekt für die ", ["count"], " geteilten Dateien"] }]],
   "0302492a8e7eef53": "Neue Zeile einfügen",
   "030538df41d600c2": [["term", "select", { "cr": "Öffne diese Änderungsanfrage vor dem Mergen wieder.", "mr": "Öffne diesen Merge Request vor dem Mergen wieder.", "other": "Öffne diesen Pull Request vor dem Mergen wieder." }]],

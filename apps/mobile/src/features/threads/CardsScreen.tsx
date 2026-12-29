@@ -10,7 +10,7 @@ import {
   attentionCardPreview,
   cardKinds,
   attentionPage,
-  createAttentionTextAtom,
+  createAttentionBodyAtom,
   type AttentionCard,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -333,7 +333,7 @@ function CardBody({
   const question = requests.activePendingUserInput;
   const approval = card.requests?.approvals.find((item) => item.requestId === card.requestId);
   const body = useAtomValue(
-    useMemo(() => createAttentionTextAtom(card, environmentThreadDetails), [card]),
+    useMemo(() => createAttentionBodyAtom(card, environmentThreadDetails), [card]),
   );
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const selection = useThreadSelection(card);
@@ -410,9 +410,15 @@ function CardBody({
               respondingApprovalId={requests.respondingApprovalId}
               onRespond={requests.onRespondToApproval}
             />
+          ) : body.status === "loading" ? (
+            <Text className="text-sm text-foreground-secondary">{gt`Loading…`}</Text>
+          ) : body.status === "missing" ? (
+            <Text className="text-sm text-foreground-secondary">
+              {gt`Message unavailable here. Open the thread to inspect it.`}
+            </Text>
           ) : (
             <CardMarkdown
-              markdown={body}
+              markdown={body.text}
               environmentId={card.environmentId}
               threadId={card.threadId}
               workspaceRoot={card.thread.worktreePath ?? project?.workspaceRoot ?? null}

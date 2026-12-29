@@ -100,6 +100,7 @@
   "02e51bc910b0155a": "Every agent in this environment gets it.",
   "02ecdb6724c5e839": [["count", "plural", { "one": [["count"], " aprovou"], "other": [["count"], " aprovaram"] }]],
   "02f1544098540869": "Na fila",
+  "02f762e32f9573f3": "Mensagem indisponível aqui. Abra a thread para vê-la.",
   "02fa63f2f6e7a6ab": [["count", "plural", { "one": "Escolha um projeto para o arquivo que você compartilhou", "other": ["Escolha um projeto para os ", ["count"], " arquivos que você compartilhou"] }]],
   "0302492a8e7eef53": "Inserir nova linha",
   "030538df41d600c2": ["Reabra ", ["term", "select", { "cr": "esta solicitação de alteração", "mr": "este merge request", "other": "este pull request" }], " antes de mesclar."],
