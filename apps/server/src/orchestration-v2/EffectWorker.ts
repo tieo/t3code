@@ -565,39 +565,31 @@ export const layerExecutorWithOptions = (
         updated.delete(effect.id);
         return updated;
       });
-      yield* clearStartDeferral(effect, runId);
       const refusal = yield* breakerRefusalNow;
-      if (refusal !== null) {
-        yield* Effect.logWarning("Refusing provider turn start: circuit breaker open", {
-          effectId: effect.id,
-          runId,
-          refusal,
-        });
-        if (!willRetry) {
-          // Last attempt: waiting out the breaker would loop this run in `starting` forever,
-          // one refusal a minute. Settle it by the durable run ids instead.
-          const durableRun = yield* projectionStore.getRun(effect.threadId, runId);
-          if (
-            durableRun?.status === "starting" &&
-            durableRun.activeAttemptId !== null &&
-            durableRun.rootNodeId !== null
-          ) {
-            return yield* providerTurnStart.failStartingRun({
-              threadId: effect.threadId,
-              runId,
-              attemptId: durableRun.activeAttemptId,
-              rootNodeId: durableRun.rootNodeId,
-              message: refusal,
-            });
-          }
+      // A direct human start is exempt from ordinary pressure holds. Its breaker
+      // hold survives a restart even though the in-memory breaker does not.
+      const priorHold = Option.getOrUndefined(runRow)?.startDeferral;
+      const recovering =
+        runMessage?.createdBy === "user" &&
+        runMessage.scheduledTaskId === undefined &&
+        priorHold?.reason === "pressure_hold";
+      const remaining = recovering ? DateTime.toEpochMillis(priorHold.retryAt) - nowForAgeMs : 0;
+      if (refusal !== null || (recovering && (remaining > 0 || readHealth().saturated))) {
+        const retryDelayMs = remaining > 0 ? remaining : START_BREAKER_RETRY_DELAY_MS;
+        // A refusal never reached the provider. Keep the same outbox entry and
+        // its carried job results without spending a provider attempt.
+        if (remaining <= 0) {
+          yield* writeStartDeferral(effect, runId, "pressure_hold", retryDelayMs, nowForAgeMs);
         }
         return yield* new OrchestrationEffectExecutionError({
           effectId: effect.id,
           effectType: effect.request.type,
-          cause: refusal,
-          retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
+          cause: refusal ?? "Waiting for host recovery.",
+          retryDelayMs,
+          deferred: true,
         });
       }
+      yield* clearStartDeferral(effect, runId);
       const automaticWake = runMessage !== undefined && isAutomaticWakeMessage(runMessage);
       if (automaticWake) {
         const health = readHealth();
@@ -2236,21 +2228,13 @@ export const sweepStaleStarts = Effect.gen(function* () {
 
 const SILENT_RUNNING_AFTER = Duration.minutes(30);
 
-/**
- * A run whose provider turn was never assigned and that produced no item after it started
- * is orphaned: no provider event watch can arm for it, and its queue waits behind it
- * forever. Recover it through the same run.interrupt settle a manual exact interrupt
- * uses, with a deterministic command id per run so the recovery fires exactly once.
- * Runs with an assigned provider turn (covered by the session silent-turn watch) or any
- * post-start item (a healthy long turn still reporting) are left alone.
- */
+// The session watch needs a provider turn. Without one or any post-start activity,
+// a deterministic interrupt lets the queue advance once.
 export const sweepSilentRunningRuns = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
-  const startedBeforeIso = DateTime.formatIso(
-    DateTime.subtractDuration(now, SILENT_RUNNING_AFTER),
-  );
+  const startedBeforeIso = DateTime.formatIso(DateTime.subtractDuration(now, SILENT_RUNNING_AFTER));
   const candidates = yield* projectionStore.listRunningRunRefs({ startedBeforeIso });
   for (const { threadId, runId } of candidates) {
     yield* Effect.gen(function* () {
@@ -2295,9 +2279,7 @@ export const layerStaleStartSweeper = Layer.effectDiscard(
     );
     yield* forkParked(
       sweepSilentRunningRuns.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Silent running sweep failed", { cause }),
-        ),
+        Effect.catchCause((cause) => Effect.logWarning("Silent running sweep failed", { cause })),
         Effect.repeat(Schedule.spaced(STALE_START_SWEEP_INTERVAL)),
       ),
     );

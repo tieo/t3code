@@ -60,6 +60,8 @@ const runId = RunId.make("run:effect-worker-restart");
 const { layerAll: layerPersistence } = makePersistenceLayers();
 
 function makeExecutorLayer(input: {
+  readonly readHostHealth?: () => ReturnType<typeof classifyHostHealth>;
+  readonly start?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["start"];
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
@@ -106,7 +108,7 @@ function makeExecutorLayer(input: {
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
         failStartingRun: () => Effect.void,
         recordStartRetry: () => Effect.succeed({ attempt: 1 }),
-        start: () => Effect.void,
+        start: input.start ?? (() => Effect.void),
       }),
     ),
     Layer.succeed(
@@ -124,10 +126,60 @@ function makeExecutorLayer(input: {
       }),
     ),
   );
-  return Layer.fresh(EffectWorker.layerExecutor).pipe(
-    Layer.provide(Layer.merge(baseRuntime, overrides)),
-  );
+  return Layer.fresh(
+    EffectWorker.layerExecutorWithOptions(
+      input.readHostHealth === undefined ? {} : { readHostHealth: input.readHostHealth },
+    ),
+  ).pipe(Layer.provide(Layer.merge(baseRuntime, overrides)));
 }
+
+it.effect("a red host and cooldown preserve the final provider attempt until healthy", () =>
+  Effect.gen(function* () {
+    // state:svc.capacity=room,cpu-loaded
+    let health = classifyHostHealth(48, 12);
+    let attempts = 0;
+    const executor = makeExecutorLayer({
+      decorateThreads: (threads) => threads,
+      readHostHealth: () => health,
+      start: () =>
+        Effect.suspend(() => {
+          attempts++;
+          return attempts === 1
+            ? Effect.fail(new ProviderTurnStartService.ProviderTurnStartError({ runId }))
+            : Effect.void;
+        }),
+    });
+    const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+    const workerLayer = EffectWorker.layerWithOptions({ maxAttempts: 2 }).pipe(
+      Layer.provideMerge(Layer.merge(executor, outboxLayer)),
+    );
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { id, commandId, request } = staleStartEffect();
+      yield* outbox.enqueue([{ id, commandId, request, threadId }]);
+      yield* worker.runOnce();
+      yield* TestClock.adjust("5 seconds");
+      health = classifyHostHealth(1, 12);
+      assert.isTrue(yield* worker.runOnce());
+      assert.equal(attempts, 1);
+      health = classifyHostHealth(48, 12);
+      for (let i = 0; i < 5; i++) {
+        yield* TestClock.adjust("60 seconds");
+        assert.isTrue(yield* worker.runOnce());
+        const pending = Option.getOrThrow(yield* outbox.get(id));
+        assert.equal(pending.status, "pending");
+        assert.equal(pending.attemptCount, 1);
+      }
+      assert.equal(attempts, 1);
+      health = classifyHostHealth(1, 12);
+      yield* TestClock.adjust("60 seconds");
+      yield* worker.drain(3);
+      assert.equal(attempts, 2);
+      assert.equal(Option.getOrThrow(yield* outbox.get(id)).status, "succeeded");
+    }).pipe(Effect.provide(workerLayer));
+  }),
+);
 
 // 2026-12-26: pressure deferrals retried at a fixed 3 s for 35+ min,
 // re-entering placement and logging every few seconds. Consecutive
@@ -919,8 +971,11 @@ it.effect("sweeping terminalizes an orphaned stale start whose run is gone", () 
 // state:agent.session=running,interrupted
 it.effect("sweeping recovers a silent running orphan once and leaves reporting runs alone", () =>
   Effect.gen(function* () {
-    const dispatched = yield* Ref.make<ReadonlyArray<{ readonly commandId: string; readonly runId: RunId }>>([]);
-    const startedMs = DateTime.toEpochMillis(yield* DateTime.now) - Duration.toMillis(Duration.hours(2));
+    const dispatched = yield* Ref.make<
+      ReadonlyArray<{ readonly commandId: string; readonly runId: RunId }>
+    >([]);
+    const startedMs =
+      DateTime.toEpochMillis(yield* DateTime.now) - Duration.toMillis(Duration.hours(2));
     const started = DateTime.makeUnsafe(startedMs);
     const runs = yield* Ref.make<{
       readonly orphan: { readonly status: string };
@@ -955,7 +1010,9 @@ it.effect("sweeping recovers a silent running orphan once and leaves reporting r
             id: attemptId,
             status: "running",
             providerTurnId:
-              candidateRunId === runIdFor("assigned") ? ProviderTurnId.make("provider-turn:assigned") : null,
+              candidateRunId === runIdFor("assigned")
+                ? ProviderTurnId.make("provider-turn:assigned")
+                : null,
           },
         ],
         turnItems:

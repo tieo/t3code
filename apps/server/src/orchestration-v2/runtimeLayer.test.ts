@@ -6856,6 +6856,76 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("a breaker-held human follow-up keeps one job receipt across restart", () =>
+    Effect.gen(function* () {
+      // state:agent.session=queued,resumed
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("restart-breaker-receipt");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("answered", "user", true);
+      const receipt = MessageId.make("message:t3-job:t3job-abcdef012345");
+      const text = "T3 job isolated check completed";
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:t3-job:t3job-abcdef012345"),
+        threadId,
+        messageId: receipt,
+        text,
+        attachments: [],
+        notification: {
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: text,
+          detail: text,
+        },
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      yield* thread.send("pending", "user", false);
+      yield* thread.end("answered", "completed");
+      yield* Queue.take(thread.startedRunIds);
+      const run = yield* thread.runFor("pending");
+      assert.deepEqual(run.carriedNotificationMessageIds, [receipt]);
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("event:breaker-hold"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...run,
+              startDeferral: {
+                reason: "pressure_hold",
+                retryAt: DateTime.add(now, { minutes: 1 }),
+              },
+            },
+          },
+        ],
+      });
+      yield* recovery.prepareForShutdown;
+      yield* recovery.reconcile("shutdown");
+      yield* recovery.recover;
+      const restored = yield* thread.runFor("pending");
+      assert.equal(restored.status, "starting");
+      assert.notEqual(restored.queueHeld, true);
+      assert.equal(restored.startDeferral?.reason, "pressure_hold");
+      assert.deepEqual(restored.carriedNotificationMessageIds, [receipt]);
+      const claim = outbox.claimNext({ workerId: "receipt-worker", lane: "turns" });
+      assert.include(Option.getOrThrow(yield* claim).request, {
+        type: "provider-turn.start",
+        runId: run.id,
+      });
+      assert.isTrue(Option.isNone(yield* claim));
+      assert.equal((yield* thread.runFor("answered")).status, "completed");
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
