@@ -147,6 +147,7 @@ import {
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
   {
+    admissionDeferred: Schema.optional(Schema.Boolean),
     runId: RunId,
     cause: Schema.optional(Schema.Defect()),
     attemptId: Schema.optional(RunAttemptId),
@@ -445,6 +446,7 @@ const START_GAVE_UP_MESSAGE =
 
 /** A start that never answers must fail its run and free the thread, not hang silently. */
 const TURN_START_TIMEOUT = Duration.seconds(120);
+const START_TIMEOUT_MESSAGE = `Provider turn start timed out after ${Duration.toMillis(TURN_START_TIMEOUT)} ms.`;
 
 export const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
@@ -4185,6 +4187,7 @@ export const layer: Layer.Layer<
     )(
       function* (input) {
         let startingRun: OrchestrationV2Run | undefined;
+        let waitingForAdmission = false;
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
@@ -4215,7 +4218,12 @@ export const layer: Layer.Layer<
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
                 run.activeAttemptId,
-                input.launchSlot,
+                {
+                  ...input.launchSlot,
+                  onAdmissionWait: (waiting) => {
+                    waitingForAdmission = waiting;
+                  },
+                },
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
               );
@@ -4295,25 +4303,6 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
-          // The timeout interrupt becomes a typed failure that carries the attempt, so the
-          // dependent worker records a retry or fails the starting run visibly. A genuine
-          // fiber interrupt (shutdown) still propagates untouched below.
-          Effect.timeoutOrElse({
-            duration: TURN_START_TIMEOUT,
-            orElse: () =>
-              Effect.fail(
-                new ProviderTurnStartError({
-                  runId: input.runId,
-                  cause: `Provider turn start timed out after ${Duration.toMillis(TURN_START_TIMEOUT)} ms.`,
-                  ...(startingRun?.activeAttemptId == null || startingRun.rootNodeId == null
-                    ? {}
-                    : {
-                        attemptId: startingRun.activeAttemptId,
-                        rootNodeId: startingRun.rootNodeId,
-                      }),
-                }),
-              ),
-          }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
@@ -4330,6 +4319,27 @@ export const layer: Layer.Layer<
                 }),
               ),
           ),
+          // The timeout interrupt becomes a typed failure that carries the attempt, so the
+          // dependent worker records a retry or fails the starting run visibly. A genuine
+          // fiber interrupt (shutdown) still propagates untouched below.
+          Effect.timeoutOrElse({
+            duration: TURN_START_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new ProviderTurnStartError({
+                  runId: input.runId,
+                  ...(waitingForAdmission
+                    ? { admissionDeferred: true, cause: "Waiting for delegate admission." }
+                    : { cause: START_TIMEOUT_MESSAGE }),
+                  ...(startingRun?.activeAttemptId == null || startingRun.rootNodeId == null
+                    ? {}
+                    : {
+                        attemptId: startingRun.activeAttemptId,
+                        rootNodeId: startingRun.rootNodeId,
+                      }),
+                }),
+              ),
+          }),
         );
       },
       (effect, input) =>
@@ -4391,7 +4401,12 @@ export const layer: Layer.Layer<
             item: {
               type: "error",
               title: "Turn failed to start",
-              failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
+              failure: makeProviderFailure({
+                message: message ?? START_GAVE_UP_MESSAGE,
+                ...(message === START_TIMEOUT_MESSAGE
+                  ? { class: "provider_error", code: "provider_start_timeout" }
+                  : {}),
+              }),
             },
           });
         },

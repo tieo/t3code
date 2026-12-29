@@ -422,7 +422,9 @@ describe("limitRecoveryCommand arming", () => {
                   message: "Claude usage limit reached.",
                   code: null,
                   retryable: null,
-                  resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                  resetAt: DateTime.formatIso(
+                    DateTime.add(now, { minutes: cancel === "never" ? 3 : 1 }),
+                  ),
                 },
                 threadDisposition: "reusable",
               },
@@ -452,7 +454,13 @@ describe("limitRecoveryCommand arming", () => {
               })
               .pipe(Effect.forkScoped);
             yield* Deferred.await(parked);
-            yield* TestClock.adjust("59 seconds");
+            // state:agent.session=queued,resumed
+            yield* TestClock.adjust("120 seconds");
+            yield* Fiber.join(start);
+            const waiting = siblings.find((item) => item.id !== task.id)!;
+            const pending = yield* orchestrator.getThreadProjection(waiting.childThreadId!);
+            assert.equal(pending.runs[0]?.status, "starting");
+            assert.equal(pending.runs[0]?.startDeferral?.reason, "concurrency_cap");
             yield* orchestrator.dispatch(sibling);
             assert.deepEqual(
               (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.map(
@@ -465,8 +473,7 @@ describe("limitRecoveryCommand arming", () => {
               taskId: siblings.find((item) => item.id !== task.id)!.id,
               clientRequestId: "cancel-waiting",
             });
-            yield* Fiber.join(start);
-            yield* TestClock.adjust("1 second");
+            yield* TestClock.adjust("1 minute");
             assert.lengthOf(turns, 2);
           }
           assert.equal(cancelled, cancelStatus);

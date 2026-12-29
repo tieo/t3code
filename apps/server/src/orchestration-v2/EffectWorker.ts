@@ -702,8 +702,31 @@ export const layerExecutorWithOptions = (
         .pipe(
           Effect.ensuring(releaseWakeSlot),
           Effect.tap(() => Ref.set(startBreaker, recordStartSuccess())),
+          Effect.catchIf(
+            (failure) => failure.admissionDeferred === true,
+            () =>
+              Effect.gen(function* () {
+                const retryDelayMs = PRESSURE_DEFERRAL_BASE_MS;
+                yield* writeStartDeferral(
+                  effect,
+                  runId,
+                  "concurrency_cap",
+                  retryDelayMs,
+                  yield* Clock.currentTimeMillis,
+                );
+                return yield* new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause: "Waiting for delegate admission.",
+                  retryDelayMs,
+                  deferred: true,
+                });
+              }),
+          ),
           Effect.tapCause((cause) =>
-            Cause.hasInterruptsOnly(cause) ? Effect.void : recordBreakerFailure,
+            Cause.hasInterruptsOnly(cause) || isDeferredExecutionFailure(cause)
+              ? Effect.void
+              : recordBreakerFailure,
           ),
           // A start that failed before reaching the provider shows its retry on the run, and the
           // retries a run already spent on later failures count against the same budget.
@@ -785,7 +808,8 @@ export const layerExecutorWithOptions = (
               }),
           ),
           Effect.catchCauseIf(
-            (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              !willRetry && !Cause.hasInterruptsOnly(cause) && !isDeferredExecutionFailure(cause),
             (cause) =>
               logFailure("Error")(
                 "Last run start attempt failed",
