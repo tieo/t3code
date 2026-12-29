@@ -487,6 +487,13 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
     ? nextMissingQuestion(input.questions, draft.activePendingDraftAnswers, questionIndex)
     : null;
   const disabled = !allowed || activePendingIsResponding;
+  const reportSendError = (error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title: gt`Could not update thread`,
+      description: String(error),
+    });
+  };
   const send = async () => {
     const promptAtSend = promptRef.current;
     const promptText = promptAtSend.trim();
@@ -547,7 +554,11 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
           createdAt: new Date().toISOString(),
         },
       });
-      if (result._tag === "Failure") throw result.cause;
+      if (result._tag === "Failure") {
+        reportSendError(result.cause);
+        setSending(false);
+        return;
+      }
       const live = store.getComposerDraft(ref);
       const liveAttachments = [...(live?.images ?? []), ...(live?.files ?? [])];
       // Upload stamps replace the draft object while the user-visible contents stay the same.
@@ -568,11 +579,7 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
         useComposerDraftStore.getState().clearComposerContent(ref);
       }
     } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not update thread`,
-        description: String(error),
-      });
+      reportSendError(error);
     }
     setSending(false);
   };
