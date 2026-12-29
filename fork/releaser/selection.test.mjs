@@ -1219,6 +1219,41 @@ test("a checkout predating the serializer refuses to launch, with evidence", () 
   );
 });
 
+test("Cards/migration admission passes the proven tree and refuses regressed candidates", () => {
+  const { cardsAdmissionReason } = selection;
+  const good = {
+    "apps/web/src/components/chat/AttentionDeck.tsx": "cardsDeckAtom(scope, filter)",
+    "apps/mobile/src/features/threads/CardsScreen.tsx": "cardsDeckAtom(scope, filter)",
+    "apps/mobile-nitro/src/features/thread/CardsScreen.tsx":
+      "cardsDeckAtom(scope, filter) chooseThreadSnooze(card.thread, presets, m)",
+    "apps/server/src/persistence/Migrations.ts":
+      "210_BackgroundCommandPayloadOuterGuard 211_BackgroundCommandIndexJsonValid 212_CardReviewJournal",
+  };
+  NodeAssert.equal(cardsAdmissionReason(good), undefined);
+  // cf617b0 shape: no filter argument, direct indefinite snooze, no
+  // chooseThreadSnooze, migrations ending at a renumbered 208.
+  const regressed = {
+    ...good,
+    "apps/web/src/components/chat/AttentionDeck.tsx":
+      "cardsDeckAtom(scope) INDEFINITE_SNOOZE_UNTIL",
+    "apps/mobile-nitro/src/features/thread/CardsScreen.tsx": "cardsDeckAtom(scope, filter)",
+    "apps/server/src/persistence/Migrations.ts": "208_BackgroundCommandIndexJsonValid",
+  };
+  NodeAssert.match(cardsAdmissionReason(regressed), /does not pass filter/);
+  const noPickers = {
+    ...good,
+    "apps/mobile-nitro/src/features/thread/CardsScreen.tsx": "cardsDeckAtom(scope, filter)",
+  };
+  NodeAssert.match(cardsAdmissionReason(noPickers), /chooseThreadSnooze/);
+  const wrongOrder = {
+    ...good,
+    "apps/server/src/persistence/Migrations.ts":
+      "212_CardReviewJournal 211_BackgroundCommandIndexJsonValid 210_BackgroundCommandPayloadOuterGuard",
+  };
+  NodeAssert.match(cardsAdmissionReason(wrongOrder), /out of canonical order/);
+  NodeAssert.match(cardsAdmissionReason({}), /does not pass filter/);
+});
+
 test("android attach skips matches, uploads only missing, sums last", async () => {
   const { attachAndroidAssets, androidAttachPlan } = selection;
   const expected = {

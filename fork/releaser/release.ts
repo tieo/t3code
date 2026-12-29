@@ -124,6 +124,7 @@ const {
   releasePriority,
   RELEASER_SERIALIZER_VERSION,
   serializerCapabilityReason,
+  cardsAdmissionReason,
   releaseProfile,
   releaseUnitCollision,
   releaseUnitRev,
@@ -2255,6 +2256,34 @@ function assertReleaserCurrent(): void {
   if (reason !== undefined) {
     throw new Error(
       `Refusing to launch: ${reason}. Launch from a checkout whose releaser carries serializer capability ${RELEASER_SERIALIZER_VERSION} (e.g. a worktree of origin/main); a stale checkout cannot supersede older release units.`,
+    );
+  }
+  // Cards/migration admission: a candidate whose tree regressed the Cards
+  // wires or the canonical migrations may neither publish nor supersede a
+  // running lane (cf617b0's host-serializer start killed 40e7867's Android
+  // lane; its own assets could never pass the Cards gate).
+  const admissionFile = (path: string): string =>
+    NodeChildProcess.spawnSync("git", ["-C", HERE, "show", `${head}:${path}`], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    }).stdout ?? "";
+  const admission = cardsAdmissionReason({
+    "apps/web/src/components/chat/AttentionDeck.tsx": admissionFile(
+      "apps/web/src/components/chat/AttentionDeck.tsx",
+    ),
+    "apps/mobile/src/features/threads/CardsScreen.tsx": admissionFile(
+      "apps/mobile/src/features/threads/CardsScreen.tsx",
+    ),
+    "apps/mobile-nitro/src/features/thread/CardsScreen.tsx": admissionFile(
+      "apps/mobile-nitro/src/features/thread/CardsScreen.tsx",
+    ),
+    "apps/server/src/persistence/Migrations.ts": admissionFile(
+      "apps/server/src/persistence/Migrations.ts",
+    ),
+  });
+  if (admission !== undefined) {
+    throw new Error(
+      `Refusing to launch: candidate ${String(head).slice(0, 7)} fails Cards/migration admission: ${admission}. Compose the successor on the proven Cards tree with canonical migrations 210/211/212 first.`,
     );
   }
 }
