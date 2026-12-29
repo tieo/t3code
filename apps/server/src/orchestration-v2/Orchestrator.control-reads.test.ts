@@ -4428,7 +4428,7 @@ it.effect("guarded tending refuses stale and mismatched snoozes at the same cloc
     const wake = (id: string, expected: Effect.Success<typeof observe>) => {
       const commandId = CommandId.make(id);
       return orchestrator
-        .dispatch({ type: "thread.unsnooze", threadId, commandId })
+        .dispatch({ type: "thread.unsnooze", threadId, commandId, reason: "system" })
         .pipe(Effect.provideService(ThreadTendingGuard, { commandId, expected }));
     };
 

@@ -112,7 +112,11 @@ const ThreadTendTool = Tool.make("t3_thread_tend", {
   success: ThreadTendingResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
-  dependencies: [ThreadTending.ThreadTending],
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    ThreadTending.ThreadTending,
+  ],
 })
   .annotate(Tool.Title, "Apply guarded thread automation")
   .annotate(Tool.Strict, true)

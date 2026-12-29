@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Jobs from "../jobs/Jobs.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
+import type * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import {
   sameTendingObservation,
@@ -20,7 +21,7 @@ export class ThreadTendingError extends Schema.TaggedError<ThreadTendingError>()
 ) {}
 
 export const SettlementEvidence = Context.Reference<
-  (threadId: ThreadId, runId: RunId) => Effect.Effect<boolean, unknown>
+  (threadId: ThreadId, runId: RunId) => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>
 >("t3/orchestration-v2/ThreadTending/SettlementEvidence", {
   defaultValue: () => () => Effect.succeed(false),
 });
@@ -104,7 +105,7 @@ const make = Effect.gen(function* () {
       .dispatch(
         operation.action === "settle"
           ? { type: "thread.auto-settle", commandId, threadId, snapshotAt: shell.updatedAt }
-          : { type: "thread.unsnooze", commandId, threadId },
+          : { type: "thread.unsnooze", commandId, threadId, reason: "system" },
       )
       .pipe(Effect.provideService(ThreadTendingGuard, { commandId, expected }));
     return { status: "applied", sequence: result.sequence };
