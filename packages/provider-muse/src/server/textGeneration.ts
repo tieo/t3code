@@ -50,7 +50,7 @@ const ItemNotification = Schema.Struct({
     itemId: Schema.String,
     kind: Schema.String,
     revision: Schema.Int,
-    turnId: Schema.optionalKey(Schema.String),
+    turnId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     text: Schema.optionalKey(Schema.String),
     retracted: Schema.optionalKey(Schema.Boolean),
     truncated: Schema.optionalKey(Schema.Boolean),

@@ -145,6 +145,23 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  /** Items outside any turn carry a null turnId. state:svc.data=current,missing-field */
+  it.effect("ignores items carrying a null turnId", () =>
+    Effect.gen(function* () {
+      const test = fixture((emit) => {
+        emit("item/completed", {
+          item: { itemId: "outside-turn", kind: "agentMessage", turnId: null, text: "stray" },
+        });
+        finish('{"title":"Fix login form"}')(emit);
+      });
+      const service = yield* test.make;
+      expect(yield* service.generateThreadTitle(titleInput)).toMatchObject({
+        title: "Fix login form",
+      });
+      expect(test.host.close).toHaveBeenCalledOnce();
+    }),
+  );
+
   it.effect("passes through thread title needsRefinement", () =>
     Effect.gen(function* () {
       const test = fixture(
