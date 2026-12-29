@@ -1,3 +1,4 @@
+import { msg } from "gt-i18n";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -44,15 +45,29 @@ export function attentionCardPreview(card: AttentionCard) {
   return plainPreviewText(card.preview);
 }
 
+export const cardKinds = {
+  question: { label: msg("Question"), symbol: "questionmark.bubble" },
+  approval: { label: msg("Approval"), symbol: "checkmark.shield" },
+  failure: { label: msg("Failed"), symbol: "exclamationmark.triangle" },
+  result: { label: msg("Result"), symbol: "checkmark.circle" },
+  input: { label: msg("Input"), symbol: "keyboard" },
+  plan: { label: msg("Plan"), symbol: "doc.text" },
+  guest: { label: msg("Guest"), symbol: "person.crop.circle" },
+} as const;
+
 export function attentionCardLabel(card: AttentionCard) {
-  switch (card.kind) {
-    case "question":
-    case "input":
-    case "result":
-      return attentionCardPreview(card) || card.title;
-    default:
-      return card.title;
-  }
+  const full = attentionCardPreview(card);
+  const text =
+    card.kind === "result"
+      ? full.replace(/ \([0-9a-f]{7,40}(?: on [0-9a-f]{7,40})?\)\.?$/i, "")
+      : full;
+  if (text.length <= 88) return text || card.title;
+  const boundary = text.lastIndexOf(" ", 88);
+  return (
+    (boundary > 44
+      ? text.slice(0, boundary)
+      : Array.from(text.slice(0, 176)).slice(0, 88).join("")) + "…"
+  );
 }
 
 export function attentionDeck(

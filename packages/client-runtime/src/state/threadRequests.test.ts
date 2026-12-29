@@ -768,12 +768,19 @@ it("includes a request for a reply without a runtime question and leaves routine
   expect(deck.items[0]?.preview).toBe("Choose the clock size.");
   expect(deck.items.map(attentionCardLabel)).toEqual(["Choose the clock size."]);
   const result = { kind: "result" as const, runId, sourceRunId: runId };
-  const resultPreview = (summary?: string) =>
+  const resultCard = (summary?: string) =>
     attentionDeck(
       [{ ...shell, source: { ...shell.source, attention: { ...result, summary } } }],
       read,
       shell.createdAt,
-    ).items[0]?.preview;
+    ).items[0];
+  const resultPreview = (summary?: string) => resultCard(summary)?.preview;
+  const summary =
+    "Android Chats top-bar Cards fix verified on emulator (b4162f86b0a on ec728b3d7f4).";
+  const entry = resultCard(summary);
+  if (!entry) throw new Error("Missing result card");
+  expect(attentionCardLabel(entry)).toBe("Android Chats top-bar Cards fix verified on emulator");
+  expect(entry.preview).toBe(summary);
   expect(resultPreview("Clock preview ready.")).toBe("Clock preview ready.");
   expect(resultPreview()).toBe(shell.title);
   const mixed = attentionDeck(

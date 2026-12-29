@@ -5,6 +5,8 @@ import { GuestMessageContent } from "./Timeline.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   attentionCardLabel,
+  attentionCardPreview,
+  cardKinds,
   attentionPage,
   createAttentionTextAtom,
   type AttentionCard,
@@ -114,46 +116,66 @@ export function CardsScreen() {
         ) : null}
       </View>
       {expanded && items.length > 1 ? (
-        <ScrollView
-          contentInsetAdjustmentBehavior="never"
-          layout={{ height: Math.min(3, Math.ceil(items.length / 2)) * 46 }}
-        >
+        <ScrollView contentInsetAdjustmentBehavior="never" layout={{ height: 260 }}>
           <ScrollViewContent layout={{ gap: 4 }}>
-            {items.map((item, i) =>
-              i % 2 === 0 ? (
-                <View key={item.key} layout={{ flexDirection: "row", gap: 4 }}>
-                  {items.slice(i, i + 2).map((entry) => (
-                    <Pressable
-                      key={entry.key}
-                      layout={{
-                        flex: 1,
-                        height: 42,
-                        justifyContent: "center",
-                        padding: 8,
-                        borderWidth: 1,
-                      }}
-                      style={{
-                        background: theme.cardAlt,
-                        cornerRadius: 8,
-                        borderColor: entry === card ? theme.primaryText : theme.border,
-                      }}
-                      onPress={() => {
-                        setKey(entry.key);
-                        setExpanded(false);
-                      }}
-                    >
+            {items.map((entry) => {
+              const kind = cardKinds[entry.kind];
+              const label = attentionCardLabel(entry);
+              const tint =
+                entry.kind === "result"
+                  ? theme.online
+                  : entry.kind === "input" || entry.kind === "approval"
+                    ? theme.warningForeground
+                    : entry.kind === "failure"
+                      ? theme.danger
+                      : theme.input;
+              return (
+                <Pressable
+                  key={entry.key}
+                  accessibilityTitle={[m(kind.label), attentionCardPreview(entry), entry.title]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  layout={{ gap: 6, padding: 11, borderWidth: 1 }}
+                  style={{
+                    background: entry === card ? theme.cardAlt : theme.screen,
+                    cornerRadius: 8,
+                    borderColor: entry === card ? theme.primaryText : theme.screen,
+                  }}
+                  onPress={() => {
+                    setKey(entry.key);
+                    setExpanded(false);
+                  }}
+                >
+                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Icon name={kind.symbol} size={16} color={tint} />
+                    <Text fontSize={12} fontWeight="medium" color={tint}>
+                      {m(kind.label)}
+                    </Text>
+                  </View>
+                  <Text
+                    fontSize={14}
+                    fontWeight="medium"
+                    numberOfLines={4}
+                    color={theme.foreground}
+                  >
+                    {label}
+                  </Text>
+                  {label !== entry.title && (
+                    <View layout={{ flexDirection: "row", gap: 6 }}>
+                      <Icon name="bubble.left.and.bubble.right" size={14} color={theme.secondary} />
                       <Text
-                        fontSize={13}
-                        numberOfLines={1}
-                        color={entry === card ? theme.primaryText : theme.foreground}
+                        layout={{ flex: 1 }}
+                        fontSize={12}
+                        numberOfLines={2}
+                        color={theme.secondary}
                       >
-                        {attentionCardLabel(entry)}
+                        {entry.title}
                       </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              ) : null,
-            )}
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
           </ScrollViewContent>
         </ScrollView>
       ) : null}

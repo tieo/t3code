@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { cardsCountAtom } from "~/state/attention-deck";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { LayersIcon } from "lucide-react";
@@ -19,14 +21,14 @@ export function AttentionDeckButton({
     <>
       <Button
         type="button"
-        size={scope ? "sm" : "icon-sm"}
+        size="sm"
         variant="ghost"
         title={gt`Cards`}
-        aria-label={gt`Cards`}
+        aria-label={scope ? gt`Cards` : undefined}
         onClick={() => setOpen(true)}
       >
         <LayersIcon />
-        {scope ? gt`Cards` : null}
+        {scope ? gt`Cards` : <CardsCount />}
       </Button>
       {open ? (
         <Suspense fallback={<span role="status">{gt`Loading…`}</span>}>
@@ -34,5 +36,16 @@ export function AttentionDeckButton({
         </Suspense>
       ) : null}
     </>
+  );
+}
+
+function CardsCount() {
+  const count = useAtomValue(cardsCountAtom);
+  const gt = useGT();
+  return (
+    <span className="tabular-nums">
+      <span className="sr-only">{gt`Cards`} </span>
+      {count ?? "…"}
+    </span>
   );
 }

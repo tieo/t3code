@@ -1,3 +1,4 @@
+import { cardsDeckAtom } from "~/state/attention-deck";
 import { GuestPendingMessages } from "./GuestShareControls";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -9,8 +10,9 @@ import {
   type AttentionCard,
   type AttentionDeck,
   attentionCardPreview,
+  attentionCardLabel,
+  cardKinds,
   attentionPage,
-  createAttentionDeckAtom,
   createAttentionTextAtom,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -22,7 +24,7 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
@@ -33,9 +35,16 @@ import {
   CircleCheckIcon,
   ClockIcon,
   ListIcon,
+  MessagesSquareIcon,
+  MessageCircleQuestionIcon,
+  ShieldCheckIcon,
+  TriangleAlertIcon,
+  KeyboardIcon,
+  FileTextIcon,
+  UserRoundIcon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -62,11 +71,7 @@ import {
 import { environmentFileUploadLimit } from "./composerAttachmentFiles";
 import { prepareTurnAttachments } from "./chatViewSend";
 import { usePreparedConnection, useEnvironmentScope } from "~/state/session";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  startComposerTurn,
-} from "~/state/threads";
+import { environmentThreadDetails, startComposerTurn } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatMarkdown from "../ChatMarkdown";
@@ -97,6 +102,16 @@ const DECK_SHORTCUT_CONTEXT = (): ShortcutMatchContext => ({
   isDesktop: false,
 });
 
+const rowIcons = {
+  question: MessageCircleQuestionIcon,
+  approval: ShieldCheckIcon,
+  failure: TriangleAlertIcon,
+  result: CircleCheckIcon,
+  input: KeyboardIcon,
+  plan: FileTextIcon,
+  guest: UserRoundIcon,
+};
+
 export default function AttentionDeckDialog({
   scope,
   onClose,
@@ -104,13 +119,7 @@ export default function AttentionDeckDialog({
   scope?: ScopedThreadRef;
   onClose: () => void;
 }) {
-  const atom = createAttentionDeckAtom({
-    threadShellsAtom: environmentThreadShells.threadShellsAtom,
-    quietThreadAtom: environmentThreadDetails.quietThreadAtom,
-    pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
-    ...(scope ? { scope } : {}),
-  });
-  const deck = useAtomValue(atom);
+  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
   return <AttentionDeckView deck={deck} onClose={onClose} />;
 }
 
@@ -153,15 +162,7 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
       params: buildThreadRouteParams(card),
     });
   };
-  const names = {
-    question: gt`Question`,
-    approval: gt`Approval`,
-    failure: gt`Failed`,
-    result: gt`Result`,
-    input: gt`Input`,
-    plan: gt`Plan`,
-    guest: gt`Guest`,
-  };
+  const m = useMessages();
   return (
     <Dialog
       open
@@ -310,26 +311,71 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
               list ? "w-full lg:hidden" : "hidden w-72 shrink-0 lg:block",
             )}
           >
-            {items.map((item) => (
-              <button
-                type="button"
-                key={item.key}
-                aria-current={card?.key === item.key}
-                onClick={() => choose(item)}
-                className="flex w-full flex-col gap-1 rounded-lg px-3 py-2 text-start hover:bg-accent aria-current:bg-primary/10"
-              >
-                <span className="text-xs text-muted-foreground">{names[item.kind]}</span>
-                <span className="w-full truncate text-sm font-medium" dir="auto">
-                  {item.title}
-                </span>
-                <span
-                  className="line-clamp-2 text-xs text-muted-foreground wrap-anywhere"
-                  dir="auto"
+            {items.map((item) => {
+              const KindIcon = rowIcons[item.kind];
+              const kind = m(cardKinds[item.kind].label);
+              const label = attentionCardLabel(item);
+              return (
+                <button
+                  type="button"
+                  key={item.key}
+                  aria-current={card?.key === item.key}
+                  aria-label={[kind, attentionCardPreview(item), item.title]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  onClick={() => choose(item)}
+                  onKeyDown={(event) => {
+                    const row = event.currentTarget;
+                    const target =
+                      event.key === "ArrowDown"
+                        ? row.nextElementSibling
+                        : event.key === "ArrowUp"
+                          ? row.previousElementSibling
+                          : event.key === "Home"
+                            ? row.parentElement?.firstElementChild
+                            : event.key === "End"
+                              ? row.parentElement?.lastElementChild
+                              : null;
+                    if (target instanceof HTMLButtonElement) {
+                      event.preventDefault();
+                      target.focus();
+                      target.click();
+                    }
+                  }}
+                  className="mb-1 flex w-full flex-col gap-1.5 rounded-lg px-3 py-2.5 text-start hover:bg-accent aria-current:bg-primary/10 aria-current:ring-1 aria-current:ring-primary/30 aria-current:ring-inset"
                 >
-                  {attentionCardPreview(item)}
-                </span>
-              </button>
-            ))}
+                  <span
+                    className={cn(
+                      "flex items-center gap-1.5 text-xs font-semibold",
+                      item.kind === "result"
+                        ? "text-success-foreground"
+                        : item.kind === "failure"
+                          ? "text-destructive"
+                          : item.kind === "input" || item.kind === "approval"
+                            ? "text-warning-foreground"
+                            : "text-primary",
+                    )}
+                  >
+                    <KindIcon className="size-4" />
+                    {kind}
+                  </span>
+                  <span
+                    className="line-clamp-4 w-full text-sm leading-[19px] font-medium wrap-anywhere"
+                    dir="auto"
+                  >
+                    {label}
+                  </span>
+                  {label !== item.title && (
+                    <span className="flex w-full items-start gap-1.5 text-xs text-muted-foreground">
+                      <MessagesSquareIcon className="mt-0.5 size-3.5 shrink-0" />
+                      <span dir="auto" className="line-clamp-2 wrap-anywhere">
+                        {item.title}
+                      </span>
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
           <div className={cn("flex min-w-0 flex-1 flex-col", list && "max-lg:hidden")}>
             {card ? (

@@ -5,6 +5,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   attentionCardLabel,
+  attentionCardPreview,
+  cardKinds,
   attentionPage,
   createAttentionTextAtom,
   type AttentionCard,
@@ -13,12 +15,21 @@ import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { Keyboard, ScrollView, useWindowDimensions, View } from "react-native";
+import {
+  Modal,
+  FlatList,
+  Pressable,
+  Keyboard,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -42,6 +53,8 @@ const NO_SIDE_CHAT = async () => false;
 export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadRef }>) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
+  const [list, setList] = useState(false);
   const { width } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
   const keyboard = useKeyboardState((s) => s.isVisible);
@@ -53,6 +66,7 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   const [key, setKey] = useState<string | null>(null);
   const [previous, setPrevious] = useState(deck);
   const { card, items, index, snoozedCount } = attentionPage(deck, key, snoozed, previous);
+  if (list && items.length <= 1 && !deck.loading) setList(false);
   if (card && !deck.loading && card.key !== key) setKey(card.key);
   if (deck !== previous && !deck.loading) setPrevious(deck);
   const openThread = useOpenLinkedThread();
@@ -158,13 +172,12 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   if (items.length > 1) {
     menuItems.push({
       id: "cards-list",
-      inline: true,
-      items: items.map((item) => ({
-        id: item.key,
-        title: attentionCardLabel(item),
-        selected: item === card,
-        onPress: () => setKey(item.key),
-      })),
+      title: gt`Cards`,
+      icon: "square.grid.2x2",
+      onPress: () => {
+        Keyboard.dismiss();
+        setList(true);
+      },
     });
   }
 
@@ -178,6 +191,93 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
 
   return (
     <KeyboardAvoidingView automaticOffset behavior="height" className="flex-1 bg-screen">
+      {list && (
+        <Modal
+          onRequestClose={() => setList(false)}
+          supportedOrientations={["portrait", "landscape"]}
+        >
+          <View className="flex-1 bg-screen">
+            <AppBar
+              title={gt`Cards`}
+              onClose={() => setList(false)}
+              closeAccessibilityLabel={gt`Close`}
+            />
+            <FlatList
+              data={items}
+              keyExtractor={(item) => item.key}
+              contentContainerStyle={{ padding: 8, paddingBottom: bottom + 8 }}
+              renderItem={({ item }) => {
+                const kind = cardKinds[item.kind];
+                const label = attentionCardLabel(item);
+                const selected = item === card;
+                const result = item.kind === "result";
+                const action = item.kind === "input" || item.kind === "approval";
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={[m(kind.label), attentionCardPreview(item), item.title]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    onPress={() => {
+                      setKey(item.key);
+                      setList(false);
+                    }}
+                    className={
+                      selected
+                        ? "mb-1 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2.5 gap-1.5"
+                        : "mb-1 rounded-lg border border-transparent px-3 py-2.5 gap-1.5 active:bg-primary/10"
+                    }
+                  >
+                    <View className="flex-row items-center gap-1.5">
+                      <SymbolView
+                        name={kind.symbol}
+                        size={16}
+                        tintColorClassName={
+                          result
+                            ? "accent-adaptive-emerald-700-300"
+                            : action
+                              ? "accent-warning-foreground"
+                              : "accent-primary-text"
+                        }
+                      />
+                      <Text
+                        className={
+                          result
+                            ? "text-xs font-t3-bold text-adaptive-emerald-700-300"
+                            : action
+                              ? "text-xs font-t3-bold text-warning-foreground"
+                              : "text-xs font-t3-bold text-primary-text"
+                        }
+                      >
+                        {m(kind.label)}
+                      </Text>
+                    </View>
+                    <Text className="text-sm font-t3-medium text-foreground" numberOfLines={4}>
+                      {label}
+                    </Text>
+                    {label !== item.title && (
+                      <View className="flex-row items-start gap-1.5">
+                        <SymbolView
+                          name="bubble.left.and.bubble.right"
+                          size={14}
+                          tintColorClassName="accent-foreground-muted"
+                        />
+                        <Text
+                          className="flex-1 text-xs text-foreground-secondary"
+                          numberOfLines={2}
+                        >
+                          {item.title}
+                        </Text>
+                      </View>
+                    )}
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
+        </Modal>
+      )}
       <AppBar
         title={card ? card.title : gt`Cards`}
         subtitle={subtitle}
