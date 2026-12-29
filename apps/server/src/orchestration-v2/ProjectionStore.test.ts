@@ -2925,8 +2925,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     itemLookup,
     "SEARCH i USING INDEX orchestration_v2_projection_turn_items_node_ordinal_idx",
   );
-  // The completed-command branch seeks recent background polls in migration 196's sparse
-  // index instead of walking every completed command of the thread.
+  // The completed-command branch seeks recent background polls in the sparse index.
   assert.isTrue(
     plan.some((detail) =>
       detail.includes(
@@ -15741,6 +15740,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         );
 
+        // The broad user index can look cheaper even when the query needs authored messages.
+        yield* sql`ANALYZE orchestration_v2_projection_messages`;
+        yield* sql`
+          INSERT INTO sqlite_stat1 VALUES
+            ('orchestration_v2_projection_messages', 'orchestration_v2_projection_messages_latest_user_idx', '10 1 1 1'),
+            ('orchestration_v2_projection_messages', 'orchestration_v2_projection_messages_latest_authored_idx', '1000000 100000 1 1')
+        `;
+        yield* sql`ANALYZE sqlite_schema`;
         const awarenessTrace = traceSqlStatements();
         yield* store.getAgentAwarenessSnapshot().pipe(Effect.withTracer(awarenessTrace.tracer));
         const awarenessQuery = awarenessTrace.statements.find((statement) =>

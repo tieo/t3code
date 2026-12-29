@@ -10550,7 +10550,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(shellSnapshotReadError),
       );
 
-    const listRunningRunRefs: ProjectionStoreV2Shape["listRunningRunRefs"] = ({ startedBeforeIso, limit }) =>
+    const listRunningRunRefs: ProjectionStoreV2Shape["listRunningRunRefs"] = ({
+      startedBeforeIso,
+      limit,
+    }) =>
       sql<{ readonly thread_id: ThreadId; readonly run_id: RunId }>`
         SELECT thread_id, run_id FROM orchestration_v2_projection_runs
         INDEXED BY orchestration_v2_projection_runs_recovery_idx
@@ -14392,7 +14395,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const unansweredMessages = sql`(
       SELECT json_group_array(json_array(f.ordinal, m.message_id))
       FROM orchestration_v2_projection_runs f
-      JOIN orchestration_v2_projection_messages m
+      CROSS JOIN orchestration_v2_projection_messages m
         ON m.message_id = json_extract(f.payload_json, '$.userMessageId')
         AND m.run_id = f.run_id
       WHERE f.thread_id = t.thread_id AND f.status = 'failed'
@@ -14501,6 +14504,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const latestUserMessage = (authored: boolean) => sql`(
       SELECT message.updated_at
       FROM orchestration_v2_projection_messages message
+      ${authored ? sql`INDEXED BY orchestration_v2_projection_messages_latest_authored_idx` : sql``}
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
         ${
