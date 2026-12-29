@@ -91,6 +91,7 @@ function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
+  readonly decision?: boolean;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -142,7 +143,10 @@ function HtmlRenderFrame(props: {
         layout={{ flex: 1 }}
         opensLinksExternally
         nested={props.nested}
-        scrollEnabled={!props.nested || overflow.x || overflow.y}
+        scrollEnabled={
+          !props.nested ||
+          (!(props.decision && Platform.OS === "android") && (overflow.x || overflow.y))
+        }
         injectedScript={
           HTML_RENDER_NATIVE_SELECTION_SCRIPT +
           htmlRenderNativeZoomScript(m(msg("Move")), props.nested)
@@ -400,6 +404,7 @@ export function TimelineHtmlRender(props: {
                 : undefined
             }
             nested
+            decision={props.decision === true}
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />

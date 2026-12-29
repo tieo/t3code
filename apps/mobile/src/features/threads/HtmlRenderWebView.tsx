@@ -118,6 +118,7 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
+  readonly decision?: boolean;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -185,9 +186,8 @@ export function HtmlRenderWebView(props: {
         showsHorizontalScrollIndicator={!props.nested}
         scrollEnabled={scrollable}
         decelerationRate={webViewDecelerationRate}
-        // Android's patched WebView always keeps horizontal drags. Only pages
-        // with vertical overflow hold vertical drags until they reach an edge.
-        nestedScrollEnabled={props.nested && overflow.y}
+        // A decision's answers sit beneath the preview, even when an iframe can scroll.
+        nestedScrollEnabled={props.nested && !props.decision && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
         // iOS asks about subframes too, and the default list cancels srcdoc iframes.
         originWhitelist={["http://*", "https://*", "about:srcdoc"]}
@@ -397,6 +397,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             onCite={props.onCite}
             nested
+            decision={props.decision === true}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (
