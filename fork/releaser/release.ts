@@ -2477,22 +2477,23 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             new Error(`remote-run ${kind} failed to start: ${error.message}`, { cause: error }),
           ),
         );
-        child.on("close", (code) =>
-          code === 0
-            ? resolve(text)
-            : reject(
-                Object.assign(
-                  new Error(
-                    code === QUEUE_GAVE_UP
-                      ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                      : `remote-run ${kind} on ${workerHost} exited with ${code}`,
-                  ),
-                  // Keep the worker output: a failed checks phase may still
-                  // carry the gate receipt the browser cross-check needs.
-                  { output: text },
-                ),
+        child.on("close", (code) => {
+          if (code === 0) {
+            if (stopped !== undefined) reject(stopped);
+            else resolve(text);
+            return;
+          }
+          reject(
+            Object.assign(
+              new Error(
+                code === QUEUE_GAVE_UP
+                  ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                  : `remote-run ${kind} on ${workerHost} exited with ${code}`,
               ),
-        );
+              { output: text },
+            ),
+          );
+        });
       };
       const submit = () => new Promise<string>(launch);
       if (kind !== "android") return submit();
