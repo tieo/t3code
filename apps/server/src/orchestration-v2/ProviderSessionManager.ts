@@ -2115,6 +2115,8 @@ export const layerWithOptions = (
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
           readonly onlyIfEntry?: LiveSessionEntry;
+          readonly onlyIfRuntime?: ProviderAdapter.ProviderAdapterSessionRuntime;
+          readonly keepIfBusyOrOpen?: boolean;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
@@ -2122,6 +2124,7 @@ export const layerWithOptions = (
           const candidate = (yield* Ref.get(sessions)).get(key);
           if (
             candidate === undefined ||
+            (input.onlyIfRuntime !== undefined && candidate.runtime !== input.onlyIfRuntime) ||
             (input.onlyIfEntry !== undefined &&
               (candidate !== input.onlyIfEntry || candidate.busyTurns.size > 0))
           ) {
@@ -2144,6 +2147,14 @@ export const layerWithOptions = (
                 if (
                   input.onlyIfIdleFiber !== undefined &&
                   (existing.busyTurns.size > 0 || existing.idleFiber !== input.onlyIfIdleFiber)
+                ) {
+                  return ["kept", current] as const;
+                }
+                // Checked with the removal: a start that opened this session but has not
+                // marked its turn busy yet still holds its scope in openScopes.
+                if (
+                  input.keepIfBusyOrOpen === true &&
+                  (existing.busyTurns.size > 0 || existing.openScopes.size > 0)
                 ) {
                   return ["kept", current] as const;
                 }
@@ -2227,6 +2238,8 @@ export const layerWithOptions = (
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
         readonly onlyIfEntry?: LiveSessionEntry;
+        readonly onlyIfRuntime?: ProviderAdapter.ProviderAdapterSessionRuntime;
+        readonly keepIfBusyOrOpen?: boolean;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly retireProcess?: boolean;
@@ -2515,23 +2528,30 @@ export const layerWithOptions = (
         const estimate = (entry: LiveSessionEntry) =>
           RESIDENT_PROVIDER_BYTES_BY_DRIVER[entry.runtime.driver] ??
           DEFAULT_RESIDENT_PROVIDER_BYTES;
-        let entries = [...(yield* Ref.get(sessions)).values()];
-        let total = entries.reduce((sum, entry) => sum + estimate(entry), 0);
-        // A listening agent server pins past the idle cap above; the resident
-        // budget must not evict what the pin path explicitly protects.
-        const listeningProviderSessionIds = new Set<ProviderSessionId>();
-        for (const entry of entries) {
-          if (yield* hasListeningAgentServerFor(entry.attachedThreadIds)) {
-            listeningProviderSessionIds.add(entry.runtime.providerSessionId);
+        // Kept this round by the removal recheck below; not retried until the next open.
+        const keptProviderSessionIds = new Set<ProviderSessionId>();
+        while (true) {
+          // Read live each round: the listening check and the release itself yield, and a
+          // turn start can claim a session that a stale snapshot still reads as idle.
+          const entries = [...(yield* Ref.get(sessions)).values()];
+          const total = entries.reduce((sum, entry) => sum + estimate(entry), 0);
+          if (total <= budget) return;
+          // A listening agent server pins past the idle cap above; the resident
+          // budget must not evict what the pin path explicitly protects.
+          const listeningProviderSessionIds = new Set<ProviderSessionId>();
+          for (const entry of entries) {
+            if (yield* hasListeningAgentServerFor(entry.attachedThreadIds)) {
+              listeningProviderSessionIds.add(entry.runtime.providerSessionId);
+            }
           }
-        }
-        while (total > budget) {
           const victim = entries
             .filter(
               (entry) =>
                 entry.busyTurns.size === 0 &&
+                entry.openScopes.size === 0 &&
                 entry.runtime.providerSessionId !== justOpened &&
-                !listeningProviderSessionIds.has(entry.runtime.providerSessionId),
+                !listeningProviderSessionIds.has(entry.runtime.providerSessionId) &&
+                !keptProviderSessionIds.has(entry.runtime.providerSessionId),
             )
             .sort(
               (a, b) =>
@@ -2539,19 +2559,25 @@ export const layerWithOptions = (
                 (b.pinnedSinceMs ?? DateTime.toEpochMillis(b.runtime.providerSession.updatedAt)),
             )[0];
           if (victim === undefined) return;
-          yield* Effect.logInfo("orchestration-v2.driver-session.resident-budget-eviction", {
-            providerSessionId: victim.runtime.providerSessionId,
-            residentBytes: total,
-            budgetBytes: budget,
-          });
+          const victimId = victim.runtime.providerSessionId;
           yield* releaseEntry({
-            providerSessionId: victim.runtime.providerSessionId,
+            providerSessionId: victimId,
             reason: "idle_timeout",
             detail: "Resident provider memory budget exceeded.",
             gracefulSubscribers: true,
+            onlyIfRuntime: victim.runtime,
+            keepIfBusyOrOpen: true,
           }).pipe(Effect.ignoreCause);
-          entries = entries.filter((entry) => entry !== victim);
-          total -= estimate(victim);
+          const stillLive = (yield* Ref.get(sessions)).get(sessionKey(victimId));
+          if (stillLive?.runtime === victim.runtime) {
+            keptProviderSessionIds.add(victimId);
+            continue;
+          }
+          yield* Effect.logInfo("orchestration-v2.driver-session.resident-budget-eviction", {
+            providerSessionId: victimId,
+            residentBytes: total,
+            budgetBytes: budget,
+          });
         }
       });
 

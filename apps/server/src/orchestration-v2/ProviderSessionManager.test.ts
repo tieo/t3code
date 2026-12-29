@@ -3967,7 +3967,8 @@ it.effect("ProviderSessionManagerV2 evicts idle sessions past the resident byte 
           yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
           return providerSessionId;
         });
-      const first = yield* openThread("provider-session-manager-resident-budget-1");
+      // Scoped so the first session's open loan ends here: idle means no start holds it.
+      const first = yield* Effect.scoped(openThread("provider-session-manager-resident-budget-1"));
       assert.isTrue(yield* manager.isLive(first));
       const second = yield* openThread("provider-session-manager-resident-budget-2");
       assert.isTrue(yield* manager.isLive(second));
@@ -4031,6 +4032,104 @@ it.effect("ProviderSessionManagerV2 keeps listening sessions past the resident b
       Effect.scoped,
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 does not evict a session a turn start claimed after the resident budget snapshot",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listeningArmed = yield* Ref.make(false);
+      const listeningEntered = yield* Deferred.make<void>();
+      const listeningGate = yield* Deferred.make<void>();
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "provider-session-manager-resident-budget-start",
+        });
+        const openSession = (name: string) =>
+          Effect.gen(function* () {
+            const threadId = yield* idAllocator.allocate.thread({ fixtureName: name, projectId });
+            const providerSessionId = yield* idAllocator.allocate.providerSession({
+              providerInstanceId: modelSelection.instanceId,
+              threadId,
+            });
+            yield* eventSink.write({
+              events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+            });
+            yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+            return { threadId, providerSessionId };
+          });
+        // The first session's open scope closes with this child scope, so only the busy
+        // claim below can keep it resident.
+        const first = yield* Effect.scoped(
+          openSession("provider-session-manager-resident-budget-start-1"),
+        );
+        assert.isTrue(yield* manager.isLive(first.providerSessionId));
+
+        // Opening the second session snapshots every session for the budget, then blocks
+        // on the listening-server check below. Claim the first for a turn start in that
+        // window: its snapshot still reads idle, its live entry is busy.
+        yield* Ref.set(listeningArmed, true);
+        const secondFiber = yield* openSession(
+          "provider-session-manager-resident-budget-start-2",
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(listeningEntered);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId: first.threadId,
+          providerSessionId: first.providerSessionId,
+          now,
+          nativeThreadId: "native-resident-budget-start",
+        });
+        const busyStarted = yield* Deferred.make<void>();
+        const busyGate = yield* Deferred.make<void>();
+        const busyFiber = yield* manager
+          .holdForTurnStart(
+            {
+              providerSessionId: first.providerSessionId,
+              providerThreadId: providerThread.id,
+              runOrdinal: 1,
+            },
+            Deferred.succeed(busyStarted, undefined).pipe(Effect.andThen(Deferred.await(busyGate))),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(busyStarted);
+        yield* Deferred.succeed(listeningGate, undefined);
+        const second = yield* Fiber.join(secondFiber);
+        assert.isTrue(yield* manager.isLive(second.providerSessionId));
+        assert.isTrue(yield* manager.isLive(first.providerSessionId));
+
+        // Once the claim ends, the same session is idle again and the next open evicts it.
+        yield* Deferred.succeed(busyGate, undefined);
+        yield* Fiber.join(busyFiber);
+        const third = yield* openSession("provider-session-manager-resident-budget-start-3");
+        assert.isTrue(yield* manager.isLive(third.providerSessionId));
+        assert.isFalse(yield* manager.isLive(first.providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            maxResidentProviderBytes: 300 * 1024 * 1024,
+            portDiscoveryLayer: PortScanner.layerTestWith({
+              hasAgentServerForThreads: () =>
+                Effect.gen(function* () {
+                  if (!(yield* Ref.get(listeningArmed))) return false;
+                  yield* Deferred.succeed(listeningEntered, undefined);
+                  yield* Deferred.await(listeningGate);
+                  return false;
+                }),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
 );
 
 it.effect(
