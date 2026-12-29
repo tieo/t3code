@@ -6241,6 +6241,102 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  // A run that failed before it started (breaker settle, stale-start sweep, start timeout)
+  // leaves its primary message marked handled without the provider ever seeing it. Redeliver
+  // that message once as a queued follow-up of the failed run; the normal start gates decide
+  // when it actually starts, so a still-red host simply paces it like any queued run.
+  const recoverFailedStartDelivery = Effect.fn("Orchestrator.recoverFailedStartDelivery")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      if (run.status !== "failed" || run.startedAt !== null) return;
+      if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) return;
+      const { runs, messages } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs", "messages"],
+        { messageIds: [run.userMessageId] },
+      );
+      const message = messages.find((candidate) => candidate.id === run.userMessageId);
+      if (message === undefined || message.runId !== run.id) return;
+      const sameMessageRuns = runs.filter(
+        (candidate) => candidate.userMessageId === message.id,
+      );
+      // Already answered under the same message id, or a recovery already carries it: the
+      // failed run is then not the only run for this message, and redelivering would replay.
+      if (
+        sameMessageRuns.some(
+          (candidate) => candidate.id !== run.id && candidate.startedAt !== null,
+        ) ||
+        sameMessageRuns.length > 1
+      ) {
+        return;
+      }
+      // The same request already answered by a separate relay: a later started run whose
+      // primary message carries identical text.
+      const laterStartedRuns = runs.filter(
+        (candidate) => candidate.ordinal > run.ordinal && candidate.startedAt !== null,
+      );
+      if (laterStartedRuns.length > 0) {
+        const { messages: laterMessages } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["messages"],
+          { messageRunIds: laterStartedRuns.map((candidate) => candidate.id) },
+        );
+        if (
+          laterMessages.some(
+            (candidate) => candidate.id !== message.id && candidate.text === message.text,
+          )
+        ) {
+          return;
+        }
+      }
+      const followUp = {
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:failed-start-recovery:${run.id}:${message.id}`),
+        threadId,
+        messageId: message.id,
+        steerFollowUpOfRunId: run.id,
+        steerFollowUpAfterRunOrdinal: Math.max(0, run.ordinal - 1),
+        ...(message.followsThreadSelection === true || isLaunchCompletion(message)
+          ? {}
+          : { modelSelection: run.modelSelection }),
+        text: message.text,
+        ...(message.context ? { context: message.context } : {}),
+        attachments: message.attachments,
+        ...(message.delegatedCompletion === undefined
+          ? {}
+          : { delegatedCompletion: message.delegatedCompletion }),
+        ...(message.notification === undefined ? {} : { notification: message.notification }),
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: message.createdBy,
+        creationSource: message.creationSource,
+        ...(message.scheduledTaskId === undefined
+          ? {}
+          : { scheduledTaskId: message.scheduledTaskId }),
+        ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+        ...(message.linkedSender === undefined ? {} : { linkedSender: message.linkedSender }),
+      } as const;
+      yield* dispatchWithReceiptEffect(followUp).pipe(
+        Effect.catchTags({
+          OrchestratorCommandPreviouslyRejectedError: () =>
+            dispatchWithReceiptEffect({
+              ...followUp,
+              commandId: CommandId.make(
+                `command:failed-start-recovery-retry:${run.id}:${message.id}`,
+              ),
+            }),
+        }),
+        Effect.retry({ times: 1, while: (cause) => cause._tag === "OrchestratorProjectionError" }),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to recover a never-started run's message", {
+            threadId,
+            runId: run.id,
+            messageId: message.id,
+            cause,
+          }),
+        ),
+      );
+    },
+  );
+
   const resumeQueuedRuns = Effect.gen(function* () {
     const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
     let resumed = 0;
@@ -10934,7 +11030,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         source === undefined ||
         // Another path already gave the declined steer a run of its own, such as a delegated wake's redelivery.
-        source.userMessageId === command.messageId ||
+        // A source that failed before starting never delivered its primary message, so
+        // failed-start recovery may still redeliver that message as a follow-up of it.
+        (source.userMessageId === command.messageId &&
+          !(source.status === "failed" && source.startedAt === null)) ||
         command.dispatchMode.type !== "queue_after_active" ||
         !projection.messages.some(
           (message) => message.id === command.messageId && message.runId === source.id,
@@ -24202,6 +24301,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 requeueUnreadSteers(threadId, [run.id]).pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning("Failed to read unread steers", { threadId, cause }),
+                  ),
+                ),
+              ),
+              Effect.andThen(
+                recoverFailedStartDelivery(threadId, run).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to recover a never-started delivery", {
+                      threadId,
+                      runId: run.id,
+                      cause,
+                    }),
                   ),
                 ),
               ),

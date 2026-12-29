@@ -6419,6 +6419,174 @@ it.effect("drops a steer follow-up when the message already owns its run", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("redelivers a never-started failed run's message once, and not when already answered", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const createThread = (suffix: string) =>
+      orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create-failed-start-recovery-${suffix}`),
+        threadId: ThreadId.make(`thread:failed-start-recovery-${suffix}`),
+        projectId: ProjectId.make(`project:failed-start-recovery-${suffix}`),
+        title: "Failed start recovery",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    // The human message of a run that failed before starting is redelivered exactly once.
+    const recoverThreadId = ThreadId.make("thread:failed-start-recovery-redeliver");
+    yield* createThread("redeliver");
+    const recoverMessageId = MessageId.make("message:failed-start-recovery-redeliver");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("dispatch-failed-start-recovery-redeliver"),
+      threadId: recoverThreadId,
+      messageId: recoverMessageId,
+      text: "Held by the breaker",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const recoverRun = (yield* projections.getThreadProjection(recoverThreadId)).runs.find(
+      (run) => run.userMessageId === recoverMessageId,
+    )!;
+    assert.isNull(recoverRun.startedAt);
+    const recoverAfterSeq = yield* eventSink.latestSequence({ threadId: recoverThreadId });
+    yield* eventSink
+      .write({
+        events: [
+          {
+            id: EventId.make("failed-start-recovery-redeliver:failed"),
+            type: "run.updated",
+            threadId: recoverThreadId,
+            runId: recoverRun.id,
+            providerInstanceId: recoverRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...recoverRun, status: "failed", completedAt: now },
+          },
+        ],
+      })
+      .pipe(Effect.asVoid);
+    yield* eventSink
+      .stream({ threadId: recoverThreadId, afterSequence: recoverAfterSeq })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            (event.type === "run.created" || event.type === "run.updated") &&
+            event.payload.userMessageId === recoverMessageId &&
+            event.payload.id !== recoverRun.id,
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+    const recovered = (yield* projections.getThreadProjection(recoverThreadId)).runs.filter(
+      (run) => run.userMessageId === recoverMessageId,
+    );
+    assert.equal(
+      recovered.length,
+      2,
+      `runs: ${recovered.map((run) => `${run.ordinal}:${run.status}`).join(",")}`,
+    );
+    assert.isTrue(recovered.some((run) => run.id !== recoverRun.id && run.status !== "failed"));
+
+    // Already answered by a separate relay: a later started run carries identical text,
+    // so the failed run's message is not replayed.
+    const answeredThreadId = ThreadId.make("thread:failed-start-recovery-answered");
+    yield* createThread("answered");
+    const answeredMessageId = MessageId.make("message:failed-start-recovery-answered");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("dispatch-failed-start-recovery-answered-first"),
+      threadId: answeredThreadId,
+      messageId: answeredMessageId,
+      text: "Same request twice",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const relayMessageId = MessageId.make("message:failed-start-recovery-answered-relay");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("dispatch-failed-start-recovery-answered-relay"),
+      threadId: answeredThreadId,
+      messageId: relayMessageId,
+      text: "Same request twice",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const beforeAnswer = yield* projections.getThreadProjection(answeredThreadId);
+    const answeredRun = beforeAnswer.runs.find(
+      (run) => run.userMessageId === answeredMessageId,
+    )!;
+    const relayRun = beforeAnswer.runs.find((run) => run.userMessageId === relayMessageId)!;
+    // The relay run is the one that answered: it started before the first run failed.
+    yield* eventSink
+      .write({
+        events: [
+          {
+            id: EventId.make("failed-start-recovery-answered:relay-started"),
+            type: "run.updated",
+            threadId: answeredThreadId,
+            runId: relayRun.id,
+            providerInstanceId: relayRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...relayRun, startedAt: now },
+          },
+        ],
+      })
+      .pipe(Effect.asVoid);
+    const answeredAfterSeq = yield* eventSink.latestSequence({ threadId: answeredThreadId });
+    yield* eventSink
+      .write({
+        events: [
+          {
+            id: EventId.make("failed-start-recovery-answered:failed"),
+            type: "run.updated",
+            threadId: answeredThreadId,
+            runId: answeredRun.id,
+            providerInstanceId: answeredRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...answeredRun, status: "failed", completedAt: now },
+          },
+        ],
+      })
+      .pipe(Effect.asVoid);
+    // The settle re-decides the queued relay run (hold or start) after the recovery
+    // decision; draining on its next update means that decision has been made.
+    yield* eventSink
+      .stream({
+        threadId: answeredThreadId,
+        afterSequence: answeredAfterSeq,
+        eventType: "run.updated",
+      })
+      .pipe(
+        Stream.filter(
+          ({ event }) => event.type === "run.updated" && event.payload.id === relayRun.id,
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+    const afterAnswer = yield* projections.getThreadProjection(answeredThreadId);
+    assert.deepEqual(
+      afterAnswer.runs
+        .filter((run) => run.userMessageId === answeredMessageId)
+        .map((run) => run.id),
+      [answeredRun.id],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "releases a held followsThreadSelection run behind an oversized prompt when the thread moves instances",
   () =>
