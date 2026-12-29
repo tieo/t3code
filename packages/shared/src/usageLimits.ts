@@ -894,27 +894,76 @@ export interface LimitAccount {
   readonly limits: ServerProviderUsageLimits;
 }
 
+function validQuotaAccounts(
+  source: UsageLimitSourceSnapshot,
+): NonNullable<UsageLimitSourceSnapshot["quotaAccounts"]> {
+  return (source.quotaAccounts ?? []).flatMap((account) => {
+    const windows = account.windows.filter((window) => Number.isFinite(window.usedPercent));
+    return windows.length === 0 ? [] : [{ ...account, windows }];
+  });
+}
+
+function httpQuotaSourceGroupKey(
+  environmentId: EnvironmentId,
+  source: UsageLimitSourceSnapshot,
+): string {
+  const identity = hubIdentity(environmentId, source);
+  return identity === `${environmentId}:${source.id}`
+    ? `local:${source.id}:${source.label}`
+    : identity;
+}
+
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
   const sources = new Map<
     string,
-    { source: UsageLimitSourceSnapshot; environmentLabels: Set<string> }
+    {
+      source: UsageLimitSourceSnapshot;
+      environmentLabels: Set<string>;
+      accounts: Map<
+        string,
+        {
+          account: NonNullable<UsageLimitSourceSnapshot["quotaAccounts"]>[number];
+          checkedAtMs: number;
+        }
+      >;
+    }
   >();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      if (source.kind !== "http" || !source.quotaAccounts?.length) continue;
-      const key = hubIdentity(environmentId, source);
+      if (source.kind !== "http") continue;
+      const quotaAccounts = validQuotaAccounts(source);
+      if (quotaAccounts.length === 0) continue;
+      const key = httpQuotaSourceGroupKey(environmentId, source);
       const seen = sources.get(key);
       const environmentLabels = seen?.environmentLabels ?? new Set<string>();
       environmentLabels.add(presentation.entry.target.label);
+      const accounts =
+        seen?.accounts ??
+        new Map<
+          string,
+          {
+            account: NonNullable<UsageLimitSourceSnapshot["quotaAccounts"]>[number];
+            checkedAtMs: number;
+          }
+        >();
+      const sourceCheckedAtMs = Date.parse(source.checkedAt);
+      for (const account of quotaAccounts) {
+        const prev = accounts.get(account.id);
+        const replace =
+          !prev ||
+          sourceCheckedAtMs > prev.checkedAtMs ||
+          (sourceCheckedAtMs === prev.checkedAtMs &&
+            account.windows.length > prev.account.windows.length);
+        if (replace) accounts.set(account.id, { account, checkedAtMs: sourceCheckedAtMs });
+      }
       const freshest =
-        seen && Date.parse(seen.source.checkedAt) >= Date.parse(source.checkedAt)
-          ? seen.source
-          : source;
-      sources.set(key, { source: freshest, environmentLabels });
+        seen && Date.parse(seen.source.checkedAt) >= sourceCheckedAtMs ? seen.source : source;
+      sources.set(key, { source: freshest, environmentLabels, accounts });
     }
   }
-  return [...sources].map(([key, { source, environmentLabels }]) => ({
+  return [...sources].map(([key, { source, environmentLabels, accounts }]) => ({
     ...source,
+    quotaAccounts: [...accounts.values()].map(({ account }) => account),
     key,
     label:
       presentations.size > 1 && environmentLabels.size === 1

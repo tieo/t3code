@@ -1251,11 +1251,12 @@ describe("new thread model fallback", () => {
     it.each([
       ["an anonymous remote quota source once", "http://100.64.0.1:8320/quota", ["Gateway"]],
       [
-        "a loopback quota source per environment",
+        "a loopback quota source with identical accounts once",
         "http://localhost:8320/quota",
-        ["Laptop · Gateway", "Desktop · Gateway"],
+        ["Gateway"],
       ],
     ] as const)("shows %s", (_, endpoint, labels) => {
+      // state:svc.host=same-host,other-host
       const quota = (at: string) => ({
         ...source,
         kind: "http" as const,
@@ -1281,6 +1282,71 @@ describe("new thread model fallback", () => {
       const sources = collectHttpQuotaSources(input);
       expect(sources.map((quotaSource) => quotaSource.label)).toEqual(labels);
       expect(sources.at(-1)?.quotaAccounts?.[0]?.label).toBe("2026-09-03T11:30:00.000Z");
+    });
+
+    it("merges distinct loopback seats and drops empty quota windows", () => {
+      const staySeated = (
+        at: string,
+        quotaAccounts: readonly {
+          readonly id: string;
+          readonly label: string;
+          readonly windows: readonly {
+            readonly id: string;
+            readonly kind: "session" | "weekly";
+            readonly label: string;
+            readonly usedPercent: number;
+            readonly windowDurationMins?: number;
+            readonly resetsAt?: string;
+          }[];
+        }[],
+      ) => ({
+        ...source,
+        id: UsageLimitSourceId.make("stay-seated"),
+        kind: "http" as const,
+        label: "Stay Seated seats",
+        endpoint: "http://127.0.0.1:8121/api/usage/quota",
+        checkedAt: at,
+        accounts: [],
+        quotaAccounts,
+      });
+      const emptyWindow = { ...window, id: "fable", label: "Fable", usedPercent: Number.NaN };
+      const input = new Map([
+        [
+          EnvironmentId.make("host-a"),
+          {
+            entry: { target: { label: "Host A" } },
+            serverConfig: {
+              providers: [],
+              usageLimitSources: [
+                staySeated("2026-09-03T11:00:00.000Z", [
+                  { id: "acct-a", label: "Account A", windows: [window] },
+                ]),
+              ],
+            },
+          },
+        ],
+        [
+          EnvironmentId.make("host-b"),
+          {
+            entry: { target: { label: "Host B" } },
+            serverConfig: {
+              providers: [],
+              usageLimitSources: [
+                staySeated("2026-09-03T11:30:00.000Z", [
+                  { id: "acct-a", label: "Account A", windows: [window] },
+                  { id: "auto", label: "Auto seat", windows: [window, emptyWindow] },
+                  { id: "blank-only", label: "Blank", windows: [emptyWindow] },
+                ]),
+              ],
+            },
+          },
+        ],
+      ]);
+      const sources = collectHttpQuotaSources(input);
+      expect(sources).toHaveLength(1);
+      expect(sources[0]?.label).toBe("Stay Seated seats");
+      expect(sources[0]?.quotaAccounts?.map((account) => account.id)).toEqual(["acct-a", "auto"]);
+      expect(sources[0]?.quotaAccounts?.[1]?.windows.map((entry) => entry.id)).toEqual([window.id]);
     });
 
     it("names a failed account of a hub shared by two environments once", () => {
