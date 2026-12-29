@@ -5,6 +5,7 @@ import {
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ChatAttachment,
 } from "@t3tools/contracts/chatAttachment";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -51,6 +52,23 @@ export const useAttachmentUploadStore = create<AttachmentUploadStore>(() => ({
   uploadsByImageId: {},
 }));
 
+function mintFailureCategory(error: unknown) {
+  const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
+  switch (tag) {
+    case "AttachmentUploadSigningKeyError":
+      return "signing-key";
+    case "EnvironmentAuthorizationError":
+      return "authorization";
+    case "ConnectionTransientError":
+    case "RpcClientError":
+      return "transport";
+    default:
+      return "unknown";
+  }
+}
+
+type MintFailureCategory = ReturnType<typeof mintFailureCategory>;
+
 interface UploadJob {
   readonly image: ComposerImageAttachment | ComposerFileAttachment;
   readonly environmentId: EnvironmentId;
@@ -59,6 +77,7 @@ interface UploadJob {
   readonly previous?: ReadyAttachmentUpload;
   /** Draft-owned; delete only through releasePersistedAttachmentUpload, never queue cancel/retry. */
   readonly persistedAttachmentId?: string;
+  readonly retryAfterMintFailure?: MintFailureCategory;
 }
 
 type DraftFileOwner = Pick<UploadJob, "image" | "environmentId" | "draftTarget">;
@@ -71,6 +90,7 @@ interface HeldUpload {
 }
 
 const heldUploads = new Map<string, HeldUpload>();
+const mintFailures = new WeakMap<UploadJob, MintFailureCategory>();
 const jobKey = (job: UploadJob) => `${job.environmentId}:${job.image.id}`;
 
 function setUploadState(imageId: string, upload: AttachmentUploadState): void {
@@ -331,6 +351,9 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     }
     return result.attachmentId;
   }
+  if (result.step === "mint") {
+    mintFailures.set(job, mintFailureCategory(result.error));
+  }
   const m = yield* Effect.promise(() => getMessages());
   return yield* failUpload(
     job,
@@ -360,10 +383,36 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
   );
 });
 
+function reportMintRetry(job: UploadJob, outcome: "recovered" | "failed"): void {
+  const category = job.retryAfterMintFailure;
+  if (category === undefined) return;
+  reportClientError(
+    {
+      kind: "attachment-upload-mint-retry",
+      level: outcome === "recovered" ? "info" : "warning",
+      message: `attachment-upload-mint-retry:${outcome}`,
+      tags: { rpcCategory: category, outcome },
+      fingerprint: ["attachment-upload-mint-retry", category, outcome],
+    },
+    job.environmentId,
+  );
+}
+
 const uploads = createAttachmentUploadRegistry<UploadJob>({
   key: jobKey,
   environmentId: (job) => job.environmentId,
   concurrencyPerEnvironment: ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
+  describeFailure: (job) => {
+    const category = mintFailures.get(job);
+    return category === undefined
+      ? undefined
+      : {
+          kind: "attachment-upload-mint",
+          message: "attachment-upload-mint",
+          tags: { rpcCategory: category },
+          fingerprint: ["attachment-upload-mint", category],
+        };
+  },
   upload: (job) =>
     uploadJob(job).pipe(
       Effect.catchDefect((defect) =>
@@ -371,6 +420,8 @@ const uploads = createAttachmentUploadRegistry<UploadJob>({
           Effect.ensuring(Effect.logWarning("Composer attachment upload threw", defect)),
         ),
       ),
+      Effect.tap(() => Effect.sync(() => reportMintRetry(job, "recovered"))),
+      Effect.tapError(() => Effect.sync(() => reportMintRetry(job, "failed"))),
     ),
 });
 
@@ -381,12 +432,21 @@ function awaitHeldUpload(imageId: string): Effect.Effect<void> {
   return fiber === undefined ? Effect.void : Effect.asVoid(Fiber.await(fiber));
 }
 
-export function startAttachmentUpload(input: {
+type StartAttachmentUploadInput = {
   readonly environmentId: EnvironmentId;
   readonly image: ComposerImageAttachment | ComposerFileAttachment;
   readonly draftTarget?: ComposerThreadTarget;
   readonly force?: boolean;
-}): void {
+};
+
+export function startAttachmentUpload(input: StartAttachmentUploadInput): void {
+  startUpload(input);
+}
+
+function startUpload(
+  input: StartAttachmentUploadInput,
+  retryAfterMintFailure?: MintFailureCategory,
+): void {
   if (!canOperate(input.environmentId)) return;
   const existingHold = heldUploads.get(input.image.id);
   if (existingHold?.job.environmentId === input.environmentId) {
@@ -429,6 +489,7 @@ export function startAttachmentUpload(input: {
   const job: UploadJob = {
     image: input.image,
     environmentId: input.environmentId,
+    ...(retryAfterMintFailure === undefined ? {} : { retryAfterMintFailure }),
     ...(input.draftTarget !== undefined ? { draftTarget: input.draftTarget } : {}),
     ...(previous ? { previous } : {}),
     ...(!input.force &&
@@ -560,7 +621,9 @@ export function retryAttachmentUpload(input: {
   } else {
     clearUploadState(input.image.id);
   }
-  startAttachmentUpload(input);
+  const retryCategory =
+    held === undefined ? undefined : (mintFailures.get(held.job) ?? held.job.retryAfterMintFailure);
+  startUpload(input, retryCategory);
 }
 
 /** Verifies uploads before stash restore; pending uploads expire after 24 hours. */
