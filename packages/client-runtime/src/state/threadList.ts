@@ -210,7 +210,12 @@ export type PartitionableThread = Pick<
   | "updatedAt"
   | "activeOrderKey"
 > & {
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest" | "attention">;
+  readonly source?: Pick<
+    EnvironmentThreadShell["source"],
+    "pendingRuntimeRequest" | "attention"
+  > & {
+    readonly createdBy?: EnvironmentThreadShell["source"]["createdBy"];
+  };
 };
 
 export function threadAttentionMove(
@@ -339,11 +344,16 @@ export function partitionThreadList<T extends PartitionableThread>(
         checkWorking(thread),
     });
     const attention = thread.source?.attention;
-    // Nothing above asks the user for anything, so the row collapses instead of sitting in the
-    // main list: maybe/routine receipts, a completion nobody classified (or one the server left
-    // unclassified), a usage-limit or seat failure that recovers without the user, and a
-    // cancelled run. A later classification, request or run moves it back out on its own.
+    const isIdleEmptyAgentThread =
+      thread.latestRun == null &&
+      thread.latestUserMessageAt == null &&
+      thread.latestUserAuthoredMessageAt == null &&
+      (thread.source?.createdBy === "agent" || thread.source?.createdBy === "system");
+    // Collapse rows that ask nothing of the user: maybe/routine/unclassified completions,
+    // self-recovering limit/seat failures, cancelled runs, and idle empty agent/system threads.
+    // A later classification, request, or run moves the row back out on its own.
     const collapsesToMaybe =
+      isIdleEmptyAgentThread ||
       (attention != null &&
         (attention.kind === "maybe" || attention.kind === "routine") &&
         thread.latestRun?.status === "completed" &&

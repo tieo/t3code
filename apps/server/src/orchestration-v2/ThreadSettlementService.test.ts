@@ -1525,6 +1525,7 @@ describe("delegated limit recovery sweep", () => {
     expect(
       decideThreadAttention({
         ...receipt,
+        human: true,
         previous,
         text: "The second build is live.",
         declaration: { runId, vote: "result", summary: "The second build is live." },
@@ -1617,6 +1618,7 @@ describe("delegated limit recovery sweep", () => {
     expect(
       decideThreadAttention({
         ...repeated,
+        human: true,
         text: "No changes. The new tab is live.",
         declaration: { runId: previousId, vote: "result", summary: "The new tab is live." },
       }).kind,
@@ -1716,6 +1718,84 @@ describe("delegated limit recovery sweep", () => {
         hasOutput: false,
       }).kind,
     ).toBe("result");
+    // Inter-agent Done relays and automated check/job receipts without review output or
+    // an explicit review request collapse into Maybe even on human-participated threads.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Checked origin/main (bcbe0f18): d0aaa2b0 already has two concurrent verification commits on main. Sent confirmation directly to Neuland.",
+        hasOutput: false,
+        declaration: {
+          runId,
+          vote: "result",
+          summary:
+            "Confirmed d0aaa2b0 is already verified on origin/main by e6dd251b and 84773975 (verified.cjs exit 0) and notified [Neuland].",
+        },
+      }).kind,
+    ).toBe("maybe");
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Both items from where the thread stopped are now resolved and verified: interrupted waste/repeats alert routed to Codeguard.",
+        hasOutput: false,
+        declaration: {
+          runId,
+          vote: "result",
+          summary:
+            "Checked the interrupted waste/repeats alert (false positive; routed to Codeguard).",
+        },
+      }).kind,
+    ).toBe("maybe");
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Selective recovery is complete and verified against the live archive.",
+        hasOutput: false,
+        declaration: {
+          runId,
+          vote: "result",
+          summary: "All 476 selected House of Homelite threads are recovered and verified.",
+        },
+      }).kind,
+    ).toBe("maybe");
+    // Automated turns that explicitly ask for user review or produce review output stay result;
+    // structured input asks stay input.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "Updated the tax loss review; ready for your review.",
+        hasOutput: false,
+        declaration: { runId, vote: "result", summary: "Updated the tax loss review." },
+      }),
+    ).toMatchObject({ kind: "result", summary: "Updated the tax loss review." });
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: false,
+        text: "Rendered the layout comparison mock.",
+        hasOutput: true,
+        declaration: { runId, vote: "result", summary: "Rendered the layout comparison mock." },
+      }),
+    ).toMatchObject({ kind: "result", summary: "Rendered the layout comparison mock." });
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: false,
+        text: "Confirm Thunderbird push folders on your phone.",
+        hasOutput: false,
+        declaration: { runId, vote: "input", summary: "Confirm Thunderbird push folders." },
+      }),
+    ).toMatchObject({ kind: "input", summary: "Confirm Thunderbird push folders." });
   });
 
   it.effect(
