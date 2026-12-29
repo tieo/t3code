@@ -99,19 +99,31 @@ function firstMatch(patterns: ReadonlyArray<RegExp>, sentences: string[]): strin
 const remainsOpenPattern = hardNotDone[1]!;
 
 /**
- * "Nothing else remains open" says the opposite of the stays-open pattern it
- * contains. Subject-negated and no-longer forms exempt; a contrasting clause
- * ("nothing works, but the issue remains open") still refuses.
+ * "Nothing remains open" says the opposite of the stays-open pattern it
+ * contains. Negation is judged per match within its own clause, so a negated
+ * clause never exempts a later positive clause in the same sentence.
  */
-function negatedRemainsOpen(normalized: string): boolean {
-  if (/\b(?:but|however|except|although|though)\b/iu.test(normalized)) return false;
+const clauseBoundary = /[,;:]|\b(?:but|however|except|although|though|and|or|so)\b/iu;
+
+function remainsOpenMatchNegated(
+  normalized: string,
+  matchIndex: number,
+  matchEnd: number,
+): boolean {
+  let clauseStart = 0;
+  for (const boundary of normalized
+    .slice(0, matchIndex)
+    .matchAll(new RegExp(clauseBoundary.source, "giu"))) {
+    clauseStart = boundary.index + boundary[0].length;
+  }
+  const prefix = normalized.slice(clauseStart, matchIndex);
+  const after = normalized.slice(matchEnd);
+  const suffixEnd = after.search(clauseBoundary);
+  const suffix = suffixEnd === -1 ? after : after.slice(0, suffixEnd);
   return (
-    /^\s*(?:[-•*]\s*)?(?:nothing|none|no)\b[^.!?]*\b(?:remains?|stays?|is|still|left)\s+open\b/iu.test(
-      normalized,
-    ) ||
-    /\bnothing else\b[^.!?]*\b(?:remains?|stays?|is|still|left)\s+open\b/iu.test(normalized) ||
-    /\bno longer\b[^.!?]*\b(?:remains?|stays?|is|still)?\s*open\b/iu.test(normalized) ||
-    /\bnot\s+(?:still\s+|longer\s+)?open\s+(?:anymore|longer)\b/iu.test(normalized)
+    /^\s*(?:[-•*]\s*)?(?:nothing|none|no)\b/iu.test(prefix) ||
+    /\bno\s+longer\b/iu.test(prefix) ||
+    (/\bnot\b/iu.test(prefix) && /\b(?:anymore|longer)\b/iu.test(suffix))
   );
 }
 
@@ -120,8 +132,12 @@ function hardNotDoneSentence(sentences: string[]): string | null {
     const normalized = withoutCodeSpans(sentence);
     for (const pattern of hardNotDone) {
       if (!pattern.test(normalized)) continue;
-      if (pattern === remainsOpenPattern && negatedRemainsOpen(normalized)) {
-        continue;
+      if (pattern === remainsOpenPattern) {
+        const matches = [...normalized.matchAll(new RegExp(pattern.source, "giu"))];
+        const allNegated = matches.every((match) =>
+          remainsOpenMatchNegated(normalized, match.index, match.index + match[0].length),
+        );
+        if (matches.length > 0 && allNegated) continue;
       }
       return sentence;
     }

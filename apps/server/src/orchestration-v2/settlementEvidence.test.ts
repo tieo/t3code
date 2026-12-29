@@ -37,6 +37,7 @@ describe("settlement evidence gate", () => {
     expect(result.refusals.map((r) => r.kind)).toContain("not-done");
   });
 
+  // state:settlement-clause=negated,open
   it("allows subject-negated remains-open closings, refuses genuinely open ones", () => {
     // Thread 813afb0e: the closing sentence says the opposite of the pattern it contains.
     expect(
@@ -46,9 +47,34 @@ describe("settlement evidence gate", () => {
     ).toBe(true);
     expect(gate("The issue is no longer open.").allowed).toBe(true);
     expect(gate("Nothing remains open.").allowed).toBe(true);
+    // Incident my7yh02r-1e705912: the negated clause follows other clauses
+    // in the one sentence instead of leading it.
+    expect(
+      gate(
+        "Confirmed: server healthy on host-a, working tree clean, nothing remains open in this thread.",
+      ).allowed,
+    ).toBe(true);
+    expect(gate("Server healthy, nothing remains open, and all checks pass.").allowed).toBe(true);
+    expect(gate("The worker was slow, but nothing remains open.").allowed).toBe(true);
 
     expect(gate("The issue remains open.").allowed).toBe(false);
     expect(gate("Nothing works, but the deploy remains open.").allowed).toBe(false);
+    expect(gate("No tests ran, the issue remains open.").allowed).toBe(false);
+    expect(gate("The retry changed nothing so the release remains open.").allowed).toBe(false);
+    expect(gate("No tests ran so the release remains open.").allowed).toBe(false);
+    expect(gate("Nothing remains open here, the release remains open.").allowed).toBe(false);
+    // A negated clause never exempts a positive clause in the same sentence,
+    // in either order.
+    expect(gate("Nothing remains open in this thread, and the deploy remains open.").allowed).toBe(
+      false,
+    );
+    expect(gate("Nothing remains open, but the deploy remains open.").allowed).toBe(false);
+    expect(gate("The deploy remains open, but nothing else remains open.").allowed).toBe(false);
+    expect(
+      gate(
+        "Confirmed: server healthy on host-a, working tree clean, nothing remains open in this thread, but the deploy remains open.",
+      ).allowed,
+    ).toBe(false);
   });
 
   it("refuses verification-pending claims", () => {
