@@ -320,6 +320,7 @@ export interface AdapterHarness {
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly existingProviderThread?: OrchestrationV2ProviderThread;
+    readonly compactWindowTokens?: number;
     readonly forceNewNativeThread?: boolean;
   }) => Effect.Effect<ThreadHandle, ProviderAdapter.ProviderAdapterError>;
   readonly events: () => ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
@@ -669,6 +670,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         modelSelection,
         runtimePolicy: policy,
         providerSessionId,
+        compactWindowTokens: threadOptions.compactWindowTokens,
         ...(threadOptions.title === undefined ? {} : { title: threadOptions.title }),
         ...(threadOptions.existingProviderThread === undefined
           ? {}

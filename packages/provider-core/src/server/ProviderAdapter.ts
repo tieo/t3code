@@ -705,6 +705,7 @@ export interface ProviderAdapterEnsureThreadInput {
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly providerSessionId?: ProviderSessionId;
   readonly existingProviderThread?: OrchestrationV2ProviderThread;
+  readonly compactWindowTokens?: number | null | undefined;
   readonly forceNewNativeThread?: boolean;
 }
 

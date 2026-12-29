@@ -3750,6 +3750,24 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("applies the initial compaction window before a new thread has a rollout", () =>
+    Effect.gen(function* () {
+      // state:agent.session=idle,running
+      const { harness, controller } = yield* openCodexHarness({ ensureThread: false });
+      const compactWindowTokens = 400_000;
+      const thread = yield* harness.ensureThread({ compactWindowTokens });
+      const { terminal } = yield* thread.turn("Review the plan.", { compactWindowTokens });
+      assert.equal(terminal.status, "completed");
+      const requests = controller.requests();
+      const start = requests.find((request) => request.method === "thread/start")?.params as {
+        readonly config?: Record<string, unknown>;
+      };
+      assert.equal(start.config?.["model_auto_compact_token_limit"], compactWindowTokens);
+      assert.isFalse(requests.some((request) => request.method === "thread/unsubscribe"));
+      assert.isFalse(requests.some((request) => request.method === "thread/resume"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("reloads a loaded thread with its compaction window before the next turn", () =>
     Effect.gen(function* () {
       const scenario = "codex-thread-compact-window";

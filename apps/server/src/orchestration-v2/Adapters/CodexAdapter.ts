@@ -10667,7 +10667,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   mcpToolRefresh: supportsMcpToolRefresh,
-                  compactTokenLimit: compactTokenLimitFor(threadInput.threadId),
+                  // A fresh thread has no rollout to resume if the first turn changes this limit.
+                  compactTokenLimit: threadInput.compactWindowTokens ?? undefined,
                   threadId: threadInput.threadId,
                   mcpSession,
                   mcpServerNames,
