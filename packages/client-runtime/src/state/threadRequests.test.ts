@@ -784,6 +784,42 @@ it("includes a request for a reply without a runtime question and leaves routine
     ["failure"],
   );
   const result = { kind: "result" as const, runId, sourceRunId: runId };
+  const carried = {
+    ...unanswered,
+    source: {
+      ...unanswered.source,
+      unansweredMessageIds: [MessageId.make("first"), MessageId.make("second")],
+      attention: { ...result, sourceRunId: RunId.make("earlier"), summary: "Preview ready" },
+    },
+  };
+  const retained = attentionDeck([carried], read, shell.createdAt).items;
+  const priorInput = {
+    ...failed,
+    source: {
+      ...failed.source,
+      attention: {
+        ...carried.source.attention,
+        kind: "input" as const,
+        summary: "Choose the clock size.",
+      },
+    },
+  };
+  expect(
+    attentionDeck([priorInput], read, shell.createdAt).items.map((item) => item.preview),
+  ).toEqual(["Choose the clock size."]);
+  expect(retained.map((item) => item.unansweredMessageId ?? item.preview)).toEqual([
+    "first",
+    "second",
+    "Preview ready",
+  ]);
+  expect(
+    attentionDeck([{ ...carried, settledOverride: "settled" }], read, shell.createdAt).items,
+  ).toEqual([]);
+  expect(
+    attentionDeck([{ ...carried, latestRun: shell.latestRun }], read, shell.createdAt).items.map(
+      (item) => item.key,
+    ),
+  ).toEqual(retained.map((item) => item.key));
   const resultCard = (summary?: string) =>
     attentionDeck(
       [{ ...shell, source: { ...shell.source, attention: { ...result, summary } } }],
