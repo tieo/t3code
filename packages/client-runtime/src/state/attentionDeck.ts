@@ -51,7 +51,7 @@ export const cardKinds = {
   failure: { label: msg("Failed"), symbol: "exclamationmark.triangle" },
   result: { label: msg("Result"), symbol: "checkmark.circle" },
   input: { label: msg("Input"), symbol: "keyboard" },
-  plan: { label: msg("Plan"), symbol: "doc.text" },
+  plan: { label: msg("Proposed plan"), symbol: "doc.text" },
   guest: { label: msg("Guest"), symbol: "person.crop.circle" },
 } as const;
 
