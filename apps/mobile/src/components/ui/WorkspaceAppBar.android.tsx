@@ -200,7 +200,11 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 >
                   <View className="h-full min-w-0 flex-1 justify-center">
                     {props.titleContent ?? (
-                      <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
+                      <AppText
+                        textRole="title"
+                        numberOfLines={1}
+                        className="text-header-foreground"
+                      >
                         {props.title}
                       </AppText>
                     )}
