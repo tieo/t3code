@@ -9197,6 +9197,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "auto-settle",
     "auto-settle-disabled",
     "work-started-before-arm",
+    "deleted-before-arm",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -9344,6 +9345,21 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
+      if (scenario === "deleted-before-arm") {
+        // state:svc.concurrency=alone,out-of-order
+        // Deleting a thread can commit after the sweep read it as a candidate.
+        const before = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`recovery:delete-before-arm:${scenario}`),
+          threadId,
+        });
+        yield* orchestrator.autoArmLimitRecovery(automaticArm);
+        const after = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.isNotNull(after.deletedAt);
+        assert.deepEqual(after.limitRecovery, before);
+        return;
+      }
       if (scenario === "work-started-before-arm") {
         // A seat move starts the next run after the sweep read the limited one.
         const before = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
