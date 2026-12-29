@@ -1465,6 +1465,13 @@ export interface ProjectionStoreV2Shape {
     target: ProjectionProviderControlTarget,
   ) => Effect.Effect<ProjectionProviderControlContext, ProjectionStoreV2Error>;
   readonly getRunningRunIds: () => Effect.Effect<ReadonlyArray<RunId>, ProjectionStoreV2Error>;
+  readonly listRunningRunRefs: (input: {
+    readonly startedBeforeIso: string;
+    readonly limit?: number;
+  }) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getRunningTurnContext: (
     threadId: ThreadId,
   ) => Effect.Effect<
@@ -10543,6 +10550,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(shellSnapshotReadError),
       );
 
+    const listRunningRunRefs: ProjectionStoreV2Shape["listRunningRunRefs"] = ({ startedBeforeIso, limit }) =>
+      sql<{ readonly thread_id: ThreadId; readonly run_id: RunId }>`
+        SELECT thread_id, run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        WHERE status = 'running'
+          AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+          AND json_extract(payload_json, '$.startedAt') <= ${startedBeforeIso}
+        ORDER BY json_extract(payload_json, '$.startedAt') ASC
+        LIMIT ${limit ?? 50}`.pipe(
+        Effect.map((rows) => rows.map((row) => ({ threadId: row.thread_id, runId: row.run_id }))),
+        Effect.mapError(shellSnapshotReadError),
+      );
+
     const getRunningTurnContext: ProjectionStoreV2Shape["getRunningTurnContext"] = (threadId) =>
       sql
         .withTransaction(
@@ -16771,6 +16791,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getInheritedBackgroundTurnItems: readOnReader(getInheritedBackgroundTurnItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningRunIds: readOnReader(getRunningRunIds),
+      listRunningRunRefs: readOnReader(listRunningRunRefs),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getThreadProviderContext: readOnReader(getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),

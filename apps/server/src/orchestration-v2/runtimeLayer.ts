@@ -534,9 +534,11 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
   EffectWorker.layerStaleStartSweeper.pipe(
     Layer.provide(
-      Layer.mergeAll(layerStores, layerProviderTurnStartServiceProvided).pipe(
-        Layer.provideMerge(ProjectionStore.layer),
-      ),
+      Layer.mergeAll(
+        layerStores,
+        layerProviderTurnStartServiceProvided,
+        layerThreadManagementProvided,
+      ).pipe(Layer.provideMerge(ProjectionStore.layer)),
     ),
   ),
 ).pipe(

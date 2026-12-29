@@ -916,6 +916,89 @@ it.effect("sweeping terminalizes an orphaned stale start whose run is gone", () 
   }),
 );
 
+// state:agent.session=running,interrupted
+it.effect("sweeping recovers a silent running orphan once and leaves reporting runs alone", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<{ readonly commandId: string; readonly runId: RunId }>>([]);
+    const startedMs = DateTime.toEpochMillis(yield* DateTime.now) - Duration.toMillis(Duration.hours(2));
+    const started = DateTime.makeUnsafe(startedMs);
+    const runs = yield* Ref.make<{
+      readonly orphan: { readonly status: string };
+      readonly assigned: { readonly status: string };
+      readonly reporting: { readonly status: string };
+    }>({
+      orphan: { status: "running" },
+      assigned: { status: "running" },
+      reporting: { status: "running" },
+    });
+    const runIdFor = (name: string) => RunId.make(`run:${name}`);
+    const recordsFor = Effect.fnUntraced(function* (candidateRunId: RunId) {
+      const state = yield* Ref.get(runs);
+      const status =
+        candidateRunId === runIdFor("orphan")
+          ? state.orphan.status
+          : candidateRunId === runIdFor("assigned")
+            ? state.assigned.status
+            : state.reporting.status;
+      const attemptId = RunAttemptId.make(`run-attempt:${String(candidateRunId)}`);
+      return {
+        runs: [
+          {
+            id: candidateRunId,
+            status,
+            startedAt: started,
+            activeAttemptId: attemptId,
+          },
+        ],
+        attempts: [
+          {
+            id: attemptId,
+            status: "running",
+            providerTurnId:
+              candidateRunId === runIdFor("assigned") ? ProviderTurnId.make("provider-turn:assigned") : null,
+          },
+        ],
+        turnItems:
+          candidateRunId === runIdFor("reporting")
+            ? [{ updatedAt: DateTime.makeUnsafe(startedMs + 60_000) }]
+            : [{ updatedAt: DateTime.makeUnsafe(startedMs - 60_000) }],
+      };
+    });
+    const layer = Layer.mergeAll(
+      Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+        listRunningRunRefs: () =>
+          Effect.succeed([
+            { threadId, runId: runIdFor("orphan") },
+            { threadId, runId: runIdFor("assigned") },
+            { threadId, runId: runIdFor("reporting") },
+          ]),
+        getThreadRecords: (
+          _threadId: ThreadId,
+          _fields: unknown,
+          filter?: { turnItemRunIds?: ReadonlyArray<RunId> },
+        ) => recordsFor(filter!.turnItemRunIds![0]!),
+      } as never),
+      Layer.succeed(ThreadManagementService.ThreadManagementService, {
+        dispatch: (command: { readonly commandId: string; readonly runId: RunId }) =>
+          Ref.update(dispatched, (existing) => [...existing, command]).pipe(
+            Effect.andThen(
+              Ref.update(runs, (current) => ({ ...current, orphan: { status: "interrupted" } })),
+            ),
+            Effect.as({} as never),
+          ),
+      } as never),
+    );
+    yield* EffectWorker.sweepSilentRunningRuns.pipe(Effect.provide(layer));
+    const first = yield* Ref.get(dispatched);
+    assert.equal(first.length, 1);
+    assert.equal(first[0]!.runId, runIdFor("orphan"));
+    assert.include(first[0]!.commandId, "silent-running-recovery");
+    // The interrupt settled the orphan, so a second sweep dispatches nothing more.
+    yield* EffectWorker.sweepSilentRunningRuns.pipe(Effect.provide(layer));
+    assert.equal((yield* Ref.get(dispatched)).length, 1);
+  }),
+);
+
 it.effect(
   "a start failure without attempt ids terminalizes at the attempt budget instead of retrying forever",
   () =>

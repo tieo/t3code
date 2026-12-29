@@ -2234,11 +2234,72 @@ export const sweepStaleStarts = Effect.gen(function* () {
   }
 });
 
+const SILENT_RUNNING_AFTER = Duration.minutes(30);
+
+/**
+ * A run whose provider turn was never assigned and that produced no item after it started
+ * is orphaned: no provider event watch can arm for it, and its queue waits behind it
+ * forever. Recover it through the same run.interrupt settle a manual exact interrupt
+ * uses, with a deterministic command id per run so the recovery fires exactly once.
+ * Runs with an assigned provider turn (covered by the session silent-turn watch) or any
+ * post-start item (a healthy long turn still reporting) are left alone.
+ */
+export const sweepSilentRunningRuns = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const startedBeforeIso = DateTime.formatIso(
+    DateTime.subtractDuration(now, SILENT_RUNNING_AFTER),
+  );
+  const candidates = yield* projectionStore.listRunningRunRefs({ startedBeforeIso });
+  for (const { threadId, runId } of candidates) {
+    yield* Effect.gen(function* () {
+      const { runs, attempts, turnItems } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs", "attempts", "turnItems"],
+        { turnItemRunIds: [runId] },
+      );
+      const run = runs.find((candidate) => candidate.id === runId);
+      if (run === undefined || run.status !== "running" || run.startedAt === null) return;
+      const attempt =
+        run.activeAttemptId === null
+          ? undefined
+          : attempts.find((candidate) => candidate.id === run.activeAttemptId);
+      if (attempt === undefined || attempt.providerTurnId !== null) return;
+      const startedMs = DateTime.toEpochMillis(run.startedAt);
+      if (turnItems.some((item) => DateTime.toEpochMillis(item.updatedAt) > startedMs)) return;
+      yield* threads.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(`command:system:silent-running-recovery:${run.id}`),
+        threadId,
+        runId: run.id,
+        reason:
+          "Provider turn never produced output; automatic recovery interrupted the silent run.",
+      });
+      yield* Effect.logWarning("Recovered silent running orphan", { threadId, runId });
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to recover silent running orphan", { threadId, runId, cause }),
+      ),
+    );
+  }
+});
+
 export const layerStaleStartSweeper = Layer.effectDiscard(
-  forkParked(
-    sweepStaleStarts.pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Stale start sweep failed", { cause })),
-      Effect.repeat(Schedule.spaced(STALE_START_SWEEP_INTERVAL)),
-    ),
-  ),
+  Effect.gen(function* () {
+    yield* forkParked(
+      sweepStaleStarts.pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Stale start sweep failed", { cause })),
+        Effect.repeat(Schedule.spaced(STALE_START_SWEEP_INTERVAL)),
+      ),
+    );
+    yield* forkParked(
+      sweepSilentRunningRuns.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Silent running sweep failed", { cause }),
+        ),
+        Effect.repeat(Schedule.spaced(STALE_START_SWEEP_INTERVAL)),
+      ),
+    );
+  }),
 );
