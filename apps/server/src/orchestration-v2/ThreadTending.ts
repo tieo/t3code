@@ -21,7 +21,10 @@ export class ThreadTendingError extends Schema.TaggedError<ThreadTendingError>()
 ) {}
 
 export const SettlementEvidence = Context.Reference<
-  (threadId: ThreadId, runId: RunId) => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>
+  (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>
 >("t3/orchestration-v2/ThreadTending/SettlementEvidence", {
   defaultValue: () => () => Effect.succeed(false),
 });
