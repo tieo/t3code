@@ -89,9 +89,22 @@ const withoutPresentation = ({
   ...runtime
 }: ProviderInstanceConfig) => runtime;
 
+// provider-specific: Claude reads idleCompaction from live settings. Its implicit config and
+// an explicit config containing only this preference use the same provider runtime.
+const withoutLiveClaudeIdleCompaction = (entry: ProviderInstanceConfig): ProviderInstanceConfig => {
+  if (entry.driver !== "claudeAgent") return entry;
+  if (entry.config == null) return { ...entry, config: {} };
+  if (typeof entry.config !== "object" || Array.isArray(entry.config)) return entry;
+  const { idleCompaction, ...config } = entry.config as Record<string, unknown>;
+  return typeof idleCompaction === "string" ? { ...entry, config } : entry;
+};
+
 // Labels and the usage access grant must not stop the instance's sessions; drivers read the grant live.
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
-  Equal.equals(withoutPresentation(a), withoutPresentation(b));
+  Equal.equals(
+    withoutPresentation(withoutLiveClaudeIdleCompaction(a)),
+    withoutPresentation(withoutLiveClaudeIdleCompaction(b)),
+  );
 
 // Only a catalog edit can leave an old provider alive. Never delay a credential,
 // permission, executable, environment, disable or removal change.
