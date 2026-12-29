@@ -56,6 +56,12 @@ describe("settlement evidence gate", () => {
     ).toBe(true);
     expect(gate("Server healthy, nothing remains open, and all checks pass.").allowed).toBe(true);
     expect(gate("The worker was slow, but nothing remains open.").allowed).toBe(true);
+    expect(
+      gate("Server healthy, working tree clean, nothing remains open in this thread.").allowed,
+    ).toBe(true);
+    expect(
+      gate("Nothing remains open here, the quote itself is still open for the caller.").allowed,
+    ).toBe(false);
 
     expect(gate("The issue remains open.").allowed).toBe(false);
     expect(gate("Nothing works, but the deploy remains open.").allowed).toBe(false);
