@@ -21,10 +21,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
+import type { ErrorReport } from "@t3tools/shared/errorReporting";
+
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
@@ -463,6 +467,126 @@ it.effect(
           repositories.length,
         );
       }).pipe(Effect.provide(layerTest));
+    }),
+);
+
+// state:checkpoint-scope=unfinished,finished,failed
+it.effect(
+  "names only the repository scopes that missed the shared baseline deadline in the timeout warning",
+  () =>
+    Effect.gen(function* () {
+      const scope = scopeFor("baseline-deadline", "/wrapper");
+      const thread = { projectId: ProjectId.make("project:deadline"), worktreePath: null };
+      const [fast, failing, slow] = ["/wrapper/fast", "/wrapper/failing", "/wrapper/slow"];
+      const startHead = "a".repeat(40);
+      const slowEnabled = yield* Ref.make(true);
+      const fastSeen = yield* Deferred.make<void>();
+      const failingSeen = yield* Deferred.make<void>();
+      const slowStarted = yield* Deferred.make<void>();
+      const reports: Array<ErrorReport> = [];
+      const reporting = ErrorReporting.ErrorReporting.of({
+        enabled: true,
+        report: (report) => reports.push(report),
+        flush: () => Promise.resolve(),
+      });
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            workspaceFoldersTestLayer({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [fast, failing, slow].map((path) => ({
+                    name: path,
+                    path,
+                    isGitRepository: true,
+                  })),
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
+            checkpointStoreTestLayer({
+              isGitRepository: (cwd) => Effect.succeed(cwd !== "/wrapper"),
+              resolveCleanHead: (cwd) =>
+                cwd === failing
+                  ? Deferred.succeed(failingSeen, undefined).pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          new VcsProcessExitError({
+                            operation: "test.status",
+                            command: "git",
+                            cwd,
+                            exitCode: 128,
+                            detail: "fatal: unable to read tree",
+                          }),
+                        ),
+                      ),
+                    )
+                  : Effect.gen(function* () {
+                      if (cwd === slow && (yield* Ref.get(slowEnabled))) {
+                        yield* Deferred.succeed(slowStarted, undefined);
+                        return yield* Effect.never;
+                      }
+                      if (cwd === fast) yield* Deferred.succeed(fastSeen, undefined);
+                      return startHead;
+                    }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const scopes = yield* checkpoints.repositoryScopes({ rootScope: scope, ...thread });
+        assert.deepEqual(
+          scopes.map((repository) => repository.cwd),
+          [fast, failing, slow],
+        );
+        const byCwd = (cwd: string) => scopes.find((repository) => repository.cwd === cwd)!;
+
+        const baseline = yield* checkpoints
+          .captureBaseline({ scope, ordinalWithinScope: 0, thread })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(fastSeen);
+        yield* Deferred.await(failingSeen);
+        yield* Deferred.await(slowStarted);
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(baseline);
+
+        const timeoutMessage =
+          "orchestration V2 repository baselines ran out of time; the rest start without one";
+        const timeouts = reports.filter((report) => report.message === timeoutMessage);
+        assert.lengthOf(timeouts, 1);
+        assert.deepEqual(timeouts[0]?.tags, {
+          scopeCount: "3",
+          scopeIds: byCwd(slow).id,
+        });
+        assert.isFalse(JSON.stringify(timeouts[0]).includes("/wrapper/"));
+        const failures = reports.filter(
+          (report) => report.message === "orchestration V2 repository baseline capture failed",
+        );
+        assert.lengthOf(failures, 1);
+        assert.strictEqual(failures[0]?.tags?.scopeId, byCwd(failing).id);
+
+        yield* Ref.set(slowEnabled, false);
+        // When every scope finishes inside the budget, no timeout warning is emitted.
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 1, thread });
+        assert.lengthOf(
+          reports.filter((report) => report.message === timeoutMessage),
+          1,
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest,
+            Logger.layer([ErrorReporting.logger(reporting, "Warn")], {
+              mergeWithExisting: false,
+            }),
+          ),
+        ),
+      );
     }),
 );
 

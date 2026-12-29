@@ -1197,6 +1197,9 @@ export const layer: Layer.Layer<
         readonly ordinalWithinScope: number;
         readonly nested: NestedScopePaths;
       }) {
+        // A scope is finished once its own pipeline settles, failure warning included; the
+        // deadline interrupt keeps the scopes still running out of the set.
+        const finished = new Set<CheckpointScopeId>();
         const captured = yield* Effect.forEach(
           input.scopes,
           (scope) =>
@@ -1214,13 +1217,24 @@ export const layer: Layer.Layer<
                   cause,
                 }),
               ),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  finished.add(scope.id);
+                }),
+              ),
             ),
           { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
         ).pipe(Effect.timeoutOption(BASELINE_CAPTURE_BUDGET));
         if (Option.isNone(captured)) {
+          // Ids only, joined: the intake forwards primitive tag values and groups by the
+          // message, which stays unchanged; a cwd would not survive scrubbing anyway.
+          const unfinished = input.scopes.filter((scope) => !finished.has(scope.id));
           yield* Effect.logWarning(
             "orchestration V2 repository baselines ran out of time; the rest start without one",
-            { scopeCount: input.scopes.length },
+            {
+              scopeCount: input.scopes.length,
+              scopeIds: unfinished.map((scope) => scope.id).join(","),
+            },
           );
         }
       },
