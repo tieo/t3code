@@ -379,6 +379,95 @@ describe("runMigrations", () => {
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("indexes provider turns by thread and start or completion time", () =>
+    Effect.gen(function* () {
+      // state:svc.scale=one,typical
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 202 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_turns (
+          provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id,
+          ordinal, status, started_at, completed_at, payload_json
+        )
+        VALUES
+          ('pt-old', 'thread-a', 'pth-a', 'node-1', NULL, 1, 'completed',
+            '2026-12-29T00:00:00.000Z', '2026-12-29T00:01:00.000Z', '{}'),
+          ('pt-win-2', 'thread-a', 'pth-a', 'node-1', NULL, 3, 'completed',
+            '2026-12-29T10:00:00.000Z', '2026-12-29T10:02:00.000Z', '{}'),
+          ('pt-win-1', 'thread-a', 'pth-a', 'node-1', NULL, 2, 'completed',
+            '2026-12-29T10:00:00.000Z', '2026-12-29T10:01:00.000Z', '{}'),
+          ('pt-incomplete', 'thread-a', 'pth-a', 'node-1', NULL, 4, 'running',
+            '2026-12-29T11:00:00.000Z', NULL, '{}'),
+          ('pt-other', 'thread-b', 'pth-b', 'node-2', NULL, 1, 'completed',
+            '2026-12-29T10:00:00.000Z', '2026-12-29T10:01:00.000Z', '{}')
+      `;
+
+      yield* runMigrations({ toMigrationInclusive: 203 });
+
+      const startedRange = `
+        SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id = 'thread-a' AND started_at >= '2026-12-29T06:00:00.000Z'
+        ORDER BY started_at, ordinal`;
+      const startedRows = yield* sql.unsafe<{ readonly provider_turn_id: string }>(startedRange);
+      assert.deepStrictEqual(
+        startedRows.map((row) => row.provider_turn_id),
+        ["pt-win-1", "pt-win-2", "pt-incomplete"],
+      );
+      const startedPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${startedRange}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        startedPlan,
+        "orchestration_v2_projection_provider_turns_thread_started_idx (thread_id=? AND started_at>?)",
+      );
+      assert.notInclude(startedPlan, "USE TEMP B-TREE");
+
+      const startedPrev = `
+        SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id = 'thread-a' AND started_at < '2026-12-29T06:00:00.000Z'
+        ORDER BY started_at DESC, ordinal DESC LIMIT 1`;
+      const prevRows = yield* sql.unsafe<{ readonly provider_turn_id: string }>(startedPrev);
+      assert.deepStrictEqual(
+        prevRows.map((row) => row.provider_turn_id),
+        ["pt-old"],
+      );
+      const prevPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${startedPrev}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        prevPlan,
+        "orchestration_v2_projection_provider_turns_thread_started_idx (thread_id=? AND started_at<?)",
+      );
+      assert.notInclude(prevPlan, "USE TEMP B-TREE");
+
+      const completedRange = `
+        SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id = 'thread-a'
+          AND completed_at >= '2026-12-29T06:00:00.000Z'
+          AND completed_at < '2026-12-29T12:00:00.000Z'`;
+      const completedRows = yield* sql.unsafe<{ readonly provider_turn_id: string }>(
+        completedRange,
+      );
+      assert.deepStrictEqual(completedRows.map((row) => row.provider_turn_id).toSorted(), [
+        "pt-win-1",
+        "pt-win-2",
+      ]);
+      const completedPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${completedRange}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        completedPlan,
+        "orchestration_v2_projection_provider_turns_thread_completed_idx (thread_id=? AND completed_at>? AND completed_at<?)",
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("strips image bytes stored before #49136 from tool rows with a viewedImagePath", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
