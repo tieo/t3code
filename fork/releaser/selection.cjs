@@ -758,7 +758,11 @@ function classifyGateFailure({ exitCode, logText } = {}) {
 // Capability version a launch requires: a checkout predating the serializer
 // has no supersede logic and would bypass coalescing unserialized, so it
 // refuses to launch. Capability, not commit ancestry: rebases rewrite ids.
-const RELEASER_SERIALIZER_VERSION = 1;
+// Version 2 also carries the Cards/migration admission check below: a
+// checkout at version 1 could supersede a good lane with a candidate whose
+// Cards screens or migration history had regressed (cf617b0 killed
+// 40e7867's Android lane on 2027-01-02).
+const RELEASER_SERIALIZER_VERSION = 2;
 
 /**
  * Why this checkout must refuse to launch, or undefined when it may proceed.
@@ -775,6 +779,51 @@ function serializerCapabilityReason({ headRev, serializerVersion, hasSupersede }
   }
   if (!hasSupersede) {
     return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (supersede capability missing)`;
+  }
+  return undefined;
+}
+
+// Admission: a candidate may not launch (and so may not supersede a running
+// lane) unless its tree carries the required Cards source wires and the
+// canonical migration sequence. `files` maps repo paths to file text at the
+// candidate rev (missing path = empty). Mirrors the promotion gate wires:
+// every Cards surface passes its filter into the deck atom, no surface
+// snoozes directly with INDEFINITE_SNOOZE_UNTIL, Nitro picks a snooze via
+// chooseThreadSnooze, and Migrations.ts carries 210/211/212 in order.
+const CARDS_ADMISSION_SCREENS = [
+  "apps/web/src/components/chat/AttentionDeck.tsx",
+  "apps/mobile/src/features/threads/CardsScreen.tsx",
+  "apps/mobile-nitro/src/features/thread/CardsScreen.tsx",
+];
+const CARDS_ADMISSION_NITRO = "apps/mobile-nitro/src/features/thread/CardsScreen.tsx";
+const CARDS_ADMISSION_MIGRATIONS = "apps/server/src/persistence/Migrations.ts";
+const CARDS_ADMISSION_MIGRATION_NAMES = [
+  "210_BackgroundCommandPayloadOuterGuard",
+  "211_BackgroundCommandIndexJsonValid",
+  "212_CardReviewJournal",
+];
+
+function cardsAdmissionReason(files) {
+  const text = (path) => String(files?.[path] ?? "");
+  for (const screen of CARDS_ADMISSION_SCREENS) {
+    const body = text(screen);
+    if (!body.includes("cardsDeckAtom(scope, filter)")) {
+      return `${screen} does not pass filter into cardsDeckAtom(scope, filter)`;
+    }
+    if (body.includes("INDEFINITE_SNOOZE_UNTIL")) {
+      return `${screen} snoozes directly with INDEFINITE_SNOOZE_UNTIL instead of the snooze picker`;
+    }
+  }
+  if (!text(CARDS_ADMISSION_NITRO).includes("chooseThreadSnooze(")) {
+    return `${CARDS_ADMISSION_NITRO} does not call chooseThreadSnooze(`;
+  }
+  const migrations = text(CARDS_ADMISSION_MIGRATIONS);
+  let previous = -1;
+  for (const name of CARDS_ADMISSION_MIGRATION_NAMES) {
+    const at = migrations.indexOf(name);
+    if (at < 0) return `${CARDS_ADMISSION_MIGRATIONS} is missing ${name}`;
+    if (at < previous) return `${CARDS_ADMISSION_MIGRATIONS} lists ${name} out of canonical order`;
+    previous = at;
   }
   return undefined;
 }
@@ -1060,6 +1109,7 @@ module.exports = {
   pairIpv6FailureIndexes,
   RELEASER_SERIALIZER_VERSION,
   serializerCapabilityReason,
+  cardsAdmissionReason,
   androidAttachPlan,
   attachAndroidAssets,
   mergeSumsEntries,
