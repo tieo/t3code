@@ -17,6 +17,7 @@ import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { vendorCliInstallDirectories } from "@t3tools/shared/vendorCliInstall";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -164,8 +165,18 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const requestLog = path.join(root, "requests.jsonl");
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
-  // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  // The driver imports MCP settings from HOME, which can disable text generation.
+  const userHome = path.join(root, "home");
+  yield* fs.makeDirectory(userHome, { recursive: true });
+  // Ends with the vendor CLI folders, so the driver appends nothing whatever the host PATH holds.
+  const vendorDirs = vendorCliInstallDirectories({
+    platform: hostPlatform,
+    home: userHome,
+    env: { ...baseEnv, HOME: userHome, USERPROFILE: userHome },
+  });
+  const instancePath = [path.join(root, "instance-bin"), baseEnv.PATH ?? "", ...vendorDirs]
+    .filter((entry) => entry.length > 0)
+    .join(":");
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -359,6 +370,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
       { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
       { name: "GEMINI_HOME", value: "/must-not-be-used" },
+      { name: "HOME", value: userHome },
+      { name: "USERPROFILE", value: userHome },
       { name: "BROWSER", value: "must-not-run" },
       ...(options.environment ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
@@ -787,6 +800,33 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)("reports no text generation for a configured user profile", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configuredHome = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-agy-configured-home-",
+      });
+      const geminiConfig = path.join(configuredHome, ".gemini", "config");
+      yield* fs.makeDirectory(geminiConfig, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(geminiConfig, "mcp_config.json"),
+        '{"mcpServers":{"fixture":{"command":"true"}}}',
+      );
+      const h = yield* makeHarness({
+        environment: [
+          { name: "HOME", value: configuredHome },
+          { name: "USERPROFILE", value: configuredHome },
+        ],
+      });
+      yield* h.refresh();
+      const snapshot = yield* h.instance.snapshot.getSnapshot;
+      expect(snapshot.status).toBe("ready");
+      expect(snapshot.supportsTextGeneration).toBe(false);
+      yield* h.assertClosed;
+    }),
+  );
 
   it.effect.skipIf(windowsHost)(
     "closes refresh processes and clears account metadata when Google sign-in is required",

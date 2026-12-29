@@ -1871,6 +1871,28 @@ const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
     events: [
       ...(yield* finished(parentThreadId)),
       ...(yield* finished(childThreadId)),
+      // The child finished with a report; an empty success leaves only a receipt and wakes nobody.
+      {
+        id: EventId.make(`message:${childThreadId}:report`),
+        type: "message.updated",
+        threadId: childThreadId,
+        runId: child.id,
+        occurredAt: now,
+        payload: {
+          id: MessageId.make(`message:${childThreadId}:report`),
+          threadId: childThreadId,
+          runId: child.id,
+          nodeId: null,
+          role: "assistant",
+          text: "Review complete.",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: "agent",
+          creationSource: "provider",
+        },
+      },
       // The child owes its result until this helper ends, and recovering the child ends it.
       {
         id: EventId.make("helper"),
@@ -2029,6 +2051,28 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
         },
         ...turn(cut, "running"),
         ...turn(child, "completed"),
+        // The child finished with a report; an empty success leaves only a receipt and wakes nobody.
+        {
+          id: EventId.make(`message:${childThreadId}:report`),
+          type: "message.updated",
+          threadId: childThreadId,
+          runId: child.id,
+          occurredAt: now,
+          payload: {
+            id: MessageId.make(`message:${childThreadId}:report`),
+            threadId: childThreadId,
+            runId: child.id,
+            nodeId: null,
+            role: "assistant",
+            text: "Review complete.",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+            createdBy: "agent",
+            creationSource: "provider",
+          },
+        },
       ],
     });
 
