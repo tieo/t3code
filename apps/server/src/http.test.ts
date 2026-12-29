@@ -712,6 +712,10 @@ it.layer(
       const request = yield* makeStaticRequest(staticDir);
       const initial = yield* request("/");
       expect(yield* initial.text).toBe("<html>old build</html>");
+      // state:svc.time=fresh,stale-cache
+      const missingChunk = yield* request("/assets/PreviewPanel-12345678.js");
+      expect(missingChunk.status).toBe(404);
+      expect(missingChunk.headers["cache-control"]).toBe("no-store");
       const previousEtag = initial.headers["etag"] ?? '"previous-html"';
       const nextHtml = "<html>new build</html>";
       yield* fs.writeFileString(indexPath, nextHtml);
