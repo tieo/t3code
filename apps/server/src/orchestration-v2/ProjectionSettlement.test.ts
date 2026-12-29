@@ -1162,6 +1162,66 @@ it.effect.each([
     }).pipe(Effect.provide(layerSql)),
 );
 
+it.effect("keeps a human result visible through an automated failure without reannouncing it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const variants = [
+      { name: "automated-failure", sourceAuthor: "user", failedAuthor: "agent", carries: true },
+      { name: "human-failure", sourceAuthor: "user", failedAuthor: "user", carries: false },
+      { name: "maintenance-failure", sourceAuthor: "agent", failedAuthor: "agent", carries: false },
+    ] as const;
+    for (const { name, sourceAuthor, failedAuthor, carries } of variants) {
+      const source = RunId.make(`run:thread:settlement:${name}:1`);
+      const attention = {
+        kind: "result" as const,
+        runId: source,
+        sourceRunId: source,
+        sourceCompletedAtMs: DateTime.toEpochMillis(old),
+        summary: "The requested verification is ready.",
+      };
+      const threadId = yield* createThread(name, { attention });
+      yield* createRun(threadId);
+      const failed = yield* createRun(threadId, "failed", 2, { startedAt: null });
+      const prompts = [
+        { runId: source, createdBy: sourceAuthor },
+        { runId: failed, createdBy: failedAuthor },
+      ] as const;
+      for (const { runId, createdBy } of prompts) {
+        yield* store.apply({
+          id: EventId.make(`event:message:${runId}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: old,
+          payload: {
+            id: MessageId.make(`message:${runId}`),
+            threadId,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: "Check the verification.",
+            attachments: [],
+            streaming: false,
+            createdBy,
+            creationSource: createdBy === "user" ? "web" : "mcp",
+            createdAt: old,
+            updatedAt: old,
+          },
+        });
+      }
+      const snapshot = yield* store.getShellSnapshot({ location: "active" });
+      const shells = [
+        yield* store.getThreadShell(threadId),
+        snapshot.threads.find((thread) => thread.id === threadId),
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+      ];
+      for (const shell of shells) {
+        assert.equal(shell?.status, "failed");
+        assert.deepEqual(shell?.attention, { ...attention, runId: carries ? failed : source });
+      }
+    }
+  }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect(
   "keeps failed human prompts visible across unrelated turns until answered, repeated or dismissed",
   () =>

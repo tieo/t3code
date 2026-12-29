@@ -2146,6 +2146,7 @@ type ShellThreadRow = {
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
+  readonly carries_attention_after_failure: number;
   readonly unanswered_json: string;
   readonly latest_run_quiet_tools_json: string | null;
   readonly active_run_id: string | null;
@@ -2901,13 +2902,48 @@ const runlessWorkActivityStatus = (
 ): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
   status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
 
+function carriesAttentionAfterFailure(
+  projection: OrchestrationV2ThreadProjection,
+  latestRun: OrchestrationV2Run | null,
+): boolean {
+  const attention = projection.thread.attention;
+  if (
+    latestRun?.status !== "failed" ||
+    (attention?.kind !== "input" && attention?.kind !== "result")
+  ) {
+    return false;
+  }
+  const prompt = (messageId: MessageId | null | undefined) =>
+    projection.messages.find((message) => message.id === messageId && message.role === "user");
+  const author = prompt(latestRun.userMessageId)?.createdBy;
+  if (author !== "agent" && author !== "system") return false;
+  const source = projection.runs.find(
+    (run) => run.id === (attention.sourceRunId ?? attention.runId),
+  );
+  return prompt(source?.userMessageId)?.createdBy === "user";
+}
+
 // Terminal events reach subscribers before the settlement worker writes its decision.
 // An acknowledgement must not briefly announce Done during that interval.
 function shellAttention(
   thread: OrchestrationV2AppThread,
   runId: RunId | null,
   status: string | undefined,
+  carriesAttentionAfterFailure: boolean,
 ): OrchestrationV2ThreadShell["attention"] {
+  const attention = thread.attention;
+  if (
+    runId !== null &&
+    status === "failed" &&
+    carriesAttentionAfterFailure &&
+    attention !== undefined &&
+    attention.runId !== runId &&
+    (attention.kind === "input" || attention.kind === "result") &&
+    attention.sourceCompletedAtMs !== undefined &&
+    attention.summary?.trim()
+  ) {
+    return { ...attention, runId };
+  }
   const declaration = thread.attentionDeclaration;
   if (
     !runId ||
@@ -3159,7 +3195,12 @@ export function threadShellFromProjection(
     ...(projection.thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     pinnedAt: projection.thread.pinnedAt ?? null,
 
-    attention: shellAttention(projection.thread, latestRun?.id ?? null, latestRun?.status),
+    attention: shellAttention(
+      projection.thread,
+      latestRun?.id ?? null,
+      latestRun?.status,
+      carriesAttentionAfterFailure(projection, latestRun),
+    ),
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
@@ -3324,6 +3365,7 @@ type ShellThreadState = {
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
+  readonly carriesAttentionAfterFailure: boolean;
   readonly unansweredMessageIds?: ReadonlyArray<MessageId> | undefined;
   readonly latestRunQuiet: boolean;
   readonly activeRunId: RunId | null;
@@ -3465,6 +3507,7 @@ function shellFromState(input: {
       input.state.thread,
       input.state.latestRunId,
       input.state.latestRunStatus,
+      input.state.carriesAttentionAfterFailure,
     ),
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
@@ -14566,6 +14609,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
               ) AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
+              CASE WHEN presented.status = 'failed' AND
+                json_extract(t.payload_json, '$.attention.kind') IN ('input', 'result')
+              THEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_messages latest_prompt
+                WHERE latest_prompt.message_id = json_extract(presented.payload_json, '$.userMessageId')
+                  AND latest_prompt.thread_id = t.thread_id AND latest_prompt.role = 'user'
+                  AND json_extract(latest_prompt.payload_json, '$.createdBy') IN ('agent', 'system')
+              ) AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs source_run
+                JOIN orchestration_v2_projection_messages source_prompt
+                  ON source_prompt.message_id = json_extract(source_run.payload_json, '$.userMessageId')
+                 AND source_prompt.thread_id = t.thread_id AND source_prompt.role = 'user'
+                WHERE source_run.run_id = COALESCE(
+                  json_extract(t.payload_json, '$.attention.sourceRunId'),
+                  json_extract(t.payload_json, '$.attention.runId')
+                ) AND source_run.thread_id = t.thread_id
+                  AND json_extract(source_prompt.payload_json, '$.createdBy') = 'user'
+              ) ELSE 0 END AS carries_attention_after_failure,
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
               ${unansweredMessages} AS unanswered_json,
               active.run_id AS active_run_id,
@@ -15636,6 +15697,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
+          carriesAttentionAfterFailure:
+            row.carries_attention_after_failure === 1 && latestRunId === row.latest_run_id,
           unansweredMessageIds:
             row.unanswered_json === "[]" ? undefined : yield* decodeUnanswered(row.unanswered_json),
           latestRunQuiet,
@@ -16061,7 +16124,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
-              attention: shellAttention(state.thread, state.latestRunId, state.latestRunStatus),
+              attention: shellAttention(
+                state.thread,
+                state.latestRunId,
+                state.latestRunStatus,
+                state.carriesAttentionAfterFailure,
+              ),
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,
