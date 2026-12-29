@@ -743,6 +743,17 @@ const isServerFault = (body: string | undefined) =>
 
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
+// The 402 exception is OpenRouter's in-flight budget: the request would exceed
+// the credits currently held by running requests, and it clears as they settle.
+const isInFlightCreditLimit = (error: {
+  readonly type: string;
+  readonly message: string;
+  readonly response?: { readonly body?: string | undefined } | undefined;
+}) =>
+  error.type === "provider.quota" &&
+  (error.message.includes("in-flight requests") ||
+    (error.response?.body?.includes("in_flight_budget_exhausted") ?? false));
+
 const isUsageLimit = (error: {
   readonly type: string;
   readonly status?: number | undefined;
@@ -750,8 +761,13 @@ const isUsageLimit = (error: {
   readonly response?: { readonly body?: string | undefined } | undefined;
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
+  isInFlightCreditLimit(error) ||
   (error.type === "provider.rate-limit" && !isServerFault(error.response?.body)) ||
   claudeUsageLimit(error.message) !== undefined;
+
+// How long until an in-flight credit refusal is worth retrying: running requests settle
+// within minutes, and each retry is a request the provider refuses before charging.
+const IN_FLIGHT_CREDIT_RECHECK_MINUTES = 1;
 
 // ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
 const decodeUsageLimitBody = Schema.decodeUnknownOption(
@@ -3843,13 +3859,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(state, turn, { status: "interrupted" });
         case "session.execution.failed": {
           const { type, message, status, response } = event.data.error;
+          const providerResetAt =
+            claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body);
+          // An in-flight credit refusal names no reset; rechecking in a minute lets the
+          // limit recovery resume the run once the requests holding credits settle.
+          const resetAt =
+            providerResetAt ??
+            (isInFlightCreditLimit(event.data.error)
+              ? DateTime.formatIso(
+                  DateTime.add(yield* DateTime.now, { minutes: IN_FLIGHT_CREDIT_RECHECK_MINUTES }),
+                )
+              : null);
           return yield* endExecution(state, turn, {
             status: "failed",
             failure: makeProviderFailure({
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
+              resetAt,
             }),
           });
         }

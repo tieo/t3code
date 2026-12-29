@@ -1030,6 +1030,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // OpenRouter's in-flight 402 clears as running requests settle, unlike an empty balance.
+  it.effect.each([
+    {
+      type: "provider.quota",
+      message:
+        "This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.",
+      status: 402,
+    },
+    {
+      type: "provider.quota",
+      message: "Payment required",
+      status: 402,
+      response: {
+        body: JSON.stringify({
+          error: {
+            message: "Payment required",
+            code: 402,
+            metadata: { reason: "in_flight_budget_exhausted" },
+          },
+        }),
+      },
+    },
+  ] as const)(
+    "classifies an in-flight credit 402 as a usage limit rechecked in a minute",
+    (error) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          retryEv(2, 2_000, error),
+          execFail(error),
+        ]);
+        const before = yield* DateTime.now;
+        const { terminal } = yield* thread.turn("hi");
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.failure?.class, "usage_limit");
+        assert.equal(
+          DateTime.toEpochMillis(DateTime.makeUnsafe(terminal.failure?.resetAt ?? "")) -
+            DateTime.toEpochMillis(before),
+          60_000,
+        );
+        assert.equal(errorItems(harness)[0]?.failure?.class, "usage_limit");
+      }),
+  );
+
   it.effect("parses weekly limit resetAt and ends unknown interrupt reasons", () =>
     Effect.gen(function* () {
       const weekly =
