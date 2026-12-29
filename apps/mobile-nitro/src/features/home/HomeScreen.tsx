@@ -1,5 +1,6 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
+import { cardsCountAtom } from "../../state/attention-deck.ts";
 import {
   hostFilterAdmits,
   hostFilterOptions,
@@ -686,6 +687,7 @@ function ChatsContent() {
       : steadyNavigationThreadShellsAtom,
     focused,
   );
+  const cardsCount = useAtomValueWhileVisible(cardsCountAtom, focused || inSidebar);
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
   const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
@@ -1450,28 +1452,10 @@ function ChatsContent() {
         ]
       : listChips;
     return {
-      rowChips: [
-        {
-          id: "cards",
-          label: m(msg("Cards")),
-          icon: "square.stack.3d.up",
-          active: false,
-          onPress: () => stackNavigation.push("Cards", undefined),
-        },
-        ...groups,
-      ],
+      rowChips: groups,
       rowChipsKey: `${chipsKey}:select=${hasVisibleThreads ? (selectionMode ? "on" : "off") : "none"}`,
     };
-  }, [
-    stackNavigation,
-    listChips,
-    chipsKey,
-    hasVisibleThreads,
-    m,
-    selectionMode,
-    cancelSelection,
-    startMultiSelect,
-  ]);
+  }, [listChips, chipsKey, hasVisibleThreads, m, selectionMode, cancelSelection, startMultiSelect]);
 
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -1736,7 +1720,7 @@ function ChatsContent() {
   useLayoutEffect(() => {
     if (!focused || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
-    const shownChips = Platform.OS === "android" ? rowChips.slice(0, 1) : rowChips;
+    const shownChips = Platform.OS === "android" ? [] : rowChips;
     const chips =
       environmentCount > 0 && shownChips.length > 0
         ? [
@@ -2117,6 +2101,19 @@ function ChatsContent() {
           onChange: handleSearchChange,
           onActiveChange: setSearchOpen,
           field: searchField,
+        }}
+        actions={{
+          items: [
+            {
+              id: "cards",
+              title: cardsCount === null ? m(msg("Cards")) : `${m(msg("Cards"))} ${cardsCount}`,
+              systemImage: "square.grid.2x2",
+              ...(cardsCount === null ? {} : { badge: String(cardsCount) }),
+            },
+          ],
+          onSelect: (id) => {
+            if (id === "cards") stackNavigation.push("Cards", undefined);
+          },
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
         {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode

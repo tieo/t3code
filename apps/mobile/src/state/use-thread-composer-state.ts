@@ -286,6 +286,7 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  readonly threadRef?: ScopedThreadRef;
   readonly workspaceMissing?: boolean;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -299,7 +300,7 @@ export function useThreadComposerState(input: {
     selectedThreadCreation,
     selectedThreadDetailRef,
     selectedEnvironmentRuntime,
-  } = useThreadSelection();
+  } = useThreadSelection(input.threadRef);
   const resolve = useMessages();
   const selectedThreadProjection = useQuietThreadStructure(selectedThreadDetailRef);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);

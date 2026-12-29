@@ -179,7 +179,7 @@ import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
-import { CardsButton } from "./CardsScreen.tsx";
+import { CardsButton } from "./CardsButton.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,

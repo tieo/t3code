@@ -195,14 +195,21 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               <RNHostView matchContents={{ vertical: true }}>
                 <View
                   collapsable={false}
-                  className="justify-center"
+                  className="flex-row items-center gap-2"
                   style={{ height: ACTION_SIZE }}
                 >
-                  {props.titleContent ?? (
-                    <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
-                      {props.title}
-                    </AppText>
-                  )}
+                  <View className="h-full min-w-0 flex-1 justify-center">
+                    {props.titleContent ?? (
+                      <AppText
+                        textRole="title"
+                        numberOfLines={1}
+                        className="text-header-foreground"
+                      >
+                        {props.title}
+                      </AppText>
+                    )}
+                  </View>
+                  {props.trailing}
                 </View>
               </RNHostView>
             }
@@ -245,15 +252,6 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
             >
               {filterMenu}
-            </View>
-          ) : null}
-          {props.trailing ? (
-            // The native bar holds exactly two action slots, so an extra action sits left of them.
-            <View
-              className="absolute"
-              style={{ right: ACTION_END_INSET + 2 * ACTION_SIZE, top: (height - ACTION_SIZE) / 2 }}
-            >
-              {props.trailing}
             </View>
           ) : null}
         </View>

@@ -1,5 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { CardsButton } from "./CardsScreen.tsx";
+import { CardsButton } from "./CardsButton.tsx";
 import { modelSelectionSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import { useAtomValue } from "@effect/atom-react";
 import {

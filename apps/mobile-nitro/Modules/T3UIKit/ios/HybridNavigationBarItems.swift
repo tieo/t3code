@@ -467,7 +467,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
 
   private static func isStandaloneAction(_ id: String) -> Bool {
     id == "inspector-close" || id == "maximize" || id == "host-pressure" || id == "devices"
-      || id == "browser" || id.hasPrefix("__sep__:")
+      || id == "browser" || id == "cards" || id.hasPrefix("__sep__:")
   }
 
   private func apply() {

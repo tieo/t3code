@@ -1,3 +1,10 @@
+import { hasThreadLinks, parseThreadLinkHref, threadLinkRefs } from "@t3tools/shared/threadLinks";
+import { useState } from "react";
+import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
+import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
+import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { Button } from "../../components/ui/Button";
 import { QuestionVisual } from "./HtmlRenderWebView";
@@ -70,19 +77,54 @@ function proseDirectionStyle(text: string, setDirection: TextDirection | undefin
   } as const;
 }
 
-function QuestionText(props: {
+export function CardMarkdown(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null;
-  readonly setDirection: TextDirection | undefined;
+  readonly setDirection?: TextDirection | undefined;
   readonly preserveSoftBreaks?: boolean;
 }) {
   const styles = useMarkdownPreviewStyles();
-  const markdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
+  const linkedEnvironmentIds = hasThreadLinks(props.markdown)
+    ? threadLinkRefs(props.markdown, props.environmentId).map((ref) => ref.environmentId)
+    : [];
+  const markdown = useLiveThreadLinkLabels(
+    props.markdown,
+    props.environmentId,
+    useLinkedEnvironments(
+      hasThreadLinks(props.markdown) ? props.environmentId : null,
+      linkedEnvironmentIds,
+    ),
+  );
   const navigation = useNavigation();
   const openPullRequest = useOpenPullRequest();
-  const openLink = (href: string) => {
+  const openThread = useOpenLinkedThread();
+  const [preview, setPreview] = useState<FilePreviewSource | null>(null);
+  const resolveImageSource = useMarkdownImageSource({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    workspaceRoot: props.workspaceRoot,
+  });
+  const openLink = (href: string, imageEmbed = false) => {
+    const threadLink = parseThreadLinkHref(href);
+    if (threadLink) {
+      openThread({
+        environmentId: threadLink.environmentId ?? String(props.environmentId),
+        threadId: threadLink.threadId,
+      });
+      return;
+    }
+    const media = resolveMarkdownMediaPreview(href, {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      workspaceRoot: props.workspaceRoot,
+      imageEmbed,
+    });
+    if (media && media.kind !== "file" && media.kind !== "video") {
+      setPreview(media.source);
+      return;
+    }
     const link = resolveMarkdownLinkPresentation(href);
     if (link.kind !== "file") {
       void openPullRequest(href);
@@ -104,17 +146,22 @@ function QuestionText(props: {
     });
   };
   return (
-    <SelectableMarkdownText
-      markdown={markdown}
-      textStyle={styles.nativeTextStyle}
-      writingDirection={markdownProseDirection(markdown)}
-      // Android's renderer aligns relative to each paragraph's direction.
-      textAlign={
-        Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
-      }
-      onLinkPress={openLink}
-      preserveSoftBreaks={props.preserveSoftBreaks}
-    />
+    <>
+      <SelectableMarkdownText
+        markdown={markdown}
+        textStyle={styles.nativeTextStyle}
+        writingDirection={markdownProseDirection(markdown)}
+        // Android's renderer aligns relative to each paragraph's direction.
+        textAlign={
+          Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
+        }
+        resolveImageSource={resolveImageSource}
+        onImagePress={(href) => openLink(href, true)}
+        onLinkPress={(href) => openLink(href)}
+        preserveSoftBreaks={props.preserveSoftBreaks}
+      />
+      <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
+    </>
   );
 }
 
@@ -141,7 +188,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const renderPrompt = (question: ThreadUserInputQuestion) => {
     return (
       <>
-        <QuestionText
+        <CardMarkdown
           markdown={question.question}
           environmentId={props.environmentId}
           threadId={props.threadId}
@@ -161,7 +208,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           </Text>
         ) : null}
         {question.decision ? (
-          <QuestionText
+          <CardMarkdown
             markdown={question.decision.context}
             environmentId={props.environmentId}
             threadId={props.threadId}
@@ -266,7 +313,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                 </Pressable>
                 {option.preview ? (
                   <View className="px-4 pb-3">
-                    <QuestionText
+                    <CardMarkdown
                       markdown={option.preview}
                       environmentId={props.environmentId}
                       threadId={props.threadId}

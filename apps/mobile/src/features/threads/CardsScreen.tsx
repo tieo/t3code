@@ -1,3 +1,5 @@
+import { LegendList } from "@legendapp/list/react-native";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar";
 import { MessageAttachmentList } from "./ThreadFeed";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -5,166 +7,309 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   attentionCardLabel,
+  attentionCardPreview,
+  cardKinds,
   attentionPage,
-  createAttentionDeckAtom,
   createAttentionTextAtom,
   type AttentionCard,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
-import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { Keyboard, Pressable, ScrollView, View } from "react-native";
+import { Modal, Pressable, Keyboard, ScrollView, useWindowDimensions, View } from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
+import { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
-import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
-import { ControlPill } from "../../components/ui/ControlPill";
-import { uuidv4 } from "../../lib/uuid";
+import type { AppBarAction, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironmentScope } from "../../state/session";
 import { useProject } from "../../state/entities";
-import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { cardsDeckAtom } from "../../state/attention-deck";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadComposerState } from "../../state/use-thread-composer-state";
+import { useThreadSelection } from "../../state/use-thread-selection";
 import { useThreadRequests } from "../../state/use-selected-thread-requests";
 import { useThreadListActions } from "../home/useThreadListActions";
+import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import { PendingUserInputCard } from "./PendingUserInputCard";
+import { CardMarkdown, PendingUserInputCard } from "./PendingUserInputCard";
+import { ThreadComposer } from "./ThreadComposer";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+
+const NO_SIDE_CHAT = async () => false;
 
 export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadRef }>) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
+  const [list, setList] = useState(false);
+  const { width } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
   const keyboard = useKeyboardState((s) => s.isVisible);
-  const atom = useMemo(
-    () =>
-      createAttentionDeckAtom({
-        threadShellsAtom: environmentThreadShells.threadShellsAtom,
-        quietThreadAtom: environmentThreadDetails.quietThreadAtom,
-        pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
-        ...route.params,
-      }),
-    [route.params],
-  );
-  const deck = useAtomValue(atom);
+  const scope = route.params?.scope;
+  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
+  const actions = useThreadListActions();
+  const [now] = useState(() => new Date().toISOString());
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
-  const [replies, setReplies] = useState<Record<string, string>>({});
   const [previous, setPrevious] = useState(deck);
   const { card, items, index, snoozedCount } = attentionPage(deck, key, snoozed, previous);
+  if (list && items.length <= 1 && !deck.loading) setList(false);
   if (card && !deck.loading && card.key !== key) setKey(card.key);
   if (deck !== previous && !deck.loading) setPrevious(deck);
-  const [expanded, setExpanded] = useState(false);
   const openThread = useOpenLinkedThread();
+  const canOperate = useEnvironmentScope(
+    card?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const select = (i: number) => setKey(items.at(i % items.length)?.key ?? null);
+
+  const isResultOrFailure = card !== null && (card.kind === "failure" || card.kind === "result");
+  const canSnoozeCard =
+    card !== null && canOperate && (card.snoozed || canSnooze(card.thread, { now }));
+
+  // Keep Android AppBar to at most 2 inline actions so none collapse into a stray overflow menu.
+  const barActions: AppBarAction[] = [];
+  if (card && canOperate && isResultOrFailure) {
+    if (canSnoozeCard) {
+      barActions.push({
+        icon: "clock",
+        accessibilityLabel: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
+        onPress: () =>
+          void (card.snoozed
+            ? actions.unsnoozeThread(card.thread)
+            : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+      });
+    }
+    barActions.push({
+      icon: "checkmark",
+      accessibilityLabel: gt`Settle`,
+      onPress: () => void actions.settleThread(card.thread),
+    });
+  } else if (card && items.length > 1) {
+    barActions.push(
+      {
+        icon: "chevron.left",
+        accessibilityLabel: gt`Previous`,
+        onPress: () => select(index - 1),
+      },
+      {
+        icon: "chevron.right",
+        accessibilityLabel: gt`Next`,
+        onPress: () => select(index + 1),
+      },
+    );
+  } else if (card && canSnoozeCard) {
+    barActions.push({
+      icon: "clock",
+      accessibilityLabel: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
+      onPress: () =>
+        void (card.snoozed
+          ? actions.unsnoozeThread(card.thread)
+          : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+    });
+  }
+
+  const menuItems: AppBarMenuItem[] = [];
+  if (card) {
+    menuItems.push({
+      id: "open-thread",
+      title: gt`Open thread`,
+      icon: "arrow.up.right",
+      onPress: () => openThread({ environmentId: card.environmentId, threadId: card.threadId }),
+    });
+    if (isResultOrFailure && items.length > 1) {
+      menuItems.push(
+        {
+          id: "next-card",
+          title: gt`Next`,
+          icon: "chevron.right",
+          onPress: () => select(index + 1),
+        },
+        {
+          id: "prev-card",
+          title: gt`Previous`,
+          icon: "chevron.left",
+          onPress: () => select(index - 1),
+        },
+      );
+    }
+    if (!isResultOrFailure && items.length > 1 && canSnoozeCard) {
+      menuItems.push({
+        id: "snooze-card",
+        title: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
+        icon: "clock",
+        onPress: () =>
+          void (card.snoozed
+            ? actions.unsnoozeThread(card.thread)
+            : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+      });
+    }
+  }
+  if (snoozedCount > 0 || snoozed) {
+    menuItems.push({
+      id: "toggle-snoozed",
+      title: snoozed ? gt`Cards` : gt`Snoozed ${{ count: snoozedCount }}`,
+      icon: "clock",
+      onPress: () => {
+        setKey(null);
+        setSnoozed(!snoozed);
+      },
+    });
+  }
+  if (items.length > 1) {
+    menuItems.push({
+      id: "cards-list",
+      title: gt`Cards`,
+      icon: "square.grid.2x2",
+      onPress: () => {
+        Keyboard.dismiss();
+        setList(true);
+      },
+    });
+  }
+
+  const subtitle = card
+    ? deck.loading
+      ? gt`Loading…`
+      : snoozed
+        ? `${gt`Snoozed`} · ${index + 1} / ${items.length}`
+        : `${index + 1} / ${items.length}`
+    : null;
+
   return (
     <KeyboardAvoidingView automaticOffset behavior="height" className="flex-1 bg-screen">
+      {list && (
+        <Modal
+          onRequestClose={() => setList(false)}
+          supportedOrientations={["portrait", "landscape"]}
+        >
+          <View className="flex-1 bg-screen">
+            <AppBar
+              title={gt`Cards`}
+              onClose={() => setList(false)}
+              closeAccessibilityLabel={gt`Close`}
+            />
+            <LegendList
+              renderScrollComponent={NativeScrollView}
+              className="flex-1"
+              extraData={{ selectedKey: card?.key, m }}
+              estimatedItemSize={104}
+              data={items}
+              keyExtractor={(item) => item.key}
+              contentContainerStyle={{ padding: 8, paddingBottom: bottom + 8 }}
+              renderItem={({ item }) => {
+                const kind = cardKinds[item.kind];
+                const label = attentionCardLabel(item);
+                const selected = item === card;
+                const result = item.kind === "result";
+                const action = item.kind === "input" || item.kind === "approval";
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={[m(kind.label), attentionCardPreview(item), item.title]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    onPress={() => {
+                      setKey(item.key);
+                      setList(false);
+                    }}
+                    className={
+                      selected
+                        ? "mb-1 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2.5 gap-1.5"
+                        : "mb-1 rounded-lg border border-transparent px-3 py-2.5 gap-1.5 active:bg-primary/10"
+                    }
+                  >
+                    <View className="flex-row items-center gap-1.5">
+                      <SymbolView
+                        name={kind.symbol}
+                        size={16}
+                        tintColorClassName={
+                          result
+                            ? "accent-adaptive-emerald-700-300"
+                            : action
+                              ? "accent-warning-foreground"
+                              : "accent-primary-text"
+                        }
+                      />
+                      <Text
+                        className={
+                          result
+                            ? "text-xs font-t3-bold text-adaptive-emerald-700-300"
+                            : action
+                              ? "text-xs font-t3-bold text-warning-foreground"
+                              : "text-xs font-t3-bold text-primary-text"
+                        }
+                      >
+                        {m(kind.label)}
+                      </Text>
+                    </View>
+                    <Text className="text-sm font-t3-medium text-foreground" numberOfLines={4}>
+                      {label}
+                    </Text>
+                    {label !== item.title && (
+                      <View className="flex-row items-start gap-1.5">
+                        <SymbolView
+                          name="bubble.left.and.bubble.right"
+                          size={14}
+                          tintColorClassName="accent-foreground-muted"
+                        />
+                        <Text
+                          className="flex-1 text-xs text-foreground-secondary"
+                          numberOfLines={2}
+                        >
+                          {item.title}
+                        </Text>
+                      </View>
+                    )}
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
+        </Modal>
+      )}
       <AppBar
-        title={gt`Cards`}
+        title={card ? card.title : gt`Cards`}
+        subtitle={subtitle}
+        titleMenu={menuItems.length > 0 ? { items: menuItems, paneWidth: width } : undefined}
+        actions={barActions}
         onClose={() => navigation.goBack()}
         closeAccessibilityLabel={gt`Close`}
       />
       <View
-        className="w-full max-w-3xl self-center flex-1 px-3 gap-2"
-        style={{ paddingBottom: keyboard ? 4 : bottom + 6 }}
+        className="w-full max-w-3xl self-center flex-1 px-4 pt-2 gap-3"
+        style={{ paddingBottom: keyboard ? 6 : bottom + 8 }}
       >
-        <View className="flex-row items-center justify-between">
-          <Button
-            size="compact"
-            tone="text"
-            label={snoozed ? gt`Cards` : gt`Snoozed ${{ count: snoozedCount }}`}
-            onPress={() => {
-              setKey(null);
-              setSnoozed(!snoozed);
+        {card ? (
+          <CardBody
+            key={card.key}
+            card={card}
+            onQuestion={(questionIndex) => {
+              const target = items.find(
+                (item) =>
+                  item.threadId === card.threadId &&
+                  item.environmentId === card.environmentId &&
+                  item.requestId === card.requestId &&
+                  item.kind === "question" &&
+                  item.questionIndex === questionIndex,
+              );
+              if (target) setKey(target.key);
             }}
           />
-          {card ? (
-            <View className="flex-row items-center gap-1">
-              <ControlPill
-                icon="chevron.left"
-                accessibilityLabel={gt`Previous`}
-                disabled={items.length < 2}
-                onPress={() => select(index - 1)}
-              />
-              <Button
-                size="compact"
-                label={deck.loading ? gt`Loading…` : `${index + 1} / ${items.length}`}
-                onPress={() => setExpanded(!expanded)}
-              />
-              <ControlPill
-                icon="chevron.right"
-                accessibilityLabel={gt`Next`}
-                disabled={items.length < 2}
-                onPress={() => select(index + 1)}
-              />
-            </View>
-          ) : null}
-        </View>
-        {expanded && !keyboard && items.length > 1 ? (
-          <ScrollView
-            style={{ maxHeight: 134, flexGrow: 0 }}
-            contentContainerClassName="flex-row flex-wrap gap-1"
-          >
-            {items.map((item) => (
-              <Pressable
-                key={item.key}
-                accessibilityRole="button"
-                accessibilityState={{ selected: item === card }}
-                className={
-                  item === card
-                    ? "w-[49%] rounded-lg border border-primary bg-primary/10 px-2 py-3"
-                    : "w-[49%] rounded-lg bg-card-alt px-2 py-3"
-                }
-                onPress={() => {
-                  setKey(item.key);
-                  setExpanded(false);
-                }}
-              >
-                <Text textRole="footnote" numberOfLines={1}>
-                  {attentionCardLabel(item)}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        ) : null}
-        {card ? (
-          <>
-            <Pressable
-              accessibilityRole="link"
-              onPress={() =>
-                openThread({ environmentId: card.environmentId, threadId: card.threadId })
-              }
-            >
-              <Text textRole="footnote" className="text-primary-text underline" numberOfLines={1}>
-                {card.title}
-              </Text>
-            </Pressable>
-            <CardBody
-              key={card.key}
-              card={card}
-              reply={replies[card.key] ?? ""}
-              onReply={(text) => setReplies((current) => ({ ...current, [card.key]: text }))}
-              onQuestion={(questionIndex) => {
-                const target = items.find(
-                  (item) =>
-                    item.threadId === card.threadId &&
-                    item.environmentId === card.environmentId &&
-                    item.requestId === card.requestId &&
-                    item.kind === "question" &&
-                    item.questionIndex === questionIndex,
-                );
-                if (target) setKey(target.key);
-              }}
-            />
-          </>
         ) : (
-          <Text>
-            {deck.loading ? gt`Loading…` : snoozed ? gt`No snoozed threads` : gt`All caught up`}
-          </Text>
+          <View className="flex-1 items-center justify-center">
+            <Text className="text-foreground-secondary">
+              {deck.loading ? gt`Loading…` : snoozed ? gt`No snoozed threads` : gt`All caught up`}
+            </Text>
+          </View>
         )}
       </View>
     </KeyboardAvoidingView>
@@ -173,18 +318,12 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
 
 function CardBody({
   card,
-  reply,
-  onReply,
   onQuestion,
 }: {
   card: AttentionCard;
-  reply: string;
-  onReply: (text: string) => void;
   onQuestion: (index: number) => void;
 }) {
   const gt = useGT();
-  const actions = useThreadListActions();
-  const [now] = useState(() => new Date().toISOString());
   const project = useProject({
     environmentId: card.environmentId,
     projectId: card.thread.projectId,
@@ -197,28 +336,29 @@ function CardBody({
     useMemo(() => createAttentionTextAtom(card, environmentThreadDetails), [card]),
   );
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState(false);
-  const send = async () => {
-    setSending(true);
-    setError(false);
-    try {
-      await enqueueThreadOutboxMessage({
-        environmentId: card.environmentId,
-        threadId: card.threadId,
-        commandId: CommandId.make(uuidv4()),
-        messageId: MessageId.make(uuidv4()),
-        text: reply.trim(),
-        attachments: [],
-        dispatchMode: "queue",
-        createdAt: new Date().toISOString(),
-      });
-      onReply("");
-    } catch {
-      setError(true);
-    }
-    setSending(false);
+  const selection = useThreadSelection(card);
+  const composer = useThreadComposerState({
+    threadRef: card,
+    startSideChat: NO_SIDE_CHAT,
+  });
+  const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
+  const resumeThreadQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
+    label: "resume queue",
+    reportFailure: false,
+  });
+  const popoverHeight = useSharedValue(0);
+  const thread = selection.selectedThread ?? card.thread;
+  const selectedThreadWithDraftSettings = {
+    ...thread,
+    modelSelection: composer.modelSelection ?? thread.modelSelection,
+    runtimeMode: composer.runtimeMode ?? thread.runtimeMode,
+    interactionMode: composer.interactionMode ?? thread.interactionMode,
   };
+  const showReplyComposer =
+    !(card.kind === "question" && question) &&
+    !card.guest &&
+    !(card.kind === "approval" && approval);
+
   return (
     <>
       {card.kind === "question" && question ? (
@@ -242,7 +382,7 @@ function CardBody({
         <ScrollView
           className="flex-1"
           keyboardShouldPersistTaps="handled"
-          contentContainerClassName="gap-3"
+          contentContainerClassName="gap-3 pb-2"
         >
           {card.guest ? (
             <>
@@ -271,45 +411,76 @@ function CardBody({
               onRespond={requests.onRespondToApproval}
             />
           ) : (
-            <>
-              <Text selectable>{body}</Text>
-              <AppTextInput
-                className="rounded-xl bg-card-alt p-3 text-foreground"
-                placeholder={gt`Reply`}
-                value={reply}
-                editable={canOperate && !sending}
-                multiline
-                onChangeText={onReply}
-              />
-              <Button
-                label={gt`Send`}
-                disabled={!reply.trim() || sending || !canOperate}
-                onPress={() => void send()}
-              />
-              {error ? <Text>{gt`Could not send message`}</Text> : null}
-            </>
+            <CardMarkdown
+              markdown={body}
+              environmentId={card.environmentId}
+              threadId={card.threadId}
+              workspaceRoot={card.thread.worktreePath ?? project?.workspaceRoot ?? null}
+              preserveSoftBreaks
+            />
           )}
         </ScrollView>
       )}
-      {canOperate ? (
-        <View className="flex-row justify-between items-center">
-          {card.snoozed ? (
-            <Button label={gt`Unsnooze`} onPress={() => void actions.unsnoozeThread(card.thread)} />
-          ) : canSnooze(card.thread, { now }) ? (
-            <Button
-              tone="text"
-              label={gt`Snooze thread`}
-              onPress={() => void actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)}
-            />
-          ) : null}
-          {card.kind === "failure" || card.kind === "result" ? (
-            <Button
-              disabled={sending || !!reply.trim()}
-              label={gt`Settle`}
-              onPress={() => void actions.settleThread(card.thread)}
-            />
-          ) : null}
-        </View>
+      {showReplyComposer ? (
+        <ComposerPopoverHost hidden={false} inFlow popoverHeight={popoverHeight}>
+          <ThreadComposer
+            canOperateThread={canOperate}
+            placeholder={gt`Ask anything`}
+            connectionState={selection.selectedEnvironmentRuntime?.connectionState ?? "connected"}
+            environmentLabel={selection.selectedEnvironmentConnection?.environmentLabel ?? null}
+            selectedThread={selectedThreadWithDraftSettings}
+            compactBeforeSend={composer.compactBeforeSend ?? null}
+            hasCompactableConversation={false}
+            offersSideChat={false}
+            serverConfig={selection.selectedEnvironmentRuntime?.serverConfig ?? null}
+            queueCount={composer.selectedThreadQueueCount}
+            activeThreadBusy={composer.activeThreadBusy}
+            redirectsApproval={false}
+            canStopThread={canOperate && composer.interruptibleRunId !== null}
+            environmentId={card.environmentId}
+            projectCwd={card.thread.worktreePath ?? project?.workspaceRoot ?? null}
+            draftKey={composer.composerDraftKey ?? undefined}
+            followUpBehavior={composer.followUpBehavior}
+            canSteerActiveTurn={composer.canSteerActiveTurn}
+            hidden={false}
+            bottomInset={0}
+            onChangeDraftMessage={composer.onChangeDraftMessage}
+            onPickDraftMedia={composer.onPickDraftMedia}
+            onPickDraftFiles={composer.onPickDraftFiles}
+            onNativePasteImages={composer.onNativePasteImages}
+            onNativePasteText={composer.onNativePasteText}
+            onRemoveDraftImage={composer.onRemoveDraftImage}
+            onStopThread={() => {
+              if (composer.interruptibleRunId !== null) {
+                void interruptThreadTurn({
+                  environmentId: card.environmentId,
+                  input: {
+                    threadId: card.threadId,
+                    runId: composer.interruptibleRunId,
+                  },
+                });
+              }
+            }}
+            onResumeQueue={
+              composer.queueHeld
+                ? async () => {
+                    await resumeThreadQueue({
+                      environmentId: card.environmentId,
+                      input: { threadId: card.threadId },
+                    });
+                  }
+                : null
+            }
+            onSendMessage={(followUp, stillSendable) =>
+              composer.onSendMessage(
+                followUp,
+                stillSendable ? async () => stillSendable() : undefined,
+              )
+            }
+            onShowUsageLimits={() => {}}
+            canSwitchProvider={composer.canSwitchThreadProvider}
+          />
+        </ComposerPopoverHost>
       ) : null}
     </>
   );

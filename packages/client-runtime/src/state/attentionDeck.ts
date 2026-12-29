@@ -1,3 +1,4 @@
+import { msg } from "gt-i18n";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -27,15 +28,45 @@ export interface AttentionDeck {
   readonly loading: boolean;
 }
 
+function plainPreviewText(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(\*\*|__|~~)(.*?)\1/g, "$2")
+    .replace(/(^|\s)\*([^*]+)\*(?=\s|$|[.,;:!?])/g, "$1$2")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:>|-|\*)[ \t]+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function attentionCardPreview(card: AttentionCard) {
+  return plainPreviewText(card.preview);
+}
+
+export const cardKinds = {
+  question: { label: msg("Question"), symbol: "questionmark.bubble" },
+  approval: { label: msg("Approval"), symbol: "checkmark.shield" },
+  failure: { label: msg("Failed"), symbol: "exclamationmark.triangle" },
+  result: { label: msg("Result"), symbol: "checkmark.circle" },
+  input: { label: msg("Input"), symbol: "keyboard" },
+  plan: { label: msg("Proposed plan"), symbol: "doc.text" },
+  guest: { label: msg("Guest"), symbol: "person.crop.circle" },
+} as const;
+
 export function attentionCardLabel(card: AttentionCard) {
-  switch (card.kind) {
-    case "question":
-    case "input":
-    case "result":
-      return card.preview || card.title;
-    default:
-      return card.title;
-  }
+  const full = attentionCardPreview(card);
+  const text =
+    card.kind === "result"
+      ? full.replace(/ \([0-9a-f]{7,40}(?: on [0-9a-f]{7,40})?\)\.?$/i, "")
+      : full;
+  const limit = 80;
+  if (text.length <= limit) return text || card.title;
+  const boundary = text.lastIndexOf(" ", limit);
+  if (boundary > limit / 2) return text.slice(0, boundary) + "…";
+  const prefix = Array.from(text.slice(0, limit * 2));
+  return prefix.length <= limit ? text : prefix.slice(0, limit).join("") + "…";
 }
 
 export function attentionDeck(
@@ -157,7 +188,7 @@ export function attentionDeck(
   return { items, loading };
 }
 
-// Subscribe only while the deck is mounted. A shell summarizes just the first request.
+// A shell summarizes just the first request, so the toolbar and the deck need the same data.
 export function createAttentionDeckAtom(input: {
   readonly threadShellsAtom: Atom.Atom<readonly EnvironmentThreadShell[]>;
   readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
@@ -173,6 +204,38 @@ export function createAttentionDeckAtom(input: {
       (ref) => get(input.quietThreadAtom(ref))?.projection.thread.guestShare,
     ),
   ).pipe(Atom.setIdleTTL(0), Atom.withLabel("attention-deck"));
+}
+
+export function createAttentionCountAtom(deckAtom: Atom.Atom<AttentionDeck>) {
+  return Atom.make((get) => {
+    const deck = get(deckAtom);
+    return deck.loading ? null : attentionPage(deck, null, false).items.length;
+  }).pipe(Atom.setIdleTTL(0));
+}
+
+export function createCardsAtoms(
+  sources: Omit<Parameters<typeof createAttentionDeckAtom>[0], "scope"> &
+    Parameters<typeof createAttentionTextAtom>[1],
+) {
+  const globalDeck = createAttentionDeckAtom(sources);
+  return {
+    cardsCountAtom: createAttentionCountAtom(globalDeck),
+    cardsDeckAtom: (scope?: ScopedThreadRef) => {
+      const source = scope ? createAttentionDeckAtom({ ...sources, scope }) : globalDeck;
+      // Only an open deck needs to load answers missing from the sidebar summary.
+      return Atom.make((get) => {
+        const deck = get(source);
+        const items = deck.items.map((card) => {
+          if ((card.kind !== "result" && card.kind !== "input") || card.preview !== card.title)
+            return card;
+          const answer = completedAnswer(card, get(sources.visibleTurnItemsAtom(card)));
+          const preview = answer?.trim().split(/\n\s*\n/, 1)[0];
+          return preview ? { ...card, preview } : card;
+        });
+        return { ...deck, items };
+      }).pipe(Atom.setIdleTTL(0));
+    },
+  };
 }
 
 export function attentionPage(
@@ -219,16 +282,24 @@ export function createAttentionTextAtom(
     card.thread.pendingBackgroundTasks.some((task) => task.needsUserAction)
   )
     return Atom.make(card.preview);
+  return Atom.make(
+    (get) => completedAnswer(card, get(details.visibleTurnItemsAtom(card))) ?? card.preview,
+  ).pipe(Atom.setIdleTTL(0));
+}
+
+function completedAnswer(
+  card: AttentionCard,
+  items: OrchestrationV2ThreadProjection["visibleTurnItems"],
+) {
   const attention = card.thread.source.attention;
   const runId = attention?.sourceRunId ?? attention?.runId;
-  return Atom.make((get) => {
-    const row = get(details.visibleTurnItemsAtom(card)).findLast(
-      ({ item }) =>
-        item.runId === runId &&
-        item.type === "assistant_message" &&
-        item.status === "completed" &&
-        item.text.trim().length > 0,
-    );
-    return row?.item.type === "assistant_message" ? row.item.text : card.preview;
-  }).pipe(Atom.setIdleTTL(0));
+  if (!runId) return null;
+  const row = items.findLast(
+    ({ item }) =>
+      item.runId === runId &&
+      item.type === "assistant_message" &&
+      item.status === "completed" &&
+      item.text.trim().length > 0,
+  );
+  return row?.item.type === "assistant_message" ? row.item.text : null;
 }
