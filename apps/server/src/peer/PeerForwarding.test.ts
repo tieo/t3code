@@ -1,3 +1,4 @@
+import { makeMessage, messageUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -18,7 +19,11 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadListItem, type T3JobId } from "@t3tools/contracts/orchestratorMcp";
+import {
+  ORCHESTRATOR_MCP_WAIT_YIELD_NEXT,
+  OrchestratorMcpThreadListItem,
+  type T3JobId,
+} from "@t3tools/contracts/orchestratorMcp";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -29,6 +34,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
@@ -83,6 +89,7 @@ const boxRun = RunId.make("run:box-auto");
 
 /** What B's thread service was asked to do. */
 interface Seen {
+  readonly waitStarted?: Deferred.Deferred<void>;
   readonly sends: ReadonlyArray<ThreadManagement.ThreadManagementSendInput>;
   readonly waits: ReadonlyArray<ThreadManagement.ThreadManagementWaitInput>;
   readonly reads: ReadonlyArray<ProjectionTimelinePageOptions>;
@@ -295,13 +302,21 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
             stops: [...current.stops, `delegated-tasks.stop ${input.threadId}`],
           })),
         waitForThread: (input) =>
-          Ref.update(seen, (current) => ({ ...current, waits: [...current.waits, input] })).pipe(
-            Effect.as({
+          Effect.gen(function* () {
+            const state = yield* Ref.updateAndGet(seen, (current) => ({
+              ...current,
+              waits: [...current.waits, input],
+            }));
+            if (state.waitStarted && state.waits.length === 1) {
+              yield* Deferred.succeed(state.waitStarted, undefined);
+              return yield* Effect.never;
+            }
+            return {
               threadId: input.threadId,
-              run: makeRun(input.threadId, "completed"),
-              timedOut: false,
-            }),
-          ),
+              run: makeRun(input.threadId, state.waitStarted ? "running" : "completed"),
+              timedOut: state.waitStarted !== undefined,
+            };
+          }),
       });
     }),
   );
@@ -633,7 +648,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(PeerForwarding.layer),
     Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(layerLaptopCore),
+    Layer.provideMerge(layerLaptopCore),
     Layer.provide(Layer.succeedContext(config)),
     Layer.provide(
       Layer.succeed(
@@ -692,6 +707,7 @@ const makeLaptop = Effect.gen(function* () {
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
   return {
+    sink: Context.get(here, EventSink.EventSinkV2),
     links: Context.get(linking, PeerLinks.PeerLinks),
     peers: Context.get(linking, PeerMcpClient.PeerMcpClient),
     attachmentsDir: Context.get(config, ServerConfig.ServerConfig).attachmentsDir,
@@ -898,6 +914,43 @@ it.effect(
         expect(yield* Ref.get(b.bearers)).toHaveLength(0);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a new caller instruction yields a forwarded wait without stopping the peer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, seen } = yield* setupLinked("auto");
+      const waitStarted = yield* Deferred.make<void>();
+      yield* Ref.update(seen, (state) => ({ ...state, waitStarted }));
+      const waiting = yield* a
+        .call("thread:laptop-full", "t3_thread_wait", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          runId: boxRun,
+          timeoutMs: 45000,
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(waitStarted);
+      const instruction = makeMessage(
+        ThreadId.make("thread:laptop-full"),
+        MessageId.make("message:mobile-input"),
+        yield* DateTime.now,
+        { role: "user", creationSource: "mobile", createdBy: "user", text: "New instruction" },
+      );
+      yield* a.sink.write({ events: [messageUpdatedEvent("mobile-input", instruction)] });
+      const result = yield* Fiber.join(waiting);
+      expect(result.structuredContent).toEqual({
+        threadId: boxThread,
+        runId: boxRun,
+        status: "running",
+        timedOut: true,
+        next: ORCHESTRATOR_MCP_WAIT_YIELD_NEXT,
+      });
+      const state = yield* Ref.get(seen);
+      expect(state.stops).toEqual([]);
+      expect(state.waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45000, 1]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("keeps a forwarded wait short and its retries scoped to the caller", () =>

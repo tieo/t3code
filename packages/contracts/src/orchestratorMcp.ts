@@ -293,6 +293,9 @@ export const orchestratorMcpThreadMovedTo = ({
 // Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
   "Completion wakes this thread. Do not wait on it or poll it. Continue other work, and end your turn when none is left.";
+// Set when a wait ended early because a new instruction arrived on the calling thread.
+export const ORCHESTRATOR_MCP_WAIT_YIELD_NEXT =
+  "A new instruction arrived in this thread. End this turn so the instruction can run. The wait left the target unchanged.";
 // A string, not a literal: linked environments on other versions send their own wording.
 const OrchestratorMcpRunningTaskNext = Schema.String;
 

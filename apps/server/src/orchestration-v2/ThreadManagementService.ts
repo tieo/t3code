@@ -280,6 +280,13 @@ export interface ThreadManagementWaitInput {
   readonly untilOutput?: boolean;
   /** Return as soon as the run leaves the queue: it started, or Send now moved its message. */
   readonly untilStarted?: boolean;
+  /**
+   * The thread making this wait, when it is not the waited thread. A passive wait
+   * (an agent blocked in `t3_thread_wait`) returns early with
+   * `yieldedToCallerMessageId` when a new explicit message arrives on that thread,
+   * leaving the waited run running. Absent for waits nobody is blocked in.
+   */
+  readonly callerThreadId?: ThreadId;
 }
 
 export interface ThreadManagementWaitResult {
@@ -289,6 +296,8 @@ export interface ThreadManagementWaitResult {
   readonly timedOut: boolean;
   /** With `untilDelegatedWorkSettled`, once settled: the run with the thread's final answer. */
   readonly resultRun?: OrchestrationV2Run;
+  /** The caller message that ended this wait early; the waited run is untouched and still running. */
+  readonly yieldedToCallerMessageId?: MessageId;
 }
 
 export interface ThreadManagementInterruptInput {
@@ -736,6 +745,35 @@ export interface ThreadManagementServiceShape {
   readonly streamDomainEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamDomainEventsFrom"];
   readonly streamReactorEvents: Orchestrator.OrchestratorV2["Service"]["streamReactorEvents"];
 }
+
+// The caller's event sequence belongs to this server even when the target is on a peer.
+export const callerInstructions = Effect.fn("ThreadManagementService.callerInstructions")(
+  function* (
+    source: Pick<ThreadManagementServiceShape, "getThreadEventSequence" | "streamStoredEventsFrom">,
+    threadId: ThreadId | undefined,
+  ) {
+    if (threadId === undefined) return Stream.empty;
+    const requestedAt = yield* DateTime.now;
+    const afterSequence = yield* source.getThreadEventSequence(threadId);
+    const isCallerInstruction = (message: OrchestrationV2ConversationMessage) =>
+      message.role === "user" &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      message.idleCompaction === undefined &&
+      message.scheduledTaskId === undefined &&
+      message.creationSource !== "provider" &&
+      !DateTime.isLessThan(message.createdAt, requestedAt);
+    return source
+      .streamStoredEventsFrom({ threadId, afterSequence, eventType: "message.updated" })
+      .pipe(
+        Stream.flatMap(({ event }) =>
+          event.type === "message.updated" && isCallerInstruction(event.payload)
+            ? Stream.succeed({ yieldedToCallerMessageId: event.payload.id })
+            : Stream.empty,
+        ),
+      );
+  },
+);
 
 export class ThreadManagementService extends Context.Service<
   ThreadManagementService,
@@ -1685,8 +1723,10 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         cause,
       });
-    // Taken before the first read, so a run update between that read and
-    // the subscription below still replays.
+    const instructions = yield* callerInstructions(
+      orchestrator,
+      input.callerThreadId === input.threadId ? undefined : input.callerThreadId,
+    ).pipe(Effect.mapError(loadError));
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(input.threadId)
       .pipe(Effect.mapError(loadError));
@@ -2093,7 +2133,11 @@ const make = Effect.gen(function* () {
         resultRun: delegated.resultRun,
       };
     });
-    const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
+    const settledResult = (
+      current: Effect.Success<ReturnType<typeof evaluate>> & {
+        readonly yieldedToCallerMessageId?: MessageId | undefined;
+      },
+    ) => ({
       threadId: input.threadId,
       run: current.run,
       timedOut: !current.settled,
@@ -2101,6 +2145,9 @@ const make = Effect.gen(function* () {
         ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
         : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
+      ...(current.yieldedToCallerMessageId === undefined
+        ? {}
+        : { yieldedToCallerMessageId: current.yieldedToCallerMessageId }),
     });
     const initial = yield* evaluate(runs);
     if (initial.settled) return settledResult(initial);
@@ -2179,8 +2226,28 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(
       Stream.merge(steerDeliverySettled),
-      Stream.mapEffect(() => readRuns(targetRunId).pipe(Effect.flatMap(evaluate))),
-      Stream.filter((current) => current.settled),
+      Stream.merge(instructions.pipe(Stream.mapError(loadError))),
+      // A caller instruction re-reads the target first, so a completion that
+      // landed with it settles the wait instead of yielding; runHead then
+      // reports exactly one of the two outcomes.
+      Stream.mapEffect((item) =>
+        readRuns(targetRunId).pipe(
+          Effect.flatMap(evaluate),
+          Effect.map((current) =>
+            !current.settled &&
+            typeof item === "object" &&
+            item !== null &&
+            "yieldedToCallerMessageId" in item
+              ? { ...current, yieldedToCallerMessageId: item.yieldedToCallerMessageId }
+              : current,
+          ),
+        ),
+      ),
+      Stream.filter(
+        (current) =>
+          current.settled ||
+          ("yieldedToCallerMessageId" in current && current.yieldedToCallerMessageId !== undefined),
+      ),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
     );

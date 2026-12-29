@@ -30,6 +30,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  ORCHESTRATOR_MCP_WAIT_YIELD_NEXT,
   OrchestratorMcpFailure,
   orchestratorMcpThreadMovedTo,
   orchestratorMcpThreadReadOnly,
@@ -5372,6 +5373,9 @@ const make = Effect.gen(function* () {
           projectId: target.thread.projectId,
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
+          // Only a thread calling from inside its own turn is blocked by this wait;
+          // outside and linked clients keep the plain timeout wait.
+          ...(scope.thread === undefined ? {} : { callerThreadId: scope.thread.threadId }),
           ...(scope.questionCursor !== undefined ? { questionCursor: scope.questionCursor } : {}),
           timeoutMs,
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
@@ -5440,7 +5444,11 @@ const make = Effect.gen(function* () {
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
         timedOut: result.timedOut,
-        ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
+        ...(result.yieldedToCallerMessageId === undefined
+          ? wakesCaller
+            ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT }
+            : {}
+          : { next: ORCHESTRATOR_MCP_WAIT_YIELD_NEXT }),
         ...(result.resultRun === undefined
           ? {}
           : {

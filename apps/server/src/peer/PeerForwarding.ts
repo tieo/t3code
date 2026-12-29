@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  ORCHESTRATOR_MCP_WAIT_YIELD_NEXT,
   OrchestratorMcpFailure,
   type OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpThreadSendResult,
@@ -23,6 +24,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type * as Tool from "effect/ai/Tool";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
@@ -514,6 +516,36 @@ const make = Effect.gen(function* () {
     return yield* decodeSendResult(answered.result).pipe(Effect.mapError(unavailable));
   });
 
+  const passiveWait = Effect.fn("PeerForwarding.passiveWait")(function* (
+    scope: Scope,
+    environmentId: EnvironmentId,
+    input: OrchestratorMcpThreadWaitInput,
+  ) {
+    const timeoutMs = yield* validateThreadWaitTimeoutMs(input.timeoutMs);
+    const wait = waitForThread(scope, environmentId, { ...input, timeoutMs });
+    if (scope.thread === undefined) return yield* wait;
+    const instructions = yield* ThreadManagement.callerInstructions(
+      threads,
+      scope.thread.threadId,
+    ).pipe(Effect.mapError(unavailable));
+    const result = yield* Effect.raceFirst(
+      wait.pipe(Effect.asSome),
+      instructions.pipe(
+        Stream.runHead,
+        Effect.mapError(unavailable),
+        Effect.flatMap((message) =>
+          Option.isSome(message)
+            ? Effect.succeed(Option.none<OrchestratorMcpThreadWaitResult>())
+            : Effect.never,
+        ),
+      ),
+    );
+    if (Option.isSome(result)) return result.value;
+    // Read the peer's current state so simultaneous completion wins. Only the passive RPC ends.
+    const current = yield* waitForThread(scope, environmentId, { ...input, timeoutMs: 1 });
+    return current.timedOut ? { ...current, next: ORCHESTRATOR_MCP_WAIT_YIELD_NEXT } : current;
+  });
+
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardTool = (
       args: unknown,
@@ -524,13 +556,10 @@ const make = Effect.gen(function* () {
       Tool.Success<typeof tool>,
       OrchestratorMcpFailure
     > = tool.name === "t3_thread_wait"
-      ? (validateThreadWaitTimeoutMs((params as OrchestratorMcpThreadWaitInput).timeoutMs).pipe(
-          Effect.flatMap((timeoutMs) =>
-            waitForThread(scope, environmentId, {
-              ...(params as OrchestratorMcpThreadWaitInput),
-              timeoutMs,
-            }),
-          ),
+      ? (passiveWait(
+          scope,
+          environmentId,
+          params as OrchestratorMcpThreadWaitInput,
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
       : newest === undefined
         ? forwardTool(params)

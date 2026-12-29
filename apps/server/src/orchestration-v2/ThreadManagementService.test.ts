@@ -12,6 +12,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -816,6 +817,205 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
     });
     const waited = yield* Fiber.join(waiter);
     expect(waited).toMatchObject({ timedOut: false, resultRun: { id: active.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+/** A caller thread blocked waiting on a target thread's running run. state:svc.concurrency=alone,out-of-order */
+const callerYieldWait = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const sink = yield* EventSink.EventSinkV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  const caller = makeThread(ThreadId.make("thread:caller-yield-caller"), now);
+  const target = makeThread(ThreadId.make("thread:caller-yield-target"), now);
+  const callerRun = makeRun(caller.id, RunId.make("caller-running"), now, { status: "running" });
+  const targetRun = makeRun(target.id, RunId.make("target-running"), now, { status: "running" });
+  yield* sink.write({
+    events: [
+      threadCreatedEvent("caller-thread", caller),
+      threadCreatedEvent("target-thread", target),
+      runEvent("caller-run", "run.created", callerRun),
+      runEvent("target-run", "run.created", targetRun),
+      messageUpdatedEvent(
+        "caller-opening",
+        makeMessage(caller.id, callerRun.userMessageId, now, {
+          role: "user",
+          runId: callerRun.id,
+        }),
+      ),
+      messageUpdatedEvent(
+        "target-opening",
+        makeMessage(target.id, targetRun.userMessageId, now, {
+          role: "user",
+          runId: targetRun.id,
+        }),
+      ),
+    ],
+  });
+  const startWait = Effect.fnUntraced(function* (timeoutMs = 15_000) {
+    // The opening message and the wait intentionally share a timestamp.
+    const waiter = yield* threads
+      .waitForThread({
+        projectId: target.projectId,
+        threadId: target.id,
+        runId: targetRun.id,
+        timeoutMs,
+        callerThreadId: caller.id,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    return waiter;
+  });
+  const writeCallerMessage = Effect.fnUntraced(function* (
+    id: string,
+    overrides: Parameters<typeof makeMessage>[3] = {},
+  ) {
+    const at = yield* DateTime.now;
+    const message = makeMessage(caller.id, MessageId.make(`caller:${id}`), at, {
+      role: "user",
+      text: `Caller instruction ${id}`,
+      ...overrides,
+    });
+    yield* sink.write({ events: [messageUpdatedEvent(`caller:${id}`, message)] });
+    return message;
+  });
+  const completeTarget = Effect.fnUntraced(function* (id: string) {
+    const at = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        runEvent(id, "run.updated", {
+          ...targetRun,
+          status: "completed",
+          completedAt: at,
+        }),
+      ],
+    });
+  });
+  return {
+    threads,
+    sink,
+    orchestrator,
+    caller,
+    target,
+    callerRun,
+    targetRun,
+    startWait,
+    writeCallerMessage,
+    completeTarget,
+  };
+});
+
+it.effect("waitForThread yields to a new caller instruction and leaves the target running", () =>
+  Effect.gen(function* () {
+    const fixture = yield* callerYieldWait;
+    const waiter = yield* fixture.startWait();
+    expect(waiter.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust(1_000);
+    const instruction = yield* fixture.writeCallerMessage("instruction", {
+      creationSource: "mobile",
+    });
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.timedOut).toBe(true);
+    expect(waited.yieldedToCallerMessageId).toBe(instruction.id);
+    expect(waited.run).toMatchObject({ id: fixture.targetRun.id, status: "running" });
+    const targetProjection = yield* fixture.orchestrator.getThreadProjection(fixture.target.id);
+    expect(targetProjection.runs.find((run) => run.id === fixture.targetRun.id)?.status).toBe(
+      "running",
+    );
+    // The target then completes on its own; a fresh wait reports that once,
+    // without yielding again to the instruction that already ended the first wait.
+    yield* TestClock.adjust(1_000);
+    yield* fixture.completeTarget("target-done");
+    const second = yield* fixture.startWait();
+    const settled = yield* Fiber.join(second);
+    expect(settled.timedOut).toBe(false);
+    expect(settled.yieldedToCallerMessageId).toBeUndefined();
+    expect(settled.run).toMatchObject({ id: fixture.targetRun.id, status: "completed" });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread with a caller still times out on idle", () =>
+  Effect.gen(function* () {
+    const fixture = yield* callerYieldWait;
+    const waiter = yield* fixture.startWait(1_000);
+    yield* TestClock.adjust(1_000);
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.timedOut).toBe(true);
+    expect(waited.yieldedToCallerMessageId).toBeUndefined();
+    expect(waited.run).toMatchObject({ id: fixture.targetRun.id, status: "running" });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread does not yield to unrelated input", () =>
+  Effect.gen(function* () {
+    const fixture = yield* callerYieldWait;
+    const waiter = yield* fixture.startWait();
+    yield* TestClock.adjust(1_000);
+    yield* fixture.writeCallerMessage("notification", {
+      notification: {
+        source: { kind: "background_task" },
+        outcome: "updated",
+        summary: "Background activity updated",
+      },
+    });
+    yield* fixture.writeCallerMessage("completion-wake", {
+      delegatedCompletion: {
+        parentRunId: fixture.callerRun.id,
+        generation: 1,
+        taskIds: [],
+      },
+    });
+    yield* fixture.writeCallerMessage("scheduled", {
+      scheduledTaskId: ScheduledTaskId.make("task"),
+    });
+    yield* fixture.writeCallerMessage("provider-wake", { creationSource: "provider" });
+    yield* fixture.writeCallerMessage("assistant-progress", { role: "assistant" });
+    const at = yield* DateTime.now;
+    yield* fixture.sink.write({
+      events: [
+        messageUpdatedEvent(
+          "target-input",
+          makeMessage(fixture.target.id, MessageId.make("target:other-input"), at, {
+            role: "user",
+            text: "Sent to the target, not the caller",
+          }),
+        ),
+      ],
+    });
+    yield* TestClock.adjust(0);
+    expect(waiter.pollUnsafe()).toBeUndefined();
+    yield* fixture.completeTarget("target-done-after-unrelated");
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.timedOut).toBe(false);
+    expect(waited.yieldedToCallerMessageId).toBeUndefined();
+    expect(waited.run).toMatchObject({ id: fixture.targetRun.id, status: "completed" });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread reports a simultaneous target completion instead of yielding", () =>
+  Effect.gen(function* () {
+    const fixture = yield* callerYieldWait;
+    const waiter = yield* fixture.startWait();
+    yield* TestClock.adjust(1_000);
+    const at = yield* DateTime.now;
+    const instruction = makeMessage(fixture.caller.id, MessageId.make("caller:simultaneous"), at, {
+      role: "user",
+      text: "Instruction at the same moment as completion",
+    });
+    yield* fixture.sink.write({
+      events: [
+        runEvent("target-done-simultaneous", "run.updated", {
+          ...fixture.targetRun,
+          status: "completed",
+          completedAt: at,
+        }),
+        messageUpdatedEvent("caller:simultaneous", instruction),
+      ],
+    });
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.timedOut).toBe(false);
+    expect(waited.yieldedToCallerMessageId).toBeUndefined();
+    expect(waited.run).toMatchObject({ id: fixture.targetRun.id, status: "completed" });
   }).pipe(Effect.provide(makeLayer())),
 );
 

@@ -40,6 +40,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  ORCHESTRATOR_MCP_WAIT_YIELD_NEXT,
   OrchestratorMcpTarget,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpThreadListResult,
@@ -1152,6 +1153,83 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                   }),
                 recoveredQuestionPending: () =>
                   Effect.succeed(restarted && pendingRequest === "message"),
+                dispatch: () => Effect.succeed(emptyDispatchResult),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("waitForThread passes its calling thread and answers a yield by ending the turn", () =>
+    Effect.gen(function* () {
+      const parentThreadId = ThreadId.make("thread:mcp-yield-parent");
+      const childThreadId = ThreadId.make("thread:mcp-yield-child");
+      const inputs: Array<ThreadManagementService.ThreadManagementWaitInput> = [];
+      let yielded = true;
+      const childRun = makeRun({
+        id: RunId.make("run:mcp-yield-child"),
+        threadId: childThreadId,
+        status: "running",
+      });
+      const childProjection = makeThreadProjection(childThreadId, { runs: [childRun] });
+      const parentProjection = makeThreadProjection(parentThreadId);
+      const threadScope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:mcp-yield"),
+        requestNamespace: "provider-session:mcp-yield",
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:mcp-yield",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const clientScope: McpInvocationScope = {
+        ...threadScope,
+        requestNamespace: "client:mcp-yield",
+        thread: undefined,
+        client: { sessionId: "mcp-yield", label: "Test client", access: "full-access" },
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const waiting = yield* service.waitForThread(threadScope, { threadId: childThreadId });
+        assert.isTrue(waiting.timedOut);
+        assert.equal(waiting.status, "running");
+        assert.equal(waiting.next, ORCHESTRATOR_MCP_WAIT_YIELD_NEXT);
+        assert.equal(inputs[0]?.callerThreadId, parentThreadId);
+
+        yielded = false;
+        const plain = yield* service.waitForThread(clientScope, { threadId: childThreadId });
+        assert.isTrue(plain.timedOut);
+        assert.notProperty(plain, "next");
+        assert.equal(inputs[1]?.callerThreadId, undefined);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
+                getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+                getProjectThreadRecords: () => Effect.succeed(childProjection),
+                waitForThread: (input) =>
+                  Effect.sync(() => {
+                    inputs.push(input);
+                    return {
+                      threadId: childThreadId,
+                      run: childRun,
+                      timedOut: true,
+                      ...(yielded
+                        ? {
+                            yieldedToCallerMessageId: MessageId.make("message:caller-instruction"),
+                          }
+                        : {}),
+                    };
+                  }),
                 dispatch: () => Effect.succeed(emptyDispatchResult),
               }),
           }),
