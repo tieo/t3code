@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -16,6 +17,7 @@ import { HookTextRecorder } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { sidebarTendingRevision } from "./SidebarTending.ts";
 import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isCompactionCommandMessage,
@@ -31,6 +33,10 @@ const PUSH_MESSAGE_PREFIX = "message:turn-end-check:";
 // Hooks may keep a session working on purpose; this bounds how long they can hold it.
 const MAX_CONSECUTIVE_PUSHES = 3;
 const HOOKS_ENV = "T3CODE_TURN_END_HOOKS";
+const SIDEBAR_WAKE_STATE_ENV = "T3CODE_SIDEBAR_WAKE_STATE";
+const SIDEBAR_TENDING_OWNER_ENV = "T3CODE_SIDEBAR_TENDING_OWNER";
+const SIDEBAR_WAKE_STATE_LIMIT = 4 * 1024 * 1024;
+const decodeSidebarWakeState = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 /** How many pushes in a row led to this run: 0 when the user or anything else started it. */
 export function pushDepth(userMessageId: string | undefined): number {
@@ -264,6 +270,8 @@ const make = Effect.gen(function* () {
   const processes = yield* ProcessRunner;
   const recorder = yield* HookTextRecorder;
   const fileSystem = yield* FileSystem.FileSystem;
+  const sidebarPath = yield* Config.String(SIDEBAR_WAKE_STATE_ENV).pipe(Config.option);
+  const sidebarOwner = yield* Config.String(SIDEBAR_TENDING_OWNER_ENV).pipe(Config.option);
   const hooksValue = yield* Config.String(HOOKS_ENV).pipe(Config.option);
   const hooks = yield* Option.match(hooksValue, {
     onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
@@ -320,6 +328,57 @@ const make = Effect.gen(function* () {
       if (records.runs.some((candidate) => candidate.status === "queued")) return;
       const reply = turnReply(records.turnItems, records.messages);
       if (reply === null) return;
+
+      const latestInput = lastUserMessage(records.turnItems);
+      if (
+        depth === 0 &&
+        latestInput?.createdBy !== "user" &&
+        Option.getOrUndefined(sidebarOwner) === thread.id &&
+        Option.isSome(sidebarPath)
+      ) {
+        const register = yield* fileSystem.open(sidebarPath.value, { flag: "r" }).pipe(
+          Effect.flatMap((file) => file.readAlloc(SIDEBAR_WAKE_STATE_LIMIT + 1)),
+          Effect.flatMap((bytes) =>
+            Option.isSome(bytes) && bytes.value.length <= SIDEBAR_WAKE_STATE_LIMIT
+              ? decodeSidebarWakeState(new TextDecoder().decode(bytes.value))
+              : Effect.succeed(null),
+          ),
+          Effect.scoped,
+          Effect.timeout("1 second"),
+          Effect.tapError(() => Effect.logWarning("Could not read the sidebar tending register")),
+          Effect.orElseSucceed(() => null),
+        );
+        const tending = sidebarTendingRevision(register, thread.id, {
+          id: run.id,
+          messageIds: [run.userMessageId, latestInput?.messageId],
+          inputs: records.turnItems.flatMap((item) =>
+            item.type === "user_message" &&
+            (item.messageId === run.userMessageId || item.messageId === latestInput?.messageId)
+              ? [item]
+              : [],
+          ),
+        });
+        if (tending !== null) {
+          const key = `sidebar-tending:${thread.id}:${tending.revision}`;
+          const unread = tending.unreadHosts.length
+            ? ` Unread hosts: ${tending.unreadHosts.join(", ")}.`
+            : "";
+          yield* engine
+            .dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`server:turn-end-check:${key}`),
+              threadId: thread.id,
+              messageId: MessageId.make(`${PUSH_MESSAGE_PREFIX}1:c=sidebar-tending:${key}`),
+              text: `[T3 Code turn check, not the user]\n\nContinue tending the remaining actionable Maybe and Snoozed rows you own.${unread}`,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "agent",
+              creationSource: "server",
+            })
+            .pipe(Effect.catchTags({ OrchestratorThreadMovedError: () => Effect.void }));
+          return;
+        }
+      }
 
       const reasons: Array<string> = [];
       const checks: Array<string> = [];
