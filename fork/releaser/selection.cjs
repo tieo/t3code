@@ -105,12 +105,12 @@ function releaseProfile(profile, full) {
   return value;
 }
 
+function validReleaseImage(image) {
+  return typeof image === "string" && /^(?:sha256:)?[a-f0-9]{64}$/.test(image);
+}
+
 function matchingReleaseImage(checkImage, archiveImage) {
-  return (
-    typeof checkImage === "string" &&
-    /^(?:sha256:)?[a-f0-9]{64}$/.test(checkImage) &&
-    checkImage === archiveImage
-  );
+  return validReleaseImage(checkImage) && checkImage === archiveImage;
 }
 
 function archiveFromReceipts(sha, gate, archive) {
@@ -119,8 +119,8 @@ function archiveFromReceipts(sha, gate, archive) {
   const tagCommit = archive.tag.startsWith(tagPrefix) ? archive.tag.slice(tagPrefix.length) : "";
   if (
     archive.sha !== sha ||
-    gate.sha !== sha ||
-    !matchingReleaseImage(gate.imageId, archive.imageId) ||
+    !validReleaseImage(archive.imageId) ||
+    (gate !== undefined && (gate.sha !== sha || gate.imageId !== archive.imageId)) ||
     !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(archive.version) ||
     !/^[a-f0-9]{7,40}$/.test(tagCommit) ||
     !sha.startsWith(tagCommit) ||

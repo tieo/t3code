@@ -2868,19 +2868,24 @@ async function release(
     ? "--skip-android"
     : findAndroidSkipReason(sha);
   if (androidSkipReason) log(`Skipping Android APKs (${androidSkipReason}).`);
-  const checks = worker("checks");
+  // Fast publication uses the smoke-tested archive. Full checks still run after publication.
+  const checks = profile === "fast" ? undefined : worker("checks");
   const androidPromise = androidSkipReason ? undefined : androidApps();
   // Suppress unhandled rejection if Android fails while the CLI gate is still running.
   androidPromise?.catch(() => undefined);
   const pendingAndroid = androidPromise ? [androidPromise] : [];
-  const gateSteps = [checks, buildArchive(), browserTests(checks)] as const;
+  const gateSteps = [
+    checks,
+    buildArchive(),
+    checks === undefined ? undefined : browserTests(checks),
+  ] as const;
   const [checked, archived] = await Promise.all(gateSteps).catch((error) =>
-    stopRunning(error, [...gateSteps, ...pendingAndroid]),
+    stopRunning(error, [...gateSteps.filter((step) => step !== undefined), ...pendingAndroid]),
   );
   const local = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
   let cliPublished = false;
   try {
-    const gate = gateImage(checked);
+    const gate = checked === undefined ? undefined : gateImage(checked);
     const readArchiveReceipt = (output: string): BuildResult => {
       const line = output.split("\n").find((entry) => entry.startsWith(RESULT_PREFIX));
       if (!line) throw new Error("Release worker did not return an archive receipt");
@@ -2890,9 +2895,10 @@ async function release(
     let result = readArchiveReceipt(archived.output);
     if (
       archiveHost !== host &&
-      gate.sha === sha &&
       result.sha === sha &&
-      gate.imageId !== result.imageId
+      (gate === undefined
+        ? (await alternateArchiveImage(host, archiveHost, sha)) !== result.imageId
+        : gate.sha === sha && gate.imageId !== result.imageId)
     ) {
       log(`Release image changed on ${host}. Building the archive there.`);
       archiveHost = host;
@@ -3182,7 +3188,7 @@ async function release(
     const followUps: Array<Promise<void>> = [attachAndroid()];
     if (
       !dryRun &&
-      (profile === "fast" || (profile === "medium" && checked.includes("] Reusing ")))
+      (profile === "fast" || (profile === "medium" && checked?.includes("] Reusing ")))
     ) {
       log("Starting separate full validation after publication.");
       followUps.push(
@@ -3195,7 +3201,7 @@ async function release(
             ["validate-only", true],
           ]),
           sha,
-          values.has("check-mem") || values.has("mem") ? undefined : gate.validationKey,
+          values.has("check-mem") || values.has("mem") ? undefined : gate?.validationKey,
         ),
       );
     }
