@@ -17,16 +17,24 @@ describe("Spec: Provider Sessions", () => {
       Story.runningTurn(t1, "first"),
       Story.emit(Provider.turnCompleted(t1)),
 
-      // Second turn fails to start without closing the session; third turn must resume natively again.
+      // The retryable start failure creates one recovery run that resumes the native session.
       Story.when(Thread.send(t1, "second")),
       Story.call(Provider.startTurn, { threadId: t1, text: "second" }),
       Story.fail(Provider.startTurn, Provider.startError("transient start failure")),
-      Story.runs(t1, ["completed", "failed"]),
-
-      Story.when(Thread.send(t1, "third")),
       Story.call(Provider.resumeThread, { threadId: t1 }),
+      Story.runs(t1, ["completed", "failed", "starting"]),
+      Story.projection(t1, ({ messages, runs }) => {
+        const failed = runs[1];
+        const recovery = runs[2];
+        assert.equal(recovery?.manualContinuationOfRunId, failed?.id);
+        assert.equal(recovery?.userMessageId, `message:system:failed-turn-recovery:${failed?.id}`);
+        assert.equal(
+          messages.find((message) => message.id === recovery?.userMessageId)?.creationSource,
+          "server",
+        );
+      }),
       Story.succeed(Provider.resumeThread),
-      Story.call(Provider.startTurn, { threadId: t1, text: /third/ }),
+      Story.call(Provider.startTurn, { threadId: t1 }),
       Story.succeed(Provider.startTurn),
       Story.emit(Provider.turnRunning(t1)),
       Story.emit(Provider.turnCompleted(t1)),
