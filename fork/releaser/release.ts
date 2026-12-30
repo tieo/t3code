@@ -2466,7 +2466,14 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       : previousCliCheckBase(sha);
   if (checkBase) log(`Affected checks use ${checkBase} as their base.`);
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
-  const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
+  // --agent wins over the environment: a launcher whose shell carries only a
+  // Paseo/native session id would otherwise attribute every ticket to that
+  // opaque id, which capacity cannot map back to the owning T3 thread.
+  const agent = stringFlag(
+    values,
+    "agent",
+    process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID || "",
+  );
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
   log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
   if (host && !dryRun) preemptPendingReleaseJobs(host, priority);
