@@ -7661,7 +7661,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   UNION
                   SELECT message.payload_json, message.created_at, message.message_id
                   FROM orchestration_v2_projection_runs AS f
-                  JOIN orchestration_v2_projection_messages AS message
+                    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                  CROSS JOIN orchestration_v2_projection_messages AS message
                     ON message.message_id = json_extract(f.payload_json, '$.userMessageId')
                     AND message.run_id = f.run_id
                   WHERE f.thread_id = ${threadId}
@@ -8006,7 +8007,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             branches.push(sql`
                   SELECT message.payload_json, message.created_at, message.message_id
                   FROM orchestration_v2_projection_runs AS f
-                  JOIN orchestration_v2_projection_messages AS message
+                    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                  CROSS JOIN orchestration_v2_projection_messages AS message
                     ON message.message_id = json_extract(f.payload_json, '$.userMessageId')
                     AND message.run_id = f.run_id
                   WHERE f.thread_id = ${threadId}

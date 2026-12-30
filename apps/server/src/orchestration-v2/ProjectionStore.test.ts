@@ -13726,8 +13726,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               detail,
             ),
           ).length,
-          3,
-          `Expected 3 message PK seeks, got:\n${plan.join("\n")}`,
+          4,
+          `Expected 4 message PK seeks including the bounded attention result lookup, got:\n${plan.join("\n")}`,
         );
         assert.equal(
           plan.filter((detail) => /^SEARCH run USING INDEX \w+ \(run_id=\?\)/.test(detail)).length,
@@ -14083,8 +14083,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               detail,
             ),
           ).length,
-          3,
-          `Expected 3 message PK seeks, got:\n${plan.join("\n")}`,
+          4,
+          `Expected 4 message PK seeks including the bounded attention result lookup, got:\n${plan.join("\n")}`,
         );
         assert.equal(
           plan.filter((detail) => /^SEARCH run USING INDEX \w+ \(run_id=\?\)/.test(detail)).length,

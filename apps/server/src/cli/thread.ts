@@ -2180,6 +2180,10 @@ const threadConfigureCommand = Command.make("configure", {
   environment: environmentFlag,
   thread: threadArgument,
   provider: providerFlag,
+  ifSmartFrom: Flag.String("if-smart-from").pipe(
+    Flag.withDescription("Move an idle thread still on this source seat under external recovery."),
+    Flag.optional,
+  ),
   instance: Flag.String("instance").pipe(
     Flag.withDescription("Provider instance (seat) id, the same as --provider."),
     Flag.optional,
@@ -2234,7 +2238,23 @@ const threadConfigureCommand = Command.make("configure", {
             option: flags.option,
           });
           let pending: string | undefined;
-          if (modelSelection !== undefined || compactWindowTokens !== undefined) {
+          if (Option.isSome(flags.ifSmartFrom)) {
+            if (!modelSelection || Option.isNone(explicit) || compactWindowTokens !== undefined) {
+              return yield* new ThreadUsageError({
+                detail:
+                  "--if-smart-from requires a target instance and model without a compaction change.",
+              });
+            }
+            yield* tools.call(
+              "t3_thread_move_seat",
+              {
+                threadId,
+                fromInstanceId: flags.ifSmartFrom.value,
+                modelSelection,
+              },
+              OrchestrationV2DispatchCommandResult,
+            );
+          } else if (modelSelection !== undefined || compactWindowTokens !== undefined) {
             const written = yield* tools.call(
               "t3_thread_configure",
               {

@@ -10248,6 +10248,41 @@ const spentSeats = new Set<string>();
 const layerSeatReadingsTest = layerTest.pipe(
   Layer.provide(
     Layer.succeed(SeatUsageReadings.SeatUsageReadings, {
+      recoveryProviders: (nowMs) => {
+        const checkedAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+        return Effect.succeed([
+          {
+            instanceId: alternateInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt,
+            models: ["gpt-5.5", "gpt-5.6", "unknown-room"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              capabilities: null,
+            })),
+            slashCommands: [],
+            skills: [],
+            usageLimits: {
+              checkedAt,
+              windows: [
+                {
+                  id: "session",
+                  label: "Session",
+                  usedPercent: 20,
+                  kind: "session",
+                  modelIds: ["gpt-5.5", "gpt-5.6"],
+                },
+              ],
+            },
+          } satisfies ServerProvider,
+        ]);
+      },
       spent: (instanceId, model) => Effect.sync(() => spentSeats.has(`${instanceId}/${model}`)),
       sharesQuota: (instanceId, limitedModel, model) =>
         Effect.succeed(
@@ -10277,6 +10312,7 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
     name: string,
     extra: ReadonlyArray<readonly [string, ModelSelection, ModelSelection?]> = [],
     pickWhileRunning?: ModelSelection,
+    followsThread = false,
   ) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -10298,7 +10334,7 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       });
       const send = (
         message: string,
-        selection: ModelSelection,
+        selection: ModelSelection | undefined,
         type: "start_immediately" | "queue_after_active",
         basis?: ModelSelection,
       ) =>
@@ -10311,12 +10347,12 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
           attachments: [],
           createdBy: "user",
           creationSource: "web",
-          modelSelection: selection,
+          ...(selection === undefined ? {} : { modelSelection: selection }),
           ...(basis === undefined ? {} : { modelPickBasis: basis }),
           dispatchMode: { type },
         });
       yield* send("limited", modelSelection, "start_immediately");
-      yield* send("queued", modelSelection, "queue_after_active");
+      yield* send("queued", followsThread ? undefined : modelSelection, "queue_after_active");
       for (const [message, selection, basis] of extra) {
         yield* send(message, selection, "queue_after_active", basis);
       }
@@ -10390,6 +10426,253 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       }
       return { orchestrator, eventSink, threadId, queuedRun, send };
     });
+
+  const firstRecoveryEntry = {
+    driver: ProviderDriverKind.make("codex"),
+    instanceId: alternateInstanceId,
+    model: switchedSelection.model,
+  };
+  const laterRecoveryEntry = { ...firstRecoveryEntry, model: "gpt-5.6" };
+
+  const setExternalRecoveryPolicy = Effect.fnUntraced(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const previous = yield* settings.getSettings;
+    yield* Effect.addFinalizer(() =>
+      settings
+        .updateSettings({
+          providerRecoveryOwner: previous.providerRecoveryOwner,
+          continueLimitedThreadsDownModelChain: previous.continueLimitedThreadsDownModelChain,
+          modelChain: previous.modelChain,
+          providerInstances: previous.providerInstances,
+          projectSettingsOverrides: previous.projectSettingsOverrides,
+        })
+        .pipe(Effect.ignore),
+    );
+    yield* settings.updateSettings({
+      providerRecoveryOwner: "external",
+      continueLimitedThreadsDownModelChain: true,
+      providerInstances: {
+        ...previous.providerInstances,
+        [modelSelection.instanceId]: { driver: "codex", enabled: true, seatGroup: "personal" },
+        [alternateInstanceId]: { driver: "codex", enabled: true, seatGroup: "personal" },
+      },
+      modelChain: [firstRecoveryEntry, laterRecoveryEntry],
+    });
+    return settings;
+  });
+
+  // state:externalQueueRecovery=eligible-head,held-or-stale-head
+  it.effect("external queue recovery starts the same head once and keeps the remaining queue", () =>
+    Effect.gen(function* () {
+      yield* setExternalRecoveryPolicy();
+      const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue(
+        "external-recovery",
+        [["later", modelSelection]],
+        undefined,
+        true,
+      );
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const before = (yield* queuedRun())!;
+      const command = {
+        type: "queued-run.recover-external",
+        commandId: CommandId.make(`${threadId}:recover`),
+        threadId,
+        runId: before.id,
+        expectedModelSelection: modelSelection,
+        modelSelection: switchedSelection,
+      } as const;
+      const competing = { ...command, commandId: CommandId.make(`${threadId}:competing`) };
+      const outcomes = yield* Effect.all(
+        [
+          orchestrator.dispatch(command).pipe(Effect.result),
+          orchestrator.dispatch(competing).pipe(Effect.result),
+        ],
+        { concurrency: 2 },
+      );
+      assert.equal(outcomes.filter(Result.isSuccess).length, 1);
+      const accepted = Result.isSuccess(outcomes[0]) ? command : competing;
+      const rejected = accepted === command ? competing : command;
+      const replay = yield* orchestrator.dispatch(accepted);
+      assert.isTrue(replay.replayed);
+      const started = (yield* queuedRun())!;
+      assert.equal(started.status, "starting");
+      assert.equal(started.id, before.id);
+      assert.equal(started.userMessageId, before.userMessageId);
+      assert.deepEqual(started.modelSelection, switchedSelection);
+      const later = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:later`),
+      );
+      assert.equal(later?.status, "queued");
+      assert.equal(later?.queueHoldReason, "usageLimit");
+      assert.deepEqual(later?.modelSelection, modelSelection);
+      const starts = (yield* outbox.listByCommandId(accepted.commandId)).filter(
+        ({ request }) => request.type === "provider-turn.start",
+      );
+      assert.deepEqual(
+        starts.map(({ request }) => request),
+        [{ type: "provider-turn.start", runId: before.id, fromQueue: true }],
+      );
+      assert.deepEqual(yield* outbox.listByCommandId(rejected.commandId), []);
+    }),
+  );
+
+  it.effect(
+    "external queue recovery refuses stale state, user holds, and unauthorized targets",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* setExternalRecoveryPolicy();
+        const { orchestrator, eventSink, threadId, queuedRun } = yield* limitedWithQueue(
+          "external-recovery-refused",
+          [["later", modelSelection]],
+          undefined,
+          true,
+        );
+        const head = (yield* queuedRun())!;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const refuse = (
+          name: string,
+          patch: {
+            runId?: RunId;
+            expectedModelSelection?: ModelSelection;
+            modelSelection?: ModelSelection;
+          } = {},
+        ) =>
+          Effect.gen(function* () {
+            const commandId = CommandId.make(`${threadId}:${name}`);
+            const result = yield* orchestrator
+              .dispatch({
+                type: "queued-run.recover-external",
+                commandId,
+                threadId,
+                runId: head.id,
+                expectedModelSelection: modelSelection,
+                modelSelection: switchedSelection,
+                ...patch,
+              })
+              .pipe(Effect.result);
+            assert.isTrue(Result.isFailure(result), name);
+            assert.deepEqual(yield* outbox.listByCommandId(commandId), [], name);
+            assert.equal((yield* queuedRun())?.status, "queued", name);
+          });
+        const later = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:later`),
+        )!;
+        yield* refuse("head-changed", { runId: later.id });
+        yield* refuse("stale-selection", { expectedModelSelection: switchedSelection });
+        yield* refuse("wrong-order", {
+          modelSelection: { ...switchedSelection, model: laterRecoveryEntry.model },
+        });
+        yield* refuse("unlisted", { modelSelection: { ...switchedSelection, model: "unlisted" } });
+        yield* settings.updateSettings({ providerRecoveryOwner: "t3" });
+        yield* refuse("wrong-owner");
+        yield* settings.updateSettings({
+          providerRecoveryOwner: "external",
+          continueLimitedThreadsDownModelChain: false,
+        });
+        yield* refuse("chain-disabled");
+        yield* settings.updateSettings({
+          continueLimitedThreadsDownModelChain: true,
+          modelChain: [],
+        });
+        yield* refuse("empty-chain");
+        yield* settings.updateSettings({
+          modelChain: [{ ...firstRecoveryEntry, model: "unknown-room" }],
+        });
+        yield* refuse("unknown-room", {
+          modelSelection: { ...switchedSelection, model: "unknown-room" },
+        });
+        const original = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        yield* settings.updateSettings({
+          modelChain: [firstRecoveryEntry, laterRecoveryEntry],
+          projectSettingsOverrides: {
+            [original.projectId]: {
+              providerInstances: { [alternateInstanceId]: { enabled: false } },
+            },
+          },
+        });
+        yield* refuse("project-disabled");
+        yield* settings.updateSettings({
+          projectSettingsOverrides: { [original.projectId]: null },
+        });
+        const now = yield* DateTime.now;
+        const updateThread = (key: string, patch: Partial<typeof original>) =>
+          eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${key}`),
+                type: "thread.metadata-updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...original, ...patch },
+              },
+            ],
+          });
+        yield* updateThread("pending", { pendingModelSelection: switchedSelection });
+        yield* refuse("pending-selection");
+        yield* updateThread("pin", { pinnedAt: now });
+        yield* refuse("pinned");
+        yield* updateThread("snooze", { snoozedUntil: DateTime.add(now, { hours: 1 }) });
+        yield* refuse("snoozed");
+        yield* updateThread("awake", {});
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const failed = runs.find((run) => run.status === "failed")!;
+        const updateRun = (key: string, payload: typeof failed) =>
+          eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${key}`),
+                type: "run.updated",
+                threadId,
+                runId: payload.id,
+                providerInstanceId: payload.providerInstanceId,
+                occurredAt: now,
+                payload,
+              },
+            ],
+          });
+        yield* updateRun("busy", { ...failed, status: "running", completedAt: null });
+        yield* refuse("active");
+        yield* updateRun("idle", failed);
+        yield* updateRun("stop-hold", { ...head, queueHoldReason: "stop" });
+        yield* refuse("stopped");
+      }),
+  );
+
+  it.effect(
+    "external queue recovery preserves an explicit queued pick and manual queue start",
+    () =>
+      Effect.gen(function* () {
+        yield* setExternalRecoveryPolicy();
+        const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue(
+          "external-recovery-explicit",
+          [["manual", switchedSelection]],
+        );
+        const original = (yield* queuedRun())!;
+        const refused = yield* orchestrator
+          .dispatch({
+            type: "queued-run.recover-external",
+            commandId: CommandId.make(`${threadId}:recover`),
+            threadId,
+            runId: original.id,
+            expectedModelSelection: modelSelection,
+            modelSelection: switchedSelection,
+          })
+          .pipe(Effect.result);
+        assert.isTrue(Result.isFailure(refused));
+        const manual = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:manual`),
+        )!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make(`${threadId}:manual-start`),
+          threadId,
+          runId: manual.id,
+        });
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(runs.find((run) => run.id === manual.id)?.status, "starting");
+        assert.equal((yield* queuedRun())?.status, "queued");
+      }),
+  );
 
   // Codeguard, 9 Dec: limited on one seat with runs queued for it, the thread was moved to
   // another seat, and the queue started back on the full seat or Send all was refused.

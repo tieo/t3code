@@ -395,6 +395,7 @@ const make = Effect.gen(function* () {
     /** The move a clear ends, so clearing a later one is its own command. */
     clearing?: string,
     acceptRequestId?: TurnItemId,
+    placementTargetRunId?: RunId,
   ) =>
     threads
       .dispatch({
@@ -406,6 +407,7 @@ const make = Effect.gen(function* () {
         expected,
         handoff,
         ...(acceptRequestId === undefined ? {} : { acceptRequestId }),
+        ...(placementTargetRunId === undefined ? {} : { placementTargetRunId }),
       })
       .pipe(
         Effect.asVoid,
@@ -1565,7 +1567,15 @@ const make = Effect.gen(function* () {
       label: handoff.label,
       threadId: result.success.threadId,
     };
-    yield* setHandoff(threadId, "departing", departed, "departed");
+    yield* setHandoff(
+      threadId,
+      "departing",
+      departed,
+      "departed",
+      undefined,
+      undefined,
+      handoff.placementRunId === undefined ? undefined : (result.success.runId ?? undefined),
+    );
     stopRecovering();
     // Either upload may have landed before a reply was lost. Only now can we discard the other.
     const original = handoff.sentBundle?.attachmentId;
@@ -2431,21 +2441,17 @@ const make = Effect.gen(function* () {
       if (thread.pinnedAt != null) return yield* stay("pinned");
       if (thread.settledOverride === "active") return yield* stay("active_override");
       const firstRun = yield* projections.getRun(threadId, runId);
-      // A delegate's first turn has no provider session bound to this host yet, so
-      // peer selection may place the thread before it starts. Continuations stay
-      // bound: their provider thread lives here.
+      const delegated = thread.lineage.parentThreadId != null || thread.delegatedFrom != null;
       const firstTurnUnbound =
-        firstRun?.ordinal === 1 &&
-        firstRun.startedAt === null &&
-        firstRun.providerThreadId === null;
+        (delegated || firstRun?.delegatedTaskId != null) &&
+        (yield* RunPlacement.isFirstTurnUnbound(projections, threadId, firstRun));
       if (
         thread.archivedAt !== null ||
         thread.snoozedUntil != null ||
         thread.workflowRun != null ||
         thread.lineage.workflowStep ||
         (thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin)) ||
-        (!firstTurnUnbound &&
-          (thread.lineage.parentThreadId != null || thread.delegatedFrom != null))
+        (!firstTurnUnbound && delegated)
       )
         return yield* stay("bound_thread");
       const now = yield* Clock.currentTimeMillis;
