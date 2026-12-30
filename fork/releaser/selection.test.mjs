@@ -139,6 +139,87 @@ if (args.includes("--browser-only")) {
   },
 );
 
+test.skipIf(!NodeFS.existsSync("/bin/sh"))(
+  "browser validation runs the web project without a package test script",
+  () => {
+    // state:svc.data=current,missing-field
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "browser-selection-"));
+    const webPath = NodePath.join(root, "apps/web");
+    const sha = "a".repeat(40);
+    try {
+      NodeFS.mkdirSync(webPath, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(webPath, "package.json"), '{"name":"@t3tools/web"}');
+      NodeFS.writeFileSync(NodePath.join(root, ".env.example"), "");
+      NodeFS.mkdirSync(NodePath.join(root, "fork"));
+      NodeFS.writeFileSync(NodePath.join(root, "fork/connect.config.json"), "{}");
+      NodeFS.writeFileSync(NodePath.join(root, "git"), `#!/bin/sh\nprintf '%s\\n' ${sha}\n`, {
+        mode: 0o700,
+      });
+      const packages = JSON.stringify([{ name: "@t3tools/web", path: webPath }]);
+      NodeFS.writeFileSync(
+        NodePath.join(root, "pnpm"),
+        `#!/bin/sh\nif [ "$1" = -r ]; then printf '%s\\n' '${packages}'; fi\n`,
+        { mode: 0o700 },
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(root, "vp"),
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "$PWD/browser-args"\nexit "$BROWSER_STATUS"\n',
+        { mode: 0o700 },
+      );
+      const run = (status) =>
+        NodeChildProcess.spawnSync(
+          process.execPath,
+          [
+            NodeURL.fileURLToPath(new URL("./release.ts", import.meta.url)),
+            "steps",
+            "--browser-only",
+            "--base",
+            sha,
+            "--version",
+            "1.0.0",
+            "--brand",
+            "nightly",
+            "--out",
+            NodePath.join(root, "out"),
+            "--logs",
+            NodePath.join(root, "logs"),
+            "--receipts",
+            NodePath.join(root, "receipts"),
+            "--tag",
+            "browser-fixture",
+            "--worker",
+            "fixture",
+            "--lease",
+            "fixture",
+            "--store",
+            NodePath.join(root, "store"),
+          ],
+          {
+            cwd: root,
+            env: {
+              ...process.env,
+              PATH: `${root}:${process.env.PATH ?? ""}`,
+              BROWSER_STATUS: status,
+            },
+            encoding: "utf8",
+            timeout: 4_000,
+          },
+        );
+
+      const passing = run("0");
+      NodeAssert.equal(passing.status, 0, passing.stderr);
+      const args = NodeFS.readFileSync(NodePath.join(webPath, "browser-args"), "utf8").split("\n");
+      NodeAssert.deepEqual(args.slice(0, 4), ["test", "run", "--project", "browser"]);
+      NodeAssert.ok(!args.includes("--passWithNoTests"));
+      const empty = run("1");
+      NodeAssert.equal(empty.status, 1, empty.stderr);
+      NodeAssert.doesNotMatch(empty.stdout, /Web browser tests passed/);
+    } finally {
+      NodeFS.rmSync(root, { force: true, recursive: true });
+    }
+  },
+);
+
 test("derives the check base from a matching published CLI tag and checksum", () => {
   const sha = "a".repeat(40);
   const target = "b".repeat(40);

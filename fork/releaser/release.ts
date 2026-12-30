@@ -460,7 +460,7 @@ function compilerCoveredByClientSuites(
  * Runs each workspace test script, with its own log, and returns failures by package and test.
  */
 async function runSuites(
-  suites: ReturnType<typeof releaseSuites>,
+  suites: ReadonlyArray<{ readonly name: string; readonly path: string }>,
   cwd: string,
   env: NodeJS.ProcessEnv,
   logDir: string,
@@ -477,7 +477,14 @@ async function runSuites(
       name === WEB && webProject
         ? ([
             "vp",
-            ["test", "run", "--passWithNoTests", "--project", webProject, "--maxWorkers=4"],
+            [
+              "test",
+              "run",
+              ...(webProject === "unit" ? ["--passWithNoTests"] : []),
+              "--project",
+              webProject,
+              "--maxWorkers=4",
+            ],
             path,
           ] as const)
         : (SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", testArgs, path]);
@@ -730,7 +737,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   NodeFS.mkdirSync(logDir, { recursive: true });
 
   if (values.has("browser-only")) {
-    const web = releaseSuites(cwd).filter(({ name }) => name === WEB);
+    const web = [{ name: WEB, path: NodePath.join(cwd, "apps/web") }];
     const failed = await runSuites(web, cwd, env, logDir, receipts, "browser");
     if (failed.length > 0) throw new Error(`Release gate failed:\n${failed.join("\n")}`);
     log(`Web browser tests passed on CPUs ${stringFlag(values, "cpus", "unknown")}`);
