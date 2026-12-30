@@ -976,7 +976,8 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   );
 
   step("Align package versions", "node", ["scripts/update-release-package-versions.ts", version]);
-  // The server and web build (about 60s measured) depends only on the app trees,
+  // The server and web build (about 60s measured) depends only on the app trees
+  // (comment-only change to prove the dist cache key ignores releaser edits),
   // the lockfile, the release version and brand, and the build image. When none of
   // those changed since a recorded build, restore its dist and CLI executable
   // instead of rebuilding; the cache stores the pre-branding dist, and the relay
