@@ -1323,7 +1323,18 @@ it.effect(
       yield* message(yield* createRun(threadId, "completed", 236), "Share the tips", 6);
       yield* message(yield* createRun(threadId, "cancelled", 237), "Withdrawn", 7);
       assert.deepEqual(yield* pending, []);
-      const last = yield* message(yield* createRun(threadId, "failed", 238), "One more", 8);
+      // Re-sending the same request in different case is still a replacement.
+      const shouted = yield* message(
+        yield* createRun(threadId, "failed", 239),
+        "fix",
+        8,
+        "user",
+        "mobile",
+      );
+      assert.deepEqual(yield* pending, [shouted]);
+      yield* message(yield* createRun(threadId, "completed", 240), "FIX", 9);
+      assert.deepEqual(yield* pending, []);
+      const last = yield* message(yield* createRun(threadId, "failed", 238), "One more", 10);
       assert.deepEqual(yield* pending, [last]);
       yield* store.apply({
         id: EventId.make("event:dismiss"),
