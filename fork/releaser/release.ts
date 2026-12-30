@@ -1766,6 +1766,30 @@ function resolveSha(rev: string): string {
   return sha;
 }
 
+function requireReleaseRevision(sha: string): void {
+  // An empty repository makes Git ask the same remote the workers fetch from, even for a local SHA.
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-revision-"));
+  try {
+    read("git", ["init", "--bare", "--quiet", "--template="], scratch);
+    read(
+      "git",
+      ["fetch", "--quiet", "--no-tags", "--depth=1", "--filter=tree:0", REPO_URL, sha],
+      scratch,
+      { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      30_000,
+    );
+  } catch (cause) {
+    throw new Error(
+      `Could not fetch release revision ${sha} from ${REPO}. Check remote access or push the revision to a branch on that fork before releasing.`,
+      {
+        cause,
+      },
+    );
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 function previousCliCheckBase(target: string): string {
   const readRelease = (command: string, args: ReadonlyArray<string>) =>
     read(command, args, undefined, { ...process.env, GIT_TERMINAL_PROMPT: "0" }, 30_000);
@@ -2222,9 +2246,8 @@ function assertMigrationHistoryPreserved(sha: string): void {
   }
 }
 
-async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
+async function releaseInUnit(values: Map<string, string | true>, sha: string): Promise<number> {
   assertReleaserCurrent();
-  const sha = resolveSha(stringFlag(values, "rev", "main"));
   const buildHost = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const priority = releasePriority(values.get("priority"));
@@ -2281,7 +2304,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
         `Release ${sha.slice(0, 7)} cannot start yet; blocking units: ${blocked.join(", ")} (see log above)`,
       );
     }
-    await release(values);
+    await release(values, sha);
     return 0;
   }
   // One tip build at a time on this host: supersede older same-kind units
@@ -2429,7 +2452,11 @@ function preemptPendingReleaseJobs(host: string, priority: string): void {
   }
 }
 
-async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
+async function release(
+  values: Map<string, string | true>,
+  sha: string,
+  validationKey?: string,
+): Promise<void> {
   const host = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const priority = releasePriority(values.get("priority"));
@@ -2452,7 +2479,6 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     throw new Error("Post-publication validation requires the safe profile");
   }
   const start = Date.now();
-  const sha = resolveSha(stringFlag(values, "rev", "main"));
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
   assertMigrationHistoryPreserved(sha);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
@@ -2761,7 +2787,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     } else if (validationKey && checksResult.value.split("\n").includes(REQUEUE)) {
       if (failures.length === 0) {
         log("Validation inputs changed. Requeuing at full capacity.");
-        await release(values);
+        await release(values, sha);
         return;
       }
       failures.push("validation inputs changed; requeue deferred until the browser phase passes");
@@ -3132,6 +3158,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             ["profile", "safe"],
             ["validate-only", true],
           ]),
+          sha,
           values.has("check-mem") || values.has("mem") ? undefined : gate.validationKey,
         ),
       );
@@ -3173,8 +3200,10 @@ try {
     ) {
       throw new Error("Invalid connector flags. Use --connector with optional --dry-run.");
     }
-    if (exitFile || values.get("foreground") === true) await release(values);
-    else exitCode = await releaseInUnit(values);
+    const sha = resolveSha(stringFlag(values, "rev", "main"));
+    requireReleaseRevision(sha);
+    if (exitFile || values.get("foreground") === true) await release(values, sha);
+    else exitCode = await releaseInUnit(values, sha);
   }
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
