@@ -30,7 +30,6 @@ import {
   runStopRequested,
   threadSteersDuringCompaction,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
   isDetailBehindShell,
@@ -401,31 +400,7 @@ export function useThreadComposerState(input: {
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
   const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
-  const draftModelSelection = selectedDraft.modelSelection;
-  const pendingModelSelection = selectedThread?.pendingModelSelection;
-  const projectId = selectedThread?.projectId ?? null;
-  const freshContext = selectedDraft.freshContext === true;
-  const selectPendingHandoff = useMemo(
-    () => (structure: ThreadStructure | null) => {
-      const selection =
-        draftModelSelection ??
-        structure?.thread.pendingModelSelection ??
-        pendingModelSelection ??
-        threadModelSelection;
-      return isModelSelectionUnavailable(serverConfig, selection, projectId)
-        ? null
-        : resolvePendingHandoff(structure, selection, serverConfig?.providers ?? [], freshContext);
-    },
-    [
-      draftModelSelection,
-      pendingModelSelection,
-      threadModelSelection,
-      serverConfig,
-      projectId,
-      freshContext,
-    ],
-  );
-  const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
+  const providers = serverConfig?.providers;
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
@@ -1304,7 +1279,6 @@ export function useThreadComposerState(input: {
       selectedDraft.modelSelection && selectedThread
         ? sentModelPickBasis(selectedDraft.modelSelection, selectedDraft.modelPickBasis)
         : null,
-    pendingHandoff,
     canSwitchThreadProvider,
     runtimeMode,
     interactionMode,
