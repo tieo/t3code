@@ -60,6 +60,18 @@ const BUILD_INPUT_PATHS = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
 ];
+// The paths whose tree at HEAD determines the built server and web client (and the
+// CLI executable built from it), for the step-level dist cache below.
+const DIST_INPUT_PATHS = [
+  "apps/server",
+  "apps/web",
+  "packages",
+  "scripts",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "tsconfig.base.json",
+];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
@@ -964,7 +976,52 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   );
 
   step("Align package versions", "node", ["scripts/update-release-package-versions.ts", version]);
-  step("Build server and web client", "vp", ["run", "--filter", "t3", "build"]);
+  // The server and web build (about 60s measured) depends only on the app trees,
+  // the lockfile, the release version and brand, and the build image. When none of
+  // those changed since a recorded build, restore its dist and CLI executable
+  // instead of rebuilding; the cache stores the pre-branding dist, and the relay
+  // check and branding below still run on every build.
+  const distCacheDir = values.has("build-cache") ? stringFlag(values, "build-cache") : undefined;
+  const distKey = distCacheDir
+    ? NodeCrypto.createHash("sha256")
+        .update(
+          JSON.stringify({
+            inputs: NodeCrypto.createHash("sha256")
+              .update(read("git", ["ls-tree", "-r", "HEAD", "--", ...DIST_INPUT_PATHS], cwd))
+              .digest("hex"),
+            version,
+            brand,
+            imageId: values.has("image-id") ? stringFlag(values, "image-id") : null,
+          }),
+        )
+        .digest("hex")
+    : undefined;
+  const distEntry = distKey && distCacheDir ? NodePath.join(distCacheDir, distKey) : undefined;
+  const cachedDist =
+    distEntry && NodeFS.existsSync(NodePath.join(distEntry, "complete"))
+      ? NodePath.join(distEntry, "dist")
+      : undefined;
+  if (cachedDist) {
+    log(`Reusing cached server and web build ${distKey?.slice(0, 12)}`);
+    NodeFS.rmSync(NodePath.join(cwd, "apps/server/dist"), { recursive: true, force: true });
+    NodeFS.cpSync(cachedDist, NodePath.join(cwd, "apps/server/dist"), { recursive: true });
+  } else {
+    step("Build server and web client", "vp", ["run", "--filter", "t3", "build"]);
+    if (distEntry) {
+      const staging = `${distEntry}.tmp-${process.pid}`;
+      NodeFS.rmSync(staging, { recursive: true, force: true });
+      NodeFS.mkdirSync(staging, { recursive: true });
+      NodeFS.cpSync(NodePath.join(cwd, "apps/server/dist"), NodePath.join(staging, "dist"), {
+        recursive: true,
+      });
+      NodeFS.writeFileSync(NodePath.join(staging, "complete"), "");
+      try {
+        NodeFS.renameSync(staging, distEntry);
+      } catch {
+        NodeFS.rmSync(staging, { recursive: true, force: true });
+      }
+    }
+  }
   step("Check the build carries our T3 Connect relay", "node", [
     "fork/connect-config.cjs",
     "check-dist",
@@ -981,12 +1038,28 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     brand,
     "apps/server/dist/client",
   ]);
-  step(
-    "Build CLI single-executable",
-    "node",
-    ["apps/server/scripts/cli.ts", "build-exe", "--verbose"],
-    { T3CODE_TELEMETRY_CHANNEL: "dev" },
-  );
+  const cachedExe = distEntry ? NodePath.join(distEntry, "exe") : undefined;
+  if (cachedExe && NodeFS.existsSync(cachedExe)) {
+    log(`Reusing cached CLI executable ${distKey?.slice(0, 12)}`);
+    NodeFS.mkdirSync(NodePath.join(cwd, "apps/server/dist-exe"), { recursive: true });
+    NodeFS.copyFileSync(cachedExe, NodePath.join(cwd, "apps/server/dist-exe/t3"));
+  } else {
+    step(
+      "Build CLI single-executable",
+      "node",
+      ["apps/server/scripts/cli.ts", "build-exe", "--verbose"],
+      { T3CODE_TELEMETRY_CHANNEL: "dev" },
+    );
+    if (cachedExe) {
+      const stagingExe = `${cachedExe}.tmp-${process.pid}`;
+      NodeFS.copyFileSync(NodePath.join(cwd, "apps/server/dist-exe/t3"), stagingExe);
+      try {
+        NodeFS.renameSync(stagingExe, cachedExe);
+      } catch {
+        NodeFS.rmSync(stagingExe, { force: true });
+      }
+    }
+  }
   NodeFS.rmSync(outDir, { recursive: true, force: true });
   NodeFS.mkdirSync(outDir, { recursive: true });
   const stageRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-cli-stage-"));
@@ -1429,7 +1502,7 @@ function buildCheckout(
       return;
     }
   }
-  for (const dir of ["pnpm-store", "cargo-registry", "cargo-git", "cargo-target"]) {
+  for (const dir of ["pnpm-store", "cargo-registry", "cargo-git", "cargo-target", "webdist"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
   }
   // keep-id builds as this user like the runner's: root writes through file modes, so
@@ -1535,6 +1608,7 @@ function buildCheckout(
       // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
       "--store",
       NodePath.join(cache, "pnpm-store"),
+      ...(archiveOnly ? ["--build-cache", NodePath.join(cache, "webdist")] : []),
     ]);
   } finally {
     NodeFS.rmSync(home, { recursive: true, force: true });
