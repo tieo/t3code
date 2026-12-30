@@ -85,6 +85,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   attention: "keep",
   latestRunQuiet: { default: false },
   unansweredMessageIds: "keep",
+  unansweredMessagePreviews: "keep",
   activeRunId: "null",
   activityRunStartedAt: "null",
   activityRunStatus: "null",

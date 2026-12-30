@@ -1273,6 +1273,10 @@ it.effect(
         return (yield* store.getThreadShell(threadId))?.unansweredMessageIds ?? [];
       });
       assert.deepEqual(yield* pending, [question, request]);
+      assert.deepEqual((yield* store.getThreadShell(threadId))?.unansweredMessagePreviews, {
+        [question]: "What is the inbox?",
+        [request]: "Share the tips",
+      });
       // state:svc.scale=one,beyond-limit
       const prunedWindow = yield* store.getThreadSnapshotWindow(threadId, {
         rowLimit: 1,

@@ -392,6 +392,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunCompletedAt"
   | "attention"
   | "unansweredMessageIds"
+  | "unansweredMessagePreviews"
   | "latestRunQuiet"
   | "latestUserMessageAt"
   | "status"
@@ -3318,11 +3319,32 @@ function isToolReply(item: { readonly toolName: string | null; readonly output?:
 
 // Ordering inside json_group_array allocates a temporary B-tree for every thread in the sweep.
 const decodeFailedPrompts = Schema.decodeEffect(
-  Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.Int, MessageId]))),
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Tuple([
+        Schema.Int,
+        MessageId,
+        Schema.NullOr(Schema.String),
+        Schema.NullOr(Schema.String),
+      ]),
+    ),
+  ),
 );
 const decodeUnanswered = (json: string) =>
   decodeFailedPrompts(json).pipe(
-    Effect.map((rows) => rows.toSorted(([a], [b]) => a - b).map(([, id]) => id)),
+    Effect.map((rows) => {
+      const sorted = rows.toSorted(([a], [b]) => a - b);
+      const unansweredMessageIds = sorted.map(([, id]) => id);
+      const previews: Record<MessageId, string> = {};
+      for (const [, id, text, attachmentName] of sorted) {
+        const preview = text?.trim() || attachmentName?.trim();
+        if (preview) previews[id] = preview;
+      }
+      return {
+        unansweredMessageIds,
+        unansweredMessagePreviews: Object.keys(previews).length > 0 ? previews : undefined,
+      };
+    }),
   );
 
 const decodeQuietRunTools = Schema.decodeEffect(
@@ -3367,6 +3389,7 @@ type ShellThreadState = {
   readonly latestRunBackgroundWake: boolean;
   readonly carriesAttentionAfterFailure: boolean;
   readonly unansweredMessageIds?: ReadonlyArray<MessageId> | undefined;
+  readonly unansweredMessagePreviews?: Readonly<Record<MessageId, string>> | undefined;
   readonly latestRunQuiet: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -3463,6 +3486,7 @@ function shellFromState(input: {
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     unansweredMessageIds: input.state.unansweredMessageIds,
+    unansweredMessagePreviews: input.state.unansweredMessagePreviews,
     latestRunQuiet: input.state.latestRunQuiet,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -14520,7 +14544,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // A later successful turn may be unrelated. Only a response on this run or a
     // replacement human request with the same content retires the failed prompt.
     const unansweredMessages = sql`(
-      SELECT json_group_array(json_array(f.ordinal, m.message_id))
+      SELECT json_group_array(json_array(
+        f.ordinal,
+        m.message_id,
+        substr(trim(json_extract(m.payload_json, '$.text')), 1, 500),
+        json_extract(m.payload_json, '$.attachments[0].name')
+      ))
       FROM orchestration_v2_projection_runs f
       CROSS JOIN orchestration_v2_projection_messages m
         ON m.message_id = json_extract(f.payload_json, '$.userMessageId')
@@ -15448,10 +15477,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_run_completed_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
-                  unansweredMessageIds:
-                    row.unanswered_json === "[]"
-                      ? undefined
-                      : yield* decodeUnanswered(row.unanswered_json),
+                  ...(row.unanswered_json === "[]"
+                    ? { unansweredMessageIds: undefined, unansweredMessagePreviews: undefined }
+                    : yield* decodeUnanswered(row.unanswered_json)),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
                   ...(row.latest_run_queue_held === 1 ? { latestRunQueueHeld: true } : {}),
                   ...(row.latest_run_queue_hold_reason === "restart" ||
@@ -15783,8 +15811,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunBackgroundWake,
           carriesAttentionAfterFailure:
             row.carries_attention_after_failure === 1 && latestRunId === row.latest_run_id,
-          unansweredMessageIds:
-            row.unanswered_json === "[]" ? undefined : yield* decodeUnanswered(row.unanswered_json),
+          ...(row.unanswered_json === "[]"
+            ? { unansweredMessageIds: undefined, unansweredMessagePreviews: undefined }
+            : yield* decodeUnanswered(row.unanswered_json)),
           latestRunQuiet,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({

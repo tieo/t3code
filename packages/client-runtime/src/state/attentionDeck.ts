@@ -174,7 +174,9 @@ export function attentionDeck(
     if (thread.settledOverride === "settled") continue;
     // Unanswered prompts can outlive the run that failed and coexist with a later result.
     for (const id of source.unansweredMessageIds ?? [])
-      add("failure", thread.title, { unansweredMessageId: id });
+      add("failure", source.unansweredMessagePreviews?.[id] ?? thread.title, {
+        unansweredMessageId: id,
+      });
     if (source.attention && source.attention.runId === latestRun?.runId) {
       const carried = source.attention.sourceRunId !== latestRun.runId;
       const attentionPreview =
@@ -373,6 +375,8 @@ function unansweredPromptText(
     const text = row.item.text.trim();
     if (text) return text;
   }
+  const preview = card.thread.source.unansweredMessagePreviews?.[id]?.trim();
+  if (preview) return preview;
   return null;
 }
 

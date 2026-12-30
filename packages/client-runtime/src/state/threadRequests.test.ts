@@ -847,6 +847,31 @@ it("includes a request for a reply without a runtime question and leaves routine
         }),
       ),
     ).toEqual({ text: "", status: "loading" });
+    const previewedId = MessageId.make("off-window");
+    const previewedCard = attentionDeck(
+      [
+        {
+          ...failed,
+          source: {
+            ...failed.source,
+            unansweredMessageIds: [previewedId],
+            unansweredMessagePreviews: { [previewedId]: "Prompt from older page" },
+          },
+        },
+      ],
+      read,
+      shell.createdAt,
+    ).items[0];
+    if (!previewedCard) throw new Error("Missing previewed failure card");
+    expect(previewedCard.preview).toBe("Prompt from older page");
+    expect(
+      registry.get(
+        createAttentionBodyAtom(previewedCard, {
+          quietThreadAtom: () => details,
+          visibleTurnItemsAtom: () => Atom.make([]),
+        }),
+      ),
+    ).toEqual({ text: "Prompt from older page", status: "ready" });
     const reports: Array<{ kind: string; tags?: Readonly<Record<string, string>> | undefined }> =
       [];
     installClientErrorReporting({
