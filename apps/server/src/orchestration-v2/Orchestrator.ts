@@ -17361,6 +17361,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      const resolution = command.questionResolution;
       // Dismiss and settle resolve message requests internally without a responder.
       const cancelledWithoutAnswer =
         command.decision === "cancel" &&
@@ -17368,6 +17369,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.answers === undefined &&
         command.attachmentsByQuestionId === undefined &&
         command.feedback === undefined;
+      if (resolution !== undefined) {
+        const invalidResolution = (cause: string) =>
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause,
+          });
+        if (
+          !cancelledWithoutAnswer ||
+          runtimeRequest.kind !== "user_input" ||
+          runtimeRequest.responseCapability.type !== "message" ||
+          approvalTurnItem?.type !== "user_input_request" ||
+          !approvalTurnItem.questions.some((question) => question.decision)
+        )
+          return yield* invalidResolution("Only a decision card can be closed with this evidence.");
+        if ("messageId" in resolution) {
+          const { messages } = yield* projectionStore
+            .getThreadRecords(command.threadId, ["messages"], {
+              messageIds: [resolution.messageId],
+            })
+            .pipe(mapDispatchError(command));
+          const message = messages.find((candidate) => candidate.id === resolution.messageId);
+          if (
+            message?.role !== "user" ||
+            message.createdBy !== "user" ||
+            !DateTime.isGreaterThan(message.createdAt, runtimeRequest.createdAt)
+          )
+            return yield* invalidResolution("Use a newer human message from this thread.");
+        } else {
+          const replacement = yield* projectionStore
+            .getRuntimeResponseContext(command.threadId, resolution.requestId)
+            .pipe(mapDispatchError(command));
+          if (
+            replacement.request?.status !== "pending" ||
+            replacement.request.responseCapability.type !== "message" ||
+            !DateTime.isGreaterThan(replacement.request.createdAt, runtimeRequest.createdAt) ||
+            replacement.item?.type !== "user_input_request" ||
+            !replacement.item.questions.some((question) => question.decision)
+          )
+            return yield* invalidResolution("Use a newer pending decision from this thread.");
+        }
+      }
       if (
         approvalTurnItem?.type === "user_input_request" &&
         approvalTurnItem.questions.some((question) => question.decision) &&
@@ -17518,6 +17561,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...runtimeRequest,
         status: "resolved" as const,
         resolvedAt: now,
+        ...(resolution === undefined ? {} : { questionResolution: resolution }),
         ...(command.decision === undefined ? {} : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
@@ -17656,6 +17700,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...approvalTurnItem,
+            ...(approvalTurnItem.type === "user_input_request" && resolution !== undefined
+              ? { questionResolution: resolution }
+              : {}),
             ...(approvalTurnItem.type === "user_input_request" && answers !== undefined
               ? {
                   questionAnswer: {
@@ -17897,6 +17944,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           requestId: command.requestId,
           decision: "cancel",
+          ...(command.questionResolution === undefined
+            ? {}
+            : { questionResolution: command.questionResolution }),
         },
         events,
         effects,

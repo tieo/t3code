@@ -11,6 +11,7 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  type RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
@@ -19,6 +20,7 @@ import { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2QuestionResolution,
   OrchestrationV2Run,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -471,6 +473,91 @@ it.effect("links each ask_decision visual to a durable question and routes its a
     const dismissed = yield* store.getRuntimeResponseContext(threadId, sample.id);
     expect(dismissed.item?.status).toBe("cancelled");
     expect(dismissed.request?.answers).toBeUndefined();
+    expect((yield* ask([choice], "chat-answer")).isError).not.toBe(true);
+    const pending = yield* threads.getThreadRecords(threadId, ["runtimeRequests"], {
+      runtimeRequestStatuses: ["pending"],
+    });
+    const other = pending.runtimeRequests.find(
+      (candidate) => candidate.id !== records.runtimeRequests[0]?.id,
+    )!;
+    const messageId = MessageId.make("message:human-chat-answer");
+    const resolution = { kind: "answered_in_chat", messageId } as const;
+    const close = (
+      requestId: RuntimeRequestId,
+      evidence: typeof OrchestrationV2QuestionResolution.Type,
+    ) =>
+      server
+        .callTool({
+          name: "t3_pending_request",
+          arguments: { action: "close", requestId, resolution: evidence },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    expect(
+      (yield* close(other.id, { ...resolution, messageId: MessageId.make("message:missing") }))
+        .isError,
+    ).toBe(true);
+    const recordChatReply = (id: MessageId, text: string, createdAt: DateTime.Utc) =>
+      store.apply({
+        id: EventId.make(`event:${id}`),
+        type: "message.updated",
+        threadId,
+        runId,
+        occurredAt: createdAt,
+        payload: {
+          id,
+          threadId,
+          runId,
+          nodeId: null,
+          role: "user",
+          text,
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt,
+          updatedAt: createdAt,
+        },
+      });
+    const repliedAt = DateTime.add(other.createdAt, { seconds: 1 });
+    yield* recordChatReply(messageId, "Grid. How many images fit?", repliedAt);
+    const closed = yield* close(other.id, resolution);
+    expect(closed.isError).not.toBe(true);
+    expect((yield* close(other.id, resolution)).structuredContent).toEqual(
+      closed.structuredContent,
+    );
+    const closedRecords = yield* store.getRuntimeResponseContext(threadId, other.id);
+    expect(closedRecords.request).toMatchObject({
+      status: "resolved",
+      questionResolution: resolution,
+    });
+    expect(closedRecords.request?.answers).toBeUndefined();
+    expect(closedRecords.item).toMatchObject({ questionResolution: resolution });
+    expect(
+      (yield* store.getRuntimeResponseContext(threadId, records.runtimeRequests[0]!.id)).request
+        ?.status,
+    ).toBe("pending");
+    expect((yield* ask([choice], "old-layout")).isError).not.toBe(true);
+    const laterPending = yield* threads.getThreadRecords(threadId, ["runtimeRequests"], {
+      runtimeRequestStatuses: ["pending"],
+    });
+    const obsolete = laterPending.runtimeRequests.find(
+      (candidate) => candidate.id !== records.runtimeRequests[0]?.id,
+    )!;
+    const redirectId = MessageId.make("message:use-existing-screen");
+    yield* recordChatReply(
+      redirectId,
+      "Use the existing screen and drop the redesign.",
+      DateTime.add(obsolete.createdAt, { seconds: 2 }),
+    );
+    const superseded = { kind: "superseded", messageId: redirectId } as const;
+    expect((yield* close(obsolete.id, superseded)).isError).not.toBe(true);
+    expect((yield* store.getRuntimeResponseContext(threadId, obsolete.id)).request).toMatchObject({
+      status: "resolved",
+      questionResolution: superseded,
+    });
     const run = records.runs[0]!;
     yield* store.apply({
       id: EventId.make("event:asking-finished"),
@@ -545,7 +632,7 @@ it.effect("links each ask_decision visual to a durable question and routes its a
     });
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerHtmlToolkit.pipe(
+      Layer.merge(McpHttpServer.layerHtmlToolkit, McpHttpServer.layerThreadToolkit).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpProviderSessions.layer),
         Layer.provide(ThreadViewers.layer),
