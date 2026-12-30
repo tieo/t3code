@@ -1,4 +1,6 @@
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
+import { isEditableFocused } from "../lib/editableFocus";
+import { isScopedSelectAllEvent } from "../lib/selectAll";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -4918,24 +4920,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     ));
                   }
                   return (
-                    <SidebarVirtualList
-                      data={items}
-                      estimatedItemSize={cardEstimateRem * rem + 1}
-                      fillSpaceKey={shelfSpacerAdded ? SIDEBAR_SHELF_SPACER_KEY : undefined}
-                      grow={sidebarListItems.length > 0}
-                      retainedKeys={[
-                        routeRowThreadKey,
-                        renamingThreadKey,
-                        dragState?.activeKey ?? null,
-                      ]}
-                      // Projected rows (two boundary labels, two hints) extend the scroll range; a range
-                      // that shrinks as the target changes clamps scrollTop and flips the target under a
-                      // still pointer.
-                      raisedKey={dragState?.activeKey ?? null}
-                      footerSpace={dragState !== null ? 120 : 0}
-                      className={cn(actionSweep !== null && "**:pointer-events-none")}
-                      onViewport={attachTreeRef}
-                    />
+                    <div
+                      className="contents"
+                      onKeyDown={(event) => {
+                        // The browser would select the transcript even with focus on a sidebar row.
+                        if (isScopedSelectAllEvent(event) && !isEditableFocused(event.target)) {
+                          event.preventDefault();
+                        }
+                      }}
+                    >
+                      <SidebarVirtualList
+                        data={items}
+                        estimatedItemSize={cardEstimateRem * rem + 1}
+                        fillSpaceKey={shelfSpacerAdded ? SIDEBAR_SHELF_SPACER_KEY : undefined}
+                        grow={sidebarListItems.length > 0}
+                        retainedKeys={[
+                          routeRowThreadKey,
+                          renamingThreadKey,
+                          dragState?.activeKey ?? null,
+                        ]}
+                        // Projected rows (two boundary labels, two hints) extend the scroll range; a range
+                        // that shrinks as the target changes clamps scrollTop and flips the target under a
+                        // still pointer.
+                        raisedKey={dragState?.activeKey ?? null}
+                        footerSpace={dragState !== null ? 120 : 0}
+                        className={cn(actionSweep !== null && "**:pointer-events-none")}
+                        onViewport={attachTreeRef}
+                      />
+                    </div>
                   );
                 })()}
               </SidebarSortableContext>
