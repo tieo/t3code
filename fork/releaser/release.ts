@@ -1681,7 +1681,13 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
     result?.stdout ?? ""
   ).split(`${section}\n`);
   const ceiling = askCeiling(ceilingText);
-  const checksCpu = checksCpuAsk(cpuAskCeiling(cpuQuotaText), MAX_CHECKS_CPUS, BUILD_CPUS);
+  // Fast-profile checks are install plus the scoped gate (suites deferred); measured
+  // admission waits at an 8-core ask exceeded the work itself, so cap fast at 6.
+  const checksCpu = checksCpuAsk(
+    cpuAskCeiling(cpuQuotaText),
+    profile === "fast" ? 6 : MAX_CHECKS_CPUS,
+    profile === "fast" ? 6 : BUILD_CPUS,
+  );
   let asked: number[] = [];
   try {
     asked = JSON.parse(checkText)[profile] ?? [];

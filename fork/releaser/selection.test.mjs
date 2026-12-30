@@ -796,6 +796,10 @@ test("checks CPU ask scales up to the batch slice quota without exceeding it", (
   NodeAssert.equal(checksCpuAsk(cpuAskCeiling("24s"), 12, 8), 12);
   NodeAssert.equal(checksCpuAsk(cpuAskCeiling("6s"), 12, 8), 6);
   NodeAssert.equal(checksCpuAsk(cpuAskCeiling("infinity"), 12, 8), 8);
+  // The fast profile passes a cap and fallback of 6: admission against typical free room.
+  NodeAssert.equal(checksCpuAsk(cpuAskCeiling("12s"), 6, 6), 6);
+  NodeAssert.equal(checksCpuAsk(cpuAskCeiling("infinity"), 6, 6), 6);
+  NodeAssert.equal(checksCpuAsk(cpuAskCeiling("6s"), 6, 6), 6);
 });
 
 test("Android builds are skipped only when no mobile inputs or transitive workspace deps changed", () => {
