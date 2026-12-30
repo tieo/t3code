@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -26,6 +27,7 @@ import * as FfiRs from "ffi-rs";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import { markServerShutdownRequested, resetServerShutdownForTests } from "../serverShutdown.ts";
 import * as KeepAwake from "./KeepAwake.ts";
 import {
   ES_CONTINUOUS,
@@ -436,7 +438,33 @@ it.effect(
       ),
     ),
 );
+// state:svc.lifecycle=running,restart-mid-action
 describe("KeepAwake.retryWithBackoff", () => {
+  it.effect("records an inhibitor exit during server shutdown at info", () =>
+    Effect.gen(function* () {
+      const logged = yield* Deferred.make<string>();
+      const capture = Logger.make<unknown, void>(({ logLevel }) => {
+        Deferred.doneUnsafe(logged, Effect.succeed(logLevel));
+      });
+      const failure = Effect.fail(
+        PlatformError.systemError({
+          _tag: "Unknown",
+          module: "ChildProcess",
+          method: "exitCode",
+        }),
+      );
+      yield* Effect.acquireRelease(Effect.sync(markServerShutdownRequested), () =>
+        Effect.sync(resetServerShutdownForTests),
+      );
+      yield* failure.pipe(
+        KeepAwake.retryWithBackoff("inhibitor stopped"),
+        Effect.provide(Logger.layer([capture])),
+        Effect.forkScoped,
+      );
+      expect(yield* Deferred.await(logged)).toBe("Info");
+    }),
+  );
+
   it.effect("warns once for a failure that repeats unchanged and again when it changes", () =>
     Effect.gen(function* () {
       const levels: Array<string> = [];

@@ -22,6 +22,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
+import { logFailure } from "../serverShutdown.ts";
 import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
@@ -157,7 +158,7 @@ export const retryWithBackoff =
             const repeated = (yield* Ref.getAndSet(lastFailure, kind)) === kind;
             yield* repeated
               ? Effect.logDebug(message, { cause })
-              : Effect.logWarning(message, { cause });
+              : logFailure("Warning")(message, { cause });
           }),
         ),
         // oxlint-disable-next-line t3code/no-unbounded-retry -- the supervisor retries with capped backoff until interrupted.
