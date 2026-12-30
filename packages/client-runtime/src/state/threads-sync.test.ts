@@ -112,6 +112,7 @@ function testSession(
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    socketOpened: Effect.void,
     inboundFrames,
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
