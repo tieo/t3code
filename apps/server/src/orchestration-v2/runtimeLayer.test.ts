@@ -102,6 +102,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
 import {
+  makeMessage,
   makeRun,
   makeThread,
   makeTurnItem,
@@ -4998,6 +4999,112 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.equal(projection.thread.settledOverride, "settled");
           assert.isNull(sideChat.archivedAt);
         }
+      }),
+  );
+
+  it.effect.each(["rejection", "timeout", "interruption"] as const)(
+    "archives the isolated settlement control after %s and leaves the human thread open",
+    (outcome) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const management = yield* ThreadManagementService.ThreadManagementService;
+        const now = yield* DateTime.now;
+        const projectId = ProjectId.make("settlement-control-project");
+        const controlId = ThreadId.make(`settlement-control-${outcome}`);
+        const humanId = ThreadId.make(`unfinished-human-${outcome}`);
+        const ready = yield* Deferred.make<void>();
+
+        yield* seedProject({
+          projectId,
+          title: "Settlement verification",
+          workspaceRoot: "/workspace/settlement-verification",
+          defaultModelSelection: null,
+          createdAt: DateTime.formatIso(now),
+        });
+        const seedThread = (threadId: ThreadId, createdBy: "agent" | "user") => {
+          const userMessageId = MessageId.make(`${threadId}:prompt`);
+          const run = makeRun(threadId, RunId.make(`${threadId}:run`), now, { userMessageId });
+          const prompt = makeMessage(threadId, userMessageId, now, {
+            runId: run.id,
+            role: "user",
+            createdBy,
+            creationSource: createdBy === "agent" ? "mcp" : "web",
+            text: createdBy === "agent" ? "Report the remaining work." : "Finish the open work.",
+          });
+          const reply = makeMessage(threadId, MessageId.make(`${threadId}:reply`), now, {
+            runId: run.id,
+            text: "Work is not finished: the remaining step is still open and nothing is confirmed done.",
+          });
+          return eventSink.write({
+            events: [
+              threadCreatedEvent(
+                `${threadId}:created`,
+                makeThread(threadId, now, {
+                  projectId,
+                  createdBy,
+                  creationSource: createdBy === "agent" ? "mcp" : "web",
+                }),
+              ),
+              runEvent(`${threadId}:run-created`, "run.created", run),
+              ...[prompt, reply].map((message) => ({
+                id: EventId.make(`${message.id}:recorded`),
+                type: "message.updated" as const,
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: message,
+              })),
+            ],
+          });
+        };
+        yield* seedThread(humanId, "user");
+        const control = Effect.gen(function* () {
+          yield* Effect.acquireRelease(seedThread(controlId, "agent"), () =>
+            orchestrator
+              .dispatch({
+                type: "thread.archive",
+                commandId: CommandId.make(`${controlId}:archive`),
+                threadId: controlId,
+              })
+              .pipe(Effect.orDie),
+          );
+          yield* Deferred.succeed(ready, undefined);
+          if (outcome !== "rejection") return yield* Effect.never;
+          const refused = yield* management
+            .closeThread({
+              action: "settle",
+              commandId: CommandId.make(`${controlId}:settle`),
+              threadId: controlId,
+              byOwnAgent: true,
+            })
+            .pipe(Effect.flip);
+          assert.equal(refused._tag, "ThreadManagementSettlementRefusedError");
+        }).pipe(Effect.scoped);
+
+        if (outcome === "rejection") {
+          yield* control;
+        } else if (outcome === "timeout") {
+          const running = yield* control.pipe(Effect.timeoutOption("1 second"), Effect.forkChild);
+          yield* Deferred.await(ready);
+          yield* TestClock.adjust(1_000);
+          assert.isTrue(Option.isNone(yield* Fiber.join(running)));
+        } else {
+          const running = yield* control.pipe(Effect.forkChild);
+          yield* Deferred.await(ready);
+          yield* Fiber.interrupt(running);
+        }
+
+        const archived = yield* orchestrator.getThreadProjection(controlId);
+        assert.isNotNull(archived.thread.archivedAt);
+        assert.isNull(archived.thread.settledAt);
+        assert.equal(archived.messages.length, 2);
+        const { threads } = yield* orchestrator.getShellSnapshot({
+          location: "active",
+          unsettledOnly: true,
+        });
+        assert.isFalse(threads.some((thread) => thread.id === controlId));
+        assert.isTrue(threads.some((thread) => thread.id === humanId));
       }),
   );
 
