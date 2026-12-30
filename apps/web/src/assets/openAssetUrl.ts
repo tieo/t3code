@@ -13,8 +13,9 @@ export function useOpenAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
   revision?: string | null,
+  options?: { readonly reportDocumentPreviewFailure?: boolean },
 ): { readonly assetUrl: AssetUrlState; readonly reconnects: number } {
-  const live = useAssetUrlState(environmentId, resource, revision);
+  const live = useAssetUrlState(environmentId, resource, revision, options);
   const assetUrl = useShownImageAssetUrlState(environmentId, resource, live);
   const [outage, setOutage] = useState({ isLost: false, reconnects: 0 });
   if (!outage.isLost && live._tag !== "Success" && assetUrl._tag === "Success") {

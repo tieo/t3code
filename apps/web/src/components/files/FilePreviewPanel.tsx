@@ -379,6 +379,7 @@ export function WorkspaceBrowserPreview(props: {
     props.environmentId,
     resource,
     assetRevision,
+    { reportDocumentPreviewFailure: true },
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only

@@ -11,7 +11,7 @@ const { refresh, assetUrlState, pdfOpens, pdfWorkerUrl } = await vi.hoisted(asyn
   const { default: source } = await import("pdfjs-dist/build/pdf.worker.min.mjs?raw");
   return {
     refresh: vi.fn<() => Promise<string | null>>(),
-    assetUrlState: vi.fn<() => import("~/assets/assetUrls").AssetUrlState>(),
+    assetUrlState: vi.fn<typeof import("~/assets/assetUrls").useAssetUrlState>(),
     pdfOpens: [] as Array<(task: import("pdfjs-dist").PDFDocumentLoadingTask) => void>,
     pdfWorkerUrl: URL.createObjectURL(new Blob([source], { type: "text/javascript" })),
   };
@@ -1331,7 +1331,9 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
       fileRevision: "one",
     });
     await screen.rerender(preview("second"));
-    expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
+    expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second", {
+      reportDocumentPreviewFailure: true,
+    });
     expect(screen.container.querySelector("iframe")).toBe(opened);
 
     assetUrlState.mockReturnValue({
@@ -1361,6 +1363,44 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
     URL.revokeObjectURL(original);
     URL.revokeObjectURL(edited);
   }
+});
+
+it("enables terminal asset reporting for the workspace document preview", async () => {
+  // state:ui.content=error,ready
+  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+  const environmentId = EnvironmentId.make("test");
+  const threadRef = { environmentId, threadId: ThreadId.make("test") };
+  const preview = () => (
+    <WorkspaceBrowserPreview
+      environmentId={environmentId}
+      threadRef={threadRef}
+      draft={false}
+      workspaceRoot="/repo"
+      absolutePath="/repo/report.html"
+      title="Report"
+      workspaceMutationId={null}
+    />
+  );
+  assetUrlState.mockReturnValue({ _tag: "Failure" });
+  await using screen = await render(preview());
+  await expect
+    .element(screen.getByText("This file is unavailable.", { exact: true }))
+    .toBeVisible();
+  expect(assetUrlState).toHaveBeenLastCalledWith(
+    environmentId,
+    expect.objectContaining({ _tag: "workspace-file" }),
+    null,
+    { reportDocumentPreviewFailure: true },
+  );
+  assetUrlState.mockReturnValue({
+    _tag: "Success",
+    url: "data:text/html,report",
+    expiresAt: Date.now() + 60_000,
+  });
+  await screen.rerender(preview());
+  expect(screen.container.querySelector("iframe")?.getAttribute("src")).toContain(
+    "data:text/html,report",
+  );
 });
 
 it("keeps an unchanged workspace HTML page loaded across commands and renews its grant", async () => {
