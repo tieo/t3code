@@ -565,6 +565,7 @@ const migrationEntries = [
     "ScheduledTaskFixedModelSelection",
     () => import("./Migrations/204_ScheduledTaskFixedModelSelection.ts"),
   ],
+  [205, "RunCompletionRangeIndex", () => import("./Migrations/205_RunCompletionRangeIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
