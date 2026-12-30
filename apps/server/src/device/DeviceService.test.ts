@@ -36,6 +36,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
+import { makeEmulatorUnits } from "./emulatorUnits.ts";
 import type {
   EmulatorOwnershipListing,
   OwnedEmulatorStopResult,
@@ -2118,6 +2119,49 @@ describe("Android boot and stream readiness", () => {
       run,
       platformAvailable: () => Effect.succeed(true),
     });
+
+  // state:svc.capacity=room,memory-full
+  it.effect.each([0, 75])(
+    "checks emulator admission before asking the hub to boot (exit %i)",
+    (code) =>
+      Effect.gen(function* () {
+        const stderr = code === 0 ? "" : "only 12807 MiB available, scope needs 19040 MiB";
+        const commands: string[] = [];
+        const run: DeviceHost.DeviceHostReady["run"] = (command) =>
+          Effect.sync(() => {
+            commands.push(command);
+            return command === "sh"
+              ? { code, stdout: "", stderr }
+              : { code: 0, stdout: "", stderr: "" };
+          });
+        const requests: string[] = [];
+        const operations = makeDeviceHubOperations({
+          hostId: LOCAL_DEVICE_HOST_ID,
+          origin: "http://device.test",
+          http: HttpClient.make((request) =>
+            Effect.sync(() => {
+              requests.push(new URL(request.url).pathname);
+              return HttpClientResponse.fromWeb(request, Response.json({ ok: true, id: avd.id }));
+            }),
+          ),
+          run,
+          platformAvailable: () => Effect.succeed(true),
+          emulatorUnits: makeEmulatorUnits({ run, nodePath: "node", ownersDir: "/owners" }),
+        });
+
+        if (code === 0) {
+          expect(yield* operations.boot(avd)).toBe(avd.id);
+          expect(commands).toEqual(["sh", "node"]);
+          expect(requests).toEqual(["/api/devices/boot"]);
+        } else {
+          const error = yield* operations.boot(avd).pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "DeviceBootError", diagnostics: stderr });
+          expect(error.message).toContain(stderr);
+          expect(commands).toEqual(["sh"]);
+          expect(requests).toEqual([]);
+        }
+      }),
+  );
 
   it.effect("waits for sys.boot_completed=1 beyond the hub boot window and warms serve-emu", () =>
     Effect.gen(function* () {

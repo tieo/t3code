@@ -512,8 +512,29 @@ export const makeDeviceHubOperations = (options: {
       if (
         options.emulatorUnits?.kind === "own" &&
         device.platform === "android" &&
+        !device.physical &&
         !device.booted
       ) {
+        const admission = yield* run(
+          "sh",
+          [
+            "-c",
+            "if command -v t3-emulator-admission >/dev/null 2>&1; then exec t3-emulator-admission; fi",
+          ],
+          { timeoutMs: 10_000, maxOutputBytes: 4_096 },
+        );
+        if (admission.code !== 0) {
+          return yield* new DeviceBootError({
+            hostId,
+            deviceId: device.id,
+            reason: "launch_failed",
+            diagnostics: boundDiagnostics(
+              admission.stderr.trim() ||
+                `The emulator admission check exited with code ${admission.code}.`,
+            ),
+            cause: admission,
+          });
+        }
         yield* options.emulatorUnits.recordOwner(device.name, context?.threadId);
       }
       const isIos = device.platform === "ios";
