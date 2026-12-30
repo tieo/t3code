@@ -188,6 +188,7 @@ function curatedCauseMessages(cause: unknown): {
   readonly resetAt?: string | undefined;
   readonly processExited?: true;
   readonly seatRefusal?: Error;
+  readonly inputRejected?: true;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -245,13 +246,18 @@ function curatedCauseMessages(cause: unknown): {
         case "CursorModelUnavailableError":
         case "CursorSandboxUnavailableError":
         case "CopilotSdkError":
-        case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
         case "ProviderSetupError":
         case "ProviderAdapterThreadInUseError":
         case "ProviderCompactionUnsupportedError":
           return { known: stringField(cause, "message"), category: categoryMessage() };
+        case "CodexGoalObjectiveTooLongError":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            inputRejected: true,
+          };
         case "CodexAppServerRequestError": {
           // Only Codex's fixed-shape goal validation and managed-requirements
           // text is actionable and safe to show; other request error text stays hidden.
@@ -261,7 +267,13 @@ function curatedCauseMessages(cause: unknown): {
             rejection !== undefined &&
             CODEX_GOAL_VALIDATION_MESSAGE.test(rejection)
           ) {
-            return { known: `Codex rejected the goal: ${rejection}.`, category: categoryMessage() };
+            return {
+              known: `Codex rejected the goal: ${rejection}.`,
+              category: categoryMessage(),
+              ...((cause as Record<string, unknown>).code === -32600
+                ? { inputRejected: true as const }
+                : {}),
+            };
           }
           const access =
             rejection === undefined ? null : CODEX_ACCESS_REQUIREMENT_REJECTION.exec(rejection);
@@ -529,6 +541,7 @@ export function makeProviderFailure(input: {
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
   // Every adapter builds its failures here, so one connectivity reading covers all of them. An
   // adapter's own limit, permission or validation reading is never overridden.
+  const reportedClass = curated.inputRejected === true ? "validation_error" : input.class;
   const failureClass =
     (declaredClass === undefined ||
       declaredClass === "unknown" ||
@@ -550,7 +563,8 @@ export function makeProviderFailure(input: {
     class: failureClass,
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
-    retryable: requestTooLarge ? false : (input.retryable ?? null),
+    retryable:
+      requestTooLarge || curated.inputRejected === true ? false : (input.retryable ?? null),
     ...(failureClass === "usage_limit" && resetAt != null && Number.isFinite(Date.parse(resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetAt)) }
       : {}),
