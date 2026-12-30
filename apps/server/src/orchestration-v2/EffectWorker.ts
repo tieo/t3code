@@ -1340,6 +1340,7 @@ export const layerExecutorWithOptions = (
                 checkpointId: effect.request.checkpointId,
                 scopeId: effect.request.scopeId,
                 requestId: effect.commandId,
+                requestedAt: DateTime.makeUnsafe(effect.createdAt),
                 ...(effect.request.restoreFiles === undefined
                   ? {}
                   : { restoreFiles: effect.request.restoreFiles }),
