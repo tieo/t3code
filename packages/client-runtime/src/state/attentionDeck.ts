@@ -342,17 +342,6 @@ export function createAttentionBodyAtom(
   }).pipe(Atom.setIdleTTL(0));
 }
 
-export function createAttentionTextAtom(
-  card: AttentionCard,
-  details: Parameters<typeof createAttentionBodyAtom>[1],
-) {
-  const bodyAtom = createAttentionBodyAtom(card, details);
-  return Atom.make((get) => {
-    const body = get(bodyAtom);
-    return body.status === "ready" ? body.text : card.preview;
-  }).pipe(Atom.setIdleTTL(0));
-}
-
 function unansweredPromptText(
   card: AttentionCard,
   messages: OrchestrationV2ThreadProjection["messages"] | undefined,
