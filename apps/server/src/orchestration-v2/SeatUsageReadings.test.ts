@@ -6,7 +6,9 @@ import { describe } from "vite-plus/test";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SeatUsageReadings from "./SeatUsageReadings.ts";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { limitedSendSelection } from "@t3tools/shared/usageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 
 const nowMs = Date.parse("2026-12-09T06:00:00.000Z");
@@ -214,6 +216,99 @@ describe("SeatUsageReadings.spentUntil", () => {
                   Effect.sync(() => void refreshed.push(instanceId ?? "all")).pipe(
                     Effect.andThen(Effect.yieldNow),
                   ),
+              }),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+});
+
+describe("dispatch with a recorded model limit", () => {
+  // state:svc.time=stale,fresh
+  const instanceId = ProviderInstanceId.make("codex");
+  const driver = ProviderDriverKind.make("codex");
+  const current = {
+    instanceId,
+    model: "gpt-6.3-astra",
+    options: [{ id: "reasoningEffort", value: "medium" }],
+  };
+  const fallback = { instanceId, model: "gpt-6.2-sol" };
+  const dispatchAt = Date.parse("2026-12-30T13:27:59.308Z");
+  const limit = {
+    instanceId,
+    model: current.model,
+    failedAt: "2026-12-28T22:20:20.000Z",
+    resetAt: "2027-01-04T00:33:00.000Z",
+  };
+  const meter = {
+    id: "weekly",
+    kind: "weekly" as const,
+    label: "Weekly",
+    modelIds: [current.model],
+    resetsAt: "2027-01-06T02:57:46.000Z",
+  };
+  const providerWith = (checkedAt: string, usedPercent: number) =>
+    ({
+      ...seat(readings({ checkedAt, windows: [{ ...meter, usedPercent }] })),
+      instanceId,
+      driver,
+      status: "ready",
+      availability: "available",
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      models: [],
+    }) as ServerProvider;
+
+  it.effect.each([
+    ["room last read 37 minutes before dispatch", "2026-12-30T12:50:37.000Z", 30, false, 1],
+    ["room refreshed at dispatch", "2026-12-30T13:27:59.308Z", 31, false, 0],
+    ["fresh model exhaustion", "2026-12-30T13:27:59.308Z", 100, true, 0],
+    ["refresh yields no newer reading", "2026-12-30T12:50:37.000Z", 30, true, 1, true],
+  ] as const)(
+    "replays %s with an older recorded limit",
+    ([, checkedAt, percent, routes, expectedRefreshes, unchanged]) => {
+      const initial = providerWith(checkedAt, percent);
+      const refresh = unchanged ? initial : providerWith("2026-12-30T13:27:59.308Z", 31);
+      let provider = initial;
+      let refreshes = 0;
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(dispatchAt);
+        const usage = yield* SeatUsageReadings.SeatUsageReadings;
+        yield* usage.spentUntil(instanceId, current.model, limit);
+        const selected = limitedSendSelection({
+          current,
+          requested: undefined,
+          modelChain: [
+            { ...current, driver },
+            { ...fallback, driver },
+          ],
+          providers: [provider],
+          now: dispatchAt,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            continueLimitedThreadsDownModelChain: true,
+            providerInstances: { [instanceId]: { driver } },
+          },
+          projectId: null,
+          limited: [limit],
+        });
+        if (unchanged) yield* usage.spentUntil(instanceId, current.model, limit);
+        assert.strictEqual(refreshes, expectedRefreshes);
+        assert.deepEqual(selected, routes ? fallback : null);
+      }).pipe(
+        Effect.provide(
+          SeatUsageReadings.layer.pipe(
+            Layer.provide(
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.sync(() => [provider]),
+                refreshUsageLimits: () =>
+                  Effect.sync(() => {
+                    refreshes += 1;
+                    provider = refresh;
+                  }),
               }),
             ),
           ),

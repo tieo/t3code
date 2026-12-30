@@ -99,6 +99,7 @@ export class SeatUsageReadings extends Context.Reference<{
   readonly spentUntil: (
     instanceId: ProviderInstanceId,
     model: string,
+    recordedLimit?: ThreadUsageLimit,
   ) => Effect.Effect<{ readonly resetAt: string; readonly seatName: string } | undefined>;
 }>("t3/orchestration-v2/SeatUsageReadings", {
   defaultValue: () => ({
@@ -123,11 +124,19 @@ export const layer = Layer.effect(
     const read = Effect.fn("SeatUsageReadings.read")(function* (
       instanceId: ProviderInstanceId,
       model: string,
+      recordedLimit?: ThreadUsageLimit,
     ) {
       const seat = yield* provider(instanceId);
-      return seat === undefined
-        ? undefined
-        : seatLimitReading(seat, model, DateTime.toEpochMillis(yield* DateTime.now));
+      if (seat === undefined) return { reading: undefined, needsRefresh: false };
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const reading = seatLimitReading(seat, model, now);
+      const checkedAt = Date.parse(seat.usageLimits?.checkedAt ?? "");
+      const staleRoom =
+        recordedLimit?.model === model &&
+        Date.parse(recordedLimit.resetAt) > now &&
+        now - checkedAt > SEAT_READINGS_FRESH_MS &&
+        quotaEpochSupersedesLimit(seat, recordedLimit, checkedAt);
+      return { reading, needsRefresh: reading?._tag === "stale" || staleRoom };
     });
     // A usage read costs a request; a session open on a spent seat costs minutes. Starts that
     // find the same old readings share one read, and a read that brought nothing newer is not
@@ -183,22 +192,25 @@ export const layer = Layer.effect(
         const [withPools] = yield* hubPools.apply([seat], now);
         return withPools !== undefined && quotaEpochSupersedesLimit(withPools, limit, now);
       }),
-      spentUntil: Effect.fn("SeatUsageReadings.spentUntil")(function* (instanceId, model) {
-        let reading = yield* read(instanceId, model);
-        if (reading?._tag === "stale") {
-          yield* refreshOnce(instanceId);
-          reading = yield* read(instanceId, model);
-          if (reading?._tag === "stale") {
-            refreshBackoffUntil.set(
-              instanceId,
-              DateTime.toEpochMillis(yield* DateTime.now) + REFRESH_BACKOFF_MS,
-            );
+      spentUntil: Effect.fn("SeatUsageReadings.spentUntil")(
+        function* (instanceId, model, recordedLimit) {
+          let result = yield* read(instanceId, model, recordedLimit);
+          if (result.needsRefresh) {
+            yield* refreshOnce(instanceId);
+            result = yield* read(instanceId, model, recordedLimit);
+            if (result.needsRefresh) {
+              refreshBackoffUntil.set(
+                instanceId,
+                DateTime.toEpochMillis(yield* DateTime.now) + REFRESH_BACKOFF_MS,
+              );
+            }
           }
-        }
-        return reading?._tag === "spent"
-          ? { resetAt: reading.resetAt, seatName: reading.seatName }
-          : undefined;
-      }),
+          const { reading } = result;
+          return reading?._tag === "spent"
+            ? { resetAt: reading.resetAt, seatName: reading.seatName }
+            : undefined;
+        },
+      ),
     };
   }),
 );

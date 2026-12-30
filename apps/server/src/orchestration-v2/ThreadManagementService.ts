@@ -1265,10 +1265,18 @@ const make = Effect.gen(function* () {
           // would run on proves it spent when the snapshot cannot, so the send moves
           // instead of failing on that seat first.
           const sendSelection = sent.modelSelection ?? current;
+          const recordedLimit = threadLimited.find(
+            (limit) =>
+              limit.instanceId === sendSelection.instanceId &&
+              limit.model === sendSelection.model &&
+              limit.failedAt !== undefined,
+          );
           const seatSpent = yield* seatUsage.spentUntil(
             sendSelection.instanceId,
             sendSelection.model,
+            recordedLimit,
           );
+          const routeAt = DateTime.toEpochMillis(yield* DateTime.now);
           const limited =
             seatSpent === undefined
               ? threadLimited
@@ -1285,9 +1293,9 @@ const make = Effect.gen(function* () {
             requested: sent.modelSelection,
             modelChain: settings.modelChain,
             providers: yield* Effect.flatMap(providerRegistry.value.getProviders, (read) =>
-              hubPools.apply(read, nowMs),
+              hubPools.apply(read, routeAt),
             ),
-            now: nowMs,
+            now: routeAt,
             settings,
             projectId: thread.projectId,
             limited,
