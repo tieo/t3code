@@ -728,6 +728,7 @@ const make = Effect.gen(function* () {
       );
       if (timedOut && heights.length === 0) {
         return yield* new HeadlessChrome.HtmlRenderBrowserError({
+          stage: "timeout",
           reason: `measuring took longer than ${MEASURE_TIMEOUT} while ${phase}`,
         });
       }
