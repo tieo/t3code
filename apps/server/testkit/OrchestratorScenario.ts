@@ -68,6 +68,12 @@ export type OrchestratorV2ScenarioStep =
       readonly status: OrchestrationV2Run["status"];
     }
   | {
+      readonly type: "assert_run_queue_hold";
+      readonly threadId: ThreadId;
+      readonly runId: OrchestrationV2Run["id"];
+      readonly reason: NonNullable<OrchestrationV2Run["queueHoldReason"]>;
+    }
+  | {
       readonly type: "finish_held_run";
       readonly threadId: ThreadId;
       readonly runId: OrchestrationV2Run["id"];
@@ -712,6 +718,17 @@ export function runOrchestratorV2Scenario(
           case "await_run_status":
             yield* waitForRunStatus(step.threadId, step.runId, step.status);
             break;
+          case "assert_run_queue_hold": {
+            const projection = yield* orchestrator.getThreadProjection(step.threadId);
+            const run = projection.runs.find((run) => run.id === step.runId);
+            if (run?.status !== "queued" || !run.queueHeld || run.queueHoldReason !== step.reason) {
+              return yield* new OrchestratorV2ScenarioStepError({
+                scenario: scenario.name,
+                step: `assert_run_queue_hold:${step.runId}:${step.reason}:actual=${run?.queueHoldReason ?? "none"}`,
+              });
+            }
+            break;
+          }
           case "finish_held_run":
             yield* finishHeldRun(step);
             break;
