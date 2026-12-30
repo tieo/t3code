@@ -1,18 +1,10 @@
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  isOrchestrationV2WorkActive,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type {
-  ProjectionRecordField,
-  ProjectionRecordFilter,
-  ProjectionRecords,
-  ProjectionRuntimeRecoveryState,
-} from "./ProjectionStore.ts";
+import type { ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
@@ -33,9 +25,12 @@ import {
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
   restartContinuationNote,
+  restartStopRequested,
   shellsKeptRunning,
   type WaitContext,
 } from "./RestartBackgroundNote.ts";
+
+export { restartStopRequested } from "./RestartBackgroundNote.ts";
 
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
@@ -46,55 +41,6 @@ export function restartContinuationBlocked(
   return restartContinuationBlockReason(...args) !== undefined;
 }
 
-/** A Stop from the user, or from the parent that delegated the task, that a restart cut short. */
-export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRequested")(
-  function* <E>(
-    getThreadRecords: <K extends ProjectionRecordField>(
-      threadId: ThreadId,
-      fields: ReadonlyArray<K>,
-      filter: ProjectionRecordFilter,
-    ) => Effect.Effect<ProjectionRecords<K>, E>,
-    thread: Pick<ProjectionRuntimeRecoveryState["thread"], "id" | "lineage" | "forkedFrom">,
-    source: Pick<OrchestrationV2Run, "id" | "delegatedTaskId">,
-  ) {
-    const { turnItems } = yield* getThreadRecords(thread.id, ["turnItems"], {
-      turnItemRunIds: [source.id],
-      turnItemTypes: ["run_interrupt_request"],
-      turnItemStatuses: ["completed"],
-    });
-    if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
-      return true;
-    const { lineage, forkedFrom } = thread;
-    const taskId =
-      source.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
-    if (
-      lineage.relationshipToParent !== "subagent" ||
-      lineage.parentThreadId === null ||
-      taskId === undefined
-    )
-      return false;
-    const task = (yield* getThreadRecords(lineage.parentThreadId, ["subagents"], {
-      subagentIds: [taskId],
-    })).subagents.find((candidate) => candidate.id === taskId);
-    // A settled task no longer owns later work in its thread.
-    if (
-      task === undefined ||
-      task.runId === null ||
-      task.result !== null ||
-      !isOrchestrationV2WorkActive(task.status)
-    )
-      return false;
-    return (
-      (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [task.runId],
-      })).turnItems.length > 0
-    );
-  },
-);
-
-/** App-owned delegations continue in their own threads and report back. */
 function hasOpenAwaitedWork(
   projection: Pick<ProjectionRuntimeRecoveryState, "runs" | "turnItems">,
   providerThread: ProjectionRuntimeRecoveryState["providerThreads"][number],
