@@ -6396,14 +6396,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  // A terminal provider failure on a thread with nothing queued and no wake pending is
-  // stranded: domain failures never reach the error-reporting logger, and no queue retry
-  // exists to redrive the turn, so it sat invisible until someone opened the thread.
-  // Forward it once to the operator's error intake (grouped by failure class and code, so
-  // every occurrence lands on one issue the app-reports bridge turns into one owner
-  // thread) and, for transient classes only, dispatch exactly one continuation recovery.
-  // Threads with queued backlog keep their existing failure-retry waker and are left alone;
-  // delegated and scheduled runs already deliver to their owners.
+  // Report stranded failures by class and code, and retry transient ones once.
+  // Queued work, delegated runs, and scheduled runs have their own delivery paths.
   const forwardStrandedTerminalFailure = Effect.fn("Orchestrator.forwardStrandedTerminalFailure")(
     function* (threadId: ThreadId, run: OrchestrationV2Run) {
       if (run.status !== "failed") return;
@@ -6454,8 +6448,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         reporting.value.report({
           kind: "failed-turn-stranded",
           level: "error",
-          message:
-            "Provider turn failed terminally with no queued work or wake pending",
+          message: "Provider turn failed terminally with no queued work or wake pending",
           fingerprint: ["failed-turn-stranded", failure.class, failure.code ?? ""],
           tags,
         });
