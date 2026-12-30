@@ -813,14 +813,34 @@ function main(): void {
           `Rebase main onto ${escalation.tag} as fork/README.md describes: resolve every conflict ` +
           `keeping both sides' intent, prove every fork commit is on the result or covered upstream, ` +
           `run check:changed, then push with --force-with-lease against the main you read.\n${message}`;
+        // A project with no default model rejects thread start without an explicit selection.
+        const provider = process.env.FORK_ESCALATE_PROVIDER?.trim();
+        const model = process.env.FORK_ESCALATE_MODEL?.trim();
+        const option = process.env.FORK_ESCALATE_OPTION?.trim();
+        const startArgs = [
+          "thread",
+          "start",
+          project,
+          "-",
+          "--title",
+          `Fork sync onto ${escalation.tag}`,
+          ...(provider && model ? ["--provider", provider, "--model", model] : []),
+          ...(provider && model && option ? ["--option", option] : []),
+        ];
         if (escalation.escalatedThread === null) {
-          const thread = NodeChildProcess.execFileSync(
-            "t3",
-            ["thread", "start", project, "-", "--title", `Fork sync onto ${escalation.tag}`],
-            { input: brief, encoding: "utf8" },
-          ).trim();
-          if (!thread) throw new Error("The fork sync escalation returned no thread ID.");
-          writeJson(failurePath, { ...escalation, escalatedThread: thread });
+          try {
+            const thread = NodeChildProcess.execFileSync("t3", startArgs, {
+              input: brief,
+              encoding: "utf8",
+            }).trim();
+            if (!thread) throw new Error("The fork sync escalation returned no thread ID.");
+            writeJson(failurePath, { ...escalation, escalatedThread: thread });
+          } catch (error) {
+            console.error(
+              `fork sync escalation thread could not be started: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            NodeChildProcess.execFileSync("t3", ["thread", "send", owner, "-"], { input: brief });
+          }
         } else {
           NodeChildProcess.execFileSync("t3", ["thread", "send", escalation.escalatedThread, "-"], {
             input: brief,

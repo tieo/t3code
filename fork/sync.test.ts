@@ -140,6 +140,8 @@ if (action[1] === "start") console.log("recovery-thread");
             FORK_STATE_DIR: root,
             FORK_OWNER_THREAD: "owner",
             FORK_ESCALATE_PROJECT: "project",
+            FORK_ESCALATE_PROVIDER: "muse",
+            FORK_ESCALATE_MODEL: "muse-ember-1.1",
             FORK_ESCALATE_HOURS: "0",
             FORK_REBASE_HOURS: "0",
             FORK_WAIT_DAYS: "0",
@@ -169,6 +171,12 @@ if (action[1] === "start") console.log("recovery-thread");
       ],
     );
     NodeAssert.match(sends[1].text, /v1\.1\.0 conflicts at/);
+    NodeAssert.deepEqual(sends[1].action.slice(6), [
+      "--provider",
+      "muse",
+      "--model",
+      "muse-ember-1.1",
+    ]);
     NodeAssert.equal(
       git("-C", checkout, "rev-parse", "origin/main"),
       git("-C", fork, "rev-parse", "main"),

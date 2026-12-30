@@ -25,6 +25,9 @@ run by a timer the host configuration declares. It reads `FORK_REPO_DIR` (a clon
 remote `upstream`), `FORK_STATE_DIR` (first-seen times, reported overlaps),
 `FORK_OWNER_THREAD` (the T3 thread its reports go to with `t3 thread send`),
 `FORK_ESCALATE_PROJECT` (optional: the T3 project a rebase failure nobody acted on goes to),
+`FORK_ESCALATE_PROVIDER` and `FORK_ESCALATE_MODEL` (optional pair: the seat the escalation
+thread starts on, for a project with no default model; `FORK_ESCALATE_OPTION` adds one
+`id=value` model option),
 `FORK_WAIT_DAYS` (default 1), `FORK_REBASE_HOURS` (default 24, override with `--rebase`),
 `FORK_WATCH_HOURS` (default 6, override with `--watch`) and
 `FORK_ESCALATE_HOURS` (default 24). Each run starts from the newest `fork/sync.ts` on `main`: the
