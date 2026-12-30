@@ -68,9 +68,23 @@ const readyForReview =
 const verificationPending =
   /\b(?:validation|verification) (?:is )?(?:still )?pending\b|\b(?:is|remains) unverified\b/iu;
 
+const negativeResult =
+  /^no (?:[\p{L}\p{N}'’-]+\s+){1,6}(?:qualified|met (?:the |all )?(?:criteria|requirements))\./iu;
+
+function hasMatchingNegativeResult(text: string, summary: string): boolean {
+  const claimed = summary.match(negativeResult)?.[0];
+  return (
+    claimed !== undefined &&
+    text
+      .replace(/^[*_]+/u, "")
+      .toLowerCase()
+      .startsWith(claimed.toLowerCase())
+  );
+}
+
 function hasLinkedReviewDeliverable(text: string, summary: string): boolean {
   return (
-    readyForReview.test(summary) &&
+    (readyForReview.test(summary) || hasMatchingNegativeResult(text, summary)) &&
     !verificationPending.test(text) &&
     extractMarkdownLinkHrefs(text).some((href) => parseMarkdownFileLink(href)?.path.startsWith("/"))
   );
@@ -144,7 +158,7 @@ export function decideThreadAttention(input: {
     if (human || input.hasOutput) return current("result", declaredSummary);
     // Automated/inter-agent turns without review output collapse into Maybe unless
     // the thread has human participation and the reply requests review or links a
-    // deliverable whose declaration says it is ready.
+    // deliverable whose declaration gives its readiness or a matching negative result.
     if (
       input.hasHumanParticipation !== false &&
       declaredSummary &&

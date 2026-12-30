@@ -1706,7 +1706,8 @@ describe("delegated limit recovery sweep", () => {
       },
       {
         text: "**No strategy qualified. The existing validation window is exhausted.** The audit found 17 qualifying dates. Replication requires a fresh, authorized period. [Coverage audit](/repo/inventory.json) · [Research ledger](/repo/research.md)",
-        summary: "No strategy qualified. The inventory covers every required minute. Only 17 dates matched.",
+        summary:
+          "No strategy qualified. The inventory covers every required minute. Only 17 dates matched.",
       },
     ];
     const evidence = { runId, human: false, hasHumanParticipation: true, hasOutput: false };
@@ -1743,7 +1744,6 @@ describe("delegated limit recovery sweep", () => {
         declaration: { runId, vote: "result", summary: cases[2]!.summary },
       }).kind,
     ).toBe("maybe");
-
   });
 
   it("clears stale carried input/result on explicit nothing votes and requires structured asks", () => {
