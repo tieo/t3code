@@ -15,6 +15,9 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpFailure,
+  OrchestratorMcpModelSelection,
+  OrchestratorMcpQueueRecoveryReceipt,
+  OrchestratorMcpQueueRecoveryRequest,
   OrchestratorMcpQueueCancelAllResult,
   OrchestratorMcpQueueList,
   OrchestratorMcpThreadActivityResult,
@@ -2168,6 +2171,56 @@ const threadCancelQueuedCommand = Command.make("cancel-queued", {
   ),
 );
 
+const decodeQueueRecoveryRequest = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      threadId: ThreadId,
+      modelSelection: OrchestratorMcpModelSelection,
+      queueRecovery: OrchestratorMcpQueueRecoveryRequest,
+    }),
+  ),
+  { onExcessProperty: "error" },
+);
+const ThreadQueueRecoveryResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  recovery: OrchestratorMcpQueueRecoveryReceipt,
+});
+
+const threadRecoverQueueCommand = Command.make("recover-queue", {
+  ...projectLocationFlags,
+  request: Flag.String("request").pipe(
+    Flag.withDescription(
+      "JSON containing threadId, modelSelection and queueRecovery with runId, expectedModelSelection and clientRequestId.",
+    ),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Start the exact quota-held queue head on a configured target under external recovery.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const request = yield* decodeQueueRecoveryRequest(flags.request).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadUsageError({ detail: `Invalid queue recovery request: ${cause.message}` }),
+        ),
+      );
+      yield* withThreadTools(flags, (tools) =>
+        tools
+          .call("t3_thread_move_seat", request, ThreadQueueRecoveryResult)
+          .pipe(
+            Effect.flatMap((result) =>
+              flags.json
+                ? printJson(result)
+                : Console.log(`Queue recovery accepted for ${result.recovery.runId}.`),
+            ),
+          ),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 const ThreadConfigured = Schema.Struct({
   sequence: NonNegativeInt,
   // A busy thread keeps the change pending until it is free.
@@ -2332,6 +2385,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+    threadRecoverQueueCommand,
     threadQueueCommand,
     threadClearQueueCommand,
     threadCancelQueuedCommand,

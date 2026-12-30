@@ -6,7 +6,6 @@ import {
   IsoDateTime,
   ThreadId,
   RunId,
-  MessageId,
   ThreadCompactWindowTokens,
   NonNegativeInt,
   ProjectId,
@@ -24,6 +23,8 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
+  OrchestratorMcpQueueRecoveryReceipt,
+  OrchestratorMcpQueueRecoveryRequest,
   ThreadTendingInput,
   ThreadTendingResult,
   clampedPositiveInt,
@@ -239,24 +240,11 @@ const ThreadMoveSeatTool = Tool.make("t3_thread_move_seat", {
     threadId: ThreadId,
     fromInstanceId: Schema.optionalKey(ProviderInstanceId),
     modelSelection: OrchestratorMcpModelSelection,
-    queueRecovery: Schema.optionalKey(
-      Schema.Struct({
-        runId: RunId,
-        expectedModelSelection: OrchestratorMcpModelSelection,
-        clientRequestId: TrimmedNonEmptyString,
-      }),
-    ),
+    queueRecovery: Schema.optionalKey(OrchestratorMcpQueueRecoveryRequest),
   }),
   success: Schema.Struct({
     sequence: NonNegativeInt,
-    recovery: Schema.optionalKey(
-      Schema.Struct({
-        runId: RunId,
-        messageId: MessageId,
-        modelSelection: ModelSelection,
-        replayed: Schema.Boolean,
-      }),
-    ),
+    recovery: Schema.optionalKey(OrchestratorMcpQueueRecoveryReceipt),
   }),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 })
