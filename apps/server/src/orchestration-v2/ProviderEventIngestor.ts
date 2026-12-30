@@ -273,6 +273,15 @@ const sameProviderTurn = Schema.toEquivalence(OrchestrationV2ProviderTurn);
 
 const TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
 
+// Runtime request dismissal owns approval and question rows.
+const zombieSweepExcludedItemTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "user_message",
+  "notification",
+  "approval_request",
+  "user_input_request",
+  "subagent",
+]);
+
 const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
   status === "completed" ||
   status === "interrupted" ||
@@ -460,17 +469,9 @@ export const layer: Layer.Layer<
           }),
         );
       const terminalRunIds = new Set(records.runs.map((run) => run.id));
-      // Subagent/workflow items legitimately continue across a completed turn.
-      const excluded = new Set([
-        "user_message",
-        "notification",
-        "user_input_request",
-        "subagent",
-        "workflow",
-      ]);
       const zombies = records.turnItems.filter(
         (item) =>
-          !excluded.has(item.type) &&
+          !zombieSweepExcludedItemTypes.has(item.type) &&
           match(item, item.runId, item.runId !== null && terminalRunIds.has(item.runId)),
       );
       if (zombies.length === 0) return [];
@@ -934,7 +935,8 @@ export const layer: Layer.Layer<
                         input.event.threadId,
                         input.event.retainedRuntimeRequestIds,
                       )),
-                      ...(input.event.threadId === undefined
+                      // The root terminal carries the provider's continuation decision.
+                      ...(input.event.threadId === undefined || providerTurn.runAttemptId !== null
                         ? []
                         : yield* sweepEndedTurnItems(
                             input,
@@ -1024,13 +1026,6 @@ export const layer: Layer.Layer<
               // A late publish for an already-ended turn/run (its exec session
               // died after the adapter's finish pass) must not resurrect the
               // item as running in the projection.
-              const sweepExcluded = new Set([
-                "user_message",
-                "notification",
-                "user_input_request",
-                "subagent",
-                "workflow",
-              ]);
               const itemOpen = ["idle", "pending", "running", "waiting"].includes(incoming.status);
               const ownTurnId = "providerTurnId" in incoming ? incoming.providerTurnId : null;
               const storedTurn =
@@ -1056,7 +1051,7 @@ export const layer: Layer.Layer<
                 );
               const zombie =
                 itemOpen &&
-                !sweepExcluded.has(incoming.type) &&
+                !zombieSweepExcludedItemTypes.has(incoming.type) &&
                 ((storedTurn !== undefined && isEndedProviderTurn(storedTurn.status)) || runEnded);
               const now = yield* DateTime.now;
               const settled = zombie
@@ -1168,6 +1163,9 @@ export const layer: Layer.Layer<
                   input,
                   yield* storedProviderTurn(input.threadId, terminalTurnId),
                 ));
+              const backgroundContinues =
+                (input.event.status === "failed" || input.event.status === "interrupted") &&
+                input.event.childTurnsContinue === true;
               const ended = [
                 ...(yield* dismissNativeRequests(
                   input,
@@ -1176,12 +1174,14 @@ export const layer: Layer.Layer<
                   input.event.retainedRuntimeRequestIds,
                 )),
                 ...(yield* endRootProviderTurn(input, input.event)),
-                ...(yield* sweepEndedTurnItems(
-                  input,
-                  input.threadId,
-                  terminalTurnId,
-                  preservesSteeringWork,
-                )),
+                ...(backgroundContinues
+                  ? []
+                  : yield* sweepEndedTurnItems(
+                      input,
+                      input.threadId,
+                      terminalTurnId,
+                      preservesSteeringWork,
+                    )),
               ];
               // Run execution owns the failure row for a provider that never started.
               if (input.event.status !== "failed" || input.event.startFailed === true) {
