@@ -589,13 +589,20 @@ type SnoozeCommand = Extract<
   /** Internal decisions yield to user actions committed since the projection read. */
   readonly snapshotAt?: DateTime.Utc;
 };
+type HandoffUpdateCommand = Extract<
+  OrchestrationV2InternalCommand,
+  { readonly type: "thread.handoff.update" }
+> & {
+  readonly placementTargetRunId?: RunId;
+};
 type DispatchCommand =
   | Exclude<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | SnoozeCommand["type"] }
+      { readonly type: "run.interrupt" | SnoozeCommand["type"] | HandoffUpdateCommand["type"] }
     >
   | RunInterruptCommand
-  | SnoozeCommand;
+  | SnoozeCommand
+  | HandoffUpdateCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -15284,7 +15291,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   /** Moves a thread through a handoff to a linked environment; see the command. */
   const dispatchThreadHandoffUpdate = Effect.fn("orchestrationV2.dispatch.threadHandoffUpdate")(
     function* (
-      command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.handoff.update" }>,
+      command: HandoffUpdateCommand,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
@@ -15389,6 +15396,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
           };
           const emitEvent = emit(events, command);
+          const parentThreadId = thread.lineage.parentThreadId;
+          const taskId = thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : null;
+          if (
+            command.handoff?.state === "departed" &&
+            command.placementTargetRunId !== undefined &&
+            thread.lineage.relationshipToParent === "subagent" &&
+            parentThreadId !== null &&
+            taskId !== null
+          ) {
+            const parent = yield* projectionStore
+              .getThreadRecords(parentThreadId, ["subagents", "turnItems"], {
+                subagentIds: [taskId],
+                turnItemTypes: ["subagent"],
+                turnItemNodeIds: [taskId],
+              })
+              .pipe(mapDispatchError(command));
+            const task = parent.subagents.find(
+              (candidate) =>
+                candidate.origin === "app_owned" && candidate.childThreadId === thread.id,
+            );
+            if (task !== undefined) {
+              const remoteChild = {
+                environmentId: command.handoff.environmentId,
+                threadId: command.handoff.threadId,
+                label: command.handoff.label,
+                runId: command.placementTargetRunId,
+                stoppedThere: false,
+              } as const;
+              // Rebind before ending the source run so its cancellation cannot settle the task.
+              yield* emitEvent({
+                type: "subagent.updated",
+                threadId: parentThreadId,
+                ...(task.runId === null ? {} : { runId: task.runId }),
+                nodeId: task.id,
+                driver: task.driver,
+                providerInstanceId: task.providerInstanceId,
+                occurredAt: now,
+                payload: { ...task, childThreadId: null, remoteChild, updatedAt: now },
+              });
+              const item = parent.turnItems.find(
+                (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
+              );
+              if (item?.type === "subagent") {
+                yield* emitEvent({
+                  type: "turn-item.updated",
+                  threadId: parentThreadId,
+                  ...(item.runId === null ? {} : { runId: item.runId }),
+                  nodeId: task.id,
+                  driver: task.driver,
+                  occurredAt: now,
+                  payload: { ...item, childThreadId: null, remoteChild, updatedAt: now },
+                });
+              }
+            }
+          }
           yield* emitEvent({
             ...base,
             type: "run.updated",
@@ -24113,6 +24175,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
+    if (command.type === "thread.handoff.update" && command.placementTargetRunId !== undefined)
+      return yield* withSubagentParentLock(command.threadId, dispatch);
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)

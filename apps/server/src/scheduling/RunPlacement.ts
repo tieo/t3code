@@ -1,5 +1,9 @@
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectionStoreV2Shape } from "../orchestration-v2/ProjectionStore.ts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -7,6 +11,28 @@ import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+
+export const isFirstTurnUnbound = Effect.fn("RunPlacement.isFirstTurnUnbound")(function* (
+  projections: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  threadId: ThreadId,
+  run: OrchestrationV2Run | undefined,
+) {
+  if (run?.ordinal !== 1 || run.startedAt !== null) return false;
+  if (run.providerThreadId === null) return true;
+  const { providerThreads } = yield* projections.getThreadRecords(threadId, ["providerThreads"], {
+    providerThreadIds: [run.providerThreadId],
+  });
+  const providerThread = providerThreads[0];
+  return (
+    providerThread?.status === "not_loaded" &&
+    providerThread.appThreadId === threadId &&
+    providerThread.ownerNodeId === null &&
+    providerThread.nativeThreadRef === null &&
+    providerThread.nativeConversationHeadRef === null &&
+    providerThread.forkedFrom === null &&
+    providerThread.handoffIds.length === 0
+  );
+});
 
 export const PressureHoldTime = Context.Reference<Effect.Effect<number | undefined | null>>(
   "t3/scheduling/PressureHoldTime",

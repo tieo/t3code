@@ -547,7 +547,7 @@ export interface ThreadManagementServiceShape {
     threadId: ThreadId,
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
   readonly dispatch: (
-    command: OrchestrationV2ServerCommand,
+    command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
   ) => Effect.Effect<
     Orchestrator.OrchestratorV2DispatchResult,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -1101,7 +1101,7 @@ const make = Effect.gen(function* () {
    * whose model reads full, by its seat's readings or the thread's own limits, goes where the
    * usage-limit move would take it.
    */
-  const routeSend = (command: OrchestrationV2ServerCommand) =>
+  const routeSend = (command: Parameters<ThreadManagementServiceShape["dispatch"]>[0]) =>
     command.type !== "message.dispatch" || Option.isNone(providerRegistry)
       ? Effect.succeed(command)
       : Effect.gen(function* () {

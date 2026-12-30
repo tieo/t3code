@@ -1,5 +1,6 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as RunPlacement from "../../scheduling/RunPlacement.ts";
+import * as RemoteDelegation from "../RemoteDelegation.ts";
 import * as ClusterScheduler from "../../scheduling/ClusterScheduler.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -423,6 +424,7 @@ const makeLaptop = (
   descriptor = laptop,
   serverSettingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0],
   probes?: FakeHostProbes,
+  followMovedDelegates = false,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(
@@ -542,7 +544,13 @@ const makeLaptop = (
               }),
             ),
           );
-    const layerHere = Layer.merge(
+    const delegateFollower = followMovedDelegates
+      ? Layer.effectDiscard(
+          RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((service) => service.start())),
+        ).pipe(Layer.provide(RemoteDelegation.layer), Layer.provide(signedIn))
+      : Layer.empty;
+    const layerHere = Layer.mergeAll(
+      delegateFollower,
       ThreadHandoff.layer.pipe(
         Layer.provide(
           probes === undefined
@@ -2543,6 +2551,118 @@ it.live.each([
         if (completed) expect(received[0]?.notification).toEqual(notification);
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("moves a dispatched first delegate and delivers one result to its parent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        undefined,
+        idleProbes,
+      );
+      const releaseParent = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.await(releaseParent),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          handoffAutoAccept: true,
+          providerInstances: {
+            [modelSelection.instanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              seatGroup: "personal",
+            },
+          },
+        },
+        overloadedProbes,
+        true,
+      );
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:delegate-parent"),
+        threadId,
+        messageId: MessageId.make("message:delegate-parent"),
+        text: "Delegate a checkout review.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const parent = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      const parentRun = parent.runs[0]!;
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.orchestrator.dispatch({
+        type: "delegated_task.request",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make("command:delegate:placement"),
+        parentThreadId: threadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Review the checkout.",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+      });
+      const delegated = (yield* a.orchestrator.getThreadProjection(threadId)).subagents[0]!;
+      const childId = delegated.childThreadId!;
+      expect(childId).toBeTruthy();
+      const allocated = yield* a.orchestrator.getThreadProjection(childId);
+      expect(allocated.runs[0]?.providerThreadId).toBeTruthy();
+      const source = yield* until(
+        a.orchestrator,
+        childId,
+        (projection) =>
+          projection.thread.handoff?.state === "departed" ||
+          projection.runs.some((run) => run.startedAt !== null),
+      );
+      const moved = source.thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return yield* Effect.die("delegate did not move");
+      const target = yield* idle(b.orchestrator, moved.threadId).pipe(
+        Effect.timeout("20 seconds"),
+        Effect.tapError((cause) => Effect.logError("Moved delegate did not finish", { cause })),
+      );
+      expect(target.runs.at(-1)?.status).toBe("completed");
+      yield* Deferred.succeed(releaseParent, undefined);
+      const completed = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.messages.some((message) =>
+          message.delegatedCompletion?.taskIds.includes(delegated.id),
+        ),
+      ).pipe(
+        Effect.timeout("20 seconds"),
+        Effect.tapError((cause) =>
+          Effect.logError("Moved delegate did not deliver a parent result", { cause }),
+        ),
+      );
+      expect(
+        completed.messages.filter((message) =>
+          message.delegatedCompletion?.taskIds.includes(delegated.id),
+        ),
+      ).toHaveLength(1);
+      const task = completed.subagents.find((entry) => entry.id === delegated.id);
+      expect(task?.status).toBe("completed");
+      expect(task?.result).toContain("box replied.");
+      expect((yield* Ref.get(turns)).filter((turn) => turn.threadId === childId)).toHaveLength(0);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a pending move settled too early departs on the watcher tick, no later turn needed", () =>
