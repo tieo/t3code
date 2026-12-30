@@ -182,7 +182,8 @@ test("archive reuse requires a completed recipe and the original staged bytes", 
     NodeAssert.equal(reuse(), dir);
     NodeAssert.equal(reuse("other-image"), undefined);
     NodeAssert.deepEqual(errors, []);
-    // A later revision with the same build inputs reuses an earlier revision's archive:
+    // A later revision with the same build inputs reuses an earlier revision's archive
+    // (the receipt and staged-byte re-hash, not the tag, are what make that reuse safe):
     // record a second run under a different tag, remove the first, and reuse finds it.
     const laterRun = "fork-v1.2.3-9999999-test-archive";
     const laterDir = NodePath.join(scratch, "out", laterRun);
