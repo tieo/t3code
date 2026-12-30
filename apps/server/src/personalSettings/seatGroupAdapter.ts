@@ -8,11 +8,17 @@ import {
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 
 /**
- * Only a configured, enabled instance of the entry's driver in the entry's group serves it,
- * never a driver's unconfigured default. An entry without a group serves only seats without
- * one, so a machine never gains an entry for a provider it has no seat of in that group.
+ * Only a configured, enabled instance in the entry's declared group serves a grouped entry,
+ * and only on a host declaring that group; ungrouped entries serve only ungrouped seats.
  */
 const seatGroupRunsEntry: ModelChainEntryRunsHere = (entry, settings) => {
+  if (
+    entry.seatGroup !== undefined &&
+    settings.hostSeatGroups.length > 0 &&
+    !settings.hostSeatGroups.some((group) => group === entry.seatGroup)
+  ) {
+    return false;
+  }
   if (entry.instanceId !== undefined) {
     const pinned = settings.providerInstances[entry.instanceId];
     return (
