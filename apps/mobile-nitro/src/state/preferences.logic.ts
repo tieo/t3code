@@ -22,7 +22,7 @@ import {
 } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
+import { isMobileThemeChoice, type MobileThemeChoice } from "@t3tools/shared/mobileTheme";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
 
@@ -158,9 +158,11 @@ export function resolveCodeSurfaceMetrics(codeFontSize: number): ResolvedCodeSur
 export const ThemePreference = Schema.Literals(["auto", "light", "dark"]);
 export type ThemePreference = typeof ThemePreference.Type;
 
-/** apps/mobile's color themes, including Android Material You. */
-export const ThemeId = Schema.Literals(MOBILE_THEME_IDS);
-export type ThemeId = MobileThemeId;
+/** apps/mobile's color themes, including Android Material You, or a synced custom palette. */
+export const ThemeId = Schema.String.check(
+  Schema.makeFilter((value: string) => isMobileThemeChoice(value)),
+);
+export type ThemeId = MobileThemeChoice;
 
 export const MobileFontId = Schema.Literals(["system", "dm-sans"]);
 export type MobileFontId = typeof MobileFontId.Type;
@@ -227,8 +229,12 @@ export type IssueSavedView = typeof IssueSavedView.Type;
 
 /** The Chats list's environment and project filters, as apps/mobile saves them. */
 const ThreadListFilters = Schema.Struct({
+  /** One host to show, saved before the filter kept hidden hosts; migrated once hosts load. */
   environmentId: Schema.NullOr(EnvironmentId),
+  /** One project to show, saved before hidden projects; migrated once projects load. */
   projectKey: Schema.NullOr(Schema.String),
+  hiddenEnvironmentIds: Schema.optional(Schema.Array(Schema.String)),
+  hiddenProjectKeys: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const ThreadProjectRef = Schema.Struct({
@@ -243,6 +249,9 @@ const ThreadRowLayoutSchema = Schema.Record(Schema.String, Schema.Array(Schema.S
 
 const Preferences = Schema.Struct({
   /** The client `language` setting: a locale code or "system", as apps/mobile saves it. */
+  personalBaseline: Schema.optionalKey(Schema.String),
+  /** The synced theme library, kept as the environment sent it. */
+  customThemes: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   language: Schema.String,
   theme: ThemePreference,
   lightThemeId: ThemeId,
@@ -291,6 +300,7 @@ const Preferences = Schema.Struct({
   threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
+  threadListMaybeShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
   /** Thread groups collapsed or expanded away from how their section starts. */
   threadListToggledGroups: Schema.Array(Schema.String),
@@ -370,6 +380,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
+  threadListMaybeShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
   threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
@@ -469,6 +480,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ? normalizeCodeFontSize(rawCodeSize)
       : null;
   return {
+    ...(typeof record.personalBaseline === "string"
+      ? { personalBaseline: record.personalBaseline }
+      : {}),
+    ...(Array.isArray(record.customThemes) ? { customThemes: record.customThemes } : {}),
     language: stringOr(record.language, DEFAULT_PREFERENCES.language),
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
     lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
@@ -599,6 +614,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     threadListWorkingShelfExpanded: boolOr(
       record.threadListWorkingShelfExpanded,
       DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,
+    ),
+    threadListMaybeShelfExpanded: boolOr(
+      record.threadListMaybeShelfExpanded,
+      DEFAULT_PREFERENCES.threadListMaybeShelfExpanded,
     ),
     threadListCollapsedProjectFolders: decodeUniqueKeys(
       record.threadListCollapsedProjectFolders,

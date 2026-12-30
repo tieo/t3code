@@ -3,7 +3,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, EventId, ProjectId, ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import { DeviceId } from "@t3tools/contracts/device";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewTabId } from "@t3tools/contracts/preview";
@@ -82,6 +82,8 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const environmentDescriptor = descriptorOf(environmentId, "MCP HTTP server test");
@@ -659,16 +661,14 @@ it.effect.each([
 it.effect("rejects arguments a tool does not declare instead of dropping them", () => {
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {
-    const launch = yield* Effect.flip(
-      callTool("t3_thread_launch", { title: "Repro", scratch: true, prompt: "say hi" }),
-    );
-    const wait = yield* Effect.flip(
-      callTool("t3_thread_wait", { threadId: "thread-excess-arguments", timeout: 5_000 }),
-    );
+    // A tool that cannot forward to a linked environment rejects unknown
+    // arguments locally. Tools taking an environmentId pass them through
+    // instead (the target validates), covered by PeerForwarding's
+    // unknown-fields test.
+    const preview = yield* Effect.flip(callTool("t3_preview_list", { bogus: true }));
 
     expect(calls).toEqual([]);
-    expect(launch.message).toContain('Unknown argument "prompt"');
-    expect(wait.message).toContain('Unknown argument "timeout"');
+    expect(preview.message).toContain('Unknown argument "bogus"');
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
@@ -902,6 +902,7 @@ it.effect(
 it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize fallback", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const evidence: unknown[] = [];
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
       const issued = yield* registry.issue({
@@ -910,6 +911,7 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
         capabilities: new Set(["orchestration"]),
       });
       const token = issued.config.authorizationHeader.slice("Bearer ".length);
+      const scope = yield* registry.resolve(token);
       const ProbeToolkit = Toolkit.make(
         Tool.make("probe", {
           description: "Reports success.",
@@ -926,6 +928,19 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.succeedContext(registryContext)),
+        Layer.provide(
+          Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
+            native: undefined,
+            canonical: {
+              filePath: "test",
+              write: (event) =>
+                Effect.sync(() => {
+                  evidence.push(event);
+                }),
+              close: () => Effect.void,
+            },
+          }),
+        ),
       );
       yield* HttpRouter.serve(layerServer, {
         disableListenLog: true,
@@ -985,6 +1000,23 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
       expect(tools.result.tools).toEqual(
         expect.arrayContaining([expect.objectContaining({ name: "probe" })]),
       );
+      expect(evidence).toEqual([
+        {
+          type: "context_prefix.advertised",
+          version: 1,
+          scope: "t3-mcp-advertisement",
+          receiptCorrelationId: scope?.thread.providerSessionId,
+          threadId: scope?.thread.threadId,
+          providerSessionId: scope?.thread.providerSessionId,
+          instanceId: scope?.thread.providerInstanceId,
+          components: {
+            advertisedToolSchemas: observeContextPrefixComponent(
+              [JSON.stringify(tools.result.tools)],
+              "advertised",
+            ),
+          },
+        },
+      ]);
 
       // The Go MCP SDK sends this without request metadata, though 2026-07-28 does not define it.
       const rootsChanged = (
@@ -1145,6 +1177,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         capabilities: new Set(["orchestration"]),
       });
       const providerToken = providerIssued.config.authorizationHeader.slice("Bearer ".length);
+      const providerScope = yield* registry.resolve(providerToken);
       const clientToken = "client-payload.client-signature";
       const clientScope: McpInvocationContext.McpInvocationScope = {
         environmentId,
@@ -1177,6 +1210,16 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           }),
         ),
       ).pipe(
+        Layer.provide(
+          Layer.mock(EventSink.EventSinkV2)({
+            takeQueuedMessageIntake: (threadId) =>
+              Effect.succeed(
+                threadId === providerScope?.thread.threadId
+                  ? [RunId.make("queued-correction")]
+                  : [],
+              ),
+          }),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.succeedContext(registryContext)),
         Layer.provide(
@@ -1227,7 +1270,11 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           });
         });
 
-      expect((yield* call(providerToken)).status).toBe(200);
+      const providerResult = yield* call(providerToken);
+      expect(providerResult.status).toBe(200);
+      expect(yield* providerResult.text).toContain(
+        "queuedRunIds with t3_queue read: queued-correction",
+      );
       // The tool gets its own span, without its arguments, which starts once authentication has ended.
       const toolSpan = traced.spans.find((span) => span.name === "mcp.tool.probe");
       expect(Object.fromEntries(toolSpan?.attributes ?? [])).toEqual({
@@ -1243,7 +1290,9 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       expect(traced.order.slice(0, traced.order.indexOf(`start ${toolSpan?.spanId}`))).toContain(
         `end ${authSpan?.spanId}`,
       );
-      expect((yield* call(clientToken)).status).toBe(200);
+      const clientResult = yield* call(clientToken);
+      expect(clientResult.status).toBe(200);
+      expect(yield* clientResult.text).not.toContain("queued-correction");
       expect(seen.map((scope) => scope.requestNamespace)).toEqual([
         providerIssued.config.providerSessionId,
         "client:session-1",
@@ -1997,12 +2046,14 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
 );
 
 // regression: #64624 Qwen Code's own tool_search answers for T3's and only finds listed tools.
-it("lists t3_submit_output to a proxying client before any search", () => {
+it("lists turn completion tools before any required search", () => {
   const exposure = McpToolExposure.make(
     () => [],
     () => Effect.void,
   );
   expect(exposure.isListed("session", "t3_submit_output", "deferred-proxy")).toBe(true);
+  expect(exposure.isListed("session", "t3_thread_attention", "deferred-proxy")).toBe(true);
+  expect(exposure.isListed("session", "t3_thread_attention", "deferred")).toBe(true);
 });
 
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>

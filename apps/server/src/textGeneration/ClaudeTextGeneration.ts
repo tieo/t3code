@@ -214,6 +214,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     operation,
     cwd,
     prompt,
+    system,
     outputSchema: outputSchemaJson,
     modelSelection,
     investigate,
@@ -347,6 +348,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           jsonSchemaStr,
           "--model",
           apiModelId,
+          // Claude Code caches its system prompt across calls; only the prompt after it varies.
+          ...(system === undefined ? [] : ["--system-prompt", system]),
           ...(cliEffort ? ["--effort", cliEffort] : []),
           "--settings",
           settingsArgument,
@@ -499,6 +502,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     "ClaudeTextGeneration",
     <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
       Effect.scoped(runClaudeJson(request)),
-    { enforcesOutputSchema: true },
+    { enforcesOutputSchema: true, systemPrompt: true },
   );
 });

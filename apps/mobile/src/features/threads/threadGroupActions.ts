@@ -13,7 +13,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import * as Cause from "effect/Cause";
 import { getMessages, type M, msg, part, plural } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -22,6 +21,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 // Native menus and prompts call these outside React, as the web dialog's actions do.
 
@@ -73,7 +73,7 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
   if (failures.length === 0) return;
   const m = await getMessages();
   const count = failures.length;
-  const error = Cause.squash(failures[0]!.cause);
+  const error = squashCause(failures[0]!.cause);
   Dialog.alert(
     count === results.length
       ? m(msg("Could not update group"))

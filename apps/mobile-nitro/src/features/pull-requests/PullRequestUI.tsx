@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import { Children, Fragment, isValidElement, memo, type ReactNode } from "react";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
@@ -224,6 +226,9 @@ export const DiffStats = memo(function DiffStats(props: {
 /** Error text in the danger color. */
 export function ErrorText(props: { readonly message: string | null }) {
   const theme = useTheme();
+  useEffect(() => {
+    if (props.message !== null) reportShownFailure("banner", props.message);
+  }, [props.message]);
   if (props.message === null) return null;
   return (
     <Text fontSize={14} color={theme.danger} numberOfLines={0}>

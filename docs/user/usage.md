@@ -3,18 +3,23 @@
 Track token usage, cache hit rates, estimated API-equivalent costs, and pooled subscription quotas across all connected environments.
 
 - **Open Usage**: Click **Usage** in the sidebar, press `mod+u` (web/desktop outside terminals), or pick **Usage** on mobile.
-- **Quick shortcuts** (web/desktop on Usage): `C` (Cost), `T` (Tokens), `L` (Limits), `mod+Shift+1/2/3/4` (24h / 7d / 30d / 90d), `Esc` (back).
+- **Quick shortcuts** (web/desktop on Usage): `C` (Cost), `P` (Paid), `T` (Tokens), `L` (Limits), `mod+Shift+0/1/2/3/4` (5h / 24h / 7d / 30d / 90d), `Esc` (back).
 
 ## Understand your usage
 
 Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigravity, GitHub Copilot, Pi, and Muse Code from your selected environments. Estimates reflect API-equivalent rates (not your subscription bill); **Premium** shows Fast/Ultrafast surcharge, and **Other** shows unsplit provider-reported costs.
 
+- **Projects**: The chart splits usage by project or by model, for every agent. Click a project to see only its usage, and open **Other** for the smaller ones. A session belongs to the project of the thread that ran it, or else of the folder it worked in. The rest is listed as **No project**.
+- **Sessions**: The list under the chart shows what used the most, for the whole period or for the bar you point at.
+- **Paid** splits each plan's price for the shown time over everything that agent did, by its cost at API prices. It needs a usage source that reports plan prices. Agents without a known price show **Unknown**.
+- **Turned-off agents** keep the usage already on the machine, as long as you had allowed access.
+- **Hide details**: Set `usageDetails` to `false` in `<t3-home>/userdata/settings.json` to have a server give out project names, agents, models, and numbers only, without sessions, titles, folders, or its host name.
 - **Cache savings** compare the price of cached input with the full input price. A provider can report the total charge even when those rates are missing. Usage then shows **Unavailable** for savings. A partial amount covers only the cached input with known rates.
 - **Show in Usage**: T3 Code reads an agent's local history only for agents you have turned on and allowed. The first time you open Usage, it asks which agents to include; change your answer per agent with **Show in Usage** in **Settings → Providers**. Grok Build, OpenCode Go, and Antigravity limits, Claude reset credits, and matching Claude limits to your account read the agent's sign-in, so they also wait for this permission.
 - **Retention**: Servers keep scanned usage history for **92 days** by default (preserving Claude history after Claude's 30-day cleanup). Change `usageHistoryRetentionDays` in `<t3-home>/userdata/settings.json` (e.g. `365` or `"unlimited"`; views show up to 90 days).
 - **Legacy Grok Build ACP**: Usage history stays visible for instances previously granted usage access.
 - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `COPILOT_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
-- **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
+- **Exclusions**: Text T3 Code generates itself (titles, commits, PR text, review guides) is included only with Muse Code, which keeps those runs in its history. They count to the project they were made for.
 
 ## See your year in Wrapped
 
@@ -61,7 +66,8 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 - **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop). Drag the grip at an item's left edge to move it on the thread details card.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Provider notes**:
-  - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`).
+  - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`), or for an OpenRouter key the share of bought credits already spent and the key's own limit.
+  - **fx**: Reports AI Gateway member budgets and Token Pass credits (fx 0.0.17+) alongside signed-in Codex and Grok plan limits via `fx usage --json` (fx 0.0.14+) and `fx credits --json`.
   - **Grok Build**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
   - **Antigravity**: Google sign-ins report the Gemini and Claude/GPT 5-hour and weekly limits through `agy usage`, which needs Antigravity 1.5.22 or newer. The same Google account is not matched across environments, so it can appear once per environment. Managed accounts for which Google returns no quota numbers show a single note with a link instead.
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
@@ -99,5 +105,7 @@ Open **Settings → Providers → Usage sources → Add source → HTTP quota so
   ]
 }
 ```
+
+`fees` is optional and feeds **Paid**: a list of `{ "account": "primary", "driver": "codex", "periods": [{ "amount": 20, "currency": "EUR", "from": "2026-12-01", "until": "2027-01-01" }] }`. Leave out `until` for a plan that keeps running. An account with no periods counts as unknown.
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.

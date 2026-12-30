@@ -16,7 +16,7 @@ import {
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { showAlert } from "../../ui/uikit.ts";
+import { showAlert, notice } from "../../ui/uikit.ts";
 import {
   applyLiveActivityUpdatesPreference,
   isLiveActivityEnvironmentUpdateError,
@@ -227,7 +227,7 @@ export function NotificationsScreen() {
         );
       } else if (enabled) {
         if (appAtomRegistry.get(pushRegistrationAtom).status === "registered") {
-          void showAlert(
+          notice(
             isAndroid
               ? mNow(msg("Ongoing activity enabled"))
               : mNow(msg("Live Activities enabled")),

@@ -1,3 +1,4 @@
+// provider-specific: only claude and codex discourage multiple signed-in accounts, matching hasSignedInAccount in client-runtime new-provider; other drivers' instances are independent
 import { useAtomValue } from "@effect/atom-react";
 import {
   hasSignedInAccount,

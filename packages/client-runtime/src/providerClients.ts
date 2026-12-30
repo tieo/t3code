@@ -47,6 +47,8 @@ export const providerClients = makeProviderClientRegistry([
   {
     driverKind: ProviderDriverKind.make("codex"),
     label: "Codex",
+    legacyNativeMcpDisable: "dotless-name",
+    terminalLogin: { binary: "codex", args: ["login"] },
     modelFamilies: ["GPT-", "GPT "],
     acpRegistryAgentIds: ["codex-acp"],
     settingsSchema: CodexSettings,
@@ -54,6 +56,8 @@ export const providerClients = makeProviderClientRegistry([
   {
     driverKind: ProviderDriverKind.make("claudeAgent"),
     label: "Claude",
+    legacyNativeMcpDisable: "any-name",
+    terminalLogin: { binary: "claude", args: ["auth", "login"] },
     modelFamilies: ["Claude "],
     acpRegistryAgentIds: ["claude-acp"],
     settingsSchema: ClaudeSettings,

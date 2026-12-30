@@ -291,6 +291,49 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("an interrupted build leaves the registry usable for the next reconcile", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const never = yield* Deferred.make<void>();
+      let creates = 0;
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: (input) =>
+          Effect.gen(function* () {
+            creates++;
+            if (creates === 1) {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(never);
+            }
+            return yield* CodexDriver.create({
+              ...input,
+              instanceId: ProviderInstanceId.make("live"),
+            });
+          }),
+      };
+      const instanceId = ProviderInstanceId.make("interrupted");
+      const entry = {
+        driver: CodexDriver.driverKind,
+        enabled: false,
+        config: makeCodexConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: {},
+      });
+      const fiber = yield* mutator
+        .reconcile({ [instanceId]: entry })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(entered);
+      yield* Fiber.interrupt(fiber);
+      yield* Fiber.await(fiber);
+      expect(yield* registry.getInstance(instanceId)).toBeUndefined();
+      yield* mutator.reconcile({ [instanceId]: entry });
+      expect(creates).toBe(2);
+      expect(yield* registry.getInstance(instanceId)).toBeDefined();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps the live instance when only displayName changes", () =>
     Effect.gen(function* () {
       let closed = 0;
@@ -462,6 +505,127 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         [instanceId]: { ...entry, config: makeCodexConfig({ customModels: ["next"] }) },
       });
       yield* Fiber.join(retiredFiber);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // state:claude-preference=live-config,runtime-config
+  it.effect("keeps the live Claude instance when only idleCompaction changes", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claude-a");
+      const entry = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: false,
+        config: makeClaudeConfig({}),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+        drivers: [ClaudeDriver],
+        configMap: { [instanceId]: entry },
+      });
+      const instance = yield* registry.getInstance(instanceId);
+      expect(instance).toBeDefined();
+      const retired = instance!.orchestrationAdapter.retired!;
+      const retiredFiber = yield* retired.pipe(Effect.forkChild({ startImmediately: true }));
+
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry, config: makeClaudeConfig({ idleCompaction: "onReturn" }) },
+      });
+      expect(retiredFiber.pollUnsafe()).toBeUndefined();
+      expect(yield* registry.getInstance(instanceId)).toBe(instance);
+
+      yield* mutator.reconcile({
+        [instanceId]: { ...entry, config: makeClaudeConfig({ idleCompaction: "off" }) },
+      });
+      expect(retiredFiber.pollUnsafe()).toBeUndefined();
+      expect(yield* registry.getInstance(instanceId)).toBe(instance);
+
+      // A real runtime change still retires the instance at once.
+      yield* mutator.reconcile({
+        [instanceId]: {
+          ...entry,
+          config: makeClaudeConfig({ idleCompaction: "off", binaryPath: "claude-next" }),
+        },
+      });
+      yield* Fiber.join(retiredFiber);
+      expect(yield* registry.getInstance(instanceId)).not.toBe(instance);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the live Claude instance when an implicit config gains idleCompaction", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claude-implicit");
+      const entry = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: false,
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+        drivers: [ClaudeDriver],
+        configMap: { [instanceId]: entry },
+      });
+      const instance = yield* registry.getInstance(instanceId);
+      expect(instance).toBeDefined();
+      const retiredFiber = yield* instance!.orchestrationAdapter.retired!.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+
+      yield* mutator.reconcile({ [instanceId]: { ...entry, config: { idleCompaction: "off" } } });
+      expect(retiredFiber.pollUnsafe()).toBeUndefined();
+      expect(yield* registry.getInstance(instanceId)).toBe(instance);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("drains on a simultaneous Claude catalog and idleCompaction edit", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claude-catalog");
+      const driver: typeof ClaudeDriver = {
+        ...ClaudeDriver,
+        create: (input) =>
+          ClaudeDriver.create(input).pipe(
+            Effect.map((instance) => ({
+              ...instance,
+              orchestrationAdapter: {
+                ...instance.orchestrationAdapter,
+                openSession: () => Effect.never,
+              },
+            })),
+          ),
+      };
+      const entry = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: false,
+        config: makeClaudeConfig({ customModels: ["old"] }),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+        drivers: [driver],
+        configMap: { [instanceId]: entry },
+      });
+      const first = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+      const ended = yield* first.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      const open = (id: string) =>
+        first
+          .openSession({
+            threadId: ThreadId.make(id),
+            providerSessionId: ProviderSessionId.make(id),
+            modelSelection: { instanceId, model: "old" },
+            runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          })
+          .pipe(Effect.scoped);
+      const a = yield* open("a").pipe(Effect.forkChild({ startImmediately: true }));
+      const b = yield* open("b").pipe(Effect.forkChild({ startImmediately: true }));
+
+      yield* mutator.reconcile({
+        [instanceId]: {
+          ...entry,
+          config: makeClaudeConfig({ idleCompaction: "onReturn", customModels: ["next"] }),
+        },
+      });
+      expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).not.toBe(first);
+      yield* first.superseded!;
+      expect(ended.pollUnsafe()).toBeUndefined();
+
+      yield* Fiber.interrupt(a);
+      expect(ended.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(b);
+      yield* Fiber.join(ended);
     }).pipe(Effect.provide(layerTest)),
   );
 

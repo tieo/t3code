@@ -87,6 +87,7 @@ export {
   type PullRequestRefreshLog,
 } from "./pullRequestRefreshes.ts";
 export * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
+import { thrownErrorMessage } from "../errors/translatable.ts";
 
 /** @public Required to name the error in consumers' inferred pull request results. */
 export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<EnvironmentHttpConnectionNotReadyError>()(
@@ -1853,7 +1854,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         catch: (cause) =>
           new PullRequestOperationError({
             operation: "runAction",
-            detail: cause instanceof Error ? cause.message : "Could not choose a merge method.",
+            detail: thrownErrorMessage(cause) ?? "Could not choose a merge method.",
           }),
       });
       // Without a head the caller showed, pin to the one this read judged mergeable.

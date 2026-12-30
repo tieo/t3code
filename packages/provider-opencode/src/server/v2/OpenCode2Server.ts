@@ -154,6 +154,9 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly directory: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly disableBackgroundCompaction?: Effect.Effect<boolean>;
+  readonly configureOwnedEnvironment?: (
+    environment: NodeJS.ProcessEnv,
+  ) => Effect.Effect<NodeJS.ProcessEnv>;
 }) {
   const opencode = yield* OpenCode2Client.OpenCode2Client;
   const connectTo = Effect.fn("OpenCode2Server.connectTo")(function* (
@@ -207,8 +210,12 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
     directory: input.directory,
-    environment: Effect.map(input.disableBackgroundCompaction ?? Effect.succeed(false), (disable) =>
-      serverEnvironment(input.environment, password, disable),
+    environment: (input.disableBackgroundCompaction ?? Effect.succeed(false)).pipe(
+      Effect.map((disable) => serverEnvironment(input.environment, password, disable)),
+      Effect.flatMap(
+        (environment) =>
+          input.configureOwnedEnvironment?.(environment) ?? Effect.succeed(environment),
+      ),
     ),
     verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
   });

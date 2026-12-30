@@ -21,18 +21,26 @@ import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
+import { hasUnseenCompletion, resolveThreadListRowStatus } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 
 describe("V2 client presentation", () => {
   it("changes the shown working duration exactly when its label changes", () => {
     let changes = 0;
+    // Each step reuses the previous step's values, so a label is formatted twice per step.
+    let previousShown = workingDurationShownMs(-1_250);
+    let previousLabel = formatWorkingDurationLabel(-1_250);
     for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {
       const shown = workingDurationShownMs(ms);
-      expect(formatWorkingDurationLabel(shown)).toBe(formatWorkingDurationLabel(ms));
-      const labelChanged = formatWorkingDurationLabel(ms) !== formatWorkingDurationLabel(ms - 250);
-      expect(shown !== workingDurationShownMs(ms - 250)).toBe(labelChanged);
+      const label = formatWorkingDurationLabel(ms);
+      expect(formatWorkingDurationLabel(shown)).toBe(label);
+      const labelChanged = label !== previousLabel;
+      expect(shown !== previousShown).toBe(labelChanged);
       if (labelChanged) changes++;
+      previousShown = shown;
+      previousLabel = label;
     }
     // Each second up to 59s, then each minute up to 2h 0m.
     expect(changes).toBe(59 + 120);
@@ -55,6 +63,43 @@ describe("V2 client presentation", () => {
       expect(shell.hasPendingUserInput).toBe(true);
       expect(isThreadWorking(shell)).toBe(false);
     }
+  });
+
+  it("keeps a prose question in Input after a visit and respects a later manual snooze", () => {
+    const runId = RunId.make("prose-question");
+    const asked = DateTime.makeUnsafe("2026-04-10T09:00:00Z");
+    const visited = DateTime.add(asked, { minutes: 1 });
+    const shell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      latestRunId: runId,
+      activeRunId: null,
+      status: "completed",
+      pendingRuntimeRequest: null,
+      latestRunCompletedAt: visited,
+      lastVisitedAt: visited,
+      attention: {
+        kind: "input",
+        runId,
+        sourceRunId: RunId.make("original-question"),
+        sourceCompletedAtMs: DateTime.toEpochMillis(asked),
+      },
+    });
+    expect(resolveThreadListRowStatus(shell)).toBe("input");
+    expect(hasUnseenCompletion(shell)).toBe(false);
+    const now = DateTime.formatIso(visited);
+    const snoozed = {
+      ...shell,
+      snoozedUntil: DateTime.formatIso(DateTime.add(visited, { hours: 1 })),
+    };
+    expect(effectiveSnoozed({ ...snoozed, snoozedAt: DateTime.formatIso(asked) }, { now })).toBe(
+      true,
+    );
+    expect(
+      effectiveSnoozed(
+        { ...snoozed, snoozedAt: DateTime.formatIso(DateTime.subtract(asked, { seconds: 1 })) },
+        { now },
+      ),
+    ).toBe(false);
   });
 
   it.each([
@@ -215,6 +260,31 @@ describe("V2 client presentation", () => {
         }),
       ).toBeNull();
     }
+  });
+
+  it("does not count waiting time as working time for a run that has not started", () => {
+    const runId = RunId.make("run-not-started");
+    const requestedAt = "2026-06-20T00:00:00.000Z";
+    // startedAt null (still deferring/starting) with a requestedAt long past:
+    // no working start exists, so the timer must not count from requestedAt.
+    expect(
+      resolveThreadWorkingStartedAt({
+        latestRun: { runId, requestedAt, startedAt: null, completedAt: null },
+        runtime: { activeRunId: runId, activityStartedAt: undefined },
+      }),
+    ).toBeNull();
+    // Neighboring control: once the run has started, its start counts.
+    expect(
+      resolveThreadWorkingStartedAt({
+        latestRun: {
+          runId,
+          requestedAt,
+          startedAt: "2026-06-20T00:16:36.000Z",
+          completedAt: null,
+        },
+        runtime: { activeRunId: runId, activityStartedAt: undefined },
+      }),
+    ).toBe("2026-06-20T00:16:36.000Z");
   });
 
   it("parks waiting runtime for a post-settlement roster without hiding active running work", () => {

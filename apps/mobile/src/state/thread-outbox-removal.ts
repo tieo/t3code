@@ -1,3 +1,4 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -15,6 +16,24 @@ import {
 async function cleanUpRemovedMessages(
   removedMessages: ReadonlyArray<QueuedThreadMessage>,
 ): Promise<void> {
+  const heldBackups = removedMessages.flatMap((message) =>
+    message.heldBackup ? [message.heldBackup] : [],
+  );
+  if (heldBackups.length > 0) {
+    // A static import would reach the session atoms before connection/runtime initializes.
+    const { threadEnvironment } = await import("./threads");
+    for (const held of heldBackups) {
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.cancelQueuedMessage,
+        {
+          environmentId: held.environmentId,
+          input: { threadId: held.threadId, messageId: held.messageId },
+        },
+        { reportFailure: false },
+      );
+    }
+  }
   const attachments: Array<Parameters<typeof scheduleUnusedComposerAttachmentCleanup>[0][number]> =
     removedMessages.flatMap((message) => message.attachments);
   const removedCreations = removedMessages.filter((message) => message.creation !== undefined);

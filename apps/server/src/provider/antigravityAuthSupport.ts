@@ -51,6 +51,13 @@ const ProfileSettingsFile = Schema.Struct({
   ),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
+const AntigravityOAuthTokenMetadata = Schema.Struct({
+  auth_method: Schema.optional(Schema.NullOr(Schema.String)),
+  id_token_email: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const decodeAntigravityOAuthTokenMetadata = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AntigravityOAuthTokenMetadata),
+);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
 
@@ -123,6 +130,25 @@ export function antigravityAuthLabel(authMethod: AntigravityAuthMethod): string 
       return "Agent Platform";
   }
 }
+
+/** Reads only the consumer Google email from a profile's OAuth token file; never logs or exposes the token. */
+export const readAntigravityAccountEmail = Effect.fn("readAntigravityAccountEmail")(function* (
+  profileDirectory: string,
+): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const raw = yield* fs
+    .readFileString(tokenPath)
+    .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+  if (raw === undefined) return undefined;
+  const decoded = decodeAntigravityOAuthTokenMetadata(raw);
+  if (Option.isNone(decoded)) return undefined;
+  const method = decoded.value.auth_method?.trim();
+  if (method && method !== "consumer" && method !== "oauth-personal") return undefined;
+  const email = decoded.value.id_token_email?.trim();
+  return email || undefined;
+});
 
 export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string | null {
   switch (auth.authMethod) {
@@ -344,11 +370,7 @@ class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkE
   }
 }
 
-const antigravityUserConfigFiles = [
-  ["AGENTS.md"],
-  ["GEMINI.md"],
-  ["config", "mcp_config.json"],
-] as const;
+const antigravityUserConfigFiles = [["AGENTS.md"], ["GEMINI.md"]] as const;
 
 const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
@@ -570,12 +592,46 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   }
 });
 
+const decodeMcpConfig = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.StructWithRest(
+      Schema.Struct({
+        mcpServers: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)),
+      }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+export function withDisabledAntigravityMcpServers(
+  source: string,
+  disabled: ReadonlyArray<string>,
+): string {
+  if (disabled.length === 0) return source;
+  const config = decodeMcpConfig(source);
+  if (Option.isNone(config)) return source;
+  const names = new Set(disabled);
+  const servers = Object.entries(config.value.mcpServers);
+  if (!servers.some(([name]) => names.has(name))) return source;
+  return JSON.stringify({
+    ...config.value,
+    mcpServers: Object.fromEntries(
+      servers.map(([name, entry]) => [
+        name,
+        names.has(name) ? { ...entry, disabled: true } : entry,
+      ]),
+    ),
+  });
+}
+
 /** Copies refresh each launch; the recorded copy keeps edited files untouched, and clears the retired skills.json record once handled. */
 const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles")(
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
     readonly clearLegacySkillsCopy: boolean;
+    readonly platform: NodeJS.Platform;
+    readonly disabledMcpServers: ReadonlyArray<string>;
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -587,21 +643,27 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
       ...Option.getOrElse(decodeRuleCopies(manifestText), () => ({})),
     };
     if (input.clearLegacySkillsCopy) delete copies["config/skills.json"];
-    for (const segments of antigravityUserConfigFiles) {
+    for (const segments of [
+      ...(input.platform === "win32" ? antigravityUserConfigFiles : []),
+      ["config", "mcp_config.json"],
+    ]) {
       const key = segments.join("/");
       const link = path.join(input.profileDirectory, ...segments);
       const target = path.join(input.userHome, ".gemini", ...segments);
       yield* Effect.gen(function* () {
+        const isMcp = key === "config/mcp_config.json";
+        const legacyMcpLink =
+          isMcp && Option.contains(yield* fs.readLink(link).pipe(Effect.option), target);
         const parentDir = path.dirname(link);
         if (
           (parentDir !== input.profileDirectory && (yield* isSymlink(fs, parentDir))) ||
-          (yield* isSymlink(fs, link))
+          (!legacyMcpLink && (yield* isSymlink(fs, link)))
         ) {
           delete copies[key];
           return;
         }
         const current = yield* readOptional(link);
-        if (current !== undefined && current !== "" && current !== copies[key]) {
+        if (!legacyMcpLink && current !== undefined && current !== "" && current !== copies[key]) {
           delete copies[key];
           return;
         }
@@ -611,9 +673,24 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        yield* fs.makeDirectory(parentDir, { recursive: true });
-        yield* fs.writeFileString(link, source);
-        copies[key] = source;
+        const desired = isMcp
+          ? withDisabledAntigravityMcpServers(source, input.disabledMcpServers)
+          : source;
+        if (legacyMcpLink || current !== desired) {
+          yield* fs.makeDirectory(parentDir, { recursive: true });
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const temporary = yield* fs.makeTempFileScoped({
+                directory: parentDir,
+                prefix: "t3-config-",
+              });
+              yield* fs.writeFileString(temporary, desired);
+              // Rename replaces the old link itself and keeps the user's config read-only.
+              yield* fs.rename(temporary, link);
+            }),
+          );
+        }
+        copies[key] = desired;
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Antigravity user configuration is not copied into the profile.", {
@@ -641,6 +718,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  readonly disabledMcpServers?: ReadonlyArray<string>;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -777,13 +855,13 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     platform,
     linkSkillDirectories: skillsSync !== "synced",
   });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({
-      profileDirectory: geminiHome,
-      userHome,
-      clearLegacySkillsCopy: skillsSync !== "failed",
-    });
-  }
+  yield* copyAntigravityUserConfigFiles({
+    profileDirectory: geminiHome,
+    userHome,
+    platform,
+    clearLegacySkillsCopy: skillsSync !== "failed",
+    disabledMcpServers: input.disabledMcpServers ?? [],
+  });
   return profile;
 });
 

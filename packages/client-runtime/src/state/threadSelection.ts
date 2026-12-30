@@ -133,6 +133,8 @@ export function canMarkThreadUnread(
   thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime" | "source">,
 ): boolean {
   const run = thread.latestRun;
+  const attention = thread.source.attention;
+  if (attention && attention.runId === run?.runId && attention.kind !== "result") return false;
   return (
     run?.completedAt != null &&
     run.status !== "interrupted" &&

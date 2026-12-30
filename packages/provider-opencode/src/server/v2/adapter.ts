@@ -48,7 +48,8 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_REASONING_LEVEL, type DefaultReasoningLevel } from "@t3tools/contracts/model";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -80,6 +81,16 @@ import { isServerFault } from "../requestFailure.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import {
+  isFreshContextPrefixTurn,
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
+import {
+  formatUserInstructions,
+  OPENCODE_V2_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
   splitsSurrogatePair,
@@ -87,6 +98,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { isLowReasoning, nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
 import {
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
@@ -398,6 +410,8 @@ interface ThreadState {
   /** What this thread's native subagents are told, and the sessions that have it. */
   subagentInstructions: { readonly value: string; readonly sessions: Set<string> } | undefined;
   readonly deliveredAppNotes: DeliveredAppNotes;
+  /** The user's instruction files, read on the thread's first turn in this session. */
+  userInstructions: string | undefined;
 }
 
 type AskedRequest =
@@ -716,6 +730,17 @@ const claudeUsageLimit = (message: string | undefined) =>
 
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
+// The 402 exception is OpenRouter's in-flight budget: the request would exceed
+// the credits currently held by running requests, and it clears as they settle.
+const isInFlightCreditLimit = (error: {
+  readonly type: string;
+  readonly message: string;
+  readonly response?: { readonly body?: string | undefined } | undefined;
+}) =>
+  error.type === "provider.quota" &&
+  (error.message.includes("in-flight requests") ||
+    (error.response?.body?.includes("in_flight_budget_exhausted") ?? false));
+
 const isUsageLimit = (error: {
   readonly type: string;
   readonly status?: number | undefined;
@@ -723,8 +748,13 @@ const isUsageLimit = (error: {
   readonly response?: { readonly body?: string | undefined } | undefined;
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
+  isInFlightCreditLimit(error) ||
   (error.type === "provider.rate-limit" && !isServerFault(error.response?.body)) ||
   claudeUsageLimit(error.message) !== undefined;
+
+// How long until an in-flight credit refusal is worth retrying: running requests settle
+// within minutes, and each retry is a request the provider refuses before charging.
+const IN_FLIGHT_CREDIT_RECHECK_MINUTES = 1;
 
 // ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
 const decodeUsageLimitBody = Schema.decodeUnknownOption(
@@ -852,10 +882,22 @@ const isProviderAdapterError = Schema.is(ProviderAdapter.ProviderAdapterError);
 const modelRef = (
   selection: ProviderAdapter.ProviderAdapterTurnInput["modelSelection"],
   listedVariants: ReadonlySet<string> | undefined,
+  defaultLevel: DefaultReasoningLevel,
 ) => {
   const parsed = OpenCodeRuntime.parseOpenCodeModelSlug(selection.model);
   if (parsed === null) return undefined;
-  const selected = OpenCodeRuntime.openCodeVariant(selection);
+  // A selection that names no variant starts on the listed variant nearest the default level;
+  // choosing "Default" in the picker names one and keeps OpenCode's own.
+  const selected = selection.options?.some(
+    (option) => option.id === "variant" && !isLowReasoning(option.value),
+  )
+    ? OpenCodeRuntime.openCodeVariant(selection)
+    : listedVariants === undefined
+      ? undefined
+      : nearestReasoningOption(
+          [...listedVariants].map((id) => ({ id, label: id })),
+          defaultLevel,
+        )?.id;
   const variant =
     selected === undefined || listedVariants === undefined || listedVariants.has(selected)
       ? selected
@@ -943,6 +985,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   let nativeGoalSupport: boolean | undefined;
   /** Shared by this server's provider sessions: when each stored thread was last loaded. */
   const latestLoads = new Map<string, DateTime.Utc>();
@@ -998,14 +1043,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const trimmed = normalized.replace(/\/+$/, "");
       return trimmed.length === 0 ? "/" : trimmed;
     };
+    const reportContextPrefix = prefixLogger
+      ? makeContextPrefixReporter(prefixLogger, {
+          driver,
+          instanceId,
+          providerSessionId: input.providerSessionId,
+        })
+      : undefined;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
       contextWindows.get(directoryKey(directoryOf(cwd)))?.get(model);
-    const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) =>
-      modelRef(selection, modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model));
+    const listedModelRef = (
+      selection: ModelSelection,
+      cwd: string | null | undefined,
+      defaultLevel: DefaultReasoningLevel,
+    ) =>
+      modelRef(
+        selection,
+        modelVariants.get(directoryKey(directoryOf(cwd)))?.get(selection.model),
+        defaultLevel,
+      );
+    const currentDefaultLevel =
+      input.defaultReasoningLevel ?? Effect.succeed(DEFAULT_REASONING_LEVEL);
     const now = yield* DateTime.now;
     let session: OrchestrationV2ProviderSession = {
       id: input.providerSessionId,
@@ -1178,6 +1240,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       instructions: undefined,
       subagentInstructions: undefined,
       deliveredAppNotes: new Map(),
+      userInstructions: undefined,
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -2790,6 +2853,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* writeSubagentInstructions(childId, rootOf(call.state));
     });
 
+    /** Settled calls, so a late Stop can report how each one ended. */
+    const settledCalls = new Map<string, SubagentCall>();
     const settleCall: (
       call: SubagentCall,
       status: OrchestrationV2Subagent["status"],
@@ -2800,6 +2865,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       call.completedAt = yield* DateTime.now;
       if (result !== undefined) call.result = result;
       call.state.calls.delete(call.toolId);
+      settledCalls.set(call.nativeId, call);
       const child = call.child;
       if (child !== undefined) {
         for (const nested of Array.from(child.calls.values())) {
@@ -3926,13 +3992,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(state, turn, { status: "interrupted" });
         case "session.execution.failed": {
           const { type, message, status, response } = event.data.error;
+          const providerResetAt =
+            claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body);
+          // An in-flight credit refusal names no reset; rechecking in a minute lets the
+          // limit recovery resume the run once the requests holding credits settle.
+          const resetAt =
+            providerResetAt ??
+            (isInFlightCreditLimit(event.data.error)
+              ? DateTime.formatIso(
+                  DateTime.add(yield* DateTime.now, { minutes: IN_FLIGHT_CREDIT_RECHECK_MINUTES }),
+                )
+              : null);
           return yield* endExecution(state, turn, {
             status: "failed",
             failure: makeProviderFailure({
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
+              resetAt,
             }),
           });
         }
@@ -6133,6 +6210,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               environment: connection.environment,
             }),
       );
+      state.userInstructions ??=
+        input.userInstructions === undefined
+          ? ""
+          : formatUserInstructions(
+              yield* input.userInstructions(
+                { cwd: turnInput.runtimePolicy.cwd, ...OPENCODE_V2_INSTRUCTION_SOURCES },
+                turnInput.threadId,
+              ),
+            );
       const runtime = {
         agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
         harness: "OpenCode",
@@ -6148,8 +6234,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,
       ];
+      const appliedRules = state.userInstructions === "" ? [] : [state.userInstructions];
       const withGuidance = (runtimeInstructions: string) =>
-        [runtimeInstructions, ...guidance]
+        [runtimeInstructions, ...guidance, ...appliedRules]
           .filter((part) => part !== undefined && part.length > 0)
           .join("\n\n");
       // A subagent can run another model or variant than its thread, so its copy names neither.
@@ -6171,6 +6258,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           value: instructions,
         });
         state.instructions = instructions;
+      }
+      if (reportContextPrefix !== undefined && isFreshContextPrefixTurn(turnInput)) {
+        yield* reportContextPrefix(turnInput, "fresh-session", {
+          runtimeInstructions: observeContextPrefixComponent(
+            [
+              buildRuntimeInstructions({
+                ...runtime,
+                model: turnInput.modelSelection.model,
+                reasoningEffort: variant,
+              }),
+              ...guidance,
+            ].filter((part): part is string => part !== undefined && part.length > 0),
+          ),
+          appliedRuleFiles: observeContextPrefixComponent(appliedRules),
+        });
       }
     });
 
@@ -6596,6 +6698,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
           });
           recordAppNotes(state.deliveredAppNotes, appNotes);
+          if (turnInput.reportReasoningDispatch !== undefined) {
+            yield* turnInput.reportReasoningDispatch({ resolved: state.model?.variant });
+          }
         }),
       );
     });
@@ -6605,6 +6710,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
+      ...(reportContextPrefix === undefined ? {} : { recordsContextPrefix: "fresh" as const }),
       get providerSession() {
         return session;
       },
@@ -6659,7 +6765,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             });
           }
           yield* readModelsOnce(threadInput.runtimePolicy.cwd);
-          const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
+          const model = listedModelRef(
+            threadInput.modelSelection,
+            threadInput.runtimePolicy.cwd,
+            yield* currentDefaultLevel,
+          );
           if (model === undefined) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: OPENCODE_PROVIDER,
@@ -6852,7 +6962,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
-              const model = listedModelRef(turnInput.modelSelection, turnInput.runtimePolicy.cwd);
+              const model = listedModelRef(
+                turnInput.modelSelection,
+                turnInput.runtimePolicy.cwd,
+                yield* currentDefaultLevel,
+              );
               if (model === undefined) {
                 yield* begin;
                 return yield* finishTurn(state, {
@@ -7116,6 +7230,70 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           ),
       ),
+      stopSubagent: Effect.fn("OpenCode2Adapter.stopSubagent")(function* (input) {
+        const protocolError = (detail: string, payload?: unknown) =>
+          new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: OPENCODE_PROVIDER,
+            detail,
+            ...(payload === undefined ? {} : { payload }),
+          });
+        const root = threads.get(yield* sessionIdOf(input.providerThread));
+        const call =
+          root === undefined
+            ? undefined
+            : (runningCalls(root).find((each) => each.nativeId === input.nativeTaskId) ??
+              settledCalls.get(input.nativeTaskId));
+        if (root === undefined || call === undefined || !sessionsOf(root).includes(call.state)) {
+          return yield* protocolError("OpenCode subagent is unknown to this session");
+        }
+        if (
+          input.requestedAt !== undefined &&
+          DateTime.toEpochMillis(call.startedAt) > DateTime.toEpochMillis(input.requestedAt)
+        )
+          return;
+        const ended = () =>
+          call.completedAt === null || isOrchestrationV2WorkActive(call.status)
+            ? undefined
+            : ({
+                status:
+                  call.status === "completed" || call.status === "failed"
+                    ? call.status
+                    : "cancelled",
+                completedAt: call.completedAt,
+                result: call.result,
+              } satisfies ProviderAdapter.ProviderAdapterSubagentOutcome);
+        const before = ended();
+        if (before !== undefined) return before;
+        const child = call.child;
+        if (child === undefined) {
+          return yield* protocolError("OpenCode has not named this subagent's session yet");
+        }
+        // Marked first: the child's end can arrive before the reply does.
+        call.state.stoppedChildren.add(child.sessionId);
+        const reply = yield* client.session
+          .interrupt({ sessionID: Session.ID.make(child.sessionId) })
+          .pipe(
+            Effect.timeout(INTERRUPT_TIMEOUT),
+            Effect.tapError(() =>
+              Effect.sync(() => call.state.stoppedChildren.delete(child.sessionId)),
+            ),
+            Effect.mapError((cause) => protocolError("OpenCode did not stop the subagent", cause)),
+          );
+        if (!reply.interrupted) {
+          if (ended() !== undefined) return ended();
+          call.state.stoppedChildren.delete(child.sessionId);
+          return yield* protocolError("OpenCode found nothing running in this subagent");
+        }
+        call.stopped = true;
+        // A foreground call settles with its child's turn; a background one only reports later.
+        if (call.background) {
+          yield* lock.withPermit(
+            Effect.forEach(callsAttachedTo(child), (each) => settleCall(each, "interrupted"), {
+              discard: true,
+            }),
+          );
+        }
+      }),
       interruptTurn: Effect.fn("OpenCode2Adapter.interruptTurn")(
         function* (interruptInput) {
           const sessionId = yield* sessionIdOf(interruptInput.providerThread);

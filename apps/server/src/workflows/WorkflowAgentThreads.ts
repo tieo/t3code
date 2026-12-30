@@ -215,11 +215,7 @@ const make = Effect.gen(function* () {
                 projectId,
                 defaults.defaultModelSelection,
               ),
-              fallbackSelection: replaceHiddenModel(
-                models,
-                projectId,
-                defaults.fallbackModelSelection,
-              ),
+              modelChain: defaults.modelChain,
               ...models,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),

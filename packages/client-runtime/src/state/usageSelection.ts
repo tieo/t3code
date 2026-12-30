@@ -7,7 +7,12 @@ import {
   type UsageSummary,
 } from "@t3tools/contracts/usage";
 import { withoutUsageProviders } from "./usage.ts";
-import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
+import {
+  mergeUsage,
+  type EnvironmentUsage,
+  type MergedUsage,
+  type UsageSelection,
+} from "@t3tools/shared/usageMerge";
 
 /** One environment's answer for a usage window, as a usage page lists it. */
 export interface EnvironmentUsageStatus {
@@ -27,6 +32,7 @@ export interface EnvironmentUsageStatus {
 export function mergeAnsweredUsage(
   environments: readonly EnvironmentUsageStatus[],
   keepBucket?: (bucket: UsageBucket) => boolean,
+  selection?: UsageSelection,
 ): MergedUsage {
   const answered: EnvironmentUsage[] = environments.flatMap(({ environmentId, label, summary }) =>
     summary === null
@@ -42,7 +48,7 @@ export function mergeAnsweredUsage(
           },
         ],
   );
-  return mergeUsage(answered, USAGE_CONTRACT_VERSION);
+  return mergeUsage(answered, USAGE_CONTRACT_VERSION, selection);
 }
 
 const NO_HIDDEN_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set();
@@ -52,6 +58,7 @@ export function selectEnvironmentUsage(
   environments: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  selection?: UsageSelection,
 ) {
   const selectedEnvironments =
     selectedEnvironmentIds === null
@@ -62,6 +69,10 @@ export function selectEnvironmentUsage(
     selectedEnvironmentIds,
     hiddenProviders,
     selectedEnvironments,
-    merged: mergeAnsweredUsage(withoutUsageProviders(selectedEnvironments, hiddenProviders)),
+    merged: mergeAnsweredUsage(
+      withoutUsageProviders(selectedEnvironments, hiddenProviders),
+      undefined,
+      selection,
+    ),
   };
 }

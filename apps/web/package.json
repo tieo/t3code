@@ -8,9 +8,11 @@
     "dev": "vp dev",
     "dev:built": "vp build --watch",
     "build": "MIMALLOC_ALLOW_THP=0 vp build",
-    "i18n:generate": "gt generate",
+    "i18n:generate": "node ../../scripts/i18n-generate.ts",
     "preview": "vp preview",
-    "i18n:translate": "gt translate"
+    "i18n:translate": "gt translate",
+    "i18n:check": "gt generate --check",
+    "test:zen-mutations": "node scripts/zen-mutations.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",

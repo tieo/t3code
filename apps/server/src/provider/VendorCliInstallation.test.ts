@@ -38,8 +38,14 @@ const makeHarness = Effect.fn("VendorCliInstallation.test.makeHarness")(function
   // Only the tools the fixtures use, so a real CLI on this machine never answers the verify.
   const tools = `${home}/tools`;
   yield* fs.makeDirectory(tools);
+  // Each tool is linked from this process's PATH; NixOS keeps none of them in /bin or /usr/bin.
+  const searched = ((yield* HostProcess.Environment).PATH ?? "").split(":").filter(Boolean);
   for (const tool of ["cat", "chmod", "mkdir", "sleep", "touch"]) {
-    const target = (yield* fs.exists(`/bin/${tool}`)) ? `/bin/${tool}` : `/usr/bin/${tool}`;
+    let target: string | undefined;
+    for (const dir of [...searched, "/bin", "/usr/bin"]) {
+      if (target === undefined && (yield* fs.exists(`${dir}/${tool}`))) target = `${dir}/${tool}`;
+    }
+    if (target === undefined) return yield* Effect.die(new Error(`${tool} is not on PATH`));
     yield* fs.symlink(target, `${tools}/${tool}`);
   }
   const env = yield* withVendorCliInstallPath({ HOME: home, PATH: tools }).pipe(
@@ -86,6 +92,21 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
         installedVersion: "2.1.400",
       });
       assert.includeMembers(phases, ["downloading", "verifying", "succeeded"]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live.each([
+    { driver: "muse" as const, folder: ".local/bin", binary: "muse" },
+    { driver: "opencode" as const, folder: ".opencode/bin", binary: "opencode" },
+  ])("verifies the $driver vendor install on the appended path", ({ driver, folder, binary }) =>
+    Effect.gen(function* () {
+      const { home, service, env, finished } = yield* makeHarness(
+        `mkdir -p "$HOME/${folder}"\ncat > "$HOME/${folder}/${binary}" <<'EOF'\n${claudeCli}EOF\nchmod +x "$HOME/${folder}/${binary}"\n`,
+      );
+      const started = yield* service.start({ driver, env });
+      const done = yield* finished(driver, started.operationId);
+      assert.strictEqual(done.executablePath, `${home}/${folder}/${binary}`);
+      assert.strictEqual(done.phase, "succeeded");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

@@ -35,6 +35,8 @@ export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
   readonly cwd: string;
   readonly prompt: string;
+  /** Set only for a runner that declared `systemPrompt`; others get it ahead of the prompt. */
+  readonly system?: string | undefined;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
@@ -127,6 +129,8 @@ export function fromRunner(
     readonly timesResponse?: boolean;
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
+    /** The runner sends `system` as the model's system prompt. */
+    readonly systemPrompt?: boolean;
   },
 ): ProviderTextGeneration {
   const run: Runner = options?.timesResponse
@@ -220,6 +224,9 @@ export function fromRunner(
       title: yield* generatedThreadTitle(generated.title),
       ...(generated.needsRefinement ? { needsRefinement: true } : {}),
       ...("declined" in generated && generated.declined ? { declined: true } : {}),
+      ...("verdict" in generated && (generated.verdict === "fit" || generated.verdict === "unfit")
+        ? { verdict: generated.verdict }
+        : {}),
     };
   });
 

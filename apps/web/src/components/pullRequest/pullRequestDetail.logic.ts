@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -165,10 +166,15 @@ export function loadingPullRequestCheckoutCommand(
   identity: RepositoryIdentity | null | undefined,
 ): string | null {
   const host = reference.host?.trim().toLowerCase();
+  const recognized =
+    !identity?.provider && host ? sourceControlClients.recognizeRemote(`https://${host}`) : null;
   const definition = identity?.provider
     ? sourceControlClients.find(identity.provider)
     : host
-      ? sourceControlClients.findByPublicHost(host)
+      ? (sourceControlClients.findByPublicHost(host) ??
+        (recognized && recognized.kind !== "unknown"
+          ? sourceControlClients.find(recognized.kind)
+          : undefined))
       : undefined;
   const command = definition?.checkoutCommand({ number: reference.number, headBranch: "" });
   if (!definition || !command) return null;
@@ -1660,8 +1666,7 @@ export function mergeHeadPin(action: PullRequestAction, headSha: string | undefi
 }
 
 export function readableFailure(failure: unknown, hint: string): string {
-  const raw =
-    failure instanceof Error ? failure.message : typeof failure === "string" ? failure : "";
+  const raw = thrownErrorMessage(failure) ?? (typeof failure === "string" ? failure : "");
   const detail = raw.replace(OPERATION_PREFIX, "").trim();
   if (detail.length === 0 || TOOL_NOISE.some((pattern) => pattern.test(detail))) return hint;
   if (detail.length <= FAILURE_DETAIL_MAX_LENGTH) return detail;

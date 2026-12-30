@@ -12,6 +12,7 @@ import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -270,6 +271,7 @@ class SearchCoverage {
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+  const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials);
 
   // A cold list can start GitHub's calculation. Recheck just unresolved IDs once,
   // without fetching reviews, checks and diff stats or forking a fiber per row.
@@ -477,6 +479,15 @@ export const make = Effect.gen(function* () {
     // What works differs per host, so the error's own detail says it.
     unavailableRequirement: {},
     readsPublicHostWithoutCheckout: true,
+    ...(Option.isSome(credentials)
+      ? {
+          hasConfiguredHost: (host: string) =>
+            credentials.value.get(host).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+        }
+      : {}),
     batchesReads: true,
     mergeMessageRewrite: removeAgentCredits,
     readersMayComment: true,

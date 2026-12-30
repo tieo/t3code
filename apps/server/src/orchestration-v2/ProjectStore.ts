@@ -1,5 +1,5 @@
 import type { ApplicationProjectEvent } from "@t3tools/contracts/applicationEvent";
-import { IsoDateTime, NonNegativeInt, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, NonNegativeInt, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ThreadEnvMode } from "@t3tools/contracts/environment";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
@@ -10,7 +10,11 @@ import {
 } from "@t3tools/contracts/project";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import {
+  fileBasename,
+  isWindowsAbsolutePath,
+  normalizeProjectPathForComparison,
+} from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -62,6 +66,26 @@ const ProjectDbRow = Schema.Struct({
   trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
 });
 
+const ProviderSessionProjectRow = Schema.Struct({
+  driver: Schema.String,
+  nativeId: Schema.String,
+  projectId: ProjectId,
+  title: Schema.String,
+  workspaceRoot: Schema.String,
+  /** Null for a one-shot text call, which belongs to a project but to no thread. */
+  threadId: Schema.NullOr(ThreadId),
+  threadTitle: Schema.NullOr(Schema.String),
+});
+export type ProviderSessionProjectRow = typeof ProviderSessionProjectRow.Type;
+
+const ProjectFolderRow = Schema.Struct({
+  folder: Schema.String,
+  projectId: ProjectId,
+  title: Schema.String,
+  workspaceRoot: Schema.String,
+});
+export type ProjectFolderRow = typeof ProjectFolderRow.Type;
+
 function toShell(row: ProjectRow): OrchestrationProjectShell {
   return {
     id: row.projectId,
@@ -98,6 +122,16 @@ export class ProjectStoreV2 extends Context.Service<
       readonly includeDeleted?: boolean;
       readonly page?: typeof ProjectPage.Type;
     }) => Effect.Effect<ReadonlyArray<ProjectRow>, ProjectStoreV2Error>;
+    /** One row per provider session T3 ran, with its thread and project, deleted or not. */
+    readonly listProviderSessionProjects: () => Effect.Effect<
+      ReadonlyArray<ProviderSessionProjectRow>,
+      ProjectStoreV2Error
+    >;
+    /** Every folder a project's threads work in: its root and each thread's worktree. */
+    readonly listProjectFolders: () => Effect.Effect<
+      ReadonlyArray<ProjectFolderRow>,
+      ProjectStoreV2Error
+    >;
     /** Workspace roots match by exact string; callers normalize before asking. */
     readonly findActiveByWorkspaceRoot: (
       workspaceRoot: string,
@@ -159,6 +193,73 @@ export const make = Effect.gen(function* () {
       ])}
       ORDER BY created_at ASC, project_id ASC
       ${request.page === undefined ? sql`` : sql`LIMIT ${request.page.limit} OFFSET ${request.page.cursor}`}
+    `,
+  });
+
+  // Recovery reuses provider-thread rows; attempts retain their previous native session ids.
+  const selectProviderSessionProjects = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ProviderSessionProjectRow,
+    execute: () => sql`
+      WITH session_bindings AS (
+        SELECT
+          thread_id,
+          driver,
+          json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id
+        FROM orchestration_v2_projection_provider_threads
+        WHERE driver IS NOT NULL
+          AND json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
+        UNION
+        SELECT
+          attempt.thread_id,
+          provider_thread.driver,
+          json_extract(attempt.payload_json, '$.nativeThreadId') AS native_id
+        FROM orchestration_v2_projection_run_attempts AS attempt
+        JOIN orchestration_v2_projection_provider_threads AS provider_thread
+          ON provider_thread.provider_thread_id = attempt.provider_thread_id
+        WHERE provider_thread.driver IS NOT NULL
+          AND json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
+      )
+      SELECT DISTINCT
+        binding.driver AS "driver",
+        binding.native_id AS "nativeId",
+        project.project_id AS "projectId",
+        project.title AS "title",
+        project.workspace_root AS "workspaceRoot",
+        thread.thread_id AS "threadId",
+        thread.title AS "threadTitle"
+      FROM session_bindings AS binding
+      JOIN orchestration_v2_projection_threads AS thread
+        ON thread.thread_id = binding.thread_id
+      JOIN projection_projects AS project
+        ON project.project_id = thread.project_id
+      UNION ALL
+      SELECT call.driver, call.native_id, project.project_id, project.title, project.workspace_root,
+        NULL, NULL
+      FROM text_generation_sessions AS call
+      JOIN projection_projects AS project
+        ON project.project_id = call.project_id
+    `,
+  });
+
+  const selectProjectFolders = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ProjectFolderRow,
+    execute: () => sql`
+      SELECT
+        folder.path AS "folder",
+        project.project_id AS "projectId",
+        project.title AS "title",
+        project.workspace_root AS "workspaceRoot"
+      FROM (
+        SELECT project_id, workspace_root AS path FROM projection_projects
+        UNION
+        SELECT project_id, json_extract(payload_json, '$.worktreePath') AS path
+        FROM orchestration_v2_projection_threads
+      ) AS folder
+      JOIN projection_projects AS project
+        ON project.project_id = folder.project_id
+      WHERE folder.path IS NOT NULL
     `,
   });
 
@@ -247,6 +348,16 @@ export const make = Effect.gen(function* () {
       page: options?.page,
     }).pipe(NodeSqliteClient.readOnly, mapError("list"));
 
+  const listProviderSessionProjects: ProjectStoreV2["Service"]["listProviderSessionProjects"] =
+    () =>
+      selectProviderSessionProjects(undefined).pipe(
+        NodeSqliteClient.readOnly,
+        mapError("listProviderSessionProjects"),
+      );
+
+  const listProjectFolders: ProjectStoreV2["Service"]["listProjectFolders"] = () =>
+    selectProjectFolders(undefined).pipe(NodeSqliteClient.readOnly, mapError("listProjectFolders"));
+
   const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] = (
     workspaceRoot,
   ) =>
@@ -277,7 +388,7 @@ export const make = Effect.gen(function* () {
         return yield* upsertRow({
           projectId: payload.projectId,
           title: payload.title,
-          hasCustomTitle: false,
+          hasCustomTitle: payload.title !== fileBasename(payload.workspaceRoot),
           workspaceRoot: payload.workspaceRoot,
           defaultModelSelection: payload.defaultModelSelection,
           defaultThreadEnvMode: payload.defaultThreadEnvMode ?? null,
@@ -330,6 +441,8 @@ export const make = Effect.gen(function* () {
     apply,
     get,
     list,
+    listProviderSessionProjects,
+    listProjectFolders,
     findActiveByWorkspaceRoot,
     getShell: Effect.fn("ProjectStoreV2.getShell")(function (projectId) {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));

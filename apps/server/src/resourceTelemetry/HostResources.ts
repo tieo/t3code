@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { HostPsiMetric, HostPsiSnapshot } from "@t3tools/contracts/environment";
 import {
   type HostDiskSnapshot,
   type HostPressure,
@@ -73,6 +74,7 @@ export const HostSystemProbes = Context.Reference<{
   readonly freemem: () => number;
   readonly loadavg: () => ReadonlyArray<number>;
   readonly availableParallelism: () => number;
+  readonly probeUiActive?: () => Promise<boolean>;
 }>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
   defaultValue: () => ({
     statfs: (path) => NodeFSP.statfs(path),
@@ -194,6 +196,60 @@ function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg6
   return value === undefined ? null : Number(value);
 }
 
+function parseProcPsiMetric(text: string): HostPsiMetric {
+  return {
+    some10: psiAverage(text, "some", "avg10") ?? 0,
+    full10: psiAverage(text, "full", "avg10") ?? 0,
+  };
+}
+
+function parseProcMemAvailableBytes(meminfo: string): number | null {
+  const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+  if (available === undefined) return null;
+  const bytes = Number(available) * 1024;
+  return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+}
+
+const DESKTOP_UI_IDLE_THRESHOLD_MS = 5 * 60 * 1000;
+
+function isLinuxDesktopEnvironment(env: Readonly<Record<string, string | undefined>>): boolean {
+  const sessionType = env.XDG_SESSION_TYPE?.trim().toLowerCase();
+  if (sessionType === "wayland" || sessionType === "x11") return true;
+  return Boolean(
+    env.WAYLAND_DISPLAY?.trim() || env.DISPLAY?.trim() || env.XDG_CURRENT_DESKTOP?.trim(),
+  );
+}
+
+function parseSystemdSeatActiveSession(seatText: string): string | null {
+  const active = /^ACTIVE=([^\s]+)$/m.exec(seatText)?.[1]?.trim();
+  return active && /^[A-Za-z0-9._-]+$/.test(active) ? active : null;
+}
+
+export function parseSystemdSessionUiActive(
+  sessionText: string,
+  nowMs: number,
+  idleThresholdMs: number = DESKTOP_UI_IDLE_THRESHOLD_MS,
+): boolean {
+  if (!sessionText.trim()) return false;
+  const field = (key: string) =>
+    new RegExp(`^${key}=([^\\r\\n]*)$`, "m").exec(sessionText)?.[1]?.trim();
+  const type = field("TYPE")?.toLowerCase();
+  if (type !== "wayland" && type !== "x11") return false;
+  if (field("STATE")?.toLowerCase() !== "active") return false;
+  if (field("REMOTE") === "1") return false;
+  const locked = field("LOCKED_HINT")?.toLowerCase();
+  if (locked === "1" || locked === "yes" || locked === "true") return false;
+  const idleHint = field("IDLE_HINT")?.toLowerCase();
+  if (idleHint === "1" || idleHint === "yes" || idleHint === "true") {
+    const idleSinceRaw = field("IDLE_SINCE_HINT");
+    const idleSinceUsec = idleSinceRaw ? Number(idleSinceRaw) : 0;
+    if (!Number.isFinite(idleSinceUsec) || idleSinceUsec <= 0) return false;
+    const idleMs = nowMs - Math.floor(idleSinceUsec / 1000);
+    if (idleMs >= idleThresholdMs) return false;
+  }
+  return true;
+}
+
 export interface PressureSample {
   /** Linux PSI avg10 percentages for memory: the host's, or the server cgroup's without the slice. */
   readonly memorySome: number | null;
@@ -206,6 +262,8 @@ export interface PressureSample {
   /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
   readonly cpuSome: number | null;
   readonly ioFull: number | null;
+  /** The agents slice's own io stalls; other services' disk waits do not slow the agents. */
+  readonly agentsIoFull: number | null;
   /** One-minute load average per CPU, where PSI is missing. */
   readonly loadPerCpu: number | null;
   /** Share of CPU time idle since the previous sample. */
@@ -277,6 +335,22 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
  * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so it counts
  * only while memory is short. An unreadable kind keeps its level.
  */
+/**
+ * Why a raised memory level is raised: a healthy share gates the host terms off, so only the
+ * agents slice raised it; otherwise the host shortage (or macOS pressure level) did.
+ */
+export function memoryCauseForLevel(
+  level: HostPressureLevel,
+  sample: PressureSample,
+): "host-shortage" | "agents-slice" | undefined {
+  if (level === "none") return undefined;
+  return sample.memoryAvailableShare !== null &&
+    sample.memoryAvailableShare >= SHORT_MEMORY_SHARE &&
+    sample.darwinMemoryLevel === null
+    ? "agents-slice"
+    : "host-shortage";
+}
+
 export function nextPressureLevels(
   previous: PressureLevels,
   sample: PressureSample,
@@ -317,7 +391,8 @@ export function nextPressureLevels(
             sample.cpuIdle,
           )
         : previous.cpu;
-  const io = sample.ioFull === null ? previous.io : grade(previous.io, sample.ioFull, 10, 30);
+  const ioStall = sample.agentsIoFull ?? sample.ioFull;
+  const io = ioStall === null ? previous.io : grade(previous.io, ioStall, 10, 30);
   const disk =
     sample.diskFreeBytes === null || sample.diskTotalBytes === null
       ? previous.disk
@@ -1102,6 +1177,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       serverCgroupPath !== null
         ? yield* cgroupMemoryAvailableShare(serverCgroupPath, root)
         : { hasLimit: false, availableShare: null };
+    const agentsIoPsi =
+      agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/io.pressure`);
     const meminfo = linux ? yield* readFile("/proc/meminfo") : "";
     const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
     const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
@@ -1165,6 +1242,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       darwinMemoryLevel,
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
+      agentsIoFull: psiAverage(agentsIoPsi, "full", "avg60"),
       loadPerCpu,
       cpuIdle,
       diskFreeBytes: disk?.free ?? null,
@@ -1179,7 +1257,7 @@ const make = Effect.fn("makeHostResources")(function* () {
           ? counts.memory + 1
           : 0,
       cpu: cpuSome === null && (loadPerCpu === null || cpuIdle === null) ? counts.cpu + 1 : 0,
-      io: sample.ioFull === null ? counts.io + 1 : 0,
+      io: sample.ioFull === null && sample.agentsIoFull === null ? counts.io + 1 : 0,
       disk: disk === null ? counts.disk + 1 : 0,
     }));
     const graded = nextPressureLevels(previous, sample);
@@ -1288,8 +1366,10 @@ const make = Effect.fn("makeHostResources")(function* () {
               }),
             ),
           );
+    const memoryCause = memoryCauseForLevel(next.memory, sample);
     const pressure = {
       ...next,
+      ...(memoryCause === undefined ? {} : { memoryCause }),
       ...(macMemory
         ? {
             macOSMemory: warning
@@ -1351,10 +1431,25 @@ const make = Effect.fn("makeHostResources")(function* () {
     let totalMemoryBytes = probes.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
     let availableMemoryBytes = probes.freemem();
+    let psi: HostPsiSnapshot | undefined;
     if (platform === "linux") {
-      const meminfo = yield* readFile("/proc/meminfo");
-      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-      if (available) availableMemoryBytes = Number(available) * 1024;
+      const [meminfo, cpuPsiText, memoryPsiText, ioPsiText] = yield* Effect.all(
+        [
+          readFile("/proc/meminfo"),
+          readFile("/proc/pressure/cpu"),
+          readFile("/proc/pressure/memory"),
+          readFile("/proc/pressure/io"),
+        ],
+        { concurrency: "unbounded" },
+      );
+      availableMemoryBytes = parseProcMemAvailableBytes(meminfo) ?? availableMemoryBytes;
+      if (cpuPsiText !== "" || memoryPsiText !== "" || ioPsiText !== "") {
+        psi = {
+          cpu: parseProcPsiMetric(cpuPsiText),
+          memory: parseProcPsiMetric(memoryPsiText),
+          io: parseProcPsiMetric(ioPsiText),
+        };
+      }
     } else if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
@@ -1389,8 +1484,34 @@ const make = Effect.fn("makeHostResources")(function* () {
     }
     const { disk, disks } = yield* sampleDisks;
     yield* Ref.set(lastSnapshotCpu, cpu);
+    const sampledAt = DateTime.toEpochMillis(yield* DateTime.now);
+    let uiActive = false;
+    if (probes.probeUiActive) {
+      uiActive = yield* Effect.promise(() => probes.probeUiActive!().catch(() => false)).pipe(
+        Effect.timeoutOption("500 millis"),
+        Effect.map((result) => (result._tag === "Some" ? result.value : false)),
+      );
+    } else if (platform === "linux" && hostEnv.T3CODE_DESKTOP_AWAY_FILE) {
+      // A desktop policy can account for playback and screen locks absent from
+      // logind's session file. Only a recent Unix timestamp permits placement.
+      const marker = yield* readFile(hostEnv.T3CODE_DESKTOP_AWAY_FILE).pipe(
+        Effect.timeoutOption("500 millis"),
+      );
+      const awayAt = marker._tag === "Some" ? marker.value.trim() : "";
+      const age = sampledAt - Number(awayAt) * 1000;
+      uiActive = !/^\d+$/.test(awayAt) || age < 0 || age >= 90_000;
+    } else if (platform === "linux") {
+      const seatText = yield* readFile("/run/systemd/seats/seat0");
+      const activeSessionId = parseSystemdSeatActiveSession(seatText);
+      if (activeSessionId !== null) {
+        const sessionText = yield* readFile(`/run/systemd/sessions/${activeSessionId}`);
+        uiActive = parseSystemdSessionUiActive(sessionText, sampledAt);
+      } else if (seatText === "" && isLinuxDesktopEnvironment(hostEnv)) {
+        uiActive = true;
+      }
+    }
     return {
-      sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
+      sampledAt,
       cpuUtilization,
       cpuCount,
       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
@@ -1398,6 +1519,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
       ...(disks.length > 0 ? { disks } : {}),
+      ...(psi !== undefined ? { psi } : {}),
+      uiActive,
     };
   });
 

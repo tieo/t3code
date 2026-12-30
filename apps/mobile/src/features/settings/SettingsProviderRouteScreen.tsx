@@ -66,6 +66,7 @@ import {
   providerSignInKeyRow,
 } from "./ProviderFields";
 import { ProviderModelsRow } from "./ProviderModelsRow";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
@@ -495,6 +496,15 @@ function ProviderDetail(props: {
             onApply={(next) => void saveNow(next)}
           />
         )}
+        {provider?.unknownSince !== undefined ? (
+          <SettingsSection separated>
+            <Text className="px-2 text-sm text-foreground-muted">
+              {gt`Status unknown since ${{
+                time: formatMessageTimestamp(provider.unknownSince),
+              }}`}
+            </Text>
+          </SettingsSection>
+        ) : null}
         <ProviderModelsRow
           environment={environment}
           description={description}

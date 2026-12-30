@@ -1,5 +1,6 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
+import { DEFAULT_REASONING_CHOICES } from "@t3tools/client-runtime/contract-labels";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
@@ -196,6 +197,32 @@ const STREAMING_CHOICES: ReadonlyArray<{
 
 /** Null reuses the method last picked on the device. */
 const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
+// Only servers with thread auto-settlement store these, so other targets get the rest of a patch.
+const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
+  "sidebarAutoSettleOnMerge",
+  "sidebarAutoSettleAfterDays",
+  "autoResumeLimitedThreads",
+  "snoozeLimitedThreads",
+  "moveLimitedThreads",
+]);
+
+function planServerSettingsWrites(
+  targets: readonly ScopedMobileSettingsTarget[],
+  projectSelected: boolean,
+  patch: ServerSettingsPatch,
+) {
+  const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
+  const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
+  const othersPatch = Object.fromEntries(
+    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
+  ) as ServerSettingsPatch;
+  return [
+    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
+    ...(Object.keys(othersPatch).length > 0
+      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
+      : []),
+  ];
+}
 
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
@@ -508,6 +535,28 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     runtimeModeChoices,
                   )}
                 </SettingsSection>
+                {!projectSelected ? (
+                  <SettingsSection
+                    title={gt`Default reasoning level`}
+                    footer={managed("defaultReasoningLevel")}
+                    trailing={
+                      pendingWrites === 0 && isMixed("defaultReasoningLevel") ? (
+                        <MixedValuesLabel projectSelected={projectSelected} />
+                      ) : null
+                    }
+                  >
+                    {DEFAULT_REASONING_CHOICES.map(({ value, title }, index) => (
+                      <SettingsChoiceRow
+                        key={value}
+                        label={m(title)}
+                        selected={uniform("defaultReasoningLevel") === value}
+                        separated={index > 0}
+                        disabled={disabledFor("defaultReasoningLevel")}
+                        onPress={() => write({ defaultReasoningLevel: value })}
+                      />
+                    ))}
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection
                   separated
                   title={gt`Agents`}

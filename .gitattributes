@@ -9,3 +9,5 @@ packages/issue-tracker-linear/schema/** linguist-generated
 apps/server/schema/** linguist-generated
 **/*.graphql.ts linguist-generated
 packages/shared/src/htmlRender/assets.generated.ts linguist-generated
+# Unified diff context lines can consist of a single space.
+patches/react-native-webview@14.0.1.patch whitespace=-blank-at-eol

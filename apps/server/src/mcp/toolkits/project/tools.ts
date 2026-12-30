@@ -7,6 +7,7 @@ import {
   ThreadId,
   RunId,
   ProjectId,
+  PositiveInt,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -52,12 +53,15 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
+import { CheckoutRevision } from "../../../project/CheckoutRevision.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as AgentSessionImporter from "../../../project/AgentSessionImporter.ts";
+import { AgentSessionImportResult, AgentSessionScanResult } from "@t3tools/contracts/agentSessions";
 
 const shared = {
   success: Project,
@@ -77,6 +81,7 @@ const shared = {
  */
 const ProjectListRow = Schema.Struct({
   ...Project.fields,
+  checkoutReady: Schema.optional(Schema.Boolean),
   repositoryIdentity: Schema.optional(
     Schema.NullOr(RepositoryIdentity.mapFields(Struct.mapPick(["locator"], Schema.optional))),
   ),
@@ -94,11 +99,18 @@ const ProjectListRow = Schema.Struct({
 export type ProjectListRow = typeof ProjectListRow.Type;
 const ProjectListTool = Tool.make("t3_project_list", {
   ...shared,
+  dependencies: [...shared.dependencies, GitVcsDriver.GitVcsDriver],
   description: "List projects. Pages can shift.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
+    checkout: Schema.optional(
+      Schema.Struct({
+        repositoryKey: RepositoryIdentity.fields.canonicalKey,
+        revision: CheckoutRevision,
+      }),
+    ).annotateKey({ peerProtocol: true }),
   }),
   success: Schema.Struct({
     projects: Schema.Array(ProjectListRow),
@@ -194,6 +206,36 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
     ),
   }),
 ]);
+const ProjectImportSessionsTool = Tool.make("t3_project_import_sessions", {
+  ...shared,
+  description:
+    "Import this machine's recent provider sessions (Claude Code, Codex and others) whose folder is the project's into threads, as the app's import does. Already imported sessions are skipped. `includeOlder` takes sessions of any age; each call imports one bounded batch, so call again until it imports none. With `dryRun`, `workspaceRoot` instead of `projectId` counts a folder that has no project. `top` takes, in one call, only the conversations with the most messages the person typed, until the project holds that many imported sessions. `folders` imports sessions from other checkouts of the project's repository instead of its own folder, each thread working in its checkout.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
+    workspaceRoot: Schema.optional(TrimmedNonEmptyString),
+    includeOlder: Schema.optional(Schema.Boolean),
+    dryRun: Schema.optional(Schema.Boolean),
+    top: Schema.optional(PositiveInt),
+    folders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  }),
+  success: AgentSessionImportResult,
+  dependencies: [...shared.dependencies, AgentSessionImporter.AgentSessionImporter],
+})
+  .annotate(Tool.Idempotent, true)
+  // `t3 project import-sessions` drives it; agents run that command rather than carry the tool.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+const ProjectScanSessionsTool = Tool.make("t3_project_scan_sessions", {
+  ...shared,
+  description:
+    "The folders this machine's provider sessions ran in, as the app's import lists them, each with its project when it has one.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: AgentSessionScanResult,
+  dependencies: [...shared.dependencies, AgentSessionImporter.AgentSessionImporter],
+})
+  .annotate(Tool.Readonly, true)
+  // `t3 project import-sessions --all` drives it.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
@@ -243,6 +285,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    requiredCheckoutRevision: Schema.optional(CheckoutRevision).annotateKey({ peerProtocol: true }),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   }),
@@ -254,6 +297,8 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
     next: Schema.optional(Schema.String),
+    /** Set when placement put the thread on another environment; absent means this one. */
+    environmentId: Schema.optional(OrchestratorMcpEnvironmentTarget),
   }),
   dependencies: [
     ...shared.dependencies,
@@ -299,6 +344,8 @@ export const ProjectToolkit = Toolkit.make(
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,
+  ProjectImportSessionsTool,
+  ProjectScanSessionsTool,
   ProjectUpdateTool,
   ProjectDeleteTool,
   ProjectCloneTool,

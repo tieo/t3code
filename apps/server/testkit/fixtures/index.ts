@@ -262,6 +262,7 @@ import {
   type OrchestratorReplayFixture,
   WORKSPACE_NEVER_POLICY,
 } from "./shared.ts";
+import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 
 export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixture> = [
   {
@@ -1331,6 +1332,7 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: {
           instanceId: OPENCODE2_MODEL_SELECTION.instanceId,
           model: "openrouter/deepseek/deepseek-v4-flash",
+          options: [{ id: "variant", value: DEFAULT_VARIANT_CHOICE_ID }],
         },
         assertOutput: assertOpenCode2NestedBackgroundOutput,
       },
@@ -1391,6 +1393,7 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: {
           instanceId: OPENCODE2_MODEL_SELECTION.instanceId,
           model: "openrouter/deepseek/deepseek-v4-flash",
+          options: [{ id: "variant", value: DEFAULT_VARIANT_CHOICE_ID }],
         },
         assertOutput,
       },

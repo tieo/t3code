@@ -99,13 +99,23 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as ServerHttp from "../src/http.ts";
+import * as WebPush from "../src/webPush/WebPush.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as ShellThreadReads from "../src/orchestration-v2/ShellThreadReads.ts";
+import * as LinkerInbound from "../src/peer/LinkerInbound.ts";
+import * as PeerEnvironmentForward from "../src/peer/PeerEnvironmentForward.ts";
+import * as ThreadPull from "../src/peer/handoff/ThreadPull.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
+import * as PersonalSettings from "../src/personalSettings/PersonalSettings.ts";
+import { PersonalSettingsSync } from "../src/personalSettings/PersonalSettingsSync.ts";
+import * as SessionEditor from "../src/sessionEditor/SessionEditor.ts";
+import * as SessionEditorPending from "../src/sessionEditor/SessionEditorPending.ts";
+import { TextGeneration } from "../src/textGeneration/TextGeneration.ts";
 import * as PullRequestHttp from "../src/pullRequest/http.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
@@ -183,6 +193,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
+  acceptRequestAck: true,
 } satisfies Required<
   Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
 >;
@@ -948,7 +959,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       } satisfies PullRequestDiffResult;
       const reviewDiffFixture = makeReviewDiffPreviewFixture(BENCH_WORKSPACE_ROOT);
 
-      const layerAllServices = makeWireBenchmarkServicesLayer({
+      const layerBaseServices = makeWireBenchmarkServicesLayer({
         mode,
         sessionSubject,
         terminalCwd,
@@ -971,6 +982,18 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         fixedTime: FIXED_TIME,
       });
 
+      const layerAllServices = Layer.mergeAll(
+        Layer.mock(SessionEditor.SessionEditor)({}),
+        Layer.mock(SessionEditorPending.SessionEditorPending)({}),
+        Layer.mock(WebPush.WebPush)({}),
+        Layer.mock(LinkerInbound.LinkerInbound)({}),
+        Layer.mock(PeerEnvironmentForward.PeerEnvironmentForward)({}),
+        Layer.mock(ThreadPull.ThreadPull)({}),
+        Layer.mock(PersonalSettings.PersonalSettings)({}),
+        Layer.mock(TextGeneration)({}),
+        Layer.mock(PersonalSettingsSync)({ status: Effect.succeed([]) }),
+        ShellThreadReads.layer,
+      ).pipe(Layer.provideMerge(layerBaseServices));
       class BenchmarkHttpApi extends HttpApi.make("environment")
         .add(EnvironmentHttpApi.groups.orchestration)
         .add(EnvironmentHttpApi.groups.pullRequests) {}
@@ -2062,7 +2085,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       assert.deepEqual(
         idleItems.map((item) => item.kind),
-        ["synchronized"],
+        ["accepted", "synchronized"],
       );
       yield* wsIdleResume.recorder.awaitFlushed;
       scenarios.push(

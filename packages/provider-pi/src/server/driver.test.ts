@@ -194,41 +194,43 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     }),
   );
 
-  it.effect("limits discovered thinking defaults to the known active model", () =>
-    Effect.gen(function* () {
-      const { spawner } = yield* makePiSpawner({
-        state: {
-          thinkingLevel: "high",
-          model: { provider: "test", id: "model" },
-        },
-        models: [
-          { provider: "test", id: "model", reasoning: true },
-          { provider: "other", id: "model", reasoning: true },
-          { provider: "test", id: "other", reasoning: true },
-        ],
-      });
-      const instance = yield* create().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
-      yield* instance.snapshot.refresh;
-      const snapshot = yield* instance.snapshot.getSnapshot;
-      assert.deepEqual(
-        snapshot.models.map((model) => [
-          model.slug,
-          (model.capabilities?.optionDescriptors ?? []).flatMap((descriptor) =>
-            descriptor.type === "select"
-              ? descriptor.options.filter((option) => option.isDefault).map((option) => option.id)
-              : [],
-          ),
-        ]),
-        [
-          ["default", ["high"]],
-          ["test/model", ["high"]],
-          ["other/model", []],
-          ["test/other", []],
-        ],
-      );
-    }),
+  it.effect.each([true])(
+    "starts every reasoning model on the server-wide default level, not Pi's own, known=%s",
+    (known) =>
+      Effect.gen(function* () {
+        const { spawner } = yield* makePiSpawner({
+          state: {
+            thinkingLevel: "high",
+            ...(known ? { model: { provider: "test", id: "model" } } : {}),
+          },
+          models: [
+            { provider: "test", id: "model", reasoning: true },
+            { provider: "other", id: "model", reasoning: true },
+            { provider: "test", id: "other", reasoning: true },
+          ],
+        });
+        const instance = yield* create().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        yield* instance.snapshot.refresh;
+        const snapshot = yield* instance.snapshot.getSnapshot;
+        assert.deepEqual(
+          snapshot.models.map((model) => [
+            model.slug,
+            (model.capabilities?.optionDescriptors ?? []).flatMap((descriptor) =>
+              descriptor.type === "select"
+                ? descriptor.options.filter((option) => option.isDefault).map((option) => option.id)
+                : [],
+            ),
+          ]),
+          [
+            ["default", known ? ["medium"] : []],
+            ["test/model", ["medium"]],
+            ["other/model", ["medium"]],
+            ["test/other", ["medium"]],
+          ],
+        );
+      }),
   );
 });
 

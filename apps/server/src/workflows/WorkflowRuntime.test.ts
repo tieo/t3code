@@ -26,7 +26,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
-import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/193_WorkflowStepMessage.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -591,10 +591,23 @@ it.effect("with no engine up, a change still keeps a version a waiting run needs
       yield* waitForProblem(workflows, (text) => text?.includes("engine did not start") === true);
       yield* fileSystem.writeFileString(at("hold.ts"), greet("bye").replace('"greet"', '"bye"'));
       yield* Queue.offer(changed, { _tag: "Update", path: at("hold.ts") });
+      // Wait for the reload while the engine is still down, then wait for recovery before signaling.
+      yield* waitForProblem(
+        workflows,
+        (text) =>
+          text?.includes("hold@1 is no longer defined") === true &&
+          text.includes("engine did not start"),
+      );
+      const down = yield* workflows
+        .signal({ runId: held.runId, wait: "go" }, "go on", { id: "s0" })
+        .pipe(Effect.flip);
+      assert.include(down.message, "engine did not start");
       failing = false;
       yield* waitForProblem(
         workflows,
-        (text) => text?.includes("hold@1 is no longer defined") === true,
+        (text) =>
+          text?.includes("hold@1 is no longer defined") === true &&
+          !text.includes("engine did not start"),
       );
       yield* workflows.signal({ runId: held.runId, wait: "go" }, "go on", { id: "s1" });
       assert.equal(

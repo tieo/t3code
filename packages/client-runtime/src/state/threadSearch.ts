@@ -190,36 +190,48 @@ type MovableThread = Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
 export function filterWithoutMovedCopies<T extends MovableThread>(
   threads: ReadonlyArray<T>,
   keep: (thread: T) => boolean,
+  options?: { readonly allowDeparted?: (thread: T) => boolean; readonly exactThreadId?: string },
 ): T[] {
   const copies = new Set<string>();
   const kept = threads.filter((thread) => {
     if (thread.movedFrom !== undefined) copies.add(threadKey(thread.movedFrom));
-    return thread.handoff?.state !== "departed" && keep(thread);
+    return (
+      (thread.handoff?.state !== "departed" || options?.allowDeparted?.(thread)) && keep(thread)
+    );
   });
   if (copies.size === 0) return kept;
   return kept.filter(
     (thread) =>
+      thread.id === options?.exactThreadId ||
       !copies.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
   );
 }
 
 /**
- * Filters a thread list to top-level searchable conversations: excludes archived
- * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
- * steps, and departed handoff copies.
+ * A moved copy remains reachable by exact ID. Lists that already removed copies
+ * with a visible continuation can also match the remaining copies by title.
  */
 export function filterSearchableThreads<
   T extends MovableThread &
     Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
+      readonly title?: string;
       readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
     },
->(threads: ReadonlyArray<T>): T[] {
+>(threads: ReadonlyArray<T>, visibleListQuery?: string, exactThreadId?: string): T[] {
   return filterWithoutMovedCopies(
     threads,
     (thread) =>
       thread.archivedAt === null &&
       thread.delegatedFrom == null &&
       isListedThreadLineage(thread.lineage),
+    {
+      ...(exactThreadId === undefined ? {} : { exactThreadId }),
+      allowDeparted: (thread) =>
+        thread.id === exactThreadId ||
+        (visibleListQuery !== undefined &&
+          thread.title !== undefined &&
+          threadTitleMatchesQuery(thread.title, visibleListQuery)),
+    },
   );
 }
 

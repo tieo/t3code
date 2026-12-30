@@ -2,7 +2,10 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  getThreadListOrderedSection,
+  threadAttentionMove,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -245,7 +248,11 @@ async function runUndoPlan(
               threadEnvironment.snooze,
               {
                 environmentId: thread.environmentId,
-                input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+                input: {
+                  threadId: thread.id,
+                  snoozedUntil: step.snoozedUntil,
+                  snoozeReason: "user",
+                },
               },
               { reportFailure: false },
             ),
@@ -475,7 +482,14 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.snooze,
-      { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
+      {
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.id,
+          snoozedUntil,
+          snoozeReason: "user",
+        },
+      },
       { reportFailure: false },
     );
     if (result._tag === "Failure") {
@@ -707,6 +721,15 @@ export async function renameThread(input: Thread) {
       failureText(result.cause, m(msg("The thread could not be renamed."))),
     );
   }
+}
+
+export function moveThreadAttention(thread: Thread) {
+  const attentionMove = threadAttentionMove(thread);
+  if (!attentionMove) return;
+  void runAtomCommand(appAtomRegistry, threadEnvironment.updateMetadata, {
+    environmentId: thread.environmentId,
+    input: { threadId: thread.id, attentionMove },
+  });
 }
 
 export function markThreadUnread(thread: Thread) {
@@ -1104,7 +1127,14 @@ export async function snoozeThreads(
         const result = await runAtomCommand(
           appAtomRegistry,
           threadEnvironment.snooze,
-          { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
+          {
+            environmentId: thread.environmentId,
+            input: {
+              threadId: thread.id,
+              snoozedUntil,
+              snoozeReason: "user",
+            },
+          },
           { reportFailure: false },
         );
         if (result._tag === "Failure") {

@@ -1,0 +1,7 @@
+provider_setup:
+  installation:
+    expectation: Offer installation when the provider publishes a supported installer for the host and the instance uses the default executable.
+  sign_in:
+    expectation: Offer the provider's terminal sign-in command when the instance requires manual sign-in.
+  native_mcp_servers:
+    expectation: Offer the native server switch when the provider adapter can leave that copy out of its sessions.

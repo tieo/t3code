@@ -579,6 +579,119 @@ describe("threadHistoryPaging", () => {
     );
   });
 
+  it("retains a failed run's human prompt when its only assistant reply is still streaming", () => {
+    const failedRun = RunId.make("run-failed-prompt");
+    const base = makeProjection([]);
+    const prompt = {
+      id: MessageId.make("prompt-failed-1"),
+      threadId: THREAD,
+      runId: failedRun,
+      nodeId: null,
+      role: "user" as const,
+      text: "just use the real fridge wtf?",
+      attachments: [],
+      streaming: false,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const streamingReply = {
+      id: MessageId.make("reply-streaming-1"),
+      threadId: THREAD,
+      runId: failedRun,
+      nodeId: null,
+      role: "assistant" as const,
+      text: "",
+      attachments: [],
+      streaming: true,
+      createdBy: "agent" as const,
+      creationSource: "provider" as const,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const run = {
+      id: failedRun,
+      threadId: THREAD,
+      ordinal: 128,
+      status: "failed" as const,
+      userMessageId: prompt.id,
+      requestedAt: NOW,
+      completedAt: NOW,
+    };
+    const laterRun = {
+      id: RunId.make("run-after-failure"),
+      threadId: THREAD,
+      ordinal: 129,
+      status: "completed" as const,
+      userMessageId: MessageId.make("prompt-after-1"),
+      requestedAt: NOW,
+      completedAt: NOW,
+    };
+    const withStreaming = {
+      ...base,
+      runs: [run, laterRun],
+      messages: [prompt, streamingReply],
+    } as unknown as typeof base;
+    const boundedStreaming = buildBoundedThreadProjection({
+      projection: withStreaming,
+      snapshotSequence: 9,
+    });
+    expect(boundedStreaming.projection.messages.map((message) => String(message.id))).toContain(
+      "prompt-failed-1",
+    );
+
+    const finishedReply = { ...streamingReply, text: "done", streaming: false };
+    const withFinished = {
+      ...base,
+      runs: [run, laterRun],
+      messages: [prompt, finishedReply],
+    } as unknown as typeof base;
+    const boundedFinished = buildBoundedThreadProjection({
+      projection: withFinished,
+      snapshotSequence: 9,
+    });
+    expect(boundedFinished.projection.messages.map((message) => String(message.id))).not.toContain(
+      "prompt-failed-1",
+    );
+
+    // state:svc.scale=one,typical
+    const bulkPrompts = [0, 1, 2].map((index) => ({
+      id: MessageId.make(`prompt-failed-bulk-${index}`),
+      threadId: THREAD,
+      runId: RunId.make(`run-failed-bulk-${index}`),
+      nodeId: null,
+      role: "user" as const,
+      text: `bulk prompt ${index}`,
+      attachments: [],
+      streaming: false,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      createdAt: NOW,
+      updatedAt: NOW,
+    }));
+    const bulkRuns = bulkPrompts.map((bulkPrompt, index) => ({
+      id: bulkPrompt.runId,
+      threadId: THREAD,
+      ordinal: 200 + index,
+      status: "failed" as const,
+      userMessageId: bulkPrompt.id,
+      requestedAt: NOW,
+      completedAt: NOW,
+    }));
+    const boundedBulk = buildBoundedThreadProjection({
+      projection: {
+        ...base,
+        runs: [run, laterRun, ...bulkRuns],
+        messages: [prompt, streamingReply, ...bulkPrompts],
+      } as unknown as typeof base,
+      snapshotSequence: 9,
+    });
+    expect(boundedBulk.projection.messages.map((message) => String(message.id))).toEqual(
+      expect.arrayContaining(bulkPrompts.map((bulkPrompt) => String(bulkPrompt.id))),
+    );
+  });
+
   it("omits historical control details that remain available from history items", () => {
     const projection = makeProjection(Array.from({ length: 200 }, (_, index) => makeRow(index)));
     const populated = {

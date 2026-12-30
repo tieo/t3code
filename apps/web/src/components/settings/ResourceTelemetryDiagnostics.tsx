@@ -959,7 +959,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not confirm signal`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, messages) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? messages(msg("Try again.")))
               : gt`Failed to send ${{ signal }}.`,
         });
         return;
@@ -1011,7 +1011,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not send ${{ signal }}`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, messages) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? messages(msg("Try again.")))
               : gt`Failed to send ${{ signal }}.`,
         });
       })
@@ -1046,7 +1046,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not restart resource monitor`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, messages) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? messages(msg("Try again.")))
               : gt`The resource monitor retry failed.`,
         });
       })

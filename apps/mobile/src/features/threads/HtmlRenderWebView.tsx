@@ -9,8 +9,10 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  htmlRenderNativeZoomScript,
   readHtmlRenderSelection,
   htmlRenderFileName,
+  DECISION_PREVIEW_MAX_HEIGHT,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -44,7 +46,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
 const ROW_BOTTOM_MARGIN = 8;
-const ACTION_ROW_HEIGHT = 32;
+const ACTION_ROW_HEIGHT = Platform.OS === "android" ? 48 : 32;
 const FULL_SCREEN_GUTTER = 16;
 
 export function htmlRenderRowHeight(frameHeight: number) {
@@ -52,10 +54,11 @@ export function htmlRenderRowHeight(frameHeight: number) {
 }
 
 export function useHtmlRenderTheme() {
-  const { themeId, themeAppearance, themeVariables, systemColorsActive } =
+  const { customThemes, themeId, themeAppearance, themeVariables, systemColorsActive } =
     useAppearancePreferences();
   return mobileHtmlRenderTheme({
     themeId,
+    customThemes,
     appearance: themeAppearance,
     variables: themeVariables,
     systemColors: systemColorsActive,
@@ -70,8 +73,6 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
 }
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
-
-const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
 
 type Overflow = { readonly x: boolean; readonly y: boolean };
 
@@ -117,6 +118,7 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
+  readonly decision?: boolean;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -186,9 +188,8 @@ export function HtmlRenderWebView(props: {
         showsHorizontalScrollIndicator={!props.nested}
         scrollEnabled={scrollable}
         decelerationRate={webViewDecelerationRate}
-        // Android's patched WebView always keeps horizontal drags. Only pages
-        // with vertical overflow hold vertical drags until they reach an edge.
-        nestedScrollEnabled={props.nested && overflow.y}
+        // A decision's answers sit beneath the preview, even when an iframe can scroll.
+        nestedScrollEnabled={props.nested && !props.decision && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
         // iOS asks about subframes too, and the default list cancels srcdoc iframes.
         originWhitelist={["http://*", "https://*", "about:srcdoc"]}
@@ -214,9 +215,9 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          (props.nested ? OVERFLOW_SCRIPT : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
-          HTML_RENDER_NATIVE_SELECTION_SCRIPT
+          HTML_RENDER_NATIVE_SELECTION_SCRIPT +
+          htmlRenderNativeZoomScript(gt`Move`, props.nested)
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
@@ -285,19 +286,42 @@ function NewSessionListener(props: {
   return null;
 }
 
+export function QuestionVisual(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly render: HtmlRenderReference;
+}) {
+  const [width, setWidth] = useState(0);
+  return (
+    <View onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}>
+      {width > 0 ? (
+        <ThreadHtmlRender
+          key={props.render.attachmentId}
+          {...props}
+          citeItemId={undefined}
+          decision
+          frameWidth={width}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 export function ThreadHtmlRender(props: {
+  readonly decision?: boolean;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly citeItemId: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
-  readonly iconColor: ColorValue;
+  readonly iconColor?: ColorValue;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, props.frameWidth);
+  const measured = htmlRenderFrameHeight(props.render, props.frameWidth);
+  const height = props.decision ? Math.min(DECISION_PREVIEW_MAX_HEIGHT, measured) : measured;
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -340,8 +364,8 @@ export function ThreadHtmlRender(props: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Open ${{ title }}`}
-            hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+            hitSlop={Platform.OS === "android" ? 0 : 8}
+            className="items-center justify-center android:size-[48px]"
             onPress={() =>
               navigation.navigate("ThreadAttachment", {
                 environmentId: String(props.environmentId),
@@ -355,12 +379,15 @@ export function ThreadHtmlRender(props: {
               })
             }
           >
-            <SymbolView
-              name="arrow.up.left.and.arrow.down.right"
-              size={12}
-              tintColor={props.iconColor}
-              type="monochrome"
-            />
+            <View className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80 android:size-10">
+              <SymbolView
+                name="arrow.up.left.and.arrow.down.right"
+                size={Platform.OS === "android" ? 20 : 12}
+                tintColor={props.iconColor}
+                tintColorClassName={props.iconColor ? undefined : "accent-icon-subtle"}
+                type="monochrome"
+              />
+            </View>
           </Pressable>
         ) : null}
       </View>
@@ -372,6 +399,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             onCite={props.onCite}
             nested
+            decision={props.decision === true}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

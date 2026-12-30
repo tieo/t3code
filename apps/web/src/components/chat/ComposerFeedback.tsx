@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   codexFeedbackNotice,
   type CodexFeedbackSubmission,
@@ -41,7 +42,7 @@ export function feedbackBannerItem(
                 type: "error",
                 title: resolve(msg("Could not copy thread ID")),
                 description:
-                  error instanceof Error ? error.message : resolve(msg("An error occurred.")),
+                  thrownErrorMessage(error, resolve) ?? resolve(msg("An error occurred.")),
               });
             });
           }}

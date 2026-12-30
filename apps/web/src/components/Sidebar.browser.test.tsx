@@ -46,7 +46,7 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentIdentities, useHostFilterOptions } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -55,8 +55,8 @@ import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
-import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
+import { sidebarLayoutCardHeightRem, SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -249,7 +249,7 @@ it("keeps unrelated projects filtered out when a thread outside the filter opens
   stack.defer(() => useUiStateStore.setState(ui, true));
   const [filtered, opened, unrelated] = [project("web"), project("api"), project("docs")];
   useUiStateStore.setState({
-    sidebarProjectScopeKeys: [`local:${filtered.workspaceRoot}`],
+    sidebarHiddenProjectKeys: [`local:${opened.workspaceRoot}`, `local:${unrelated.workspaceRoot}`],
     sidebarExcludedEnvironmentIds: [],
   });
   const openedThread = threadShell(opened.id, 1);
@@ -281,12 +281,80 @@ it("keeps unrelated projects filtered out when a thread outside the filter opens
   });
   await screen.rerender(sidebar());
   await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
-  expect(useUiStateStore.getState().sidebarProjectScopeKeys).not.toEqual([]);
+  expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toContain(
+    `local:${unrelated.workspaceRoot}`,
+  );
   await expect.element(screen.getByText("Thread 2")).not.toBeInTheDocument();
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
+  it("scrolls the thread a numbered jump opens into view", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const activeProject = project("active");
+    const threads = Array.from({ length: 40 }, (_, index) => ({
+      ...threadShell(activeProject.id, index),
+      activeOrderKey: `a${String(index).padStart(2, "0")}`,
+    }));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReset();
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <div className="flex h-[400px] w-64 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/local/thread-39"] }),
+      disableGlobalCatchBoundary: true,
+    });
+    await using screen = await render(
+      <I18nProvider>
+        <RouterProvider router={router} />
+      </I18nProvider>,
+      { router: false },
+    );
+    const current = () =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row][aria-current="page"]');
+    // The open thread sits at the bottom, so the first row is scrolled out of view.
+    await expect.poll(() => current()?.textContent ?? "").toContain("Thread 39");
+    const inView = (row: HTMLElement | null) => {
+      const viewport = row?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      if (!row || !viewport) return false;
+      const box = row.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      return box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1;
+    };
+    await expect.poll(() => inView(current())).toBe(true);
+
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await expect.poll(() => current()?.textContent ?? "").toContain("Thread 0");
+    await expect.poll(() => inView(current())).toBe(true);
+
+    // A jump to the thread already open, scrolled away, still brings it back into view.
+    const viewport = current()!.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    viewport.scrollTop = viewport.scrollHeight;
+    await expect.poll(() => inView(current())).toBe(false);
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await expect.poll(() => inView(current())).toBe(true);
+  });
+
   it("numbers the unsent draft at the top before the threads below it", async () => {
     const initial = useComposerDraftStore.getState();
     using stack = new DisposableStack();
@@ -353,6 +421,14 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
     id: ThreadId.make(`thread-${index}`),
     projectId,
     title: `Thread ${index}`,
+  });
+}
+
+function mountedSidebarRow(container: HTMLElement, key: string) {
+  return vi.waitFor(() => {
+    const row = container.querySelector<HTMLElement>(`[data-sidebar-row="${key}"]`);
+    if (!row) throw new Error(`Waiting for sidebar row ${key}`);
+    return row;
   });
 }
 
@@ -425,6 +501,8 @@ describe("sidebar render isolation", () => {
     expect(rowRenders() - beforeHold, "rows without a jump hint re-rendered").toBe(2);
     const beforeRelease = rowRenders();
     await userEvent.keyboard(`{/${modifier}}`);
+    // Rows the virtual list renders on its own frames after the release must not bring labels back.
+    await act(() => vi.advanceTimersByTime(100));
     expect(rowRenders()).toBeGreaterThan(beforeRelease);
     expect(jumpLabelsSince(beforeRelease)).toEqual([]);
   });
@@ -489,9 +567,9 @@ describe("sidebar render isolation", () => {
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarProjectSortOrder: "manual" });
 
-    const previousScopeKeys = useUiStateStore.getState().sidebarProjectScopeKeys;
-    useUiStateStore.getState().setSidebarProjectScopeKeys([]);
-    stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys(previousScopeKeys));
+    const previousHiddenKeys = useUiStateStore.getState().sidebarHiddenProjectKeys;
+    useUiStateStore.getState().setSidebarHiddenProjectKeys([]);
+    stack.defer(() => useUiStateStore.getState().setSidebarHiddenProjectKeys(previousHiddenKeys));
 
     const projects = Array.from({ length: 120 }, (_, index) =>
       project(`project-${String(index).padStart(3, "0")}`),
@@ -608,34 +686,37 @@ describe("sidebar render isolation", () => {
     ).toBe(false);
 
     // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
+    const allProjectKeys = projects.map((item) => `local:${item.workspaceRoot}`);
     const beforeSearch = rowRenders();
     await userEvent.type(searchInput, "project-095");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    const projectOption = page.getByRole("listbox").getByText("project-095");
+    await expect.element(projectOption).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
-    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-      "local:/projects/project-095",
-    ]);
+    expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toEqual(
+      allProjectKeys.filter((key) => key !== "local:/projects/project-095"),
+    );
 
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(projectOption).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await userEvent.type(reopenedSearch, "project-001");
     await expect.element(page.getByText("project-001")).toBeVisible();
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(projectOption).toBeVisible();
 
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>
-      expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
-        "local:/projects/project-095",
-        "local:/projects/project-096",
-      ]),
+      expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toEqual(
+        allProjectKeys.filter(
+          (key) => key !== "local:/projects/project-095" && key !== "local:/projects/project-096",
+        ),
+      ),
     );
     await expect.element(reopenedSearch).toBeVisible();
   });
@@ -712,18 +793,18 @@ describe("sidebar render isolation", () => {
         router: false,
       },
     );
-    const row = (index: number) =>
-      page.elementLocator(screen.container.querySelector(`[data-sidebar-row="${keys[index]}"]`)!);
+    const row = async (index: number) =>
+      page.elementLocator(await mountedSidebarRow(screen.container, keys[index]!));
     const unaffectedRowRenders = () =>
       vi.mocked(useThreadRunningTerminalIds).mock.calls.filter(([ref]) => {
         return ref.threadId === threads[2]!.id || ref.threadId === threads[3]!.id;
       }).length;
-    await expect.element(row(0)).toHaveAttribute("aria-current", "page");
+    await expect.element(await row(0)).toHaveAttribute("aria-current", "page");
     const beforeSwitch = unaffectedRowRenders();
     expect(beforeSwitch).toBeGreaterThan(0);
 
     await userEvent.click(screen.getByText("Thread 1", { exact: true }));
-    await expect.element(row(1)).toHaveAttribute("aria-current", "page");
+    await expect.element(await row(1)).toHaveAttribute("aria-current", "page");
     expect(unaffectedRowRenders() - beforeSwitch, "unaffected row renders").toBe(0);
 
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
@@ -734,12 +815,14 @@ describe("sidebar render isolation", () => {
     expect(router.state.location.pathname).toBe("/local/thread-1");
 
     await act(() => selection.clearSelection());
-    await userEvent.click(row(1).getByRole("button", { name: "Settle thread", exact: true }));
+    await userEvent.click(
+      (await row(1)).getByRole("button", { name: "Settle thread", exact: true }),
+    );
     expect(settle).toHaveBeenCalledExactlyOnceWith({
       environmentId: settledThread.environmentId,
       input: { threadId: settledThread.id },
     });
-    await expect.element(row(2)).toHaveAttribute("aria-current", "page");
+    await expect.element(await row(2)).toHaveAttribute("aria-current", "page");
   });
 
   it("only re-renders the search results whose highlight changes", async () => {
@@ -846,7 +929,7 @@ describe("sidebar settle sweep", () => {
     );
     const rowAt = (index: number) =>
       screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[index]}"]`)!;
-    await expect.element(page.elementLocator(rowAt(3))).toBeInTheDocument();
+    await mountedSidebarRow(screen.container, keys[3]!);
     const button = rowAt(0).querySelector<HTMLElement>('button[aria-label="Settle thread"]')!;
     const start = button.getBoundingClientRect();
     const outsideX = rowAt(0).getBoundingClientRect().right + 400;
@@ -906,17 +989,21 @@ describe("sidebar thread click", () => {
     );
     const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
 
-    const openRow = screen.getByText("Thread 0").first().element();
+    const openRow = screen.getByText("Thread 0").first();
+    await expect.element(openRow).toBeVisible();
     await act(() => {
-      openRow.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }),
-      );
+      openRow
+        .element()
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
     });
     expect(navigate).not.toHaveBeenCalled();
 
-    const row = screen.getByText("Thread 1").first().element();
+    const row = screen.getByText("Thread 1").first();
+    await expect.element(row).toBeVisible();
     await act(() => {
-      row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
+      row
+        .element()
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
     });
 
     expect(navigate).toHaveBeenCalledWith(
@@ -1038,9 +1125,7 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
+    const shelf = await mountedSidebarRow(screen.container, "shelf:settled");
     if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
     const settledRows = () =>
       screen.container.querySelectorAll(
@@ -1094,9 +1179,7 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
+    const shelf = await mountedSidebarRow(screen.container, "shelf:settled");
     if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
     const settledRows = () =>
       screen.container.querySelectorAll(
@@ -1313,11 +1396,11 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
-      // Under Fit, only the long title takes a second line; the hint stays at one line.
+      // Under Fit, only the long title takes a second line; the list reserves one line.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
       heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
+      reserved: 82,
     },
     {
       // Same height reserves the second line on every card.
@@ -1513,6 +1596,7 @@ describe("sidebar thread card layout", () => {
       </SidebarProvider>,
     );
     const working = screen.getByRole("button", { name: "Working 1" });
+    await expect.element(working).toBeVisible();
     if (working.element().getAttribute("aria-expanded") !== "true") await userEvent.click(working);
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
@@ -1520,17 +1604,23 @@ describe("sidebar thread card layout", () => {
     if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
       await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
     }
+    // The list reserves a typical card's height before measuring any: the most common height here,
+    // or one line for a title that grows.
+    const typical = heights.toSorted(
+      (a, b) =>
+        heights.filter((height) => height === b).length -
+        heights.filter((height) => height === a).length,
+    )[0];
+    expect(
+      sidebarLayoutCardHeightRem(resolveSidebarRowLayout(layout)) * 16 + 4,
+      "reserved card height",
+    ).toBe("reserved" in row ? row.reserved : typical);
     for (const [index, state] of states.entries()) {
       const item = screen.container.querySelector<HTMLElement>(
         `[data-thread-item$="thread-${state}"]`,
       )!;
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
-      const reserved =
-        Number.parseFloat(getComputedStyle(item).containIntrinsicSize.replace("auto ", "")) / scale;
       expect(Math.round(item.getBoundingClientRect().height / scale), state).toBe(heights[index]);
-      expect(reserved + 4, `${state} reserved`).toBe(
-        ("reserved" in row ? row.reserved : heights)[index],
-      );
       expect(overflowingParts(card), state).toEqual([]);
       const issueKey = card.querySelector<HTMLElement>(
         '[aria-label^="Issue ABCDE-1234"] span > span',
@@ -1598,6 +1688,114 @@ describe("sidebar thread card layout", () => {
       await userEvent.hover(card);
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
+  });
+
+  it("keeps Maybe collapsed until requested and keeps open decisions above it", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const key = "t3code:sidebar:maybe-expanded";
+    const saved = window.localStorage.getItem(key);
+    stack.defer(() =>
+      saved === null
+        ? window.localStorage.removeItem(key)
+        : window.localStorage.setItem(key, saved),
+    );
+    window.localStorage.removeItem(key);
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const proj = project("t3code");
+    const runId = RunId.make("maybe-run");
+    const example = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("uncertain"),
+      projectId: proj.id,
+      title: "Duplicate report",
+      latestRun: {
+        runId,
+        status: "completed",
+        requestedAt: null,
+        startedAt: null,
+        completedAt: "2026-06-20T00:05:00.000Z",
+        assistantMessageId: null,
+      },
+      runtime: null,
+    });
+    const row = {
+      ...example,
+      source: {
+        ...example.source,
+        attention: { runId, sourceRunId: runId, kind: "maybe" as const },
+      },
+    };
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      row,
+      {
+        ...row,
+        id: ThreadId.make("question"),
+        title: "Choose an account",
+        hasPendingUserInput: true,
+      },
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[500px] w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const toggle = screen.getByRole("button", { name: /^Maybe\s*1$/ });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("Choose an account").first()).toBeVisible();
+    await expect.element(screen.getByText("Duplicate report")).not.toBeInTheDocument();
+    await userEvent.click(toggle);
+    await expect.element(screen.getByText("Duplicate report").first()).toBeVisible();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    const rowBox = (title: string) =>
+      screen
+        .getByText(title)
+        .first()
+        .element()
+        .closest("[data-sidebar-row]")!
+        .getBoundingClientRect();
+    await expect
+      .poll(() => {
+        const button = toggle.element();
+        const viewport = button
+          .closest('[data-slot="scroll-area-viewport"]')!
+          .getBoundingClientRect();
+        const question = rowBox("Choose an account");
+        const header = button.getBoundingClientRect();
+        const report = rowBox("Duplicate report");
+        return (
+          [question, header, report].every(
+            (box) =>
+              box.width > 0 &&
+              box.height > 0 &&
+              box.top >= viewport.top - 1 &&
+              box.bottom <= viewport.bottom + 1,
+          ) &&
+          question.bottom <= header.top + 1 &&
+          header.bottom <= report.top + 1
+        );
+      })
+      .toBe(true);
+    await userEvent.click(toggle);
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect.element(screen.getByText("Duplicate report")).not.toBeInTheDocument();
   });
 
   it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
@@ -1680,6 +1878,7 @@ describe("sidebar thread card layout", () => {
     );
 
     const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
+    await expect.element(workingToggle).toBeInTheDocument();
     if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
       await userEvent.click(workingToggle);
     }
@@ -1714,7 +1913,7 @@ describe("sidebar thread group collapse", () => {
       );
     }
     window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
-    window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
+    window.localStorage.removeItem("t3code:sidebar:snoozed-expanded");
 
     const proj = project("t3code");
     const group = { id: "shared-group", name: "Shared Group" };
@@ -1757,6 +1956,9 @@ describe("sidebar thread group collapse", () => {
       </SidebarProvider>,
     );
 
+    const shelf = screen.getByRole("button", { name: /^Snoozed\s*2$/ });
+    await expect.element(shelf).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(shelf);
     const heading = (section: string) =>
       screen.container.querySelector<HTMLButtonElement>(
         `button[data-sidebar-row="group:${section}:shared-group"]`,
@@ -1875,5 +2077,128 @@ describe("sidebar thread project name", () => {
     await expect
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
+  });
+});
+
+describe("sidebar host filter", () => {
+  it("narrows threads to the chosen hosts and keeps an unreachable host's threads unknown", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const server = EnvironmentId.make("studio");
+    const laptop = EnvironmentId.make("laptop");
+    const serverProject = { ...project("server-app"), environmentId: server };
+    const laptopProject = { ...project("laptop-app"), environmentId: laptop };
+    vi.mocked(useProjects).mockReturnValue([serverProject, laptopProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: server,
+        id: ThreadId.make("server-thread"),
+        projectId: serverProject.id,
+        title: "Server thread",
+      }),
+      // Its project is not loaded (deleted, or its snapshot still on the way).
+      makeThreadFixture({
+        environmentId: server,
+        id: ThreadId.make("server-orphan"),
+        projectId: ProjectId.make("not-loaded"),
+        title: "Orphan thread",
+      }),
+    ]);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: laptop, label: "laptop" },
+      { environmentId: server, label: "studio" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    vi.mocked(useHostFilterOptions).mockReturnValue([
+      { environmentId: laptop, label: "laptop", connectionState: "offline", isPinned: false },
+      { environmentId: server, label: "studio", connectionState: "connected", isPinned: false },
+    ]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: server, projectId: serverProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    useUiStateStore.getState().setSidebarHiddenHostIds([server]);
+    stack.defer(() => useUiStateStore.getState().setSidebarHiddenHostIds([]));
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("threads unknown", { exact: false })).toBeVisible();
+    expect(screen.getByText("Server thread").query()).toBeNull();
+    expect(screen.getByText("No threads", { exact: false }).query()).toBeNull();
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Projects · laptop" }));
+    await page.getByRole("checkbox", { name: "All environments" }).click();
+    await expect.element(screen.getByText("Server thread")).toBeVisible();
+
+    await page.getByRole("checkbox", { name: "laptop" }).click();
+    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop]);
+    await expect.element(screen.getByText("Server thread")).toBeVisible();
+    await expect.element(screen.getByText("Orphan thread")).toBeVisible();
+    expect(screen.getByText("threads unknown", { exact: false }).query()).toBeNull();
+  });
+
+  it("hides an open thread from a deselected environment, without changing the filter", async () => {
+    using stack = new DisposableStack();
+    const server = EnvironmentId.make("studio");
+    const laptop = EnvironmentId.make("laptop");
+    const serverProject = { ...project("server-app"), environmentId: server };
+    const laptopProject = { ...project("laptop-app"), environmentId: laptop };
+    const open = makeThreadFixture({
+      environmentId: laptop,
+      id: ThreadId.make("laptop-thread"),
+      projectId: laptopProject.id,
+      title: "Laptop thread",
+    });
+    const routeThreadRef: ScopedThreadRef = { environmentId: laptop, threadId: open.id };
+    vi.mocked(useProjects).mockReturnValue([serverProject, laptopProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: server,
+        id: ThreadId.make("server-thread"),
+        projectId: serverProject.id,
+        title: "Server thread",
+      }),
+      open,
+    ]);
+    const desktop = EnvironmentId.make("desktop");
+    vi.mocked(useHostFilterOptions).mockReturnValue([
+      { environmentId: desktop, label: "desktop", connectionState: "connected", isPinned: false },
+      { environmentId: laptop, label: "laptop", connectionState: "connected", isPinned: false },
+      { environmentId: server, label: "studio", connectionState: "connected", isPinned: false },
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: server, projectId: serverProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    useUiStateStore.getState().setSidebarHiddenHostIds([laptop, desktop]);
+    stack.defer(() => useUiStateStore.getState().setSidebarHiddenHostIds([]));
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: "laptop:laptop-thread" }} />
+      </SidebarProvider>,
+      { router: "/laptop/laptop-thread" },
+    );
+
+    await expect.element(screen.getByText("Server thread")).toBeVisible();
+    expect(screen.getByText("Laptop thread").query()).toBeNull();
+    expect(screen.getByLabelText("Show laptop").query()).toBeNull();
+    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop, desktop]);
   });
 });

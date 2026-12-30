@@ -17,6 +17,7 @@ import { normalizeProjectPathForComparison, preferredPathSeparator } from "./pro
 import { scratchProjectDefaultLabel } from "./scratchProjectTitle.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { fileBasename } from "@t3tools/shared/path";
 
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
@@ -234,8 +235,29 @@ function resolveProjectGroupingMode(
   );
 }
 
+type GroupableProject = Pick<
+  EnvironmentProject,
+  "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+> &
+  Partial<Pick<EnvironmentProject, "title" | "hasCustomTitle">>;
+
+/**
+ * A second clone of a repository that its owner named apart, in a folder named apart (Repairipedia
+ * in `cardiag-repairipedia` beside `cardiag`), is its own project, not a checkout of the other.
+ */
+function isSeparatelyNamedClone(project: GroupableProject, relativeProjectPath: string | null) {
+  const repositoryName = project.repositoryIdentity?.name?.toLowerCase();
+  if (relativeProjectPath !== "" || project.hasCustomTitle !== true || !repositoryName) {
+    return false;
+  }
+  return (
+    project.title?.trim().toLowerCase() !== repositoryName &&
+    fileBasename(project.workspaceRoot).toLowerCase() !== repositoryName
+  );
+}
+
 function deriveRepositoryScopedKey(
-  project: Pick<EnvironmentProject, "workspaceRoot" | "repositoryIdentity">,
+  project: GroupableProject,
   groupingMode: SidebarProjectGroupingMode,
 ): string | null {
   const canonicalKey = project.repositoryIdentity
@@ -246,11 +268,15 @@ function deriveRepositoryScopedKey(
     return null;
   }
 
+  const relativeProjectPath = deriveRepositoryRelativeProjectPath(project);
+  if (isSeparatelyNamedClone(project, relativeProjectPath)) {
+    return null;
+  }
+
   if (groupingMode === "repository") {
     return canonicalKey;
   }
 
-  const relativeProjectPath = deriveRepositoryRelativeProjectPath(project);
   if (relativeProjectPath === null) {
     return canonicalKey;
   }
@@ -261,10 +287,7 @@ function deriveRepositoryScopedKey(
 }
 
 function deriveLogicalProjectKey(
-  project: Pick<
-    EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
-  >,
+  project: GroupableProject,
   options?: {
     readonly groupingMode?: SidebarProjectGroupingMode;
     readonly groupScratchProjects?: boolean;
@@ -284,10 +307,7 @@ function deriveLogicalProjectKey(
 }
 
 export function deriveLogicalProjectKeyFromSettings(
-  project: Pick<
-    EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
-  >,
+  project: GroupableProject,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
 ): string {

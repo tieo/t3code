@@ -163,7 +163,11 @@ describe("unpin Undo", () => {
     });
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil: threadShell.snoozedUntil },
+      input: {
+        threadId: target.threadId,
+        snoozedUntil: threadShell.snoozedUntil,
+        snoozeReason: "user",
+      },
     });
     expect(commands.pin.mock.invocationCallOrder[0]).toBeLessThan(
       commands.snooze.mock.invocationCallOrder[0]!,
@@ -275,7 +279,7 @@ describe("settle and snooze Undo", () => {
     });
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
+      input: { threadId: target.threadId, snoozedUntil, snoozeReason: "user" },
     });
   });
 
@@ -311,7 +315,7 @@ describe("Undo of a snooze that replaced an earlier wake time", () => {
     await currentUndo()();
     expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil: earlierWake },
+      input: { threadId: target.threadId, snoozedUntil: earlierWake, snoozeReason: "user" },
     });
     expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
       environmentId: awake.environmentId,

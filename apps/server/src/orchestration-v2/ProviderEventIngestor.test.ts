@@ -7,6 +7,8 @@ import {
   PlanId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -16,16 +18,23 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -52,7 +61,9 @@ const plan: OrchestrationV2PlanArtifact = {
   steps: [{ id: "1", text: "Count to three", status: "running" }],
 };
 
-const layer = (() => {
+const makeLayer = (
+  instances: Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry> = ProviderInstanceRegistry.layerEmpty,
+) => {
   const database = SqlitePersistence.layerMemory;
   const stores = Layer.merge(
     EventStore.layer,
@@ -70,11 +81,13 @@ const layer = (() => {
         EventSink.layer.pipe(Layer.provide(Layer.mergeAll(stores, database))),
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
-        ProviderInstanceRegistry.layerEmpty,
+        instances,
       ).pipe(Layer.provideMerge(git)),
     ),
   );
-})();
+};
+
+const layer = makeLayer();
 
 const reportedBy = (runId: RunId) =>
   Effect.gen(function* () {
@@ -246,6 +259,369 @@ describe("ProviderEventIngestor progress writes", () => {
           .read({ threadId, afterSequence: stored[0]!.sequence - 1 })
           .pipe(Stream.runCollect);
         assert.deepEqual(replayed, stored);
+      }).pipe(Effect.provide(layer)),
+  );
+});
+
+const driver = ProviderDriverKind.make("acp");
+const providerSessionId = ProviderSessionId.make("provider-session:ingest-usage");
+const providerThreadId = ProviderThreadId.make("provider-thread:ingest-usage");
+const baseTimeMs = Date.parse("2026-12-18T12:00:00.000Z");
+
+const makeUsageHarness = (initialLimits: ServerProvider["usageLimits"]) => {
+  let usageLimits = initialLimits;
+  const refreshCalls: Array<unknown> = [];
+  const instance = {
+    instanceId,
+    snapshot: {
+      getSnapshot: Effect.sync(
+        () => ({ instanceId, auth: { status: "authenticated" }, usageLimits }) as ServerProvider,
+      ),
+      refreshUsage: (options?: unknown) =>
+        Effect.sync(() => {
+          refreshCalls.push(options);
+        }),
+    },
+  } as unknown as ProviderInstance;
+  const instances = Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(PubSub.unbounded<void>(), (changes) =>
+      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        getInstance: (id) => Effect.succeed(id === instanceId ? instance : undefined),
+        listInstances: Effect.succeed([instance]),
+        listUnavailable: Effect.succeed([]),
+        streamChanges: Stream.fromPubSub(changes),
+        subscribeChanges: PubSub.subscribe(changes),
+      }),
+    ),
+  );
+  return {
+    layer: makeLayer(instances),
+    refreshCalls,
+    setUsageLimits: (next: ServerProvider["usageLimits"]) => {
+      usageLimits = next;
+    },
+  };
+};
+
+const startTurn = (name: string, ordinal = 1) =>
+  Effect.gen(function* () {
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const now = yield* DateTime.now;
+    const providerTurnId = ProviderTurnId.make(`provider-turn:${name}`);
+    yield* ingestor.ingestNormalized({
+      providerSessionId,
+      providerInstanceId: instanceId,
+      threadId,
+      runId: originRunId,
+      nodeId: NodeId.make(`node:${name}`),
+      event: {
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: {
+          id: providerTurnId,
+          providerThreadId,
+          nodeId: NodeId.make(`node:${name}`),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      },
+    });
+    return providerTurnId;
+  });
+
+const completeTurn = (providerTurnId: ProviderTurnId, ordinal = 1) =>
+  Effect.gen(function* () {
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    yield* ingestor.ingestNormalized({
+      providerSessionId,
+      providerInstanceId: instanceId,
+      threadId,
+      runId: originRunId,
+      event: {
+        type: "turn.terminal",
+        driver,
+        providerThreadId,
+        providerTurnId,
+        runOrdinal: ordinal,
+        status: "completed",
+        failure: null,
+        threadDisposition: "reusable",
+      },
+    });
+    yield* Effect.yieldNow;
+  });
+
+describe("ProviderEventIngestor usage refresh on ended turns", () => {
+  it.effect("refreshes immediately on usage_limit failure even when checkedAt is recent", () => {
+    const harness = makeUsageHarness({
+      checkedAt: "2026-12-18T11:59:30.000Z",
+      windows: [],
+    });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(baseTimeMs);
+      yield* createThread;
+      const providerTurnId = yield* startTurn("limit");
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      yield* ingestor.ingestNormalized({
+        providerSessionId,
+        providerInstanceId: instanceId,
+        threadId,
+        runId: originRunId,
+        nodeId: NodeId.make("node:limit"),
+        event: {
+          type: "turn.terminal",
+          driver,
+          providerThreadId,
+          providerTurnId,
+          runOrdinal: 1,
+          failureItemOrdinal: 1,
+          status: "failed",
+          failure: makeProviderFailure({ class: "usage_limit", message: "Quota exhausted" }),
+          threadDisposition: "reusable",
+        },
+      });
+      yield* Effect.yieldNow;
+      assert.deepEqual(harness.refreshCalls, [undefined]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("refreshes on completed turn when checkedAt is stale and throttles retries", () => {
+    const harness = makeUsageHarness({
+      checkedAt: "2026-12-18T11:55:00.000Z",
+      windows: [],
+    });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(baseTimeMs);
+      yield* createThread;
+      const first = yield* startTurn("stale-1");
+      yield* completeTurn(first, 1);
+      assert.deepEqual(harness.refreshCalls, [undefined]);
+
+      // Back-to-back completion while checkedAt has not moved does not repeat within 5 min.
+      yield* TestClock.adjust("4 minutes");
+      const second = yield* startTurn("stale-2", 2);
+      yield* completeTurn(second, 2);
+      assert.equal(harness.refreshCalls.length, 1);
+
+      yield* TestClock.adjust("1 minute");
+      const third = yield* startTurn("stale-3", 3);
+      yield* completeTurn(third, 3);
+      assert.equal(harness.refreshCalls.length, 2);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "refreshes once when an adapter emits an ended provider_turn.updated before turn.terminal",
+    () => {
+      const harness = makeUsageHarness({
+        checkedAt: "2026-12-18T11:54:00.000Z",
+        windows: [],
+      });
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(baseTimeMs);
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const now = yield* DateTime.now;
+        const providerTurnId = ProviderTurnId.make("provider-turn:acp-ended");
+        yield* ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: instanceId,
+          threadId,
+          runId: originRunId,
+          nodeId: NodeId.make("node:acp-ended"),
+          event: {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: {
+              id: providerTurnId,
+              providerThreadId,
+              nodeId: NodeId.make("node:acp-ended"),
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        });
+        yield* completeTurn(providerTurnId, 1);
+        assert.deepEqual(harness.refreshCalls, [undefined]);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect(
+    "skips refresh on completed turn when checkedAt is fresh or limits unavailable for good",
+    () => {
+      const harness = makeUsageHarness({
+        checkedAt: "2026-12-18T11:55:00.001Z",
+        windows: [],
+      });
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(baseTimeMs);
+        yield* createThread;
+        const fresh = yield* startTurn("fresh");
+        yield* completeTurn(fresh, 1);
+        assert.equal(harness.refreshCalls.length, 0);
+
+        harness.setUsageLimits({
+          checkedAt: "2026-12-18T11:50:00.000Z",
+          windows: [],
+          unavailable: { reason: "unsupported" },
+        });
+        const unavailable = yield* startTurn("unavailable", 2);
+        yield* completeTurn(unavailable, 2);
+        assert.equal(harness.refreshCalls.length, 0);
+
+        harness.setUsageLimits({
+          checkedAt: "2026-12-18T11:50:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        });
+        const failed = yield* startTurn("probe-failed", 3);
+        yield* completeTurn(failed, 3);
+        assert.equal(harness.refreshCalls.length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+});
+
+describe("ProviderEventIngestor zombie tool items", () => {
+  it.effect(
+    "terminalizes a committed bash item whose exec session died, on resume and at turn end",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const zombieRunId = RunId.make("run:ingest-zombie");
+        const deadRun: OrchestrationV2Run = {
+          id: zombieRunId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "test" },
+          providerThreadId: null,
+          userMessageId: MessageId.make("message:zombie-run"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "interrupted",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        };
+        const zombieItem = (id: string, runId: RunId, turnId: ProviderTurnId | null) =>
+          ({
+            type: "command_execution",
+            id: TurnItemId.make(id),
+            threadId,
+            runId,
+            nodeId: NodeId.make(`node:${id}`),
+            providerThreadId: null,
+            providerTurnId: turnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 4,
+            status: "running",
+            title: null,
+            toolSource: { key: "shell", name: "Shell", kind: "integration" },
+            input: "git push origin main",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          }) satisfies OrchestrationV2TurnItem;
+        const ingestItem = (item: OrchestrationV2TurnItem) =>
+          ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: instanceId,
+            threadId,
+            ...(item.runId === null ? {} : { runId: item.runId }),
+            event: { type: "turn_item.updated", driver, turnItem: item },
+          });
+        // Pre-existing zombie: committed running while its run was live,
+        // then the run ends with no terminal item event (exec session died).
+        yield* ingestItem(zombieItem("item:zombie-old", zombieRunId, null));
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId: zombieRunId,
+              occurredAt: now,
+              payload: deadRun,
+            },
+          ],
+        });
+        const resumedThread: OrchestrationV2ProviderThread = {
+          id: providerThreadId,
+          driver,
+          providerInstanceId: instanceId,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const onResume = yield* ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: instanceId,
+          threadId,
+          event: { type: "provider_thread.updated", driver, providerThread: resumedThread },
+        });
+        const swept = onResume.flatMap((event) =>
+          event.event.type === "turn-item.updated" &&
+          event.event.payload.id === TurnItemId.make("item:zombie-old")
+            ? [event.event.payload]
+            : [],
+        );
+        assert.equal(swept.length, 1);
+        assert.equal(swept[0]!.status, "interrupted");
+        // Turn-end zombie: committed running, then its turn terminates with
+        // no terminal item event (the exec session died mid-turn).
+        const turnId = ProviderTurnId.make("provider-turn:zombie-end");
+        yield* ingestItem(zombieItem("item:zombie-end", originRunId, turnId));
+        const onTerminal = yield* ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: instanceId,
+          threadId,
+          runId: originRunId,
+          event: {
+            type: "turn.terminal",
+            driver,
+            providerThreadId,
+            providerTurnId: turnId,
+            runOrdinal: 1,
+            status: "interrupted",
+            failure: null,
+            threadDisposition: "reusable",
+          },
+        });
+        const sweptAtEnd = onTerminal.flatMap((event) =>
+          event.event.type === "turn-item.updated" &&
+          event.event.payload.id === TurnItemId.make("item:zombie-end")
+            ? [event.event.payload]
+            : [],
+        );
+        assert.equal(sweptAtEnd.length, 1);
+        assert.equal(sweptAtEnd[0]!.status, "interrupted");
       }).pipe(Effect.provide(layer)),
   );
 });

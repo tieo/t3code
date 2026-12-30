@@ -1,3 +1,5 @@
+import { providerSendBlock } from "@t3tools/client-runtime/provider-status";
+import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
   createProviderInstanceBadgeResolver,
@@ -10,9 +12,14 @@ import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contra
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerConfig } from "@t3tools/contracts/server";
+import { isProviderAvailable, type ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+import {
+  type ModelUsageState,
+  modelUsageState,
+  nextUsageChange,
+} from "@t3tools/shared/usageLimits";
 
 export type ModelOption = {
   readonly key: string;
@@ -27,6 +34,8 @@ export type ModelOption = {
   readonly isLegacy: boolean;
   readonly notice?: string;
   readonly supportsAudioInput?: boolean;
+  /** What the instance's usage readings say about this model; picking it stays possible. */
+  readonly usage: ModelUsageState;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
   readonly selection: ModelSelection;
@@ -83,16 +92,22 @@ export function buildModelOptions(
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
-  if (config === null) return computeModelOptions(config, current, projectId);
-  let byArguments = modelOptionsCache.get(config);
-  if (!byArguments) {
-    byArguments = new Map();
-    modelOptionsCache.set(config, byArguments);
+  if (config === null) return computeModelOptions(Date.now(), config, current, projectId);
+  const now = Date.now();
+  let cache = modelOptionsCache.get(config);
+  if (!cache || now >= cache.expiresAt) {
+    cache = { expiresAt: nextUsageChange(config.providers, now), byArguments: new Map() };
+    modelOptionsCache.set(config, cache);
   }
-  const key = JSON.stringify([hiddenSelection(config, current), projectId]);
+  const { byArguments } = cache;
+  const selectedSeat =
+    current && config.settings?.providerInstances?.[current.instanceId]?.seatGroup
+      ? [current.instanceId, current.model]
+      : hiddenSelection(config, current);
+  const key = JSON.stringify([selectedSeat, projectId]);
   let options = byArguments.get(key);
   if (!options) {
-    options = computeModelOptions(config, current, projectId);
+    options = computeModelOptions(now, config, current, projectId);
     byArguments.set(key, options);
   }
   return options;
@@ -101,7 +116,10 @@ export function buildModelOptions(
 // A config is replaced, never changed, when the server pushes one. The composer, its menus and
 // the picker each rebuild options on every render for every model offered, hundreds with some
 // providers.
-const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+const modelOptionsCache = new WeakMap<
+  ServerConfig,
+  { expiresAt: number; byArguments: Map<string, ReadonlyArray<ModelOption>> }
+>();
 
 /** The selection changes the list only when it keeps a hidden model listed. */
 function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
@@ -119,6 +137,7 @@ function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
 }
 
 function computeModelOptions(
+  now: number,
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
@@ -132,7 +151,7 @@ function computeModelOptions(
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
-    !(provider.driver === "antigravity" && provider.availability === "unavailable");
+    isProviderAvailable(provider);
 
   const providerBadgeFor = createProviderInstanceBadgeResolver(config);
   for (const provider of config?.providers ?? []) {
@@ -175,13 +194,30 @@ function computeModelOptions(
         isLegacy: model.isLegacy === true,
         ...(model.notice ? { notice: model.notice } : {}),
         supportsAudioInput: model.supportsAudioInput === true,
+        usage: modelUsageState(provider, model.slug, now),
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
         selection: { instanceId: provider.instanceId, model: model.slug },
       });
     }
   }
-  return [...options.values()];
+  const seats = modelPickerSeats(
+    config?.settings,
+    config?.providers ?? [],
+    current,
+    now,
+    projectId,
+  );
+  return seats
+    .project([...options.values()], (option) => ({
+      provider: option.selection.instanceId,
+      model: option.selection.model,
+    }))
+    .map((option) => {
+      const id = option.selection.instanceId;
+      const label = seats.labelOf(id);
+      return label ? { ...option, providerKey: seats.tabOf(id), providerLabel: label } : option;
+    });
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {
@@ -223,7 +259,7 @@ export function withOption(
 
 /**
  * apps/mobile's isModelSelectionUnavailable: the selection's provider is off for the project,
- * barred by policy, or an Antigravity model it can no longer run.
+ * barred by policy, or known to require provider setup.
  */
 export function isModelSelectionUnavailable(
   config: ServerConfig | null,
@@ -258,12 +294,9 @@ export function isModelSelectionUnavailable(
   ) {
     return true;
   }
-  return (
-    driver === "antigravity" &&
-    (!provider ||
-      !provider.installed ||
-      provider.auth.status === "unauthenticated" ||
-      provider.availability === "unavailable" ||
-      !findSelectedModel(provider, selection.model))
-  );
+  // An account that is set up but that the server lists no provider for cannot take a message.
+  if (!provider && driver) {
+    return true;
+  }
+  return providerSendBlock(provider, selection.model) !== null;
 }

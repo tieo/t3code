@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts/acpRegistry";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
+import { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -327,6 +328,10 @@ export function normalizeAcpRegistryCommands(
   return { slashCommands, skills };
 }
 
+/** ACP has no usage limits; an agent may report T3's own shape under this `_meta` key. */
+const USAGE_LIMITS_META = "t3code/usageLimits";
+const reportedUsageLimits = Schema.decodeUnknownOption(ServerProviderUsageLimits);
+
 export function acpRegistryProbeResult(
   instanceId: ProviderInstanceId,
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -349,6 +354,10 @@ export function acpRegistryProbeResult(
       ? { agentVersion: boundedText(started.initializeResult.agentInfo.version, MAX_ID_LENGTH) }
       : {}),
     authMethods: normalizeAcpRegistryAuthMethods(started.initializeResult.authMethods, spawn),
+    ...Option.match(reportedUsageLimits(started.initializeResult._meta?.[USAGE_LIMITS_META]), {
+      onNone: () => ({}),
+      onSome: (usageLimits) => ({ usageLimits }),
+    }),
     sessionManagement: {
       canList: started.initializeResult.agentCapabilities?.sessionCapabilities?.list != null,
       canLoad: started.initializeResult.agentCapabilities?.loadSession === true,

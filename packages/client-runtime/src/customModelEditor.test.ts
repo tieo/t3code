@@ -1,8 +1,11 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  customModelPlaceholder,
   definitionFromDraft,
+  optionPresets,
   draftFromDefinition,
   settleCustomModel,
   type CustomModelDraft,
@@ -83,4 +86,14 @@ describe("custom model editor", () => {
     // Someone else's model of that name is still a duplicate.
     expect(settle(draft({}), [{ ...sent, name: "Theirs" }])).toMatchObject({ field: "slug" });
   });
+});
+
+it("offers the Muse reasoning preset and a real model slug", () => {
+  const muse = ProviderDriverKind.make("muse");
+  expect(customModelPlaceholder(muse)).toBe("muse-ember-1.1");
+  expect(optionPresets(muse, mSource)[0]).toMatchObject({
+    id: "reasoningEffort",
+    choices: expect.arrayContaining([{ id: "high", label: "High", isDefault: true }]),
+  });
+  expect(optionPresets(ProviderDriverKind.make("codex"), mSource)[0]?.id).toBe("reasoningEffort");
 });

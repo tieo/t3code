@@ -229,6 +229,43 @@ it.effect.each(["startup", "shutdown"] as const)(
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
+it.effect("startup recovery preserves existing holds and marks unheld work for restart", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const threadId = yield* createThread("existing-queue-holds");
+    const now = yield* DateTime.now;
+    const reasons = [undefined, "usageLimit", "failure", "stop", "backup"] as const;
+    const heldIds = yield* Effect.forEach(reasons, (reason, index) =>
+      createRun(threadId, "queued", {
+        ordinal: index + 1,
+        queuePosition: index + 1,
+        startedAt: null,
+        queueHeld: true,
+        queueHeldAt: now,
+        ...(reason === undefined ? {} : { queueHoldReason: reason }),
+      }),
+    );
+    const unheld = yield* createRun(threadId, "queued", {
+      ordinal: reasons.length + 1,
+      queuePosition: reasons.length + 1,
+      startedAt: null,
+    });
+
+    yield* recovery.reconcile("startup");
+
+    const { runs } = yield* projections.getThreadProjection(threadId);
+    for (const [index, runId] of heldIds.entries()) {
+      const run = runs.find((candidate) => candidate.id === runId)!;
+      assert.isTrue(run.queueHeld);
+      assert.equal(run.queueHoldReason, reasons[index]);
+    }
+    const restart = runs.find((run) => run.id === unheld)!;
+    assert.isTrue(restart.queueHeld);
+    assert.equal(restart.queueHoldReason, "restart");
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 it.effect.each(["startup", "shutdown"] as const)(
   "%s recovers the other threads when some hold a row this build cannot decode",
   (trigger) =>
@@ -1918,6 +1955,28 @@ const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
     events: [
       ...(yield* finished(parentThreadId)),
       ...(yield* finished(childThreadId)),
+      // The child finished with a report; an empty success leaves only a receipt and wakes nobody.
+      {
+        id: EventId.make(`message:${childThreadId}:report`),
+        type: "message.updated",
+        threadId: childThreadId,
+        runId: child.id,
+        occurredAt: now,
+        payload: {
+          id: MessageId.make(`message:${childThreadId}:report`),
+          threadId: childThreadId,
+          runId: child.id,
+          nodeId: null,
+          role: "assistant",
+          text: "Review complete.",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+          createdBy: "agent",
+          creationSource: "provider",
+        },
+      },
       // The child owes its result until this helper ends, and recovering the child ends it.
       {
         id: EventId.make("helper"),
@@ -2076,6 +2135,28 @@ it.effect("a parent resumes its cut turn before it gets a delegated result after
         },
         ...turn(cut, "running"),
         ...turn(child, "completed"),
+        // The child finished with a report; an empty success leaves only a receipt and wakes nobody.
+        {
+          id: EventId.make(`message:${childThreadId}:report`),
+          type: "message.updated",
+          threadId: childThreadId,
+          runId: child.id,
+          occurredAt: now,
+          payload: {
+            id: MessageId.make(`message:${childThreadId}:report`),
+            threadId: childThreadId,
+            runId: child.id,
+            nodeId: null,
+            role: "assistant",
+            text: "Review complete.",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+            createdBy: "agent",
+            creationSource: "provider",
+          },
+        },
       ],
     });
 
@@ -2231,4 +2312,85 @@ it.effect("startup recovery records an awaited dynamic_tool monitor once and kee
       `;
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
   }).pipe(Effect.provide(layerRecoveryTest)),
+// state:svc.lifecycle=running,restart-mid-action
+it.effect(
+  "startup recovery releases restart holds behind a failure hold without starting past it",
+  () => {
+    const activated = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("mixed-holds");
+      yield* startThread(threadId);
+      for (const name of ["first", "second"]) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${name}-cmd`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${name}`),
+          text: `${name} follow-up.`,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      }
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const failureRun = before.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:first`),
+      )!;
+      const restartRun = before.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:second`),
+      )!;
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:failure-hold`),
+            type: "run.updated" as const,
+            threadId,
+            runId: failureRun.id,
+            occurredAt: now,
+            payload: {
+              ...failureRun,
+              queueHeld: true,
+              queueHoldReason: "failure" as const,
+              queueHeldAt: now,
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:restart-hold`),
+            type: "run.updated" as const,
+            threadId,
+            runId: restartRun.id,
+            occurredAt: now,
+            payload: {
+              ...restartRun,
+              queueHeld: true,
+              queueHoldReason: "restart" as const,
+              queueHeldAt: now,
+            },
+          },
+        ],
+      });
+      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
+      yield* orchestrator.recoverDelegatedTasks;
+      yield* Deferred.succeed(activated, undefined);
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const failureAfter = after.runs.find((run) => run.id === failureRun.id)!;
+      const restartAfter = after.runs.find((run) => run.id === restartRun.id)!;
+      assert.equal(restartAfter.queueHeld, false, "the restart hold releases on its own");
+      assert.equal(restartAfter.status, "queued", "the failure-held head still blocks the start");
+      assert.equal(failureAfter.queueHeld, true);
+      assert.equal(failureAfter.queueHoldReason, "failure");
+      assert.equal(failureAfter.status, "queued");
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "restart-mixed-holds" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { runEffectWorker: false },
+        ).pipe(Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated)))),
+      ),
+    );
+  },
 );

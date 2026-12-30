@@ -10,7 +10,17 @@ configurations {
   androidTestAars
 }
 
+def mobile = file('../../../..')
+def reactNative = new groovy.json.JsonSlurper().parse(new File(mobile, 'package.json')).dependencies['react-native']
+def withNitro = providers.gradleProperty('nitro').isPresent()
+def regressionDir = layout.buildDirectory.dir(withNitro ? 'regression-nitro' : 'regression')
+
 dependencies {
+  androidTestAars "com.facebook.react:react-android:${reactNative}:debug@aar"
+  if (withNitro) {
+    testImplementation 'androidx.annotation:annotation-jvm:1.9.1'
+    testImplementation 'com.facebook.yoga:proguard-annotations:1.19.0'
+  }
   compiler 'org.jetbrains.kotlin:kotlin-compiler-embeddable:2.2.21'
   testImplementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.21'
   testImplementation 'junit:junit:4.13.2'
@@ -27,11 +37,12 @@ dependencies {
   })
 }
 
-// The JVM plugin cannot load classes.jar inside AndroidX AAR dependencies.
+// The JVM plugin cannot load classes.jar inside AAR dependencies.
 tasks.register('extractAndroidTestJars') {
   inputs.files configurations.androidTestAars
   outputs.dir layout.buildDirectory.dir('android-test-jars')
   doLast {
+    delete layout.buildDirectory.dir("android-test-jars")
     configurations.androidTestAars.each { aar ->
       copy {
         from zipTree(aar)
@@ -75,24 +86,36 @@ def sources = files(
   },
 )
 
+if (withNitro) {
+  def renderer = new File(mobile, '../mobile-nitro/node_modules/nitro-ui-renderer')
+  def android = new File(renderer, 'android/src/main/java/com/margelo/nitro/renderer')
+  def generated = new File(renderer, 'nitrogen/generated/android/kotlin/com/margelo/nitro/renderer')
+  sources.from(
+    new File(android, 'NativeTextInputView.kt'),
+    new File(android, 'TextInputConnection.kt'),
+    new File(generated, 'TextRange.kt'),
+    file('src/nitro/kotlin/NitroPixelsTest.kt'),
+  )
+}
+
 tasks.register('compileRegression', JavaExec) {
   dependsOn 'extractAndroidTestJars', 'instrumentTokenFixture'
   classpath = configurations.compiler
   mainClass = 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler'
   inputs.files sources, configurations.testCompileClasspath
-  outputs.dir layout.buildDirectory.dir('regression')
+  outputs.dir regressionDir
   doFirst {
     args = [
       '-no-stdlib', '-no-reflect', '-jvm-target', '17',
       '-classpath', configurations.testCompileClasspath.asPath,
-      '-d', layout.buildDirectory.dir('regression').get().asFile.absolutePath,
+      '-d', regressionDir.get().asFile.absolutePath,
     ] + sources.files.collect { it.absolutePath }
   }
 }
 
 test {
   dependsOn 'compileRegression'
-  testClassesDirs = files(layout.buildDirectory.dir('regression'))
+  testClassesDirs = files(regressionDir)
   classpath = files(testClassesDirs, configurations.testRuntimeClasspath)
   testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
 }

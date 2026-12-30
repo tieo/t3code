@@ -282,6 +282,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
     readonly htmlRenderScript?: string;
+    readonly forwardHtmlEscape?: boolean;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -327,7 +328,9 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const bytes = yield* readMcpAppHtml(asset.path);
     // A page too large to buffer falls through and is served as is, without scroll restoration.
     if (bytes !== null) {
-      const script = new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT);
+      const script = new TextEncoder().encode(
+        FILE_PREVIEW_SCROLL_SCRIPT + (asset.forwardHtmlEscape ? HTML_RENDER_ESCAPE_SCRIPT : ""),
+      );
       const body = new Uint8Array(bytes.byteLength + script.byteLength);
       body.set(bytes);
       body.set(script, bytes.byteLength);
@@ -917,6 +920,7 @@ export const layerAssetRoute = HttpRouter.add(
     return yield* assetFileResponse(
       {
         ...asset,
+        forwardHtmlEscape: url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM),
         htmlRenderScript:
           (url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
             ? HTML_RENDER_ESCAPE_SCRIPT
@@ -1147,6 +1151,12 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
     let opened = yield* openStaticFile(filePath);
     if (!opened) {
+      if (staticRelativePath.startsWith(`assets${path.sep}`) && ext) {
+        return HttpServerResponse.text("Not Found", {
+          status: 404,
+          headers: { "cache-control": "no-store" },
+        });
+      }
       filePath = path.resolve(staticRoot, "index.html");
       opened = yield* openStaticFile(filePath);
       if (!opened) {

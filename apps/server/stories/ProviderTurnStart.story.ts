@@ -9,6 +9,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { START_BREAKER_RETRY_DELAY_MS } from "../src/orchestration-v2/hostHealth.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -197,7 +198,15 @@ describe("Spec: Provider turn startup", () => {
       name: "provider-turn-start-open-retry",
       providers: { codex: { scriptOpenSession: true } },
     });
-    const retryDelays = [100, 200, 400, 800].map(Duration.millis);
+    // A session that never opened waits out a provider outage (StartRetry.ts).
+    // Three failed starts open the circuit breaker: the next retry waits out
+    // its retry delay as a probe, and the failed probe reopens it for one more.
+    const retryDelays = [
+      2_000,
+      10_000,
+      START_BREAKER_RETRY_DELAY_MS,
+      START_BREAKER_RETRY_DELAY_MS,
+    ].map(Duration.millis);
     const openError = Story.fail(
       Provider.openSession,
       ({ driver, providerSessionId }) =>
@@ -400,7 +409,15 @@ describe("Regressions: Provider turn startup", () => {
         recovers
           ? Story.turnStarts(thread, /Earlier constraints[\s\S]*Continue here/)
           : [
-              ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
+              ...retryDelays.flatMap((delay, index) => [
+                Story.advance(delay),
+                // Three failed starts open the circuit breaker before the next
+                // retry; that failed probe reopens it before the final retry.
+                ...(index >= 2
+                  ? [Story.advance(Duration.millis(START_BREAKER_RETRY_DELAY_MS))]
+                  : []),
+                ...resume,
+              ]),
               Story.runs(thread, ["failed"]),
               Story.projection(thread, ({ providerThreads }) => {
                 assert.deepEqual(
@@ -504,7 +521,13 @@ describe("Regressions: Provider turn startup", () => {
       Story.call(Provider.openSession, { threadId: thread }),
       Story.succeed(Provider.openSession),
       held,
-      ...retryDelays.map((delay) => [Story.advance(delay), ...held]),
+      // Three failed starts open the circuit breaker; the failed probe past
+      // its retry delay reopens it before the final retry.
+      ...retryDelays.map((delay, index) => [
+        Story.advance(delay),
+        ...(index >= 2 ? [Story.advance(Duration.millis(START_BREAKER_RETRY_DELAY_MS))] : []),
+        ...held,
+      ]),
       Story.runs(thread, ["completed", "failed"]),
       Story.projection(thread, ({ contextHandoffs, providerThreads, turnItems }) => {
         assert.deepEqual(

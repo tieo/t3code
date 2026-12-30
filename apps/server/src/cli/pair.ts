@@ -51,7 +51,7 @@ import {
   renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
-import { authScopesFlag } from "./authScopes.ts";
+import { authScopesFlag, narrowPairingNote } from "./authScopes.ts";
 import { baseDirFlag, TtlFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
@@ -229,6 +229,23 @@ const resolveDirectPairingBaseUrl = (
     privateNetworkOnly: state.privateNetworkOnly,
     platform,
   });
+
+// A physical phone needs a reachable origin even when the server behind
+// the reverse proxy listens only on loopback.
+const resolvePairBaseUrlOverride = (raw: string | undefined): string | null => {
+  if (raw === undefined || raw.trim().length === 0) {
+    return null;
+  }
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+};
 
 export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotProxiableError>()(
   "DevServerNotProxiableError",
@@ -661,8 +678,22 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
       } else {
-        pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
-        if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
+        const overrideRaw = yield* Config.String("T3_PAIR_BASE_URL").pipe(Config.option);
+        const override = resolvePairBaseUrlOverride(Option.getOrUndefined(overrideRaw));
+        if (override !== null) {
+          pairingBaseUrl = override;
+          notes.push(
+            `Pairing through ${override} (T3_PAIR_BASE_URL), an address a phone reaches directly. The server's own address (${target.state.origin}) is only reachable from this machine.`,
+          );
+        } else if (Option.isSome(overrideRaw) && overrideRaw.value.trim().length > 0) {
+          notes.push(
+            `T3_PAIR_BASE_URL "${overrideRaw.value}" is not a valid http(s) URL and was ignored.`,
+          );
+          pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
+        } else {
+          pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
+        }
+        if (override === null && isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           const upCommand = yield* resolveHostCliHint(
             "up",
             Option.filter(flags.baseDir, (dir) => dir.trim().length > 0),
@@ -670,7 +701,7 @@ export const pairCommand = Command.make("pair", {
           notes.push(
             `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
           );
-        } else if (target.state.privateNetworkOnly) {
+        } else if (override === null && target.state.privateNetworkOnly) {
           notes.push(
             "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use T3 Connect.",
           );
@@ -690,6 +721,8 @@ export const pairCommand = Command.make("pair", {
         label: flags.label,
       });
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const narrow = narrowPairingNote(flags.scopes);
+      if (narrow !== null) notes.push(narrow);
 
       yield* Console.log(
         formatPairOutput({

@@ -37,6 +37,7 @@ import {
   attachmentUploadError,
   type AttachmentUploadError,
 } from "@t3tools/client-runtime/state/attachment-uploads";
+import { errorText } from "@t3tools/client-runtime/errors";
 
 export type UploadedMobileAttachment =
   | UploadChatImageAttachment
@@ -273,7 +274,7 @@ async function uploadFileBytes(
       // Expo reports network failures in localized text. Keep the send at the head of the outbox.
       throw new ConnectionTransientError({
         reason: "transport",
-        detail: cause instanceof Error ? cause.message : String(cause),
+        detail: errorText(cause),
       });
     } finally {
       clearTimeout(stallTimer);

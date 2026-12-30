@@ -23,6 +23,7 @@ import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { collectLimitNotices } from "@t3tools/shared/usageLimits";
+import { vendorCliInstallDirectories } from "@t3tools/shared/vendorCliInstall";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -173,8 +174,18 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const requestLog = path.join(root, "requests.jsonl");
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
-  // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  // The driver imports MCP settings from HOME, which can disable text generation.
+  const userHome = path.join(root, "home");
+  yield* fs.makeDirectory(userHome, { recursive: true });
+  // Ends with the vendor CLI folders, so the driver appends nothing whatever the host PATH holds.
+  const vendorDirs = vendorCliInstallDirectories({
+    platform: hostPlatform,
+    home: userHome,
+    env: { ...baseEnv, HOME: userHome, USERPROFILE: userHome },
+  });
+  const instancePath = [path.join(root, "instance-bin"), baseEnv.PATH ?? "", ...vendorDirs]
+    .filter((entry) => entry.length > 0)
+    .join(":");
 
   const agentExecutables = new Set<string>();
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
@@ -367,6 +378,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
       { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
       { name: "GEMINI_HOME", value: "/must-not-be-used" },
+      { name: "HOME", value: userHome },
+      { name: "USERPROFILE", value: userHome },
       { name: "BROWSER", value: "must-not-run" },
       ...(options.environment ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
@@ -820,6 +833,33 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)("reports no text generation for a configured user profile", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configuredHome = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-agy-configured-home-",
+      });
+      const geminiConfig = path.join(configuredHome, ".gemini", "config");
+      yield* fs.makeDirectory(geminiConfig, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(geminiConfig, "mcp_config.json"),
+        '{"mcpServers":{"fixture":{"command":"true"}}}',
+      );
+      const h = yield* makeHarness({
+        environment: [
+          { name: "HOME", value: configuredHome },
+          { name: "USERPROFILE", value: configuredHome },
+        ],
+      });
+      yield* h.refresh();
+      const snapshot = yield* h.instance.snapshot.getSnapshot;
+      expect(snapshot.status).toBe("ready");
+      expect(snapshot.supportsTextGeneration).toBe(false);
+      yield* h.assertClosed;
+    }),
+  );
 
   it.effect.skipIf(windowsHost)(
     "closes refresh processes and clears account metadata when Google sign-in is required",
@@ -1654,5 +1694,65 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(usageArgs()).toEqual([["usage", "--json"]]);
       yield* h.assertClosed;
     }),
+  );
+
+  // One model refresh per test: two launches in one test could sum past
+  // the project timeout under load, which was this test's flake. The
+  // published snapshot is awaited on the stream, never assumed.
+  const tokenFileAuthTest = (
+    name: string,
+    tokenContents: (secretToken: string) => string,
+    expectedEmail: string | undefined,
+  ) =>
+    it.effect.skipIf(windowsHost)(name, () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ usageAccess: Effect.succeed(true) });
+        const tokenPath = h.path.join(
+          h.profileDirectory,
+          "antigravity-acp",
+          "antigravity-oauth-token",
+        );
+        const secretToken = "ya29.super-secret-antigravity-token";
+        yield* h.fs.makeDirectory(h.path.dirname(tokenPath), { recursive: true });
+        yield* h.fs.writeFileString(tokenPath, tokenContents(secretToken));
+
+        const published = (snapshot: ServerProvider) =>
+          snapshot.auth.status === "authenticated" && snapshot.auth.email === expectedEmail;
+        const pull = yield* Stream.toPull(
+          h.instance.snapshot.streamChanges.pipe(Stream.filter(published)),
+        );
+        yield* h.refresh();
+        let snapshot = yield* h.instance.snapshot.getSnapshot;
+        if (!published(snapshot)) {
+          const [next] = yield* pull;
+          if (!next) return yield* Effect.die("Antigravity did not publish the expected auth.");
+          snapshot = next;
+        }
+        expect(snapshot.auth).toEqual({
+          status: "authenticated",
+          type: "oauth-personal",
+          label: "Google account",
+          ...(expectedEmail === undefined ? {} : { email: expectedEmail }),
+        });
+        expect(JSON.stringify(snapshot)).not.toContain(secretToken);
+        yield* h.assertClosed;
+      }),
+    );
+
+  tokenFileAuthTest(
+    "reports id_token_email from the profile token file without exposing the token",
+    (secretToken) =>
+      JSON.stringify({
+        auth_method: "consumer",
+        id_token_email: "alice@example.com",
+        token: secretToken,
+      }),
+    "alice@example.com",
+  );
+
+  tokenFileAuthTest(
+    "falls back to the generic label without id_token_email and without exposing the token",
+    (secretToken) => JSON.stringify({ auth_method: "consumer", token: secretToken }),
+    undefined,
   );
 });

@@ -6,6 +6,7 @@ import { OpenCodeSettings } from "./settings.ts";
 export const openCodeClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("opencode"),
   label: "OpenCode",
+  terminalLogin: { binary: "opencode", args: ["auth", "login"] },
   acpRegistryAgentIds: ["opencode", "opencode-v2"],
   settingsSchema: OpenCodeSettings,
   icon: {

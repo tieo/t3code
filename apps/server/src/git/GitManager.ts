@@ -1268,16 +1268,9 @@ export const make = Effect.gen(function* () {
       case "repo_conventions": {
         const subjects = yield* readRecentCommitSubjects(cwd);
         const agentInstructions = yield* readRepositoryInstructions(cwd, "AGENTS.md");
-        const isClaudeWriter =
-          settings.modelSelection.instanceId === "claudeAgent" ||
-          (yield* providerRegistry.getProviders).some(
-            (provider) =>
-              provider.instanceId === settings.modelSelection.instanceId &&
-              provider.driver === "claudeAgent",
-          );
-        const claudeInstructions = isClaudeWriter
-          ? yield* readRepositoryInstructions(cwd, "CLAUDE.md")
-          : "";
+        // Every writer gets both files, deduped below: Claude reads AGENTS.md when no
+        // CLAUDE.md-family file exists, and other providers read CLAUDE.md natively or as fallback.
+        const claudeInstructions = yield* readRepositoryInstructions(cwd, "CLAUDE.md");
         const examples = [
           ...(agentInstructions ? [`Local AGENTS.md:\n${agentInstructions}`] : []),
           // CLAUDE.md is often a symlink or copy of AGENTS.md; skip the duplicate.

@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   executeAtomQuery: vi.fn(),
   removeUpload: Symbol("remove-upload"),
   runAtomCommand: vi.fn(),
+  reportClientError: vi.fn(),
   readEnvironmentScope: vi.fn(),
   readPreparedConnection: vi.fn(),
   readVoiceRecording: vi.fn(),
@@ -37,6 +38,10 @@ const mocks = vi.hoisted(() => ({
         result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result.error),
       ),
     ),
+}));
+
+vi.mock("@t3tools/client-runtime/errorReporting", () => ({
+  reportClientError: mocks.reportClientError,
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", async () => {
@@ -214,6 +219,7 @@ describe("attachmentUploadQueue", () => {
     mocks.executeAtomQuery.mockReset();
     mocks.executeAtomQuery.mockResolvedValue({ _tag: "Success", value: {} });
     mocks.runAtomCommand.mockReset();
+    mocks.reportClientError.mockReset();
     mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
     mocks.readPreparedConnection.mockReset();
     mocks.readVoiceRecording.mockReset().mockResolvedValue(null);
@@ -570,6 +576,60 @@ describe("attachmentUploadQueue", () => {
     await Promise.resolve();
     TestXmlHttpRequest.requests[4]!.complete();
     await awaitAttachmentUploads([images[3]!.id]);
+  });
+
+  it("reports a safe upload URL failure and successful retry, with ordinary uploads quiet", async () => {
+    const input = { environmentId: firstEnvironment, image: makeImage("retry-mint") };
+    mocks.runAtomCommand.mockResolvedValueOnce({
+      _tag: "Failure",
+      error: {
+        _tag: "AttachmentUploadSigningKeyError",
+        cause: "https://private.example/upload?token=hidden",
+      },
+    });
+
+    startAttachmentUpload(input);
+    await awaitAttachmentUploads([input.image.id]);
+    expect(readAttachmentUpload(input.image.id)).toMatchObject({
+      status: "failed",
+      reason: "Upload could not start",
+    });
+    expect(TestXmlHttpRequest.requests).toHaveLength(0);
+    expect(mocks.reportClientError.mock.calls).toEqual([
+      [
+        {
+          kind: "attachment-upload-mint",
+          message: "attachment-upload-mint",
+          tags: { rpcCategory: "signing-key" },
+          fingerprint: ["attachment-upload-mint", "signing-key"],
+        },
+        firstEnvironment,
+      ],
+    ]);
+
+    retryAttachmentUpload(input);
+    await Promise.resolve();
+    TestXmlHttpRequest.requests[0]!.complete();
+    await awaitAttachmentUploads([input.image.id]);
+    expect(readAttachmentUpload(input.image.id)?.status).toBe("ready");
+    expect(mocks.reportClientError).toHaveBeenLastCalledWith(
+      {
+        kind: "attachment-upload-mint-retry",
+        level: "info",
+        message: "attachment-upload-mint-retry:recovered",
+        tags: { rpcCategory: "signing-key", outcome: "recovered" },
+        fingerprint: ["attachment-upload-mint-retry", "signing-key", "recovered"],
+      },
+      firstEnvironment,
+    );
+
+    const ordinary = makeImage("ordinary-upload");
+    startAttachmentUpload({ environmentId: firstEnvironment, image: ordinary });
+    await Promise.resolve();
+    TestXmlHttpRequest.requests[1]!.complete();
+    await awaitAttachmentUploads([ordinary.id]);
+    expect(readAttachmentUpload(ordinary.id)?.status).toBe("ready");
+    expect(mocks.reportClientError).toHaveBeenCalledTimes(2);
   });
 
   it("checks the HTTP origin on transport error and auto-retries after route failover, not on HTTP status rejection", async () => {

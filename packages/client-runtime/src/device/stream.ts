@@ -13,6 +13,7 @@ import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DevicePlatform } from "@t3tools/contracts/device";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { reportClientError } from "../errorReporting.ts";
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";
 
@@ -1250,7 +1251,9 @@ export function createDeviceStreamClient(
             }
           }
         }
-      } catch {}
+      } catch (error) {
+        reportClientError({ kind: "device-stream-message-failed", error });
+      }
     };
     ws.onclose = (event) => {
       if (socket !== ws) return;

@@ -421,6 +421,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
   t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
+  t3_thread_tend: tool(["Tend", "Tending", "Tended", "a thread"], "thread-organize"),
+  t3_thread_attention: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   t3_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   t3_thread_update: tool(["Update", "Updating", "Updated", "T3 thread metadata"], "thread-update"),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
@@ -474,6 +476,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   t3_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   t3_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
+  t3_project_import_sessions: tool(
+    ["Import", "Importing", "Imported", "agent sessions"],
+    "project-update",
+  ),
   t3_attachment_prepare_upload: tool(
     ["Prepare", "Preparing", "Prepared", "an attachment upload"],
     "attachment-prepare",
@@ -483,11 +489,27 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "attachment-discard",
   ),
   t3_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
+  ask_decision: tool(["Ask", "Asking", "Asked", "for a decision"], "question-read"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  tell_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
+  t3_job_start: tool(["Start", "Starting", "Started", "a background job"], "schedule-run"),
+  t3_job_list: tool(["List", "Listing", "Listed", "background jobs"], "schedule-list"),
+  t3_job_stop: tool(["Stop", "Stopping", "Stopped", "a background job"], "task-cancel"),
+  t3_thread_activity: tool(["Read", "Reading", "Read", "thread activity"], "thread-read"),
+  t3_provider_add: tool(["Add", "Adding", "Added", "a provider instance"], "environment-update"),
+  t3_provider_sign_in: tool(
+    ["Sign in", "Signing in", "Signed in", "to a provider instance"],
+    "environment-update",
+  ),
+  t3_providers_read: tool(["Read", "Reading", "Read", "provider status"], "environment-read"),
+  t3_project_scan_sessions: tool(
+    ["Scan", "Scanning", "Scanned", "project sessions"],
+    "project-read",
+  ),
 } satisfies Record<string, T3McpToolDefinition>;
 
 /** Every T3 MCP tool with row and summary copy; the server type-checks its toolkits against it. */

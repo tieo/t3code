@@ -92,7 +92,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           title: gt`Could not copy plan`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, messages) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? messages(msg("Try again.")))
               : gt`An error occurred while copying.`,
         }),
       );
@@ -174,8 +174,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           stackedThreadToast({
             type: "error",
             title: gt`Could not save plan`,
-            description:
-              error instanceof Error ? error.message : gt`An error occurred while saving.`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred while saving.`,
           }),
         );
       }

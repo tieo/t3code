@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type ThreadId,
   RuntimeRequestId,
+  RunId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
@@ -11,6 +12,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
+import { delegatedTaskRollUp } from "./subagentRequests.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
@@ -158,6 +160,24 @@ describe("projectThreadAwarenessV2", () => {
     expect(finishedChild(false, 0)).toBeNull();
   });
 
+  it("announces only a current result or a pending decision after classification", () => {
+    const runId = RunId.make("latest");
+    const phase = (kind: "input" | "result" | "maybe", sourceRunId = runId) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: {
+          ...v2Thread({ status: "completed" }),
+          latestRunId: runId,
+          attention: { runId, sourceRunId, kind },
+        },
+      })?.phase;
+    expect(phase("maybe")).toBeUndefined();
+    expect(phase("input")).toBe("waiting_for_input");
+    expect(phase("result")).toBe("completed");
+    expect(phase("result", RunId.make("prior"))).toBeUndefined();
+  });
+
   it("still reports outcomes for threads stored with a null delegatedFrom", () => {
     expect(
       projectThreadAwarenessV2({
@@ -286,5 +306,40 @@ describe("projectThreadAwarenessV2", () => {
         }),
       }),
     ).toMatchObject({ phase: "running", headline: "Agent is working" });
+  });
+});
+
+describe("delegatedTaskRollUp", () => {
+  const task = (kind: "user_input" | "command" | null, userOnly = false) => ({
+    id: "task" as ThreadId,
+    lineage: { rootThreadId: "task" as ThreadId, parentThreadId: null, relationshipToParent: null },
+    delegatedFrom: {
+      environmentId: "environment:laptop" as EnvironmentId,
+      threadId: "parent" as ThreadId,
+      title: "Parent",
+    },
+    creationSource: "mcp" as const,
+    activityRunStatus: "waiting" as const,
+    status: "waiting" as const,
+    pendingRuntimeRequest:
+      kind === null
+        ? null
+        : {
+            id: RuntimeRequestId.make("request"),
+            kind,
+            createdAt: DateTime.makeUnsafe(NOW),
+            blocking: true,
+            ...(userOnly ? { userOnly } : {}),
+          },
+  });
+
+  it("reports what a delegated task and everything under it waits on the user for", () => {
+    expect(delegatedTaskRollUp(task("command"), undefined)).toBe("approval");
+    expect(delegatedTaskRollUp(task("user_input", true), undefined)).toBe("user_only_input");
+    // Its own approval outranks what its children ask; otherwise the children's request counts.
+    expect(delegatedTaskRollUp(task("command"), "user_only_input")).toBe("approval");
+    expect(delegatedTaskRollUp(task("user_input"), "approval")).toBe("approval");
+    expect(delegatedTaskRollUp(task(null), "user_only_input")).toBe("user_only_input");
+    expect(delegatedTaskRollUp(task(null), undefined)).toBeNull();
   });
 });

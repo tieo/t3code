@@ -21,11 +21,15 @@ export function useShownThreadRouteTarget() {
   const modalOpen = useMatches({
     select: (matches) => matches.some((match) => isAppModalPage(match.pathname)),
   });
+  const retainThread = modalOpen;
   const [backgroundTarget, setBackgroundTarget] = useState(() =>
     modalOpen ? getAppModalReturnThreadTarget() : routeTarget,
   );
-  if (!modalOpen && threadRouteTargetKey(backgroundTarget) !== threadRouteTargetKey(routeTarget)) {
+  if (
+    !retainThread &&
+    threadRouteTargetKey(backgroundTarget) !== threadRouteTargetKey(routeTarget)
+  ) {
     setBackgroundTarget(routeTarget);
   }
-  return { shownTarget: modalOpen ? backgroundTarget : routeTarget, modalOpen };
+  return { shownTarget: retainThread ? backgroundTarget : routeTarget, modalOpen };
 }

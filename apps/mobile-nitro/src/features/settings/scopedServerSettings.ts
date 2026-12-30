@@ -58,6 +58,7 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleKeepPullRequests",
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
+  "moveLimitedThreads",
 ]);
 
 export function clampAutoSettleDays(value: number): number {

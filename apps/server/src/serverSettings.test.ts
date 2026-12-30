@@ -298,6 +298,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("saves the model chain built from the default and fallback models on load", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        `{
+          "defaultModelSelection": { "instanceId": "codex", "model": "gpt-6" },
+          "fallbackModelSelection": { "instanceId": "claudeAgent", "model": "claude-opus" }
+        }`,
+      );
+
+      const settings = yield* service.getSettings;
+      assert.deepEqual(
+        settings.modelChain.map((entry) => [entry.driver, entry.model, entry.instanceId]),
+        [
+          ["codex", "gpt-6", undefined],
+          ["claudeAgent", "claude-opus", undefined],
+        ],
+      );
+      const persisted = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.isTrue(persisted.modelChainMigrated);
+      assert.deepEqual(persisted.modelChain, settings.modelChain);
+      assert.isFalse(persisted.continueLimitedThreadsDownModelChain);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("stores no secret provider of an unloaded kind or with a config its kind rejects", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -1808,6 +1838,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isTrue(Option.isNone(yield* secrets.get("bitbucket-access-token")));
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
+  it.effect("serves the last known settings when the settings file becomes unreadable", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      let denyReads = false;
+      let settingsPathToDeny: string | undefined;
+      const readFailure = PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "readFileString",
+        description: "Forced settings read failure.",
+      });
+      // The service builds its read effects once at layer construction, so the
+      // denial branch must be deferred to execution, not decided at call time.
+      const denyingFileSystem = FileSystem.FileSystem.of({
+        ...fileSystem,
+        readFileString: (path, encoding) =>
+          Effect.suspend(() =>
+            denyReads && path === settingsPathToDeny
+              ? Effect.fail(readFailure)
+              : fileSystem.readFileString(path, encoding),
+          ),
+        exists: (path) =>
+          Effect.suspend(() =>
+            denyReads && path === settingsPathToDeny
+              ? Effect.fail(readFailure)
+              : fileSystem.exists(path),
+          ),
+      });
+      const layerSettings = layerServerSettings().pipe(
+        Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, denyingFileSystem)),
+      );
+
+      yield* Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        settingsPathToDeny = (yield* ServerConfig.ServerConfig).settingsPath;
+        yield* serverSettings.updateSettings({ usageHistoryRetentionDays: 42 });
+        assert.equal((yield* serverSettings.getSettings).usageHistoryRetentionDays, 42);
+
+        denyReads = true;
+        const blockedUpdate = yield* serverSettings
+          .updateSettings({ usageHistoryRetentionDays: 7 })
+          .pipe(Effect.result);
+        assert.equal(blockedUpdate._tag, "Failure");
+        assert.equal((yield* serverSettings.getSettings).usageHistoryRetentionDays, 42);
+
+        denyReads = false;
+        yield* serverSettings.updateSettings({ usageHistoryRetentionDays: 7 });
+        assert.equal((yield* serverSettings.getSettings).usageHistoryRetentionDays, 7);
+      }).pipe(Effect.provide(layerSettings));
+    }),
+  );
+
   it.effect("rolls back provider secret changes when the settings file commit fails", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2001,6 +2083,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  // A file written before `gpu` existed carries a partial hostCapabilities; it must
+  // decode with defaults and survive the next write (deep-default stripping must not
+  // encode a partial nested struct whose fields have no decoding defaults).
+  it.effect.each([
+    {
+      label: "partial hostCapabilities without gpu",
+      file: '{"hostCapabilities":{"emulator":false,"nixBuilder":true}}',
+    },
+    {
+      label: "complete non-default hostCapabilities",
+      file: '{"hostCapabilities":{"gpu":"none","emulator":false,"nixBuilder":true}}',
+    },
+  ])("reads and writes a settings file with $label", ({ file }) =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(serverConfig.settingsPath, file);
+
+      assert.deepEqual((yield* serverSettings.getSettings).hostCapabilities, {
+        gpu: "none",
+        emulator: false,
+        nixBuilder: true,
+      });
+
+      yield* serverSettings.updateSettings({ defaultAutoPull: true });
+      const persisted = yield* decodeServerSettings(
+        JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath)),
+      );
+      assert.deepEqual(persisted.hostCapabilities, {
+        gpu: "none",
+        emulator: false,
+        nixBuilder: true,
+      });
+      assert.isTrue(persisted.defaultAutoPull);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 });

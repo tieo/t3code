@@ -78,6 +78,8 @@ export function ScrollPage(props: {
   readonly lazy?: boolean;
   /** Scrolls a `lazy` page to the child with this key, once for each new object. */
   readonly scrollTo?: { readonly key: string } | null;
+  /** Called with the vertical scroll offset as the page scrolls. */
+  readonly onScroll?: (offsetY: number) => void;
 }) {
   const safeInsets = useSafeArea("left", "right");
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
@@ -156,6 +158,12 @@ export function ScrollPage(props: {
           : // Children.toArray prefixes the keys it is given.
             { anchorItem: { type: "block" as const, key: `.$${scrollTo.key}` } })}
         {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
+        {...(props.onScroll === undefined
+          ? {}
+          : {
+              onScroll: (event: { contentOffset: { y: number } }) =>
+                props.onScroll?.(event.contentOffset.y),
+            })}
         {...(props.background === undefined ? {} : { style: { background: props.background } })}
       />
       {/* KeyboardInset rides its last child on the keyboard; an empty one leaves only the inset. */}

@@ -37,6 +37,8 @@ import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
+import { syncModelChain } from "./modelChain.ts";
+import { pickBySeatRoom, seatCannotRun, seatModelRoom } from "./usageLimits.ts";
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -61,14 +63,35 @@ export function isModelSelectionProviderEnabled(
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "codex",
+  "muse",
   "claudeAgent",
   "cursor",
-  "muse",
   "pi",
   "opencode",
   "githubCopilot",
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
+
+/**
+ * The models an instance offers for text generation, in order: the thread default's custom model
+ * wins on its instance; the driver default still serves when that model is unusable.
+ */
+function textGenerationSelectionsFor(
+  providerInstances: ServerSettings["providerInstances"],
+  instanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  options?: { readonly defaultModelSelection?: ModelSelection | null },
+): ReadonlyArray<ModelSelection> {
+  const threadDefault = options?.defaultModelSelection;
+  const instance = providerInstances[instanceId];
+  if (instance && instance.driver !== driver) return [];
+  const config = instance?.config as { customModels?: unknown } | undefined;
+  const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
+  return threadDefault?.instanceId === instanceId &&
+    readCustomModelEntries(config?.customModels).some((entry) => entry.slug === threadDefault.model)
+    ? [threadDefault, driverDefault]
+    : [driverDefault];
+}
 
 /** Configured instances come after every default instance, so they only win when no default qualifies. */
 export function fallbackTextGenerationModelSelection(
@@ -76,28 +99,16 @@ export function fallbackTextGenerationModelSelection(
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
   options?: { readonly defaultModelSelection?: ModelSelection | null },
 ): ModelSelection | null {
-  const threadDefault = options?.defaultModelSelection;
-  // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
-  const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
-    const instance = providerInstances[instanceId];
-    if (instance && instance.driver !== driver) return [];
-    const config = instance?.config as { customModels?: unknown } | undefined;
-    const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
-    return threadDefault?.instanceId === instanceId &&
-      readCustomModelEntries(config?.customModels).some(
-        (entry) => entry.slug === threadDefault.model,
-      )
-      ? [threadDefault, driverDefault]
-      : [driverDefault];
-  };
+  const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) =>
+    textGenerationSelectionsFor(providerInstances, instanceId, driver, options);
   const candidates = [
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
       (driver) => [defaultInstanceIdForDriver(driver), driver] as const,
     ),
-    ...Object.entries(providerInstances).flatMap(([instanceId, instance]) =>
-      TEXT_GENERATION_FALLBACK_DRIVERS.includes(instance.driver)
-        ? [[ProviderInstanceId.make(instanceId), instance.driver] as const]
-        : [],
+    // Configured instances of any driver follow the defaults; the caller's enabled check
+    // (and, where snapshots exist, the capability check) decides if they can generate.
+    ...Object.entries(providerInstances).map(
+      ([instanceId, instance]) => [ProviderInstanceId.make(instanceId), instance.driver] as const,
     ),
   ];
   for (const [instanceId, driver] of candidates) {
@@ -106,6 +117,66 @@ export function fallbackTextGenerationModelSelection(
     }
   }
   return null;
+}
+
+/**
+ * Where text generation goes when its model reads full or refused on a usage limit: each driver's
+ * text generation model in the fallback order, on the other seats of the rejected seat's group, by the
+ * model chain's room rule (a seat with room first, then one whose readings cannot tell, never a
+ * full one). Null when no seat of the group qualifies.
+ */
+export function textGenerationRoomSelection(input: {
+  readonly rejected: ModelSelection;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: ServerSettings;
+  readonly projectId: ProjectId | null;
+  readonly now: number;
+  /** Whether a seat can generate text with a model at all, beyond its readings. */
+  readonly usable: (seat: ServerProvider, model: string) => boolean;
+}): ModelSelection | null {
+  const groupOf = (instanceId: ProviderInstanceId) =>
+    input.settings.providerInstances[instanceId]?.seatGroup;
+  const group = groupOf(input.rejected.instanceId);
+  // Preferred drivers first, then any other driver present, capability permitting.
+  const driverOrder = [
+    ...TEXT_GENERATION_FALLBACK_DRIVERS,
+    ...input.providers
+      .map((seat) => seat.driver)
+      .filter((driver) => !TEXT_GENERATION_FALLBACK_DRIVERS.includes(driver)),
+  ];
+  const pick = pickBySeatRoom(driverOrder, (driver) =>
+    input.providers.flatMap((seat) => {
+      if (
+        seat.driver !== driver ||
+        seat.instanceId === input.rejected.instanceId ||
+        groupOf(seat.instanceId) !== group ||
+        !seat.enabled ||
+        !seat.installed ||
+        !isProviderTextGenerationCapable(seat) ||
+        seat.auth.status === "unauthenticated" ||
+        seatCannotRun(seat) ||
+        !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, seat.instanceId)
+      ) {
+        return [];
+      }
+      const selection = textGenerationSelectionsFor(
+        input.settings.providerInstances,
+        seat.instanceId,
+        driver,
+        { defaultModelSelection: input.settings.defaultModelSelection },
+      ).find((candidate) => input.usable(seat, candidate.model));
+      return selection === undefined
+        ? []
+        : [
+            {
+              instanceId: seat.instanceId,
+              selection,
+              room: seatModelRoom(seat, selection.model, input.now),
+            },
+          ];
+    }),
+  );
+  return pick?.candidate.selection ?? null;
 }
 
 function defaultTextGenerationModel(driver: ProviderDriverKind): string {
@@ -776,7 +847,7 @@ export function applyServerSettingsPatch(
       )
     : updated;
   if (!selectionPatch) {
-    return nextWithReplacements;
+    return syncModelChain(current, nextWithReplacements, patch);
   }
 
   const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId;
@@ -788,10 +859,14 @@ export function applyServerSettingsPatch(
         patch: selectionPatch.options,
       });
 
-  return {
-    ...nextWithReplacements,
-    textGenerationModelSelection: createModelSelection(instanceId, model, options),
-  };
+  return syncModelChain(
+    current,
+    {
+      ...nextWithReplacements,
+      textGenerationModelSelection: createModelSelection(instanceId, model, options),
+    },
+    patch,
+  );
 }
 
 export function resolveModelPreferences(

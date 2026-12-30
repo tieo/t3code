@@ -12,6 +12,8 @@ import { textDirection } from "~/textDirection";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { ModelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
+import { CircleAlertIcon, CircleHelpIcon } from "lucide-react";
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -24,6 +26,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
   providerAccentColor?: string | undefined;
+  providerBadgeIcon?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   isFavorite: boolean;
@@ -36,7 +39,13 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showNewBadge?: boolean;
   unavailable?: boolean;
   notice?: string | undefined;
+  /** What the instance's usage readings say about this model; picking it stays possible. */
+  usageBadge?: ModelUsageBadge | null;
   jumpLabel?: string | null;
+  /** The widest shortcut in the list, so rows without one keep the same trailing width. */
+  jumpLabelReserve?: string | null;
+  /** The list shows every usage badge as its icon alone when one full label does not fit. */
+  compactUsageBadge?: boolean;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
@@ -65,6 +74,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
         accentColor={props.providerAccentColor}
+        badgeIcon={props.providerBadgeIcon}
         acpRegistryAgentId={props.acpRegistryAgentId}
         acpRegistryIconUrl={props.acpRegistryIconUrl}
         showBadge={props.showInstanceBadge}
@@ -78,6 +88,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         <div className="flex min-w-0 items-center gap-2">
           <div
             className="line-clamp-2 min-w-0 text-sm font-normal leading-snug wrap-break-word"
+            data-model-name
             // Names the row in full on hover only when it is cut off.
             onPointerEnter={(event) => {
               const name = event.currentTarget;
@@ -100,11 +111,6 @@ export const ModelListRow = memo(function ModelListRow(props: {
               {gt({ context: "badge on a newly added model" })`New`}
             </span>
           ) : null}
-          {props.unavailable ? (
-            <Badge variant="outline" size="sm">
-              <T context="badge on a model that cannot be selected">Unavailable</T>
-            </Badge>
-          ) : null}
         </div>
         {props.showSubProvider && props.subProvider ? (
           <div dir="auto" className="truncate text-xs leading-snug text-muted-foreground/70">
@@ -118,6 +124,34 @@ export const ModelListRow = memo(function ModelListRow(props: {
           >
             {props.notice}
           </div>
+        ) : null}
+      </div>
+      <div
+        className="flex min-w-6 flex-1 justify-end"
+        data-model-usage-slot={props.usageBadge && !props.unavailable ? "usage" : undefined}
+      >
+        {props.unavailable ? (
+          <Badge variant="outline" size="sm" className="min-w-0">
+            <span className="truncate">
+              <T context="badge on a model that cannot be selected">Unavailable</T>
+            </span>
+          </Badge>
+        ) : props.usageBadge ? (
+          <Badge
+            variant={props.usageBadge.tone === "limited" ? "warning" : "outline"}
+            size="sm"
+            className="min-w-0"
+            title={props.usageBadge.label}
+          >
+            {props.usageBadge.tone === "limited" ? (
+              <CircleAlertIcon aria-hidden />
+            ) : (
+              <CircleHelpIcon aria-hidden />
+            )}
+            <span className={props.compactUsageBadge ? "sr-only" : "truncate"}>
+              {props.usageBadge.label}
+            </span>
+          </Badge>
         ) : null}
       </div>
 
@@ -150,7 +184,19 @@ export const ModelListRow = memo(function ModelListRow(props: {
           label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
           align="center"
         />
-        {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
+        {props.jumpLabelReserve ? (
+          // Every row reserves the widest shortcut, so badges share one right edge.
+          <span className="grid justify-items-end">
+            <Kbd className="invisible col-start-1 row-start-1" aria-hidden="true">
+              {props.jumpLabelReserve}
+            </Kbd>
+            {props.jumpLabel ? (
+              <Kbd className="col-start-1 row-start-1">{props.jumpLabel}</Kbd>
+            ) : null}
+          </span>
+        ) : props.jumpLabel ? (
+          <Kbd>{props.jumpLabel}</Kbd>
+        ) : null}
       </div>
     </ComboboxItem>
   );

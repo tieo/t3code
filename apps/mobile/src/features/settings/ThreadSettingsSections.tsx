@@ -173,6 +173,7 @@ export function AutoSettleSettingsRows(props: {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
       sidebarAutoSettleKeepPullRequests?: boolean;
+      moveLimitedThreads?: boolean;
     },
   ) => props.write(patch);
 
@@ -210,6 +211,7 @@ export function AutoSettleSettingsRows(props: {
     key:
       | "autoResumeLimitedThreads"
       | "snoozeLimitedThreads"
+      | "moveLimitedThreads"
       | "sidebarAutoSettleOnMerge"
       | "sidebarAutoSettleKeepPullRequests",
     icon: ComponentProps<typeof ScopedSwitchRow>["icon"],
@@ -248,6 +250,12 @@ export function AutoSettleSettingsRows(props: {
             "alarm",
             gt`Snooze threads`,
             gt`Until their limits reset`,
+          )}
+          {switchRow(
+            "moveLimitedThreads",
+            "clock",
+            gt`Move to an account with room`,
+            gt`Move a thread that hit its usage limit to another account of the same group with room, and continue it there.`,
           )}
         </SettingsSection>
       ) : null}

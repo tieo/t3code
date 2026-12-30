@@ -35,6 +35,7 @@ import {
   syncHomeWidgetEdits,
 } from "./homeWidgetsRuntime.ts";
 import { createWidgetTheme } from "./widgetTheme.ts";
+import { parseMobileCustomThemes } from "@t3tools/shared/mobileTheme";
 
 // Defer initial widget IPC/disk work past cold launch (<500ms) and coalesce bursts during hydration.
 const INITIAL_WIDGET_PUBLISH_DELAY_MS = 750;
@@ -121,8 +122,9 @@ function installSubscriptionUsageRefresh(): () => void {
 }
 
 function widgetTheme(preferences: typeof preferencesAtom extends Atom.Atom<infer A> ? A : never) {
-  const light = themeFor(preferences.lightThemeId, "light").variables;
-  const dark = themeFor(preferences.darkThemeId, "dark").variables;
+  const customThemes = parseMobileCustomThemes(preferences.customThemes);
+  const light = themeFor(preferences.lightThemeId, "light", customThemes).variables;
+  const dark = themeFor(preferences.darkThemeId, "dark", customThemes).variables;
   return createWidgetTheme(preferences.theme, { light, dark });
 }
 

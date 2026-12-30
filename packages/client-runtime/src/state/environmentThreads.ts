@@ -1,4 +1,5 @@
 import { mSource, msg } from "gt-i18n";
+import { squashCause } from "../errors/interrupts.ts";
 import type { M } from "gt-i18n";
 import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type {
@@ -43,6 +44,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { observeServerTime } from "../clock.ts";
+import { reportSlowThreadSync, SLOW_THREAD_SYNC_REPORT_AFTER_MS } from "../errorReporting.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -93,6 +95,12 @@ import {
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeThreadRequestsResolvedAnnouncer } from "./threadRequests.ts";
 import {
+  connectionSyncStep,
+  recordThreadSyncMark,
+  type ThreadSyncFailure,
+  type ThreadSyncStep,
+} from "./threadSyncSteps.ts";
+import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
@@ -130,7 +138,7 @@ const isServerThreadSyncError = Schema.is(
 );
 
 function threadSyncError(cause: Cause.Cause<unknown>): ThreadSyncError {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   if (isServerThreadSyncError(error)) {
     const detail = error.message.trim();
     if (detail.length > 0) return new ThreadSyncError({ detail, cause: error });
@@ -494,7 +502,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const applyLock = yield* Semaphore.make(1);
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
-  const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+  const announceRequests = makeThreadRequestsResolvedAnnouncer(
+    environmentId,
+    threadId,
+    Option.getOrNull(initialState.data)?.runtimeRequests,
+  );
   const resumedFromMemory = retained !== undefined;
   const remember = Effect.fnUntraced(function* (
     items?: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
@@ -615,6 +627,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // closing the thread saves the latest state anyway, so this only bounds crash staleness.
   yield* runCachePersistence(persistence, persist, "2 minutes").pipe(Effect.forkScoped);
 
+  const syncScope = yield* Scope.Scope;
+  const markSync = (step: ThreadSyncStep, failure?: ThreadSyncFailure) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap((at) =>
+        SubscriptionRef.updateSome(state, (current) => {
+          const sync = recordThreadSyncMark(current.sync, step, at, failure);
+          return sync === undefined || sync === current.sync
+            ? Option.none()
+            : Option.some({ ...current, sync });
+        }),
+      ),
+    );
+
   const setConnecting = SubscriptionRef.update(state, (current) =>
     current.status === "deleted" || Option.isSome(current.error)
       ? current
@@ -640,8 +665,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
     }));
   });
-  const setStreamError = (error: ThreadSyncError) =>
+  const setStreamError = (error: ThreadSyncError, failure: ThreadSyncFailure) =>
     Ref.set(awaitingCompletion, false).pipe(
+      Effect.andThen(markSync("failed", failure)),
       Effect.andThen(
         SubscriptionRef.update(state, (current) => ({
           ...current,
@@ -1170,6 +1196,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return;
     }
 
+    if (item.kind === "accepted") return;
+
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
@@ -1208,8 +1236,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     yield* applyLock.withPermits(1)(
       Effect.gen(function* () {
         let completes = false;
+        let accepted = false;
         for (const [input, item] of received) {
           if (input !== attempt) continue;
+          if (item.kind === "accepted") {
+            accepted = true;
+            continue;
+          }
           catchUp.push(item);
           if (item.kind === "synchronized") {
             completes = true;
@@ -1217,8 +1250,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             eventLogId = item.eventLogId ?? eventLogId;
           }
         }
+        if (accepted && (yield* Ref.get(awaitingCompletion))) yield* markSync("accepted");
         if (catchUp.length === 0) return;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
+          yield* markSync("apply");
           // A warm resume keeps its "live" status until it learns it is behind.
           yield* SubscriptionRef.updateSome(state, (current) =>
             current.status === "live"
@@ -1740,17 +1775,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.forkIn(scope),
           Effect.flatMap(Fiber.join),
         ),
+      retrySync: () => retryNow,
     });
     yield* Effect.addFinalizer(() => historyController.value.unregister(registration));
   }
 
   yield* SubscriptionRef.changes(supervisor.state).pipe(
     Stream.runForEach((connectionState) => {
+      const step = connectionSyncStep(connectionState);
+      const marked = step === null ? Effect.void : markSync(step);
       switch (connectionProjectionPhase(connectionState)) {
         case "synchronizing":
-          return setConnecting;
+          return Effect.andThen(marked, setConnecting);
         case "disconnected":
-          return setDisconnected;
+          return Effect.andThen(marked, setDisconnected);
         case "ready":
           return setReady;
       }
@@ -1808,11 +1846,57 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   yield* markSynchronizing();
+  // A retry the user asks for ends a pending automatic wait instead of starting a second
+  // attempt beside it, which the wait's own resubscribe would then restart.
+  const retryRequests = yield* SubscriptionRef.make(0);
+  const waitingToRetry = yield* Ref.make(false);
+  const retryQueued = yield* Ref.make(false);
+  // `before` runs once the wait counts as pending, so a retry the user asks for in reaction
+  // to it always finds the wait there to end.
+  const retryWait = Effect.fn("EnvironmentThreadState.retryWait")(
+    function* (delay: Duration.Input, before: Effect.Effect<void> = Effect.void) {
+      yield* Ref.set(waitingToRetry, true);
+      const requested = yield* SubscriptionRef.get(retryRequests);
+      yield* before;
+      yield* SubscriptionRef.changes(retryRequests).pipe(
+        Stream.filter((count) => count !== requested),
+        Stream.runHead,
+        Effect.timeoutOrElse({ duration: delay, orElse: () => Effect.void }),
+      );
+    },
+    (effect) => effect.pipe(Effect.ensuring(Ref.set(waitingToRetry, false)), Effect.asVoid),
+  );
+  const retryNow = Effect.gen(function* () {
+    // Ending a pending wait lets that wait resubscribe; offering too would restart twice.
+    if (yield* Ref.get(waitingToRetry)) {
+      yield* SubscriptionRef.update(retryRequests, (count) => count + 1);
+      return;
+    }
+    // An attempt already queued or still waiting for its answer is the retry.
+    if ((yield* Ref.get(retryQueued)) || (yield* Ref.get(awaitingCompletion))) return;
+    yield* Ref.set(retryQueued, true);
+    yield* Queue.offer(resubscribes, undefined);
+  });
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
     const retryDelay = subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries);
     defectRetries += 1;
-    return setStreamError(new ThreadSyncError()).pipe(Effect.andThen(Effect.sleep(retryDelay)));
+    return retryWait(retryDelay, setStreamError(new ThreadSyncError(), "apply"));
+  });
+  // The timeout reports elapsed time. Only this subscription's frames describe its progress.
+  let slowSyncGeneration = 0;
+  const watchForSlowSync = Effect.fn("EnvironmentThreadState.watchForSlowSync")(function* () {
+    const generation = ++slowSyncGeneration;
+    yield* Effect.sleep(Duration.millis(SLOW_THREAD_SYNC_REPORT_AFTER_MS));
+    if (generation !== slowSyncGeneration || !(yield* Ref.get(awaitingCompletion))) return;
+    const marks = (yield* SubscriptionRef.get(state)).sync?.current ?? [];
+    reportSlowThreadSync({
+      environmentId,
+      threadId,
+      at: yield* Clock.currentTimeMillis,
+      step: marks.at(-1)?.step ?? "request",
+      acknowledged: marks.some((mark) => mark.step === "accepted"),
+    });
   });
   const followThread = (): Effect.Effect<
     void,
@@ -1825,8 +1909,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* startAttempt;
         const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);
         if (deltaRetryDelay !== undefined) {
-          yield* setStreamError(new ThreadSyncError());
-          yield* Effect.sleep(deltaRetryDelay);
+          yield* retryWait(deltaRetryDelay, setStreamError(new ThreadSyncError(), "apply"));
         }
         const current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt
@@ -1835,7 +1918,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
         const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
+        yield* Ref.set(retryQueued, false);
         yield* markSynchronizing(session);
+        yield* markSync("request");
+        yield* watchForSlowSync().pipe(Effect.forkIn(syncScope));
         yield* Ref.set(resumingLive, false);
 
         // A server that pages snapshots sends the same bounded window over the
@@ -1931,6 +2017,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               ...(canResume ? { afterSequence: sequence } : {}),
               ...(canResume && eventLogId !== undefined ? { eventLogId } : {}),
               requestCompletionMarker: true as const,
+              acceptRequestAck: true as const,
               ...(acceptBoundedSnapshot
                 ? {
                     acceptBoundedSnapshot: true as const,
@@ -1960,7 +2047,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             return yield* Queue.offer(resubscribes, undefined);
           }
           if (!Cause.hasDies(cause)) {
-            return yield* setStreamError(new ThreadSyncError());
+            return yield* setStreamError(new ThreadSyncError(), "unknown");
           }
           yield* Ref.set(forceSnapshot, true);
           if (yield* Ref.getAndSet(resuming, false)) {
@@ -1971,7 +2058,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
           const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
-          if (!retryOverHttp) yield* setStreamError(threadSyncError(cause));
+          if (!retryOverHttp) {
+            yield* setStreamError(
+              threadSyncError(cause),
+              isAuthorizationFailure(cause) ? "auth" : "host",
+            );
+          }
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
@@ -1991,7 +2083,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Cause.hasInterrupts(cause)
           ? Effect.interrupt
           : Effect.logWarning("Thread subscription failed; resubscribing.", {
-              ...safeErrorLogAttributes(Cause.squash(cause)),
+              ...safeErrorLogAttributes(squashCause(cause)),
               environmentId,
               threadId,
             }).pipe(
@@ -2051,6 +2143,8 @@ export class EnvironmentThreads extends Context.Service<
      * own delete event arrives does not save the thread again.
      */
     readonly forget: (ref: ScopedThreadRef, deletedAt: number) => Effect.Effect<void>;
+    /** Ends a pending retry backoff or queues a resubscribe for the open thread. */
+    readonly retrySync: (ref: ScopedThreadRef) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
@@ -2256,6 +2350,10 @@ const make = Effect.gen(function* () {
           ),
         );
     }, Effect.scoped),
+    retrySync: Effect.fn("EnvironmentThreads.retrySync")(function* (ref) {
+      if (Option.isNone(historyController)) return;
+      yield* historyController.value.retrySync(ref.environmentId, ref.threadId);
+    }),
   });
 });
 

@@ -13,6 +13,7 @@ export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
   readonly text: string;
   readonly createdAt: string;
+  readonly attachments?: OrchestrationV2ConversationMessage["attachments"];
   readonly context?: OrchestrationMessageContext | undefined;
   /** Set on a prompt the user did not type. */
   readonly sender?: OrchestratorMcpImportedSender | undefined;
@@ -98,7 +99,7 @@ export function importedMessageEvents(input: {
     nodeId: null,
     role: input.message.role,
     text: input.message.text,
-    attachments: [],
+    attachments: input.message.attachments ?? [],
     ...(context ? { context } : {}),
     streaming: false,
     createdAt: at,
@@ -113,7 +114,7 @@ export function importedMessageEvents(input: {
           messageId,
           inputIntent: "turn_start",
           text: input.message.text,
-          attachments: [],
+          attachments: input.message.attachments ?? [],
           ...(context ? { context } : {}),
         }
       : {

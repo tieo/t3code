@@ -6,6 +6,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderInstanceId,
   type ProviderDriverKind,
+  type ProviderInstanceBadgeIcon,
 } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProvider,
@@ -21,10 +22,14 @@ import {
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { normalizeProviderBadgeIcon } from "@t3tools/client-runtime/state/provider-instance-display";
+export {
+  normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
+  resolveProviderInstanceInitials,
+  shouldShowInstanceBadge,
+};
 
-export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
-
-/** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
   instanceId: ProviderInstanceId.make("t3code_no_provider"),
   model: "",
@@ -35,6 +40,7 @@ export interface ProviderInstanceEntry {
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
   readonly accentColor?: string | undefined;
+  readonly badgeIcon?: ProviderInstanceBadgeIcon | undefined;
   readonly acpRegistryAgentId?: string | undefined;
   readonly acpRegistryIconUrl?: string | undefined;
   readonly continuationGroupKey?: string | undefined;
@@ -87,6 +93,7 @@ export function deriveProviderInstanceEntries(
       driverKind,
       displayName: resolveProviderInstanceDisplayName(snapshot),
       accentColor: normalizeProviderAccentColor(snapshot.accentColor),
+      badgeIcon: normalizeProviderBadgeIcon(snapshot.badgeIcon),
       ...(driverKind === "acpRegistry" && snapshot.iconUrl
         ? { acpRegistryIconUrl: snapshot.iconUrl }
         : {}),

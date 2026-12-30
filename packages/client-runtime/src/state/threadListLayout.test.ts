@@ -1,10 +1,11 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
+import { activeThreadAttentionSummary, hasUnseenCompletion } from "./threadStatus.ts";
 import { threadGroupEditTargets } from "./threadGroups.ts";
 import { sortActiveThreadsByOrderKey } from "./threadSort.ts";
 // Import through the same entry as the apps so threadList.ts initializes before threadListLayout.ts.
@@ -16,6 +17,7 @@ import {
   getThreadListOrderedSection,
   partitionThreadList,
   resolveThreadGroupHeadingAction,
+  resolveThreadListSwipeActions,
   resolveThreadSwipeButtons,
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
@@ -31,11 +33,228 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
 
+it("collapses uncertain turns without losing search, selection, a new run or open requests", () => {
+  const runId = RunId.make("disputed");
+  const thread = {
+    ...active!,
+    title: "Disputed",
+    group: null,
+    runtime: null,
+    remoteWorking: false,
+    hasPendingUserInput: false,
+    hasPendingApprovals: false,
+    hasActionableProposedPlan: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    source: {
+      ...active!.source,
+      pendingRuntimeRequest: null,
+      attention: { kind: "maybe" as const, runId, sourceRunId: runId },
+    },
+    latestRun: {
+      runId,
+      status: "completed" as const,
+      requestedAt: NOW,
+      startedAt: NOW,
+      completedAt: NOW,
+      assistantMessageId: null,
+    },
+  };
+  const input = {
+    threads: [thread],
+    environmentId: null,
+    now: NOW,
+    searchQuery: "",
+    isWorking: () => false,
+  };
+  expect(hasUnseenCompletion(thread)).toBe(false);
+  const attention = { ...thread.source.attention, kind: "result" as const };
+  const result = { ...thread, source: { ...thread.source, attention }, lastVisitedAt: null };
+  expect(hasUnseenCompletion(result)).toBe(true);
+  const later = {
+    ...result,
+    source: {
+      ...result.source,
+      latestRunQuiet: true,
+      attention: {
+        ...attention,
+        sourceRunId: RunId.make("earlier"),
+        sourceCompletedAtMs: Date.parse(NOW) - 2000,
+      },
+    },
+  };
+  expect(hasUnseenCompletion(later)).toBe(true);
+  expect(
+    hasUnseenCompletion({
+      ...later,
+      lastVisitedAt: "2026-06-01T23:59:59.000Z",
+    }),
+  ).toBe(false);
+  const layout = buildThreadListItems(input);
+  expect(layout.items).toHaveLength(0);
+  expect(buildThreadListRowItems({ ...layout, pendingTasks: [] })).toMatchObject([
+    { type: "list-maybe-shelf", count: 1, expanded: false },
+  ]);
+  expect(buildThreadListItems({ ...input, maybeShelfExpanded: true }).items).toHaveLength(1);
+  expect(
+    buildThreadListItems({ ...input, selectedThreadKey: `${thread.environmentId}:${thread.id}` })
+      .items,
+  ).toHaveLength(1);
+  expect(buildThreadListItems({ ...input, searchQuery: "Disputed" }).items).toHaveLength(1);
+  for (const changed of [
+    { hasPendingUserInput: true },
+    { hasPendingApprovals: true },
+    { latestRun: { ...thread.latestRun, runId: RunId.make("next") } },
+  ]) {
+    const visible = buildThreadListItems({ ...input, threads: [{ ...thread, ...changed }] });
+    expect(visible.items).toHaveLength(1);
+    expect(visible.maybeCount ?? 0).toBe(0);
+  }
+});
+
+// state:agent.session=interrupted,running
+it("collapses unclassified completions and seat failures into Maybe, keeping results and genuine failures listed", () => {
+  const runId = RunId.make("maybe-run");
+  const base = {
+    ...active!,
+    group: null,
+    remoteWorking: false,
+    hasPendingUserInput: false,
+    hasPendingApprovals: false,
+    hasActionableProposedPlan: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+  };
+  const withRun = (status: "completed" | "failed" | "cancelled", extra: object = {}) => ({
+    ...base,
+    runtime: null,
+    source: { ...base.source, pendingRuntimeRequest: null },
+    latestRun: {
+      runId,
+      status,
+      requestedAt: NOW,
+      startedAt: NOW,
+      completedAt: NOW,
+      assistantMessageId: null,
+    },
+    ...extra,
+  });
+  const unclassified = withRun("completed", {
+    source: {
+      ...base.source,
+      pendingRuntimeRequest: null,
+      attention: { kind: "unclassified" as const, runId, sourceRunId: runId },
+    },
+  });
+  const neverClassified = withRun("completed", {
+    source: { ...base.source, pendingRuntimeRequest: null, attention: undefined },
+  });
+  const limited = {
+    ...withRun("failed"),
+    runtime: {
+      status: "failed" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: null,
+      lastError: "out of usage",
+      lastErrorClass: "usage_limit" as const,
+      updatedAt: NOW,
+    },
+  };
+  const noSeat = {
+    ...limited,
+    runtime: { ...limited.runtime, lastErrorClass: "seat_unavailable" as const },
+  };
+  const stopped = withRun("cancelled");
+  const input = {
+    environmentId: null,
+    now: NOW,
+    searchQuery: "",
+    isWorking: () => false,
+  };
+  const collapsed = buildThreadListItems({
+    ...input,
+    threads: [unclassified, neverClassified, limited, noSeat, stopped],
+  });
+  expect(collapsed.items).toHaveLength(0);
+  expect(collapsed.maybeCount).toBe(5);
+  expect(buildThreadListRowItems({ ...collapsed, pendingTasks: [] })).toMatchObject([
+    { type: "list-maybe-shelf", count: 5, expanded: false },
+  ]);
+
+  const result = withRun("completed", {
+    source: {
+      ...base.source,
+      pendingRuntimeRequest: null,
+      attention: { kind: "result" as const, runId, sourceRunId: runId },
+    },
+  });
+  const genuine = {
+    ...withRun("failed"),
+    runtime: { ...limited.runtime, lastErrorClass: "provider_error" as const },
+  };
+  const kept = buildThreadListItems({ ...input, threads: [result, genuine] });
+  expect(kept.items).toHaveLength(2);
+  expect(kept.maybeCount ?? 0).toBe(0);
+
+  const withInputSummary = withRun("completed", {
+    source: {
+      ...base.source,
+      pendingRuntimeRequest: null,
+      attention: {
+        kind: "input" as const,
+        runId,
+        sourceRunId: runId,
+        summary: "Choose A, B, or C for redacting old keys on the build host.",
+      },
+    },
+  });
+  expect(activeThreadAttentionSummary(withInputSummary)).toMatchObject({
+    kind: "input",
+    summary: "Choose A, B, or C for redacting old keys on the build host.",
+  });
+  expect(activeThreadAttentionSummary(unclassified)).toBeNull();
+  expect(
+    activeThreadAttentionSummary({ ...withInputSummary, settledOverride: "settled" }),
+  ).toBeNull();
+});
+
 it("offers the matching pin action in the title menu only for eligible threads", () => {
   const thread = active!;
   expect(threadTitleActions(thread, NOW)?.pin).toBe("pinThread");
   expect(threadTitleActions({ ...thread, pinnedAt: NOW }, NOW)?.pin).toBe("unpinThread");
   expect(threadTitleActions({ ...thread, archivedAt: NOW }, NOW)).toBeNull();
+});
+
+it("keeps Settle beside Wake for a snoozed thread in the title menu and swipes", () => {
+  const thread = active!;
+  const snoozed = {
+    ...thread,
+    snoozedUntil: "2026-06-03T00:00:00.000Z",
+    // A raised hand would wake the thread early, so it would not read as snoozed.
+    snoozeWakesOnRequest: false,
+    limitRecovery: null,
+  };
+  expect(threadTitleActions(snoozed, NOW)).toMatchObject({
+    primary: "unsnoozeThread",
+    settle: "settleThread",
+    snooze: false,
+  });
+  expect(threadTitleActions(thread, NOW)?.settle).toBeNull();
+  const swipe = {
+    variant: "card" as const,
+    snoozeSupported: true,
+    snoozable: false,
+    snoozed: true,
+  };
+  expect(resolveThreadListSwipeActions({ ...swipe, settlementSupported: true })).toEqual({
+    primary: "unsnooze",
+    secondary: "settle",
+  });
+  expect(resolveThreadListSwipeActions({ ...swipe, settlementSupported: false })).toEqual({
+    primary: "unsnooze",
+    secondary: null,
+  });
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

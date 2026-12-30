@@ -267,6 +267,7 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   NativeChildWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadGroupEdit: ThreadGroup;
+  Cards: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | undefined;
   ThreadArrangement: undefined;
   /** apps/mobile's composer `/usage`: the limits behind the thread's current provider. */
   /** A linked environment's thread, read-only through `viaEnvironmentId`'s link. */
@@ -477,7 +478,7 @@ export type UsageRoutes = {
   UsageAccount: {
     readonly accountKey: string;
     readonly windowId: string;
-    readonly windowKind: "session" | "weekly" | "monthly" | "other";
+    readonly windowKind: "session" | "weekly" | "monthly" | "daily" | "other";
     readonly environmentIds: readonly string[] | null;
   };
   Wrapped: undefined;

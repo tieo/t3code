@@ -46,6 +46,7 @@ describe("parseAppLink", () => {
     });
     expect(parseAppLink("t3nitro://wrapped")).toEqual({ kind: "wrapped" });
     expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
+    expect(parseAppLink("t3nitro://zen")).toBeNull();
     expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({
       kind: "workflow-run",
       environmentId: "env",

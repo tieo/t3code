@@ -226,7 +226,7 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
 
 type ThreadSelectionState = ReturnType<typeof useResolvedThreadSelection>;
 
-export function useThreadSelection(): ThreadSelectionState {
+export function useThreadSelection(override?: ScopedThreadRef): ThreadSelectionState {
   const route = useRoute<RouteProp<Record<string, ThreadSelectionRouteParams | undefined>>>();
-  return useResolvedThreadSelection(route.params);
+  return useResolvedThreadSelection(override ?? route.params);
 }

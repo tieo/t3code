@@ -1198,6 +1198,51 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("stops one of two running subagents and reports no stop it did not get", () =>
+    Effect.gen(function* () {
+      const aborted: Array<string> = [];
+      const { harness, thread, push, promptIds } = yield* openHarness({
+        suffix: "stop-one-subagent",
+        session: {
+          abort: async ({ sessionID }: { sessionID: string }) => {
+            if (sessionID === "ses_b") throw new Error("abort refused");
+            aborted.push(sessionID);
+            return ok(true);
+          },
+        },
+      });
+      yield* thread.startTurn("spawn two");
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.status("busy"),
+        ev.created("ses_a"),
+        ev.created("ses_b"),
+        ev.task("prt_a", "running", "ses_a"),
+        ev.task("prt_b", "running", "ses_b"),
+        ev.status("busy", "ses_a"),
+        ev.status("busy", "ses_b"),
+      );
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.nativeTaskRef?.nativeId === "prt_b",
+      );
+      const stop = (nativeTaskId: string) =>
+        harness.session.stopSubagent!({
+          providerThread: thread.currentProviderThread(),
+          nativeTaskId,
+        });
+
+      yield* stop("prt_a");
+      assert.deepEqual(aborted, ["ses_a"]);
+      assert.strictEqual((yield* Effect.exit(stop("prt_b")))._tag, "Failure");
+      yield* push(ev.status("idle", "ses_a"), ev.task("prt_a", "completed", "ses_a"));
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "completed");
+      assert.equal((yield* stop("prt_a"))?.status, "completed");
+      assert.deepEqual(aborted, ["ses_a"]);
+      assert.lengthOf(harness.eventsOf("turn.terminal"), 0);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("applies runtime policy changes to legacy and active subagent sessions", () =>
     Effect.gen(function* () {
       const [full, sup] = [

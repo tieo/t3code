@@ -38,6 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
+import { buildBoundedThreadProjection } from "./threadHistoryPaging.ts";
 
 const layerSql = ProjectionStore.layer.pipe(
   Layer.provide(NodeCrypto.layerDigest),
@@ -870,7 +871,7 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       .map((row) => row.detail)
       .join("\n");
     assert.include(sweepPlan, "orchestration_v2_projection_threads_active_shell_idx");
-    assert.notInclude(sweepPlan, "TEMP B-TREE");
+    assert.notInclude(sweepPlan, "TEMP B-TREE", sweepPlan);
 
     const singlePlan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${candidateQueries[1]!}`,
@@ -879,7 +880,7 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       .map((row) => row.detail)
       .join("\n");
     assert.include(singlePlan, "SEARCH t USING INDEX");
-    assert.notInclude(singlePlan, "TEMP B-TREE");
+    assert.notInclude(singlePlan, "TEMP B-TREE", singlePlan);
 
     assert.deepEqual(
       sweep.map((thread) => thread.id),
@@ -890,4 +891,525 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       [newer],
     );
   }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: excludes threads with held user queues from auto-settlement candidates", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const heldUserThread = yield* createThread("held-user-queue");
+    yield* createRun(heldUserThread, "completed", 1);
+    const heldUserRunId = yield* createRun(heldUserThread, "queued", 2, {
+      queueHeld: true,
+      queueHoldReason: "restart",
+      queueHeldAt: old,
+    });
+    yield* store.apply({
+      id: EventId.make(`event:msg:${heldUserRunId}`),
+      type: "message.updated",
+      threadId: heldUserThread,
+      occurredAt: old,
+      payload: {
+        id: MessageId.make(`message:${heldUserRunId}`),
+        threadId: heldUserThread,
+        runId: heldUserRunId,
+        nodeId: null,
+        role: "user",
+        text: "Held after restart",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        streaming: false,
+        createdAt: old,
+        updatedAt: old,
+      },
+    });
+
+    const queuedThread = yield* createThread("ordinary-queue");
+    yield* createRun(queuedThread, "queued", 1);
+    yield* createRun(queuedThread, "completed", 2);
+    const heldNotificationThread = yield* createThread("held-notification-queue");
+    yield* createRun(heldNotificationThread, "completed", 1);
+    const heldNotifRunId = yield* createRun(heldNotificationThread, "queued", 2, {
+      queueHeld: true,
+      queueHoldReason: "restart",
+      queueHeldAt: old,
+    });
+    yield* store.apply({
+      id: EventId.make(`event:msg:${heldNotifRunId}`),
+      type: "message.updated",
+      threadId: heldNotificationThread,
+      occurredAt: old,
+      payload: {
+        id: MessageId.make(`message:${heldNotifRunId}`),
+        threadId: heldNotificationThread,
+        runId: heldNotifRunId,
+        nodeId: null,
+        role: "user",
+        text: "Automatic notification",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        notification: {
+          source: { kind: "monitor" },
+          outcome: "updated",
+          summary: "Update",
+        },
+        streaming: false,
+        createdAt: old,
+        updatedAt: old,
+      },
+    });
+
+    const candidates = yield* store.getSettlementCandidates();
+    for (const id of [queuedThread, heldNotificationThread]) {
+      assert.isTrue(candidates.find((row) => row.id === id)?.hasQueuedRun);
+      assert.isTrue((yield* store.getSettlementCandidates(id))[0]?.hasQueuedRun);
+    }
+    const candidateIds = candidates.map((row) => row.id);
+    assert.notInclude(
+      candidateIds,
+      heldUserThread,
+      "thread with held user queue must not auto-settle",
+    );
+    assert.include(
+      candidateIds,
+      heldNotificationThread,
+      "thread with only held automatic notification may still auto-settle",
+    );
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: candidates classify human participation and preserve snooze reason", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const message = Effect.fn(function* (
+      threadId: ThreadId,
+      id: string,
+      overrides: {
+        readonly createdBy: "user" | "agent";
+        readonly creationSource: "web" | "mcp";
+        readonly scheduledTaskId?: ScheduledTaskId;
+        readonly imageRunId?: RunId;
+      },
+    ) {
+      yield* store.apply({
+        id: EventId.make(`event:candidate-message:${id}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          createdBy: overrides.createdBy,
+          creationSource: overrides.creationSource,
+          id: MessageId.make(id),
+          threadId,
+          runId: overrides.imageRunId ?? null,
+          nodeId: null,
+          role: overrides.imageRunId === undefined ? "user" : "assistant",
+          text: "prompt",
+          attachments:
+            overrides.imageRunId === undefined
+              ? []
+              : [
+                  {
+                    type: "image",
+                    id: "result",
+                    name: "result.png",
+                    mimeType: "image/png",
+                    sizeBytes: 120,
+                  },
+                ],
+          streaming: false,
+          createdAt: old,
+          updatedAt: old,
+          ...(overrides.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: overrides.scheduledTaskId }),
+        },
+      });
+    });
+    const runtimeRequest = Effect.fn(function* (
+      threadId: ThreadId,
+      id: string,
+      status: "pending" | "resolved",
+    ) {
+      yield* store.apply({
+        id: EventId.make(`event:candidate-request:${id}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          id: RuntimeRequestId.make(id),
+          nodeId: NodeId.make(`node:${id}`),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status,
+          responseCapability: { type: "not_resumable", reason: "Process stopped" },
+          createdAt: old,
+          resolvedAt: status === "resolved" ? now : null,
+        },
+      });
+    });
+
+    // A human-created snoozed thread keeps its reason and history origin everywhere.
+    const human = yield* createThread("human-snoozed", {
+      historyOrigin: "native",
+      snoozedUntil: DateTime.add(now, { days: 1 }),
+      snoozedAt: now,
+      snoozeReason: "waiting on CI",
+    });
+    yield* createRun(human);
+
+    // Agent-created threads stay agent-only unless a human actually participated. An agent
+    // MCP prompt and a scheduled user-role message are not human participation.
+    const agentMcp = yield* createThread("agent-mcp-only", { createdBy: "agent" });
+    yield* createRun(agentMcp);
+    yield* message(agentMcp, `message:${agentMcp}`, { createdBy: "agent", creationSource: "mcp" });
+
+    const agentReport = yield* createThread("agent-report", { createdBy: "agent" });
+    yield* message(agentReport, `message:${agentReport}`, {
+      createdBy: "agent",
+      creationSource: "mcp",
+      imageRunId: yield* createRun(agentReport),
+    });
+    const agentScheduled = yield* createThread("agent-scheduled-only", { createdBy: "agent" });
+    const scheduledRun = yield* createRun(agentScheduled);
+    yield* message(agentScheduled, `message:${scheduledRun}`, {
+      createdBy: "user",
+      creationSource: "web",
+      scheduledTaskId: ScheduledTaskId.make("task:candidate"),
+    });
+
+    const agentUserMessage = yield* createThread("agent-user-message", { createdBy: "agent" });
+    const humanRun = yield* createRun(agentUserMessage);
+    yield* message(agentUserMessage, `message:${humanRun}`, {
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const agentResolved = yield* createThread("agent-resolved-input", { createdBy: "agent" });
+    yield* createRun(agentResolved);
+    yield* runtimeRequest(agentResolved, `request:${agentResolved}`, "resolved");
+
+    // A waiting run behind a pending decide card stays a candidate for legacy repair.
+    const waiting = yield* createThread("agent-waiting-decision", { createdBy: "agent" });
+    yield* createRun(waiting, "waiting");
+    yield* runtimeRequest(waiting, `request:${waiting}`, "pending");
+
+    const candidates = yield* store.getSettlementCandidates();
+    const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+    assert.equal(byId.get(human)?.hasHumanParticipation, true);
+    assert.equal(byId.get(agentMcp)?.hasHumanParticipation, false);
+    assert.equal(byId.get(agentScheduled)?.hasHumanParticipation, false);
+    assert.equal(byId.get(agentScheduled)?.humanPrompt, false);
+    assert.equal(byId.get(agentScheduled)?.hasReviewOutput, false);
+    assert.equal(byId.get(agentUserMessage)?.humanPrompt, true);
+    assert.equal(byId.get(agentMcp)?.humanPrompt, false);
+    assert.equal(byId.get(agentReport)?.hasReviewOutput, true);
+    assert.equal(byId.get(agentMcp)?.hasReviewOutput, false);
+    assert.equal(byId.get(agentUserMessage)?.hasHumanParticipation, true);
+    assert.equal(byId.get(agentResolved)?.hasHumanParticipation, true);
+    assert.include(
+      candidates.map((candidate) => candidate.id),
+      waiting,
+    );
+    assert.equal(byId.get(waiting)?.pendingRuntimeRequest?.kind, "user_input");
+
+    const humanCandidate = byId.get(human)!;
+    assert.equal(humanCandidate.snoozeReason, "waiting on CI");
+    assert.equal(humanCandidate.historyOrigin, "native");
+    assert.isFalse("lastErrorClass" in humanCandidate);
+    assert.isFalse("usageLimitResetAt" in humanCandidate);
+    assert.isFalse("snoozeReason" in byId.get(agentMcp)!);
+
+    const shell = yield* store.getShellSnapshot({ location: "active" });
+    assert.equal(
+      shell.threads.find((thread) => thread.id === human)?.snoozeReason,
+      "waiting on CI",
+    );
+    const memory = ProjectionStore.threadShellFromProjection(
+      yield* store.getThreadProjection(human),
+    );
+    assert.equal(memory.snoozeReason, "waiting on CI");
+    assert.isFalse("snoozeReason" in shell.threads.find((thread) => thread.id === agentMcp)!);
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect.each([
+  { name: "machine repeat count", previousRun: 171, failedRun: 172, kind: "result" },
+  { name: "machine repeat reminder", previousRun: 36, failedRun: 37, kind: "input" },
+] as const)(
+  "keeps earlier $kind attention when a $name receives a terminal stream failure",
+  ({ name, previousRun, failedRun, kind }) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* createThread(name);
+      const completedRunId = yield* createRun(threadId, "completed", previousRun);
+      const attention = {
+        runId: completedRunId,
+        sourceRunId: completedRunId,
+        kind,
+        summary: "Previous run needs review",
+      };
+      yield* store.apply({
+        id: EventId.make(`event:attention:${threadId}`),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: old,
+        payload: { ...(yield* store.getThread(threadId)), attention },
+      });
+      const runId = yield* createRun(threadId, "failed", failedRun);
+      const messageId = MessageId.make(`message:${runId}`);
+      yield* store.apply({
+        id: EventId.make(`event:${messageId}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          id: messageId,
+          threadId,
+          runId,
+          nodeId: null,
+          role: "user",
+          text: "Repeat finding from the scheduled monitor.",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "mcp",
+          createdAt: old,
+          updatedAt: old,
+        },
+      });
+
+      const failure = {
+        class: "unknown",
+        message: "The provider event stream closed unexpectedly.",
+        code: null,
+        retryable: null,
+      } as const;
+      yield* store.apply({
+        id: EventId.make(`event:failure:${runId}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: old,
+        payload: {
+          id: TurnItemId.make(`item:failure:${runId}`),
+          type: "error",
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: failedRun * 100,
+          status: "failed",
+          title: null,
+          startedAt: old,
+          completedAt: old,
+          updatedAt: old,
+          failure,
+        },
+      });
+
+      const shell = yield* store.getThreadShell(threadId);
+      assert.equal(shell?.status, "failed");
+      assert.equal(shell?.lastErrorClass, "unknown");
+      assert.deepEqual(shell?.attention, attention);
+      assert.deepEqual(shell?.unansweredMessageIds ?? [], []);
+      assert.isNull(shell?.pendingRuntimeRequest);
+      const [candidate] = yield* store.getSettlementCandidates(threadId);
+      assert.equal(candidate?.latestRunId, runId);
+      assert.equal(candidate?.humanPrompt, false);
+    }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("keeps a human result visible through an automated failure without reannouncing it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const variants = [
+      { name: "automated-failure", sourceAuthor: "user", failedAuthor: "agent", carries: true },
+      { name: "human-failure", sourceAuthor: "user", failedAuthor: "user", carries: false },
+      { name: "maintenance-failure", sourceAuthor: "agent", failedAuthor: "agent", carries: false },
+    ] as const;
+    for (const { name, sourceAuthor, failedAuthor, carries } of variants) {
+      const source = RunId.make(`run:thread:settlement:${name}:1`);
+      const attention = {
+        kind: "result" as const,
+        runId: source,
+        sourceRunId: source,
+        sourceCompletedAtMs: DateTime.toEpochMillis(old),
+        summary: "The requested verification is ready.",
+      };
+      const threadId = yield* createThread(name, { attention });
+      yield* createRun(threadId);
+      const failed = yield* createRun(threadId, "failed", 2, { startedAt: null });
+      const prompts = [
+        { runId: source, createdBy: sourceAuthor },
+        { runId: failed, createdBy: failedAuthor },
+      ] as const;
+      for (const { runId, createdBy } of prompts) {
+        yield* store.apply({
+          id: EventId.make(`event:message:${runId}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: old,
+          payload: {
+            id: MessageId.make(`message:${runId}`),
+            threadId,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: "Check the verification.",
+            attachments: [],
+            streaming: false,
+            createdBy,
+            creationSource: createdBy === "user" ? "web" : "mcp",
+            createdAt: old,
+            updatedAt: old,
+          },
+        });
+      }
+      const snapshot = yield* store.getShellSnapshot({ location: "active" });
+      const shells = [
+        yield* store.getThreadShell(threadId),
+        snapshot.threads.find((thread) => thread.id === threadId),
+        ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+      ];
+      for (const shell of shells) {
+        assert.equal(shell?.status, "failed");
+        assert.deepEqual(shell?.attention, { ...attention, runId: carries ? failed : source });
+      }
+    }
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect(
+  "keeps failed human prompts visible across unrelated turns until answered, repeated or dismissed",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* createThread("unanswered");
+      const message = Effect.fn(function* (
+        runId: RunId,
+        text: string,
+        seconds: number,
+        role: "user" | "assistant" = "user",
+        source?: "mobile",
+      ) {
+        const id = MessageId.make(role === "user" ? `message:${runId}` : `answer:${runId}`);
+        const at = DateTime.add(old, { seconds });
+        yield* store.apply({
+          id: EventId.make(`event:${id}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id,
+            threadId,
+            runId,
+            nodeId: null,
+            role,
+            text,
+            attachments: [],
+            streaming: false,
+            createdBy: role === "user" ? "user" : "agent",
+            creationSource: source ?? (role === "user" ? "web" : "provider"),
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        return id;
+      });
+      const first = yield* createRun(threadId, "failed", 233);
+      const question = yield* message(first, "What is the inbox?", 1, "user", "mobile");
+      const request = yield* message(
+        yield* createRun(threadId, "failed", 234),
+        "Share the tips",
+        2,
+      );
+      const other = yield* createRun(threadId, "completed", 235);
+      yield* message(other, "Open the video", 3);
+      yield* message(other, "Opened", 4, "assistant");
+      const pending = Effect.gen(function* () {
+        return (yield* store.getThreadShell(threadId))?.unansweredMessageIds ?? [];
+      });
+      assert.deepEqual(yield* pending, [question, request]);
+      assert.deepEqual((yield* store.getThreadShell(threadId))?.unansweredMessagePreviews, {
+        [question]: "What is the inbox?",
+        [request]: "Share the tips",
+      });
+      // state:svc.scale=one,beyond-limit
+      const prunedWindow = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: 1,
+        pruneOffWindowMessages: true,
+      });
+      const unprunedWindow = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: 1,
+      });
+      for (const windowed of [prunedWindow, unprunedWindow]) {
+        assert.isNotNull(windowed);
+        const messageIds = windowed.projection.messages.map((row) => row.id);
+        assert.isTrue(messageIds.includes(question));
+        assert.isTrue(messageIds.includes(request));
+        // The bounded wire projection must keep the same prompts: the store window
+        // includes them, and Cards bodies resolve from the bounded projection.
+        // state:pruneOffWindowMessages=true,false window:pruned,unpruned
+        // state:svc.scale=one,largest-real
+        for (const pruneOffWindowMessages of [true, false]) {
+          const bounded = buildBoundedThreadProjection({
+            snapshotSequence: windowed.snapshotSequence,
+            projection: windowed.projection,
+            pruneOffWindowMessages,
+          });
+          const boundedIds = bounded.projection.messages.map((row) => row.id);
+          assert.isTrue(
+            boundedIds.includes(question),
+            "bounded projection keeps the first unanswered prompt",
+          );
+          assert.isTrue(
+            boundedIds.includes(request),
+            "bounded projection keeps the second unanswered prompt",
+          );
+        }
+      }
+      const candidate = (yield* store.getSettlementCandidates()).find((row) => row.id === threadId);
+      assert.isDefined(candidate);
+      assert.deepEqual(candidate.unansweredMessageIds, [question, request]);
+      assert.isFalse(
+        ThreadSettlementService.isAutoSettlementCandidate(candidate, DateTime.toEpochMillis(now)),
+      );
+      yield* message(first, "The sidebar", 5, "assistant");
+      assert.deepEqual(yield* pending, [request]);
+      yield* message(yield* createRun(threadId, "completed", 236), "Share the tips", 6);
+      yield* message(yield* createRun(threadId, "cancelled", 237), "Withdrawn", 7);
+      assert.deepEqual(yield* pending, []);
+      // Re-sending the same request in different case is still a replacement.
+      const shouted = yield* message(
+        yield* createRun(threadId, "failed", 239),
+        "fix",
+        8,
+        "user",
+        "mobile",
+      );
+      assert.deepEqual(yield* pending, [shouted]);
+      yield* message(yield* createRun(threadId, "completed", 240), "FIX", 9);
+      assert.deepEqual(yield* pending, []);
+      const last = yield* message(yield* createRun(threadId, "failed", 238), "One more", 10);
+      assert.deepEqual(yield* pending, [last]);
+      yield* store.apply({
+        id: EventId.make("event:dismiss"),
+        type: "thread.settled",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...(yield* store.getThread(threadId)),
+          settledOverride: "settled",
+          settledAt: now,
+          dismissedFailuresThrough: DateTime.formatIso(now),
+        },
+      });
+      assert.deepEqual(yield* pending, []);
+    }).pipe(Effect.provide(layerSql)),
 );

@@ -225,6 +225,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
               forget: () => Effect.void,
               reconcilePendingWork: ({ threadId }) =>
                 options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
+              retrySync: () => Effect.void,
             }),
           ),
         ),
@@ -522,6 +523,7 @@ describe("remote thread lifecycle commands", () => {
                 enabled: false,
                 orderKey: "a",
                 snoozedUntil: "2099-01-01T00:00:00.000Z",
+                snoozeReason: "user snooze until 2099-01-01T00:00:00.000Z",
                 ...input,
               },
             }),
@@ -662,7 +664,11 @@ describe("settle and snooze while the environment is offline", () => {
   const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };
   const snooze = {
     environmentId: ENVIRONMENT_ID,
-    input: { threadId: THREAD_ID, snoozedUntil: "2099-01-01T00:00:00.000Z" },
+    input: {
+      threadId: THREAD_ID,
+      snoozedUntil: "2099-01-01T00:00:00.000Z",
+      snoozeReason: "user snooze until 2099-01-01T00:00:00.000Z",
+    },
   };
   const undo = {
     environmentId: ENVIRONMENT_ID,

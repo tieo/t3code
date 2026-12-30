@@ -167,6 +167,17 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
+it("opens a thread without the retired mode controls", async () => {
+  const thread = threadWithHistory("mode-controls", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await page.viewport(1100, 800);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  for (const name of ["Agenda", "Zen", "Conversation mode"]) {
+    expect(page.getByRole("button", { name, exact: true }).query()).toBeNull();
+  }
+});
+
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -1457,7 +1468,19 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   const alpha = threadWithHistory("refocus-alpha", 1);
   const beta = threadWithHistory("refocus-beta", 1);
   using _environment = installFakeEnvironment([alpha, beta]);
+  using shelf = new DisposableStack();
+  const shelfKey = "t3code:sidebar:maybe-expanded";
+  const shelfPreference = localStorage.getItem(shelfKey);
+  shelf.defer(() =>
+    shelfPreference === null
+      ? localStorage.removeItem(shelfKey)
+      : localStorage.setItem(shelfKey, shelfPreference),
+  );
+  localStorage.removeItem(shelfKey);
   await using app = await openApp(`/${ENVIRONMENT_ID}/${alpha.id}`);
+  const maybeShelf = page.getByRole("button", { name: /^Maybe\s*\d+$/ });
+  await expect.element(maybeShelf).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(maybeShelf);
   const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
   const betaRow = page.elementLocator(
     await vi.waitFor(() => {

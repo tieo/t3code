@@ -6,6 +6,7 @@ import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 import {
   describeMcpElicitation,
   mcpElicitationOffersSessionApproval,
+  mcpElicitationQuestionForm,
   toMcpElicitationResponse,
 } from "./CodexMcpElicitation.ts";
 
@@ -136,5 +137,66 @@ describe("Codex MCP elicitation approvals", () => {
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(urlRequest, "accept"), {
       action: "cancel",
     });
+  });
+
+  it("asks real form fields as questions and types the answers", () => {
+    const form = mcpElicitationQuestionForm({
+      mode: "form",
+      message: "Where should this deploy?",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          target: { type: "string", title: "Target", description: "Environment" },
+          replicas: { type: "integer", title: "Replicas" },
+        },
+        required: ["target"],
+      },
+    });
+    NodeAssert.notEqual(form, undefined);
+    NodeAssert.deepStrictEqual(
+      form?.questions.map((question) => question.id),
+      ["target", "replicas"],
+    );
+    NodeAssert.deepStrictEqual(form?.content({ target: "production", replicas: "3" }), {
+      target: "production",
+      replicas: 3,
+    });
+    // A required field left unanswered cannot be sent.
+    NodeAssert.equal(form?.content({ replicas: 2 }), undefined);
+  });
+
+  it("keeps persist-only, empty, URL, and unaskable forms on the consent card", () => {
+    const persistOnly = {
+      mode: "form",
+      message: "Allow?",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          approval: { type: "string", enum: ["once", "session", "always"] },
+        },
+        required: ["approval"],
+      },
+    };
+    NodeAssert.equal(mcpElicitationQuestionForm(persistOnly), undefined);
+    NodeAssert.equal(
+      mcpElicitationQuestionForm({
+        ...persistOnly,
+        requestedSchema: { type: "object", properties: {} },
+      }),
+      undefined,
+    );
+    NodeAssert.equal(mcpElicitationQuestionForm({ ...request, mode: "url" }), undefined);
+    NodeAssert.equal(
+      mcpElicitationQuestionForm({
+        mode: "form",
+        message: "Wat?",
+        requestedSchema: {
+          type: "object",
+          properties: { blob: { type: "object" } },
+          required: ["blob"],
+        },
+      }),
+      undefined,
+    );
   });
 });

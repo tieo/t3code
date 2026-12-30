@@ -39,11 +39,11 @@ export function claudeResumeCompactionAge(questionAnswer: {
 }
 
 /**
- * Context size below which T3 does not suggest or run a Claude compaction:
- * the stale-thread Compact chip and idle compaction. Matches Claude Code's
- * idleCompaction default of 200K.
+ * Context size below which T3 does not suggest a Claude compaction: the
+ * stale-thread Compact chip. Matches Claude Code's idleCompaction default
+ * of 200K.
  */
-export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
 
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
@@ -69,3 +69,9 @@ export function resumeCompactionAvailableAtMs(input: {
   if (!Number.isFinite(updatedAt)) return null;
   return updatedAt + (input.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS);
 }
+
+/**
+ * Context size below which automated idle compaction never runs. Automation
+ * compacts without asking, so its floor stays above the suggestion floor.
+ */
+export const IDLE_COMPACTION_MIN_TOKENS = 400_000;

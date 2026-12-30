@@ -1,3 +1,4 @@
+// provider-specific: the named cases are codex's ChatGPT option, the pre-seeded codex and claude instances, and the multiple-account note documented only for codex and claude; all other drivers come from providerClients
 import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";

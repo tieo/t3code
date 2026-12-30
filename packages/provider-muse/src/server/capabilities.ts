@@ -41,6 +41,7 @@ export const MuseProviderCapabilities = {
     supportsSteeringByInterruptRestart: false,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",
+    supportsNativeGoals: true,
   },
   streaming: {
     streamsAssistantText: true,

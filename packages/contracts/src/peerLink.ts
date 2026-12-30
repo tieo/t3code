@@ -4,10 +4,9 @@ import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 
 /**
- * A link from this environment to another one (the peer). This environment
- * signed in to the peer's `/mcp` as an outside agent, with a pairing code from
- * the peer, so its agents can work there. The peer enforces the access chosen
- * at linking, and revokes the link from its own Connections.
+ * A link from this environment to another one (the peer), signed in to the
+ * peer's `/mcp` as an outside agent so its agents can work there. The peer
+ * owns `access`: it changes in the peer's Settings, and listing reads it there.
  */
 export const PeerLink = Schema.Struct({
   environmentId: EnvironmentId,
@@ -227,6 +226,76 @@ export const PeerLinkClientPairingResult = Schema.Union([
 ]);
 export type PeerLinkClientPairingResult = typeof PeerLinkClientPairingResult.Type;
 
+/**
+ * Where an environment forwards a linked one's HTTP and WebSocket routes on its own origin, so a
+ * client that reaches only it can still use the linked one: `/peers/<environmentId>/` followed by
+ * the linked environment's own path.
+ */
+export const PEER_FORWARD_ROUTE_PREFIX = "/peers";
+
+/** The base path a client uses for `environmentId` through the environment that links to it. */
+export const peerForwardBasePath = (environmentId: EnvironmentId): string =>
+  `${PEER_FORWARD_ROUTE_PREFIX}/${encodeURIComponent(environmentId)}/`;
+
+/**
+ * A client of this environment asks for a pairing at the path where this environment forwards a
+ * linked one. The first time, the user gives a pairing code minted on the linked environment (its
+ * owner chooses the scopes there); this environment redeems it for the session it forwards with.
+ */
+export const PeerLinkForwardPairingInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  pairingCode: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type PeerLinkForwardPairingInput = typeof PeerLinkForwardPairingInput.Type;
+
+/**
+ * A one-time pairing credential of the linking environment itself, which the client redeems at
+ * `path` on that environment's origin. The session it gets reaches the linked one there, with no
+ * more than `scopes`, which the linked environment's owner granted the forward.
+ */
+export const PeerLinkForwardPairingResult = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("credential"),
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    /** `peerForwardBasePath(environmentId)`, on the origin the client reached the linking one at. */
+    path: TrimmedNonEmptyString,
+    credential: TrimmedNonEmptyString,
+    expiresAt: Schema.DateTimeUtc,
+    /** What the forward may do on the linked environment, and so what the credential carries. */
+    scopes: Schema.Array(AuthEnvironmentScope),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("unsupported"),
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    reason: Schema.Literals([
+      /** No session to forward with yet: a pairing code from the linked environment is needed. */
+      "needs_code",
+      /** The linked environment refused the pairing code. */
+      "code_refused",
+      /** This environment's policy refused to pair the client. */
+      "refused",
+      /** This environment could not reach the linked one. */
+      "unreachable",
+      /** The client holds less access here than the forward carries there. */
+      "client_access",
+    ]),
+  }),
+]);
+export type PeerLinkForwardPairingResult = typeof PeerLinkForwardPairingResult.Type;
+
+/**
+ * A linked environment this environment forwards to the asking client now: it holds an unexpired
+ * session there and the client holds every scope of it, so `peerLinks.pairForward` without a code
+ * pairs the client at the forward.
+ */
+export const PeerLinkForward = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+});
+export type PeerLinkForward = typeof PeerLinkForward.Type;
+
 /** What a linking environment asks of the linked one, over the link, for one of its clients. */
 export const PeerLinkClientPairingRequest = Schema.Struct({
   /** The client's scopes on the linking environment. The credential never carries more. */
@@ -246,6 +315,10 @@ export const PeerLinkClientPairingCredential = Schema.Struct({
   expiresAt: Schema.DateTimeUtc,
 });
 export type PeerLinkClientPairingCredential = typeof PeerLinkClientPairingCredential.Type;
+
+/** What a linked environment grants the link now, as it reads the link's own session. */
+export const PeerLinkAccessResult = Schema.Struct({ access: AuthMcpClientAccess });
+export type PeerLinkAccessResult = typeof PeerLinkAccessResult.Type;
 
 /**
  * The user's answer to an agent asking to link an environment. The pairing

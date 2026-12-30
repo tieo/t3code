@@ -1,12 +1,23 @@
+import {
+  attentionCardLabel,
+  attentionDeck,
+  attentionPage,
+  createAttentionBodyAtom,
+  createAttentionCountAtom,
+  createCardsAtoms,
+} from "./attentionDeck.ts";
+import { installClientErrorReporting } from "../errorReporting.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
+  GuestMessageId,
   EnvironmentId,
   EventId,
   MessageId,
   ThreadId,
   NodeId,
   ProviderSessionId,
+  RunId,
   RuntimeRequestId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -137,7 +148,7 @@ describe("pruning resolved user input drafts", () => {
 
 describe("returning unsent answers", () => {
   it("takes only the typed answers of the unanswered requests on that thread", () => {
-    const drafts = {
+    const drafts: Parameters<typeof unsentCustomAnswers>[0] = {
       [userInputDraftKey("env", "thread", "stopped")]: {
         color: { customAnswer: "  Deep teal " },
         size: { selectedOptionValues: ["Large"] },
@@ -146,6 +157,22 @@ describe("returning unsent answers", () => {
       [userInputDraftKey("env", "thread-2", "stopped")]: { color: { customAnswer: "Blue" } },
     };
     expect(unsentCustomAnswers(drafts, "env", "thread", ["stopped"])).toEqual(["Deep teal"]);
+  });
+
+  it("puts each rescued answer under its question", () => {
+    const drafts = {
+      [userInputDraftKey("env", "thread", "timed-out")]: {
+        color: { customAnswer: "Deep teal", questionText: "Which color?" },
+        size: { customAnswer: "Large", questionText: "Which size?" },
+      },
+    };
+    expect(unsentCustomAnswers(drafts, "env", "thread", ["timed-out"])).toEqual([
+      "Which color?\nDeep teal",
+      "Which size?\nLarge",
+    ]);
+    expect(
+      appendUnsentAnswers("", unsentCustomAnswers(drafts, "env", "thread", ["timed-out"])),
+    ).toBe("Which color?\nDeep teal\n\nWhich size?\nLarge");
   });
 
   it("puts them after the composer's own text", () => {
@@ -200,13 +227,39 @@ describe("announcing resolved thread requests", () => {
     announce([{ id: first, status: "cancelled" }, pending(second)]);
     announce([
       { id: first, status: "cancelled" },
-      { id: second, status: "resolved", answers: { color: "Red" } },
+      { id: second, status: "resolved" },
     ]);
 
     expect(recorder.events).toEqual([
       { environmentId, threadId, pendingRequestIds: [first], unansweredRequestIds: [] },
       { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [first] },
-      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [first] },
+      // Second settled resolved with no answers recorded (a provider timeout or a
+      // dismiss), so it too closed unanswered; first is still cancelled in the snapshot.
+      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [second, first] },
+    ]);
+  });
+
+  it("leaves a request answered with recorded answers alone, and returns one that vanishes", () => {
+    using recorder = record();
+    const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+
+    const pending = (id: RuntimeRequestId) => ({ id, status: "pending" as const });
+    announce([pending(first), pending(second)]);
+    announce([
+      { id: first, status: "resolved" as const, answers: { q1: "Deep teal" } },
+      pending(second),
+    ]);
+    announce([{ id: first, status: "resolved" as const, answers: { q1: "Deep teal" } }]);
+
+    expect(recorder.events).toEqual([
+      {
+        environmentId,
+        threadId,
+        pendingRequestIds: [first, second],
+        unansweredRequestIds: [],
+      },
+      { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [] },
+      { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [second] },
     ]);
   });
 
@@ -603,4 +656,334 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(hiddenLength > 0).toBe(text.length > limit.length);
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
+});
+
+it("counts every question across requests and environments without duplicating a raised hand", () => {
+  const thread = presentThreadShell(EnvironmentId.make("local"), {
+    ...v2ThreadShell,
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("first"),
+      kind: "user_input",
+      createdAt: v2Now,
+    },
+  });
+  const shell = { ...thread, hasPendingUserInput: true, archivedAt: null, deletedAt: null };
+  const remote = { ...shell, environmentId: EnvironmentId.make("remote") };
+  const request = (id: string, count: number) => ({
+    requestId: RuntimeRequestId.make(id),
+    createdAt: thread.createdAt,
+    responseCapability: "message" as const,
+    dismissible: true,
+    questions: Array.from({ length: count }, (_, i) => ({
+      id: String(i),
+      question: "Repeated label",
+      header: "Topic",
+      multiSelect: false,
+      options: [],
+    })),
+  });
+  const read = vi.fn(() => ({
+    approvals: [],
+    userInputs: [request("first", 2), request("second", 1)],
+  }));
+  const rows = [
+    shell,
+    remote,
+    { ...shell, archivedAt: thread.createdAt },
+    {
+      ...presentThreadShell(EnvironmentId.make("local"), v2ThreadShell),
+      settledOverride: "settled" as const,
+    },
+  ];
+  const deck = attentionDeck(rows, read, thread.createdAt);
+  const source = Atom.make(deck);
+  const count = createAttentionCountAtom(source);
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(count);
+  expect(registry.get(count)).toBe(6);
+  const snoozed = { ...deck.items[0]!, snoozed: true };
+  registry.set(source, { items: [snoozed, deck.items[1]!], loading: false });
+  expect(registry.get(count)).toBe(1);
+  registry.set(source, { items: [snoozed], loading: false });
+  expect(registry.get(count)).toBe(0);
+  registry.set(source, { items: [], loading: true });
+  expect(registry.get(count)).toBeNull();
+  unmount();
+  registry.dispose();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(deck.items.map((item) => item.questionIndex)).toEqual([0, 1, 0, 0, 1, 0]);
+  expect(new Set(deck.items.map((item) => item.key)).size).toBe(6);
+  expect(attentionPage(deck, deck.items[4]!.key, false).index).toBe(4);
+  const batch = attentionDeck(
+    [shell],
+    () => ({ approvals: [], userInputs: [request("sizes", 4), request("more", 4)] }),
+    thread.createdAt,
+  );
+  const remaining = { items: batch.items.slice(4), loading: false };
+  expect(attentionPage(remaining, batch.items[3]!.key, false, batch).card).toBe(batch.items[4]);
+  expect(attentionPage(remaining, batch.items[7]!.key, false, batch).index).toBe(3);
+  expect(
+    attentionPage(
+      { ...remaining, items: remaining.items.slice(0, 2) },
+      batch.items[7]!.key,
+      false,
+      batch,
+    ).index,
+  ).toBe(1);
+  expect(
+    attentionDeck(rows, read, thread.createdAt, {
+      threadId: shell.id,
+      environmentId: shell.environmentId,
+    }).items,
+  ).toHaveLength(3);
+  expect(attentionDeck([shell], () => null, thread.createdAt)).toEqual({
+    items: [],
+    loading: true,
+  });
+});
+
+it("includes a request for a reply without a runtime question and leaves routine work out", () => {
+  const runId = RunId.make("reply");
+  const shell = presentThreadShell(EnvironmentId.make("local"), {
+    ...v2ThreadShell,
+    status: "completed",
+    latestRunId: runId,
+    latestRunCompletedAt: v2Now,
+    attention: { kind: "input", runId, sourceRunId: runId, summary: "Choose the clock size." },
+  });
+  const read = vi.fn(() => null);
+  const routine = {
+    ...shell,
+    source: { ...shell.source, attention: { kind: "routine" as const, runId, sourceRunId: runId } },
+  };
+  const deck = attentionDeck([shell, routine], read, shell.createdAt);
+  expect(read).not.toHaveBeenCalled();
+  expect(deck.items.map((item) => item.kind)).toEqual(["input"]);
+  expect(deck.items[0]?.preview).toBe("Choose the clock size.");
+  expect(deck.items.map(attentionCardLabel)).toEqual(["Choose the clock size."]);
+  const failed = presentThreadShell(shell.environmentId, {
+    ...v2ThreadShell,
+    status: "failed",
+    latestRunId: runId,
+    latestRunStartedAt: null,
+    latestRunCompletedAt: v2Now,
+    attention: { kind: "unclassified", runId, sourceRunId: runId },
+  });
+  expect(attentionDeck([failed], read, shell.createdAt).items).toEqual([]);
+  const unanswered = {
+    ...failed,
+    source: { ...failed.source, unansweredMessageIds: [MessageId.make("unanswered")] },
+  };
+  expect(attentionDeck([unanswered], read, shell.createdAt).items.map((item) => item.kind)).toEqual(
+    ["failure"],
+  );
+  const result = { kind: "result" as const, runId, sourceRunId: runId };
+  const carried = {
+    ...unanswered,
+    source: {
+      ...unanswered.source,
+      unansweredMessageIds: [MessageId.make("first"), MessageId.make("second")],
+      attention: { ...result, sourceRunId: RunId.make("earlier"), summary: "Preview ready" },
+    },
+  };
+  const retained = attentionDeck([carried], read, shell.createdAt).items;
+  const projection: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    messages: [
+      {
+        id: MessageId.make("second"),
+        threadId: carried.id,
+        runId,
+        nodeId: null,
+        role: "user",
+        text: "Check the screenshot",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: v2Now,
+        updatedAt: v2Now,
+      },
+    ],
+  };
+  const details = Atom.make({ environmentId: carried.environmentId, projection });
+  const { cardsDeckAtom } = createCardsAtoms({
+    threadShellsAtom: Atom.make([carried]),
+    pendingRequestsAtom: () => Atom.make(null),
+    quietThreadAtom: () => details,
+    visibleTurnItemsAtom: () => Atom.make(projection.visibleTurnItems),
+  });
+  const registry = AtomRegistry.make();
+  try {
+    expect(registry.get(cardsDeckAtom()).items.map((item) => item.preview)).toEqual([
+      carried.title,
+      "Check the screenshot",
+      "Preview ready",
+    ]);
+    const [missingFailure, resolvedFailure] = retained;
+    if (!missingFailure || !resolvedFailure) throw new Error("Missing failure cards");
+    expect(
+      registry.get(
+        createAttentionBodyAtom(resolvedFailure, {
+          quietThreadAtom: () => details,
+          visibleTurnItemsAtom: () => Atom.make(projection.visibleTurnItems),
+        }),
+      ),
+    ).toEqual({ text: "Check the screenshot", status: "ready" });
+    expect(
+      registry.get(
+        createAttentionBodyAtom(missingFailure, {
+          quietThreadAtom: () => Atom.make(null),
+          visibleTurnItemsAtom: () => Atom.make([]),
+        }),
+      ),
+    ).toEqual({ text: "", status: "loading" });
+    const previewedId = MessageId.make("off-window");
+    const previewedCard = attentionDeck(
+      [
+        {
+          ...failed,
+          source: {
+            ...failed.source,
+            unansweredMessageIds: [previewedId],
+            unansweredMessagePreviews: { [previewedId]: "Prompt from older page" },
+          },
+        },
+      ],
+      read,
+      shell.createdAt,
+    ).items[0];
+    if (!previewedCard) throw new Error("Missing previewed failure card");
+    expect(previewedCard.preview).toBe("Prompt from older page");
+    expect(
+      registry.get(
+        createAttentionBodyAtom(previewedCard, {
+          quietThreadAtom: () => details,
+          visibleTurnItemsAtom: () => Atom.make([]),
+        }),
+      ),
+    ).toEqual({ text: "Prompt from older page", status: "ready" });
+    const reports: Array<{ kind: string; tags?: Readonly<Record<string, string>> | undefined }> =
+      [];
+    installClientErrorReporting({
+      enabled: () => true,
+      setActive: () => {},
+      observe: () => {},
+      report: (entry) => reports.push({ kind: entry.kind, tags: entry.tags }),
+    });
+    try {
+      const missingAtom = createAttentionBodyAtom(missingFailure, {
+        quietThreadAtom: () => details,
+        visibleTurnItemsAtom: () => Atom.make([]),
+      });
+      expect(registry.get(missingAtom)).toEqual({ text: "", status: "missing" });
+      expect(registry.get(missingAtom)).toEqual({ text: "", status: "missing" });
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.kind).toBe("cards-missing-body");
+      expect(reports[0]?.tags?.cardKind).toBe("failure");
+    } finally {
+      installClientErrorReporting({
+        enabled: () => false,
+        setActive: () => {},
+        observe: () => {},
+        report: () => {},
+      });
+    }
+  } finally {
+    registry.dispose();
+  }
+  const priorInput = {
+    ...failed,
+    source: {
+      ...failed.source,
+      attention: {
+        ...carried.source.attention,
+        kind: "input" as const,
+        summary: "Choose the clock size.",
+      },
+    },
+  };
+  expect(
+    attentionDeck([priorInput], read, shell.createdAt).items.map((item) => item.preview),
+  ).toEqual(["Choose the clock size."]);
+  expect(retained.map((item) => item.unansweredMessageId ?? item.preview)).toEqual([
+    "first",
+    "second",
+    "Preview ready",
+  ]);
+  expect(
+    attentionDeck([{ ...carried, settledOverride: "settled" }], read, shell.createdAt).items,
+  ).toEqual([]);
+  expect(
+    attentionDeck([{ ...carried, latestRun: shell.latestRun }], read, shell.createdAt).items.map(
+      (item) => item.key,
+    ),
+  ).toEqual(retained.map((item) => item.key));
+  const resultCard = (summary?: string) =>
+    attentionDeck(
+      [{ ...shell, source: { ...shell.source, attention: { ...result, summary } } }],
+      read,
+      shell.createdAt,
+    ).items[0];
+  const resultPreview = (summary?: string) => resultCard(summary)?.preview;
+  const summary =
+    "Android Chats top-bar Cards fix verified on emulator (b4162f86b0a on ec728b3d7f4).";
+  const entry = resultCard(summary);
+  if (!entry) throw new Error("Missing result card");
+  expect(attentionCardLabel(entry)).toBe("Android Chats top-bar Cards fix verified on emulator");
+  expect(entry.preview).toBe(summary);
+  expect(resultPreview("Clock preview ready.")).toBe("Clock preview ready.");
+  expect(resultPreview()).toBe(shell.title);
+  const mixed = attentionDeck(
+    [{ ...shell, pendingGuestMessageCount: 1 }],
+    read,
+    shell.createdAt,
+    undefined,
+    () => ({
+      guestName: null,
+      messages: [
+        {
+          id: GuestMessageId.make("guest"),
+          text: "Please check",
+          submittedAt: shell.createdAt,
+          status: "pending",
+        },
+      ],
+    }),
+  );
+  expect(mixed.items.map((item) => item.kind)).toEqual(["guest", "input"]);
+  expect(mixed.loading).toBe(false);
+  expect(deck.loading).toBe(false);
+});
+
+it("shows each pending guest message even on a settled thread", () => {
+  const thread = {
+    ...presentThreadShell(EnvironmentId.make("local"), v2ThreadShell),
+    pendingGuestMessageCount: 2,
+    settledOverride: "settled" as const,
+  };
+  const messages = (["pending", "sent", "pending"] as const).map((status, i) => ({
+    status,
+    text: "Guest " + i,
+    id: GuestMessageId.make("message-" + i),
+    submittedAt: thread.createdAt,
+  }));
+  const deck = attentionDeck(
+    [thread],
+    () => null,
+    thread.createdAt,
+    undefined,
+    () => ({ guestName: "Guest", messages }),
+  );
+  expect(deck.loading).toBe(false);
+  expect(deck.items.map((item) => item.guest?.message.id)).toEqual(["message-0", "message-2"]);
+  expect(
+    attentionDeck(
+      [thread],
+      () => null,
+      thread.createdAt,
+      undefined,
+      () => null,
+    ).loading,
+  ).toBe(true);
 });

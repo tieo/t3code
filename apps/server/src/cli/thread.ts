@@ -5,25 +5,35 @@ import {
   NonNegativeInt,
   ProjectId,
   RunId,
-  RuntimeRequestId,
+  ThreadCompactWindowTokens,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationV2DispatchCommandResult } from "@t3tools/contracts/orchestrationV2";
 import {
+  OrchestratorMcpClientRequestId,
+  OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpFailure,
+  OrchestratorMcpQueueCancelAllResult,
+  OrchestratorMcpQueueList,
+  OrchestratorMcpThreadActivityResult,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
+  type OrchestratorMcpQueueEntry,
+  type OrchestratorMcpRuntimeMode,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListRow,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
+  type OrchestratorMcpModelSwitch,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProjectTrackedFolders } from "@t3tools/contracts/project";
+import { ThreadMetadataMcpUpdateResult } from "@t3tools/contracts/threadMetadataMcp";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -51,6 +61,10 @@ import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import type { AcpMcpBridgeError } from "../mcp/AcpMcpStdioBridge.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { readKeptCliToken } from "./keptCliToken.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -67,6 +81,7 @@ const TERMINAL_RUN_STATUSES = new Set<OrchestratorMcpThreadRun["status"]>([
   "rolled_back",
 ]);
 const READ_PAGE_LIMIT = 100;
+const RUN_LOOKUP_LIMIT = 50;
 const READ_ITEM_MAX_CHARS = 20_000;
 const TITLE_MAX_CHARS = 80;
 
@@ -88,6 +103,16 @@ export class ThreadServerUnreachableError extends Schema.TaggedError<ThreadServe
   override get message(): string {
     const reason = this.cause instanceof Error ? ` ${this.cause.message}` : "";
     return `Could not reach the T3 Code server at ${this.origin}.${reason}`;
+  }
+}
+
+class ThreadSignInRefusedError extends Schema.TaggedError<ThreadSignInRefusedError>()(
+  "ThreadSignInRefusedError",
+  { origin: Schema.String },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    return `The T3 Code server at ${this.origin} refused the session this command just signed in with. Check that this t3 uses the same T3 Code home as the server.`;
   }
 }
 
@@ -159,6 +184,7 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
 const ThreadCliError = Schema.Union([
   ThreadServerNotRunningError,
   ThreadServerUnreachableError,
+  ThreadSignInRefusedError,
   ThreadToolFailedError,
   ThreadToolMissingError,
   ThreadUsageError,
@@ -209,6 +235,7 @@ const ThreadLaunchResult = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
   runId: Schema.NullOr(RunId),
+  environmentId: Schema.optional(Schema.String),
 });
 
 const toolFailureDetail = (result: typeof ToolResult.Type) => {
@@ -273,15 +300,47 @@ export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSessio
   },
 );
 
+/** Sends every thread, project and provider tool call to a linked environment, over the server's peer link. */
+export const withEnvironment = (tools: ThreadTools, environmentId: string): ThreadTools => ({
+  call: <S extends Schema.Decoder<unknown>>(
+    tool: string,
+    args: Readonly<Record<string, unknown>>,
+    schema: S,
+  ) =>
+    tools.call(
+      tool,
+      tool.startsWith("t3_thread_") ||
+        tool.startsWith("t3_project_") ||
+        tool.startsWith("t3_provider") ||
+        tool === "t3_job_list" ||
+        tool === "t3_job_stop" ||
+        tool === "t3_pending_request" ||
+        tool === "t3_queue"
+        ? { ...args, environmentId }
+        : args,
+      schema,
+    ),
+});
+
+export const environmentFlag = Flag.String("environment").pipe(
+  Flag.withDescription(
+    "Id of a linked environment to act in, reached over this server's peer link. Omit for this machine.",
+  ),
+  Flag.optional,
+);
+
 /**
- * Signs in as a short-lived MCP client of the running server, the same way an
- * outside agent does, and revokes that session when the command ends.
+ * Signs in as an MCP client of the running server, the same way an outside
+ * agent does, with the session the CLI keeps for this label.
  */
 export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
   flags: {
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    /** Names this command's answers in place of `clientLabel`, without a session of its own. */
+    readonly answerName?: string;
+    readonly environment?: Option.Option<string>;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -296,38 +355,62 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   }
   const origin = runtimeState.value.origin;
   // Loads the database code, which help and a stopped server never need.
-  const EnvironmentAuth = yield* Effect.promise(() => import("../auth/EnvironmentAuth.ts"));
   return yield* Effect.gen(function* () {
-    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-      }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
-    );
+    const label = flags.clientLabel ?? "t3 thread cli";
+    const key = `mcp:full-access:${label}`;
     const connectSession = yield* ThreadToolSessionConnector;
-    const session = yield* connectSession({
-      endpoint: new URL("/mcp", origin).href,
-      authorization: `Bearer ${issued.token}`,
-      clientName: "t3-thread-cli",
-    }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
-    Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
-      ),
-    ),
-  );
+    const connect = (token: string) =>
+      connectSession({
+        endpoint: new URL("/mcp", origin).href,
+        authorization: `Bearer ${token}`,
+        clientName: "t3-thread-cli",
+        ...(flags.answerName === undefined || flags.answerName === ""
+          ? {}
+          : {
+              headers: {
+                // The server keeps this many; a longer header can pass a proxy's size limit.
+                [McpInvocationContext.CLIENT_LABEL_HEADER]: encodeURIComponent(
+                  Array.from(flags.answerName)
+                    .slice(0, McpInvocationContext.LABEL_HEADER_MAX_LENGTH)
+                    .join(""),
+                ),
+              },
+            }),
+      });
+    const unreachable = (cause: AcpMcpBridgeError) =>
+      cause.status === 401
+        ? new ThreadSignInRefusedError({ origin })
+        : new ThreadServerUnreachableError({ origin, cause });
+    const signIn = Effect.gen(function* () {
+      const { issueThreadCliToken } = yield* Effect.promise(() => import("./threadSession.ts"));
+      const token = yield* issueThreadCliToken({ config, key, label, minimumLogLevel });
+      return yield* connect(token).pipe(Effect.mapError(unreachable));
+    });
+    const kept = yield* readKeptCliToken(key).pipe(
+      Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+    );
+    const session = yield* Option.match(kept, {
+      onNone: () => signIn,
+      onSome: (token) =>
+        connect(token).pipe(
+          Effect.asSome,
+          // A revoked kept session is answered with 401; signing in again replaces it.
+          Effect.catchIf(
+            (cause) => cause.status === 401,
+            () => Effect.succeed(Option.none<McpToolSession>()),
+          ),
+          Effect.mapError(unreachable),
+          Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => signIn })),
+        ),
+    });
+    const tools = makeThreadTools(session, origin);
+    return yield* run(
+      Option.match(flags.environment ?? Option.none(), {
+        onNone: () => tools,
+        onSome: (environmentId) => withEnvironment(tools, environmentId),
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provideService(References.MinimumLogLevel, minimumLogLevel));
 });
 
 const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argument: string) {
@@ -378,7 +461,9 @@ const withAllPullRequests = Effect.fn("cli.thread.withAllPullRequests")(function
   };
 });
 
-const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools: ThreadTools) {
+export const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (
+  tools: ThreadTools,
+) {
   const projects: Array<(typeof ProjectListResult.Type)["projects"][number]> = [];
   let cursor: number | null = 0;
   while (cursor !== null) {
@@ -647,7 +732,49 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
     items.push(...page.items);
     afterPosition = page.nextPosition;
   } while (page.hasMore && afterPosition !== null);
-  return { thread: page.thread, items };
+  return items;
+});
+
+/** The server's words for an argument it does not know, from servers that predate it. */
+const refusesArgument = (error: ThreadToolFailedError, argument: string) =>
+  error.tool === "t3_thread_read" &&
+  /Unknown arguments?/.test(error.detail) &&
+  error.detail.includes(`"${argument}"`);
+
+/**
+ * A run's own items on a timeline view, oldest first: its newest page of them. Positions follow
+ * item ordinals, which a long turn carries past the next run's, so only the server's run filter
+ * can tell which items are the run's. A server that predates the filter is read whole.
+ */
+const readRunItems = Effect.fn("cli.thread.readRunItems")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  runId: RunId,
+  view: "messages" | "activity",
+) {
+  return yield* tools
+    .call(
+      "t3_thread_read",
+      {
+        threadId,
+        runId,
+        view,
+        limit: READ_PAGE_LIMIT,
+        maxCharsPerItem: READ_ITEM_MAX_CHARS,
+        runLimit: 1,
+      },
+      OrchestratorMcpThreadReadResult,
+    )
+    .pipe(
+      Effect.map((page) => page.items.filter((item) => item.runId === runId)),
+      Effect.catchIf(
+        (error) => error._tag === "ThreadToolFailedError" && refusesArgument(error, "runId"),
+        () =>
+          readTimeline(tools, threadId, view).pipe(
+            Effect.map((items) => items.filter((item) => item.runId === runId)),
+          ),
+      ),
+    );
 });
 
 // After a reconnect, the provider's withdrawn draft can sort after the reply that replaced it.
@@ -715,6 +842,25 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
   return { thread, messages: messages.slice(Math.max(0, messages.length - count)) };
 });
 
+/** Every message waiting in a thread's queue, in the order the queue delivers them. */
+const readQueue = Effect.fn("cli.thread.readQueue")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+) {
+  const entries: Array<OrchestratorMcpQueueEntry> = [];
+  let cursor: number | null = 0;
+  do {
+    const page: OrchestratorMcpQueueList = yield* tools.call(
+      "t3_queue",
+      { threadId, action: "list", cursor, limit: 100 },
+      OrchestratorMcpQueueList,
+    );
+    entries.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return entries;
+});
+
 /** Item text past the read's per-item cap. */
 const readFullText = Effect.fn("cli.thread.readFullText")(function* (
   tools: ThreadTools,
@@ -750,20 +896,20 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
   runId: RunId,
   type: "assistant_message" | "error",
 ) {
-  const { items } = yield* readTimeline(
+  const items = yield* readRunItems(
     tools,
     threadId,
+    runId,
     type === "assistant_message" ? "messages" : "activity",
   );
   const item = items.findLast(
-    (candidate) =>
-      candidate.runId === runId && candidate.type === type && !isWithdrawnReply(candidate),
+    (candidate) => candidate.type === type && !isWithdrawnReply(candidate),
   );
   return item === undefined ? null : yield* readFullText(tools, threadId, item);
 });
 
 /** The latest run's last error once it ended without completing, else null. */
-const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
+export const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
   tools: ThreadTools,
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
 ) {
@@ -811,16 +957,17 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
 ) {
   const { recentRuns } = yield* tools.call(
     "t3_thread_read",
-    { threadId, limit: 1, runLimit: 50 },
+    { threadId, limit: 1, runLimit: RUN_LOOKUP_LIMIT },
     OrchestratorMcpThreadReadResult,
   );
   const own = recentRuns.find((run) => run.runId === runId);
   if (own === undefined) return { later: [], sent: true };
   const later = recentRuns.filter((run) => run.ordinal > own.ordinal);
   if (later.length === 0) return { later, sent: false };
-  const { items } = yield* readTimeline(tools, threadId, "messages");
-  const sent = items.some(
-    (item) => item.type === "user_message" && later.some((run) => run.runId === item.runId),
+  const sent = yield* Effect.forEach(later, (run) =>
+    readRunItems(tools, threadId, run.runId, "messages"),
+  ).pipe(
+    Effect.map((runs) => runs.some((items) => items.some((item) => item.type === "user_message"))),
   );
   return { later, sent };
 });
@@ -923,6 +1070,13 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
   }
 });
 
+const modelSwitchLine = (modelSwitch: OrchestratorMcpModelSwitch) => {
+  const selectionName = (selection: ModelSelection) => `${selection.instanceId}/${selection.model}`;
+  return modelSwitch.reason === "model_list"
+    ? `Started on ${selectionName(modelSwitch.to)} from the model list · recorded on ${selectionName(modelSwitch.from)}`
+    : `${selectionName(modelSwitch.from)} was out of usage · ran on ${selectionName(modelSwitch.to)}`;
+};
+
 /**
  * With --json the result always reaches stdout, so a script keeps the thread
  * id even when the run fails.
@@ -981,6 +1135,25 @@ const titleFromMessage = (message: string) => {
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
   return `${graphemePrefix(firstLine, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 };
+
+export const RUNTIME_MODE_FLAG_VALUES = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+
+/** The --runtime-mode value as a launch mode: undefined when not named, null when it names no mode. */
+export const runtimeModeFromFlag = (
+  value: Option.Option<string>,
+): OrchestratorMcpRuntimeMode | undefined | null =>
+  Option.match(value, {
+    onNone: () => undefined,
+    onSome: (mode) =>
+      (RUNTIME_MODE_FLAG_VALUES as readonly string[]).includes(mode)
+        ? (mode as OrchestratorMcpRuntimeMode)
+        : null,
+  });
 
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
 const launchTitle = (title: Option.Option<string>, message: string) =>
@@ -1074,6 +1247,20 @@ const outputSchemaFlag = Flag.String("output-schema").pipe(
   ),
   Flag.optional,
 );
+const clientRequestIdFlag = Flag.String("client-request-id").pipe(
+  Flag.withDescription(
+    "Idempotency key forwarded to t3_thread_send. Reuse it to retry the same send after a lost response; a new send gets a new key.",
+  ),
+  Flag.optional,
+);
+const decodeClientRequestIdValue = Schema.decodeUnknownEffect(OrchestratorMcpClientRequestId);
+const decodeClientRequestId = (value: string) =>
+  decodeClientRequestIdValue(value).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ThreadUsageError({ detail: `'${value}' is not a valid client request id.`, cause }),
+    ),
+  );
 const decodeOutputSchema = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
@@ -1093,6 +1280,9 @@ const messageArgument = Argument.String("message").pipe(
   Argument.withDescription("Message for the agent, or - to read it from stdin."),
 );
 const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
+const runArgument = Argument.String("run").pipe(
+  Argument.withDescription("Queued run id, as `t3 thread queue` lists it."),
+);
 
 const providerFlag = Flag.String("provider").pipe(
   Flag.withDescription("Provider instance id. Pass with --model."),
@@ -1113,6 +1303,13 @@ const decodeThreadId = (value: string) =>
       (cause) => new ThreadUsageError({ detail: `'${value}' is not a thread id.`, cause }),
     ),
   );
+const decodeRunIdValue = Schema.decodeUnknownEffect(RunId);
+const decodeRunId = (value: string) =>
+  decodeRunIdValue(value.trim()).pipe(
+    Effect.mapError(
+      (cause) => new ThreadUsageError({ detail: `'${value}' is not a run id.`, cause }),
+    ),
+  );
 
 // Older servers refuse arguments they do not know, naming them in quotes.
 const refusesExcludeLocalSubagents = (error: { readonly _tag: string; readonly message: string }) =>
@@ -1120,25 +1317,64 @@ const refusesExcludeLocalSubagents = (error: { readonly _tag: string; readonly m
 
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
+  environment: environmentFlag,
   project: Flag.String("project").pipe(
     Flag.withSchema(NonBlankString),
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
   ),
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription("List threads from every project instead of one."),
+    Flag.withDefault(false),
+  ),
+  provider: Flag.String("provider").pipe(
+    Flag.withDescription("Only threads on this provider instance id."),
+    Flag.optional,
+  ),
+  updatedSince: Flag.String("updated-since").pipe(
+    Flag.withDescription("Only threads updated at or after this ISO date-time."),
+    Flag.optional,
+  ),
+  queued: Flag.Boolean("queued").pipe(
+    Flag.withDescription("Only threads with at least one queued run."),
+    Flag.withDefault(false),
+  ),
+  queueInfo: Flag.Boolean("queue-info").pipe(
+    Flag.withDescription("Show each thread's queued run count and hold reasons."),
+    Flag.withDefault(false),
+  ),
+  counts: Flag.Boolean("counts").pipe(
+    Flag.withDescription(
+      "Also print filtered-set counts (failed, queued, settled, snoozed, by status).",
+    ),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("List a project's threads, newest first."),
+  Command.withDescription("List threads, newest first. Filters and counts mirror t3_thread_list."),
   Command.withHandler((flags) =>
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
+        // A linked environment has no path on this machine: list all of its projects, or the one named by id.
+        const remoteAll = flags.all || (Option.isSome(flags.environment) && flags.project === ".");
+        const scope = remoteAll
+          ? { allProjects: true }
+          : { projectId: (yield* resolveProject(tools, flags.project)).id };
+        const filters = {
+          ...(Option.isSome(flags.provider) ? { providerInstanceId: flags.provider.value } : {}),
+          ...(Option.isSome(flags.updatedSince) ? { updatedSince: flags.updatedSince.value } : {}),
+          ...(flags.queued ? { queued: true } : {}),
+          ...(flags.queueInfo ? { includeQueueInfo: true } : {}),
+          ...(flags.counts ? { includeCounts: true } : {}),
+        };
         const threads: Array<OrchestratorMcpThreadListRow> = [];
         const listPage = (cursor: number, excludeLocalSubagents: boolean) =>
           tools.call(
             "t3_thread_list",
             {
-              projectId: project.id,
+              ...scope,
+              ...filters,
               includeSubagents: true,
               ...(excludeLocalSubagents ? { excludeLocalSubagents } : {}),
               limit: 100,
@@ -1146,6 +1382,7 @@ const threadListCommand = Command.make("list", {
             },
             OrchestratorMcpThreadListResult,
           );
+        let firstCounts: OrchestratorMcpThreadListResult["counts"];
         let excludeLocalSubagents = true;
         let cursor: number | null = 0;
         while (cursor !== null) {
@@ -1160,19 +1397,70 @@ const threadListCommand = Command.make("list", {
             }),
           );
           // Servers without excludeLocalSubagents still return local subagents.
+          firstCounts ??= page.counts;
           threads.push(
             ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
           );
           cursor = page.nextCursor;
         }
         if (flags.json) {
+          const enriched = yield* Effect.forEach(threads, (thread) =>
+            withAllPullRequests(tools, thread),
+          );
           return yield* printJson(
-            yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
+            flags.counts && firstCounts !== undefined
+              ? { threads: enriched, counts: firstCounts }
+              : enriched,
           );
         }
         for (const thread of threads) {
           const status = thread.waitingForInput === true ? "needs input" : thread.status;
-          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
+          const queue =
+            thread.queuedRunCount === undefined
+              ? ""
+              : `  queued:${thread.queuedRunCount}${thread.queueHoldReasons === undefined ? "" : ` holds:${thread.queueHoldReasons.join(",")}`}`;
+          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}${queue}`);
+        }
+        if (flags.counts && firstCounts !== undefined) {
+          yield* Console.log(
+            `counts: total=${firstCounts.total} failed=${firstCounts.failed} queued=${firstCounts.queued} settled=${firstCounts.settled} snoozed=${firstCounts.snoozed} byStatus=${Object.entries(
+              firstCounts.byStatus,
+            )
+              .map(([status, n]) => `${status}:${n}`)
+              .join(",")}`,
+          );
+        }
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
+const threadActivityCommand = Command.make("activity", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("List queued or executing threads and pending background work."),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      { ...flags, clientLabel: "t3 thread cli" },
+      Effect.fn("cli.thread.activity")(function* (tools) {
+        const threads: Array<OrchestratorMcpThreadActivityResult["threads"][number]> = [];
+        let cursor: number | null = 0;
+        while (cursor !== null) {
+          const page: OrchestratorMcpThreadActivityResult = yield* tools.call(
+            "t3_thread_activity",
+            { cursor, limit: 100 },
+            OrchestratorMcpThreadActivityResult,
+          );
+          threads.push(...page.threads);
+          cursor = page.nextCursor;
+        }
+        if (flags.json) return yield* printJson(threads);
+        for (const thread of threads) {
+          yield* Console.log(
+            `${thread.threadId}  ${thread.status.padEnd(11)}  ${thread.pendingBackgroundCount} background`,
+          );
         }
       }),
     ).pipe(reportThreadErrors),
@@ -1216,6 +1504,12 @@ const threadStartCommand = Command.make("start", {
     Flag.withDescription("Run in the project folder, even when new threads default to a worktree."),
     Flag.withDefault(false),
   ),
+  runtimeMode: Flag.String("runtime-mode").pipe(
+    Flag.withDescription(
+      "Runtime mode for the new thread: approval-required, auto-accept-edits, auto, or full-access. Defaults to the project's default mode.",
+    ),
+    Flag.optional,
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1226,6 +1520,11 @@ const threadStartCommand = Command.make("start", {
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
       const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
+      const runtimeMode = runtimeModeFromFlag(flags.runtimeMode);
+      if (runtimeMode === null)
+        return yield* new ThreadUsageError({
+          detail: `--runtime-mode must be one of: ${RUNTIME_MODE_FLAG_VALUES.join(", ")}.`,
+        });
       const modelSelection = yield* launchModelSelection(flags);
       const launch = launchTitle(flags.title, message);
       const title = yield* decodeTitle(launch.title).pipe(
@@ -1245,9 +1544,15 @@ const threadStartCommand = Command.make("start", {
               ...output,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(modelSelection === undefined ? {} : { modelSelection }),
+              ...(runtimeMode === undefined ? {} : { runtimeMode }),
             },
             ThreadLaunchResult,
           );
+          if (launched.environmentId !== undefined && !flags.json) {
+            yield* Console.error(
+              `Thread ${launched.threadId} is on environment ${launched.environmentId}; reach it with --environment ${launched.environmentId} or --federated.`,
+            );
+          }
           if (flags.wait && launched.runId !== null) {
             if (!flags.json) yield* Console.error(`Thread ${launched.threadId}`);
             return yield* finishRun(tools, {
@@ -1264,105 +1569,188 @@ const threadStartCommand = Command.make("start", {
   ),
 );
 
-const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
-const PendingQuestions = Schema.Struct({
-  requestId: RuntimeRequestId,
-  questions: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      options: Schema.Array(
-        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
-      ),
-      multiSelect: Schema.optional(Schema.Boolean),
-      minSelections: Schema.optional(Schema.Number),
-      allowCustomAnswer: Schema.optional(Schema.Boolean),
-    }),
-  ),
-});
-const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
-
 /**
- * Resolve a named option before falling back to custom text. A checkbox must be sent
- * as a list so ACP forms don't treat it as "Other".
+ * The messages `show` prints: the delivered ones, then the queued ones in delivery order. A queued
+ * message has no timeline item yet, so a sender reading the thread back after a timed-out send
+ * finds it only among these.
  */
-function messageAnswer(
-  question: (typeof PendingQuestions.Type)["questions"][number],
-  message: string,
-) {
-  if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
-  const allowsCustomAnswer = question.allowCustomAnswer !== false;
-  if (question.options.length === 0) return allowsCustomAnswer ? message : null;
-  const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
-  // Provider values are exact: two options can differ only in whitespace.
-  const exact = options.some(({ value }) => value === message);
-  const text = message.trim();
-  const named = exact
-    ? [message]
-    : [
-        ...new Set(
-          options
-            .filter(({ label, value }) => label.trim() === text || value.trim() === text)
-            .map(({ value }) => value),
-        ),
-      ];
-  const [value, ...others] = named;
-  if (value === undefined || others.length > 0) return allowsCustomAnswer ? message : null;
-  return question.multiSelect === true ? [value] : value;
-}
-
-/**
- * A run waiting on a question never reaches a message queued behind it, so the
- * message answers the question instead, as the app's composer does.
- */
-const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(function* (
+export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
-  message: string,
-  fresh: boolean,
+  latest: ReadonlyArray<OrchestratorMcpThreadTimelineItem>,
 ) {
-  const { requestIds } = yield* tools.call(
-    "t3_pending_request",
-    { action: "list", threadId },
-    PendingRequestList,
+  const delivered = yield* Effect.forEach(latest, (item) =>
+    readFullText(tools, threadId, item).pipe(
+      Effect.map((text) => ({
+        role:
+          item.type === "assistant_message"
+            ? "assistant"
+            : item.createdBy === "system"
+              ? "system"
+              : "user",
+        state: "delivered" as const,
+        runId: item.runId,
+        messageId: item.messageId,
+        createdBy: item.createdBy,
+        creationSource: item.creationSource,
+        senderThreadId: item.senderThreadId ?? null,
+        ...(item.modelSwitch === undefined ? {} : { modelSwitch: item.modelSwitch }),
+        text,
+      })),
+    ),
   );
-  const [requestId, ...others] = requestIds;
-  if (requestId === undefined) return null;
-  if (fresh) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session. Answer the question first (send without --fresh, or in T3 Code).`,
-    });
-  }
-  if (others.length > 0) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on ${requestIds.length} questions. Answer them in T3 Code.`,
-    });
-  }
-  const { questions } = yield* tools.call(
-    "t3_pending_request",
-    { action: "read", threadId, requestId },
-    PendingQuestions,
-  );
-  if (questions.length > 1) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
-    });
-  }
-  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
-  if (answers.some(([, answer]) => answer === null)) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
-    });
-  }
-  yield* tools.call(
-    "t3_pending_request",
-    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
-    PendingRequestAnswered,
-  );
-  return requestId;
+  const queued = (yield* readQueue(tools, threadId)).map((entry) => ({
+    role: entry.createdBy === "system" ? ("system" as const) : ("user" as const),
+    state: "queued" as const,
+    position: entry.position ?? null,
+    runId: entry.queuedRunId,
+    messageId: entry.messageId ?? null,
+    ...(entry.senderThreadId === undefined ? {} : { senderThreadId: entry.senderThreadId }),
+    text: entry.text,
+    ...(entry.truncated ? { textTruncated: true } : {}),
+  }));
+  return [...delivered, ...queued];
 });
+
+const federatedFlag = Flag.Boolean("federated").pipe(
+  Flag.withDescription(
+    "When not found on this machine, search linked environments over peer links.",
+  ),
+  Flag.withDefault(false),
+);
+
+interface FederatedThreadLocation {
+  readonly exists: boolean;
+  readonly threadId: ThreadId;
+  readonly environmentId: string | null;
+  readonly label: string | null;
+  readonly local: boolean;
+}
+
+export const locateThreadFederated = Effect.fn("cli.thread.locateFederated")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  federated: boolean,
+): Effect.fn.Return<
+  FederatedThreadLocation,
+  ThreadServerUnreachableError | ThreadToolFailedError | ThreadToolMissingError
+> {
+  const localCheck = yield* tools
+    .call("t3_thread_read", { threadId, limit: 1 }, OrchestratorMcpThreadReadResult)
+    .pipe(Effect.option);
+  if (Option.isSome(localCheck)) {
+    return {
+      exists: true,
+      threadId,
+      environmentId: null,
+      label: null,
+      local: true,
+    };
+  }
+  if (!federated) {
+    return {
+      exists: false,
+      threadId,
+      environmentId: null,
+      label: null,
+      local: false,
+    };
+  }
+  const linked = yield* tools
+    .call("t3_environment_links", {}, OrchestratorMcpEnvironmentLinksResult)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (linked === null) {
+    return {
+      exists: false,
+      threadId,
+      environmentId: null,
+      label: null,
+      local: false,
+    };
+  }
+  const peers = linked.links.filter((link) => link.environmentId !== linked.environmentId);
+  const matches = yield* Effect.forEach(
+    peers,
+    (peer) =>
+      withEnvironment(tools, peer.environmentId)
+        .call("t3_thread_read", { threadId, limit: 1 }, OrchestratorMcpThreadReadResult)
+        .pipe(
+          Effect.timeoutOption("5 seconds"),
+          Effect.map((result) =>
+            Option.isSome(result)
+              ? ({
+                  exists: true,
+                  threadId,
+                  environmentId: peer.environmentId,
+                  label: peer.label,
+                  local: false,
+                } satisfies FederatedThreadLocation)
+              : null,
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
+    { concurrency: 4 },
+  );
+  const found = matches.find((entry) => entry !== null);
+  return (
+    found ?? {
+      exists: false,
+      threadId,
+      environmentId: null,
+      label: null,
+      local: false,
+    }
+  );
+});
+
+const threadExistsCommand = Command.make("exists", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  federated: federatedFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Check whether a thread exists on this server or, with --federated, on any linked environment.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.exists")(function* (tools) {
+          const location = yield* locateThreadFederated(
+            tools,
+            threadId,
+            flags.federated && Option.isNone(flags.environment),
+          );
+          if (flags.json) {
+            yield* printJson(location);
+          } else if (location.exists) {
+            yield* Console.log(
+              location.local
+                ? "local"
+                : location.label
+                  ? `${location.environmentId} (${location.label})`
+                  : (location.environmentId ?? "remote"),
+            );
+          }
+          if (!location.exists) {
+            return yield* new ThreadToolFailedError({
+              tool: "t3_thread_read",
+              detail: `Thread ${threadId} was not found${flags.federated ? " on this server or any linked environment" : ""}.`,
+            });
+          }
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
 
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
+  environment: environmentFlag,
+  federated: federatedFlag,
   thread: threadArgument,
   message: messageArgument,
   fresh: Flag.Boolean("fresh").pipe(
@@ -1371,70 +1759,104 @@ const threadSendCommand = Command.make("send", {
     ),
     Flag.withDefault(false),
   ),
+  clientRequestId: clientRequestIdFlag,
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. A busy thread queues it as a turn of its own after the messages already waiting; nothing is interrupted. Answer pending questions explicitly in T3 Code. See `t3 thread queue`.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
       const message = yield* readMessageArgument(flags.message);
+      const clientRequestId = Option.isSome(flags.clientRequestId)
+        ? yield* decodeClientRequestId(flags.clientRequestId.value)
+        : undefined;
       const output = yield* readOutputSchema(flags.outputSchema);
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.send")(function* (tools) {
-          // Work already running when this is sent is not this message's to wait for.
-          const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
-          if (requestId !== null) {
-            if (flags.wait) {
-              const { thread } = yield* tools.call(
-                "t3_thread_read",
-                { threadId, limit: 1, runLimit: 1 },
-                OrchestratorMcpThreadReadResult,
-              );
-              const runId = thread.activeRunId ?? thread.latestRunId;
-              if (runId !== null) {
-                return yield* finishRun(tools, { threadId, runId, json: flags.json, followWakes });
-              }
+          let targetTools = tools;
+          if (flags.federated && Option.isNone(flags.environment)) {
+            const location = yield* locateThreadFederated(tools, threadId, true);
+            if (!location.exists) {
+              return yield* new ThreadToolFailedError({
+                tool: "t3_thread_send",
+                detail: `Thread ${threadId} was not found on this server or any linked environment.`,
+              });
             }
-            return yield* flags.json
-              ? printJson({ threadId, requestId, delivery: "answered" })
-              : Console.log("Answered.");
+            if (!location.local && location.environmentId !== null) {
+              targetTools = withEnvironment(tools, location.environmentId);
+            }
           }
-          const sent = yield* tools.call(
+          // Work already running when this is sent is not this message's to wait for.
+          const followWakes = flags.wait ? yield* threadIsIdle(targetTools, threadId) : false;
+          const sent = yield* targetTools.call(
             "t3_thread_send",
             {
               threadId,
               message,
               mode: "queue",
               ...(flags.fresh ? { freshContext: true } : {}),
+              ...(clientRequestId === undefined ? {} : { clientRequestId }),
               ...output,
             },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
-            return yield* finishRun(tools, {
+            if (!flags.json && sent.modelSwitch !== undefined) {
+              yield* Console.log(modelSwitchLine(sent.modelSwitch));
+            }
+            return yield* finishRun(targetTools, {
               threadId,
               runId: sent.runId,
               json: flags.json,
               followWakes,
             });
           }
-          yield* flags.json
-            ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+          if (flags.json) {
+            yield* printJson(sent);
+          } else {
+            yield* Console.log(
+              sent.delivery === "queued"
+                ? sent.queuePosition == null
+                  ? "Queued."
+                  : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
+                : "Sent.",
+            );
+            if (sent.modelSwitch !== undefined) {
+              yield* Console.log(modelSwitchLine(sent.modelSwitch));
+            }
+          }
         }),
       );
     }).pipe(reportThreadErrors),
   ),
 );
 
+/** Unset leaves the provider's own default, which only the provider knows. */
+const compactWindowLabel = (configuration: {
+  readonly compactWindowTokens?: number | null | undefined;
+  readonly compactWindowSupported?: boolean | null | undefined;
+}) =>
+  configuration.compactWindowTokens == null
+    ? "provider default"
+    : configuration.compactWindowSupported === false
+      ? `${configuration.compactWindowTokens} (not applied by this provider)`
+      : String(configuration.compactWindowTokens);
+
+const ThreadConfiguration = Schema.Struct({
+  threadId: ThreadId,
+  modelSelection: ModelSelection,
+  compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
+  compactWindowSupported: Schema.optional(Schema.NullOr(Schema.Boolean)),
+});
+
 const threadShowCommand = Command.make("show", {
   ...projectLocationFlags,
+  environment: environmentFlag,
   thread: threadArgument,
   messages: Flag.Int("messages").pipe(
     Flag.withSchema(NonNegativeInt),
@@ -1455,36 +1877,30 @@ const threadShowCommand = Command.make("show", {
             threadId,
             flags.messages,
           );
-          const messages = yield* Effect.forEach(latest, (item) =>
-            readFullText(tools, threadId, item).pipe(
-              Effect.map((text) => ({
-                role:
-                  item.type === "assistant_message"
-                    ? "assistant"
-                    : item.createdBy === "system"
-                      ? "system"
-                      : "user",
-                runId: item.runId,
-                createdBy: item.createdBy,
-                creationSource: item.creationSource,
-                senderThreadId: item.senderThreadId ?? null,
-                text,
-              })),
-            ),
-          );
+          const messages = yield* shownMessages(tools, threadId, latest);
           const error = yield* latestRunError(tools, thread);
+          const { compactWindowTokens = null, compactWindowSupported = null } = yield* tools.call(
+            "t3_thread_configure",
+            { threadId },
+            ThreadConfiguration,
+          );
           if (flags.json) {
             return yield* printJson({
               thread: yield* withAllPullRequests(tools, thread),
               messages,
               error,
+              compactWindowTokens,
+              compactWindowSupported,
             });
           }
           yield* Console.log(thread.title);
           yield* Console.log(
-            [thread.threadId, thread.status, `${thread.providerInstanceId}/${thread.model}`].join(
-              "  ",
-            ),
+            [
+              thread.threadId,
+              thread.status,
+              `${thread.providerInstanceId}/${thread.model}`,
+              `compact-window=${compactWindowLabel({ compactWindowTokens, compactWindowSupported })}`,
+            ].join("  "),
           );
           if (thread.worktreePath !== null) {
             yield* Console.log(`${thread.branch ?? "(no branch)"}  ${thread.worktreePath}`);
@@ -1496,7 +1912,11 @@ const threadShowCommand = Command.make("show", {
             yield* Console.log(`Error: ${error}`);
           }
           for (const entry of messages) {
-            yield* Console.log(`\n[${entry.role}]\n${entry.text}`);
+            const label =
+              entry.state === "queued"
+                ? `${entry.role}, queued${entry.position === null ? "" : ` #${entry.position}`}`
+                : entry.role;
+            yield* Console.log(`\n[${label}]\n${entry.text}`);
           }
         }),
       );
@@ -1504,50 +1924,343 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
-const ThreadConfiguration = Schema.Struct({ threadId: ThreadId, modelSelection: ModelSelection });
-const ThreadConfigured = Schema.Struct({ sequence: NonNegativeInt });
+const QUEUE_TEXT_CHARS = 120;
 
-const threadConfigureCommand = Command.make("configure", {
+/** The queue as `t3 thread queue` lists it: each message cut to its first characters. */
+export const queueListing = Effect.fn("cli.thread.queueListing")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+) {
+  return (yield* readQueue(tools, threadId)).map((entry) => {
+    const characters = Array.from(entry.text);
+    return {
+      position: entry.position ?? null,
+      messageId: entry.messageId ?? null,
+      runId: entry.queuedRunId,
+      senderThreadId: entry.senderThreadId ?? null,
+      queuedAt: entry.queuedAt ?? null,
+      source: entry.source ?? null,
+      text: characters.slice(0, QUEUE_TEXT_CHARS).join(""),
+      textTruncated: entry.truncated || characters.length > QUEUE_TEXT_CHARS,
+    };
+  });
+});
+
+const threadQueueCommand = Command.make("queue", {
   ...projectLocationFlags,
+  environment: environmentFlag,
   thread: threadArgument,
-  provider: providerFlag,
-  model: Flag.String("model").pipe(
-    Flag.withDescription("Model slug. Pass with --provider."),
-    Flag.optional,
-  ),
-  option: modelOptionFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a thread's provider, model, and options, or change them with --provider and --model.",
+    "List the messages waiting in a thread's queue, next to run first, with their message ids.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
-      const modelSelection = yield* launchModelSelection(flags);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.queue")(function* (tools) {
+          const items = yield* queueListing(tools, threadId);
+          if (flags.json) return yield* printJson({ threadId, items });
+          if (items.length === 0) return yield* Console.log("Queue is empty.");
+          for (const item of items) {
+            yield* Console.log(
+              [
+                `#${item.position ?? "?"}`,
+                item.messageId ?? "-",
+                item.queuedAt ?? "-",
+                item.source ?? "-",
+                item.senderThreadId === null ? "-" : `from ${item.senderThreadId}`,
+                `${item.text.replaceAll(/\s+/g, " ")}${item.textTruncated ? "…" : ""}`,
+              ].join("  "),
+            );
+          }
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadRenameCommand = Command.make("rename", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  title: Argument.String("title").pipe(Argument.withDescription("The thread's new title.")),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Rename a thread."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      const title = yield* decodeTitle(flags.title).pipe(
+        Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
+      );
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.rename")(function* (tools) {
+          const renamed = yield* tools.call(
+            "t3_thread_update",
+            { threadId, action: "rename", title },
+            ThreadMetadataMcpUpdateResult,
+          );
+          yield* flags.json ? printJson(renamed) : Console.log(renamed.title);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const ThreadBulkOrganizeResult = Schema.Struct({
+  results: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      ok: Schema.Boolean,
+      sequence: Schema.optional(NonNegativeInt),
+      error: Schema.optional(Schema.String),
+    }),
+  ),
+});
+
+const threadDeleteCommand = Command.make("delete", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  id: Flag.String("id").pipe(
+    Flag.withDescription("Additional thread ids to delete in the same call. Repeat for more."),
+    Flag.atLeast(0),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Permanently delete a thread and its history; archiving only hides a thread. Repeat --id to delete many in one call.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadIds = yield* Effect.forEach(
+        [flags.thread, ...flags.id],
+        (value) => decodeThreadId(value),
+        { concurrency: 1 },
+      );
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.delete")(function* (tools) {
+          if (threadIds.length === 1) {
+            const result = yield* tools.call(
+              "t3_thread_organize",
+              { threadId: threadIds[0], action: "delete" },
+              OrchestrationV2DispatchCommandResult,
+            );
+            yield* flags.json ? printJson(result) : Console.log("Deleted.");
+            return;
+          }
+          const result = yield* tools.call(
+            "t3_thread_organize",
+            { threadIds, action: "delete" },
+            ThreadBulkOrganizeResult,
+          );
+          if (flags.json) {
+            yield* printJson(result);
+          } else {
+            for (const entry of result.results) {
+              yield* Console.log(
+                entry.ok
+                  ? `deleted ${entry.threadId}`
+                  : `FAILED ${entry.threadId}: ${entry.error ?? "unknown error"}`,
+              );
+            }
+          }
+          const failed = result.results.filter((entry) => !entry.ok);
+          if (failed.length > 0) {
+            return yield* new ThreadToolFailedError({
+              tool: "t3_thread_organize",
+              detail: `${failed.length} of ${result.results.length} threads were not deleted.`,
+            });
+          }
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadStopRetryingCommand = Command.make("stop-retrying", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Keep a thread's queue held after a provider failure instead of sending it again automatically.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.stopRetrying")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_queue",
+            { threadId, action: "stop_retrying" },
+            OrchestrationV2DispatchCommandResult,
+          );
+          yield* flags.json ? printJson(result) : Console.log("Stopped retrying.");
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadClearQueueCommand = Command.make("clear-queue", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Cancel every queued message on a thread, including a held backlog. The active turn keeps running.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.clearQueue")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_queue",
+            { threadId, action: "cancel_all" },
+            OrchestratorMcpQueueCancelAllResult,
+          );
+          yield* flags.json
+            ? printJson(result)
+            : Console.log(`Cancelled ${result.cancelled} queued message(s).`);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadCancelQueuedCommand = Command.make("cancel-queued", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  run: runArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Cancel one queued message by its run id, as `t3 thread queue` lists it. The active turn keeps running. Use only for a message proven stale (for example a deploy-queue failure notice superseded by a proven recovery); clear-queue cancels everything waiting.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      const queuedRunId = yield* decodeRunId(flags.run);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.cancelQueued")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_queue",
+            { threadId, action: "cancel", queuedRunId },
+            OrchestrationV2DispatchCommandResult,
+          );
+          yield* flags.json ? printJson(result) : Console.log(`Cancelled queued run ${flags.run}.`);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const ThreadConfigured = Schema.Struct({
+  sequence: NonNegativeInt,
+  // A busy thread keeps the change pending until it is free.
+  status: Schema.optional(Schema.Literals(["applied", "pending"])),
+  message: Schema.optional(Schema.String),
+});
+
+const threadConfigureCommand = Command.make("configure", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  provider: providerFlag,
+  instance: Flag.String("instance").pipe(
+    Flag.withDescription("Provider instance (seat) id, the same as --provider."),
+    Flag.optional,
+  ),
+  model: Flag.String("model").pipe(
+    Flag.withDescription(
+      "Model slug. Without --provider the thread keeps its seat; pass another to move a thread off a seat that cannot run it.",
+    ),
+    Flag.optional,
+  ),
+  option: modelOptionFlag,
+  compactWindow: Flag.Int("compact-window").pipe(
+    Flag.withSchema(ThreadCompactWindowTokens),
+    Flag.withDescription(
+      "Compact this thread's context once it reaches this many tokens (100000 to 1000000).",
+    ),
+    Flag.optional,
+  ),
+  clearCompactWindow: Flag.Boolean("clear-compact-window").pipe(
+    Flag.withDescription("Compact this thread at its provider's default size again."),
+    Flag.withDefault(false),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Show a thread's provider, model, options, and compaction window, or change them with --model or --compact-window. A busy thread keeps a model change pending until it is free; the next message then runs on it.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      if (flags.clearCompactWindow && Option.isSome(flags.compactWindow)) {
+        return yield* new ThreadUsageError({
+          detail: "Pass one of --compact-window or --clear-compact-window.",
+        });
+      }
+      const compactWindowTokens = flags.clearCompactWindow
+        ? null
+        : Option.getOrUndefined(flags.compactWindow);
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.configure")(function* (tools) {
-          if (modelSelection !== undefined) {
-            yield* tools.call(
+          const read = tools.call("t3_thread_configure", { threadId }, ThreadConfiguration);
+          const explicit = Option.orElse(flags.provider, () => flags.instance);
+          // Only --model keeps the thread's seat.
+          const provider =
+            Option.isSome(flags.model) && Option.isNone(explicit)
+              ? Option.some((yield* read).modelSelection.instanceId)
+              : explicit;
+          const modelSelection = yield* launchModelSelection({
+            provider,
+            model: flags.model,
+            option: flags.option,
+          });
+          let pending: string | undefined;
+          if (modelSelection !== undefined || compactWindowTokens !== undefined) {
+            const written = yield* tools.call(
               "t3_thread_configure",
-              { threadId, modelSelection },
+              {
+                threadId,
+                ...(modelSelection === undefined ? {} : { modelSelection }),
+                ...(compactWindowTokens === undefined ? {} : { compactWindowTokens }),
+              },
               ThreadConfigured,
             );
+            if (written.status === "pending") pending = written.message;
           }
-          const configuration = yield* tools.call(
-            "t3_thread_configure",
-            { threadId },
-            ThreadConfiguration,
-          );
+          const configuration = yield* read;
           if (flags.json) {
-            return yield* printJson(configuration.modelSelection);
+            return yield* printJson({
+              ...configuration.modelSelection,
+              compactWindowTokens: configuration.compactWindowTokens ?? null,
+              compactWindowSupported: configuration.compactWindowSupported ?? null,
+            });
           }
+          if (pending !== undefined) yield* Console.log(pending);
           const { instanceId, model, options = [] } = configuration.modelSelection;
           yield* Console.log(
             [
               `${instanceId}/${model}`,
               ...options.map((option) => `${option.id}=${option.value}`),
+              `compact-window=${compactWindowLabel(configuration)}`,
             ].join("  "),
           );
         }),
@@ -1564,6 +2277,7 @@ const ThreadOrganized = Schema.Union([
 const makeSettlementCommand = (action: "settle" | "unsettle") =>
   Command.make(action, {
     ...projectLocationFlags,
+    environment: environmentFlag,
     thread: threadArgument,
     json: jsonFlag,
   }).pipe(
@@ -1592,11 +2306,19 @@ export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
     threadListCommand,
+    threadActivityCommand,
+    threadExistsCommand,
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+    threadQueueCommand,
+    threadClearQueueCommand,
+    threadCancelQueuedCommand,
+    threadRenameCommand,
     makeSettlementCommand("settle"),
     makeSettlementCommand("unsettle"),
+    threadStopRetryingCommand,
+    threadDeleteCommand,
   ]),
 );

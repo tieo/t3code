@@ -33,7 +33,11 @@ import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import type { ReviewDefaultSection } from "../features/review/reviewModel";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
-import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import {
+  isMobileThemeChoice,
+  type MobileThemeChoice,
+  type MobileThemeMode,
+} from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -65,8 +69,12 @@ const isHostPressureDismissal = Schema.is(HostPressureDismissal);
 const isReviewPromptHistory = Schema.is(ReviewPromptHistory);
 
 const ThreadListFilters = Schema.Struct({
+  /** One host to show, saved before the filter kept hidden hosts; migrated once hosts load. */
   environmentId: Schema.NullOr(EnvironmentId),
+  /** One project to show, saved before the filter kept hidden projects; migrated once projects load. */
   projectKey: Schema.NullOr(Schema.String),
+  hiddenEnvironmentIds: Schema.optional(Schema.Array(Schema.String)),
+  hiddenProjectKeys: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ThreadListFilters = typeof ThreadListFilters.Type;
 
@@ -133,6 +141,7 @@ const ThreadProject = Schema.Struct({
 const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
+  readonly personalBaseline?: string;
   readonly readAloud?: ReadAloudSettings;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
@@ -147,9 +156,11 @@ export interface Preferences {
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
-  readonly themeId?: MobileThemeId;
-  readonly lightThemeId?: MobileThemeId;
-  readonly darkThemeId?: MobileThemeId;
+  readonly themeId?: MobileThemeChoice;
+  readonly lightThemeId?: MobileThemeChoice;
+  readonly darkThemeId?: MobileThemeChoice;
+  /** The synced theme library, kept as the environment sent it. */
+  readonly customThemes?: ReadonlyArray<unknown>;
   readonly themeMode?: MobileThemeMode;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly baseFontSize?: number;
@@ -181,6 +192,8 @@ export interface Preferences {
   readonly composerEnterBehavior?: ComposerEnterBehavior;
   readonly followUpBehavior?: FollowUpBehavior;
   readonly reviewDefaultSection?: ReviewDefaultSection;
+  /** Unset means off: stay in the thread after sending instead of moving to the next unsettled one. */
+  readonly advanceToNextThreadAfterSend?: boolean;
   /** Unset means off: haptic ticks stay silent until opted in. */
   readonly streamingHapticsEnabled?: boolean;
   /** Unset means on: attached images scale down to 2000px on the longest edge unless turned off. */
@@ -217,6 +230,7 @@ export interface Preferences {
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
+  readonly threadListMaybeShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
@@ -273,6 +287,7 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
+    personalBaseline?: string;
     readAloud?: ReadAloudSettings;
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
@@ -284,9 +299,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
-    themeId?: MobileThemeId;
-    lightThemeId?: MobileThemeId;
-    darkThemeId?: MobileThemeId;
+    themeId?: MobileThemeChoice;
+    lightThemeId?: MobileThemeChoice;
+    darkThemeId?: MobileThemeChoice;
+    customThemes?: ReadonlyArray<unknown>;
     themeMode?: MobileThemeMode;
     androidNavigationStyle?: AndroidNavigationStyle;
     baseFontSize?: number;
@@ -313,6 +329,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
     reviewDefaultSection?: ReviewDefaultSection;
+    advanceToNextThreadAfterSend?: boolean;
     streamingHapticsEnabled?: boolean;
     resizeImageAttachments?: boolean;
     language?: string;
@@ -338,6 +355,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
+    threadListMaybeShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
@@ -348,6 +366,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
   } = {};
 
+  if (typeof parsed.personalBaseline === "string")
+    preferences.personalBaseline = parsed.personalBaseline;
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -391,24 +411,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
   }
-  if (
-    typeof parsed.themeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.themeId)
-  ) {
-    preferences.themeId = parsed.themeId as MobileThemeId;
-  }
-  if (
-    typeof parsed.lightThemeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.lightThemeId)
-  ) {
-    preferences.lightThemeId = parsed.lightThemeId as MobileThemeId;
-  }
-  if (
-    typeof parsed.darkThemeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.darkThemeId)
-  ) {
-    preferences.darkThemeId = parsed.darkThemeId as MobileThemeId;
-  }
+  if (isMobileThemeChoice(parsed.themeId)) preferences.themeId = parsed.themeId;
+  if (isMobileThemeChoice(parsed.lightThemeId)) preferences.lightThemeId = parsed.lightThemeId;
+  if (isMobileThemeChoice(parsed.darkThemeId)) preferences.darkThemeId = parsed.darkThemeId;
+  if (Array.isArray(parsed.customThemes)) preferences.customThemes = parsed.customThemes;
   if (
     parsed.themeMode === "system" ||
     parsed.themeMode === "light" ||
@@ -495,6 +501,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     parsed.reviewDefaultSection === "latest-turn"
   ) {
     preferences.reviewDefaultSection = parsed.reviewDefaultSection;
+  }
+  if (typeof parsed.advanceToNextThreadAfterSend === "boolean") {
+    preferences.advanceToNextThreadAfterSend = parsed.advanceToNextThreadAfterSend;
   }
   if (typeof parsed.streamingHapticsEnabled === "boolean") {
     preferences.streamingHapticsEnabled = parsed.streamingHapticsEnabled;
@@ -590,6 +599,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
+  }
+  if (typeof parsed.threadListMaybeShelfExpanded === "boolean") {
+    preferences.threadListMaybeShelfExpanded = parsed.threadListMaybeShelfExpanded;
   }
   const uniqueKeys = (keys: readonly unknown[]) => [
     ...new Set(keys.filter((key): key is string => typeof key === "string" && key.length > 0)),

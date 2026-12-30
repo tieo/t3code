@@ -16,7 +16,8 @@ import {
   type EnvironmentShellStatus,
   isEnvironmentShellPending,
 } from "./environmentShells.ts";
-import { pendingSubagentRequestsByThread, sameQuietThread } from "./threadShell.ts";
+import { sameQuietThread } from "./threadShell.ts";
+import { pendingSubagentRequestsByThread } from "@t3tools/shared/subagentRequests";
 
 /**
  * How long fresh rows wait for environments that have not answered yet. Each environment gets

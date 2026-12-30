@@ -1,6 +1,4 @@
 import {
-  type CommandId,
-  type MessageId,
   type ProjectId,
   type RunId,
   type ScheduledTaskId,
@@ -33,6 +31,7 @@ import * as Effect from "effect/Effect";
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import { clip } from "./Match.ts";
 import { StepFailed } from "./Report.ts";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 
 export interface CommandContext {
   readonly orchestrator: Orchestrator.OrchestratorV2["Service"];
@@ -236,6 +235,31 @@ export const Thread = {
       Effect.succeed(
         dispatchMessage(ctx, tid, "queue", text, { type: "queue_after_active" }, options),
       ),
+  }),
+
+  /** A T3 job's result, as the jobs service sends it when the job ends. */
+  jobResult: (threadId: ThreadId, jobId: string, text: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `job result ${jobId}`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "message.dispatch" as const,
+        commandId: CommandId.make(`command:t3-job:${jobId}`),
+        threadId: tid,
+        messageId: MessageId.make(`message:t3-job:${jobId}`),
+        text,
+        attachments: [],
+        notification: {
+          source: { kind: "command" as const },
+          outcome: "completed" as const,
+          summary: `T3 job ${jobId} ended`,
+          detail: text,
+        },
+        dispatchMode: { type: "queue_after_active" as const },
+        createdBy: "agent" as const,
+        creationSource: "server" as const,
+      }),
   }),
 
   steer: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({

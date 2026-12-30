@@ -1,3 +1,4 @@
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
@@ -148,7 +149,7 @@ const failureText = (result: {
     if (typeof problem === "string" && problem !== "") return problem;
     if (typeof message === "string" && message !== "") return message;
   }
-  return String(failure);
+  return causeDisplayText(result.cause);
 };
 
 type FocusArea =

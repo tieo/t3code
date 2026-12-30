@@ -31,6 +31,9 @@ export default defineConfig({
     include: (await cachedTestInclude()) ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
     exclude: [
       "**/.repos/**",
+      "fork/sync.test.ts",
+      "fork/connect-config.test.cjs",
+      "fork/{relay,tools}/**/*.test.?(c|m)[jt]s",
       "**/.t3/**",
       "**/node_modules/**",
       "**/dist/**",

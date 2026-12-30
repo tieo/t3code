@@ -294,6 +294,67 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     }),
   );
 
+  it.effect(
+    "records empty successes quietly and batches sibling reports without losing failures",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const parent = yield* seedLiveThread("batch");
+        const offers = yield* Offers;
+        const start = Effect.fn(function* (name: string) {
+          const recorded = yield* orchestrator.dispatch({
+            type: "delegated_task.remote.request",
+            commandId: CommandId.make(`command:remote-delegate:batch:${name}`),
+            parentThreadId: parent.threadId,
+            parentRunId: parent.runId,
+            parentNodeId: parent.rootNodeId,
+            task: name,
+            driver: ProviderDriverKind.make("remote"),
+            modelSelection,
+            remoteChild: { ...remoteChild, threadId: ThreadId.make(`thread:batch:${name}`) },
+            completionWake: "always",
+          });
+          const event = recorded.storedEvents.find(
+            ({ event }) => event.type === "subagent.updated",
+          )?.event;
+          if (event?.type !== "subagent.updated") return assert.fail("Missing task");
+          const taskId = event.payload.id;
+          return {
+            taskId,
+            finish: (status: "completed" | "failed", result: string) =>
+              orchestrator.dispatch({
+                type: "delegated_task.remote.complete",
+                commandId: CommandId.make(`command:remote-complete:batch:${name}`),
+                parentThreadId: parent.threadId,
+                taskId,
+                status,
+                result,
+                stoppedThere: "ran-out",
+              }),
+          };
+        });
+        const empty = yield* start("empty");
+        const first = yield* start("first");
+        const second = yield* start("second");
+        yield* Ref.set(offers, []);
+        yield* empty.finish("completed", "  ");
+        assert.deepEqual(yield* Ref.get(offers), []);
+        yield* first.finish("completed", "A result");
+        const initial = (yield* Ref.get(offers))[0];
+        assert.equal(initial?.delayMs, 10_000);
+        yield* second.finish("failed", "");
+        const projection = yield* orchestrator.getThreadProjection(parent.threadId);
+        assert.equal(
+          projection.subagents.find((task) => task.id === empty.taskId)?.completionDelivery?.state,
+          "disposed",
+        );
+        const delivery = projection.runs.find((run) => run.id === parent.runId)?.delegatedCompletion
+          ?.delivery;
+        assert.deepEqual(delivery?.taskIds, [first.taskId, second.taskId]);
+        assert.equal(delivery?.messageId, initial?.delegatedCompletion?.messageId);
+      }),
+  );
+
   it.effect("wakes its parent with the result when it completes there", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

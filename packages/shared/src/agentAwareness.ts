@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 
 import {
   backgroundWorkHoldsCompletion,
@@ -121,6 +122,43 @@ function buildAgentAwarenessDeepLink(input: {
   return `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`;
 }
 
+// A later automated receipt can carry an older question. Only the original ask
+// can wake a snooze, even when the answer is requested without a card.
+export function pendingTurnQuestion(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "attention" | "latestRunId" | "latestRunCompletedAt" | "status" | "settledOverride"
+  >,
+) {
+  const { attention } = thread;
+  if (
+    attention?.kind !== "input" ||
+    attention.runId !== thread.latestRunId ||
+    thread.status !== "completed" ||
+    thread.settledOverride === "settled"
+  )
+    return null;
+  const createdAt =
+    attention.sourceCompletedAtMs !== undefined
+      ? Option.getOrNull(DateTime.make(attention.sourceCompletedAtMs))
+      : attention.sourceRunId === attention.runId
+        ? (thread.latestRunCompletedAt ?? null)
+        : null;
+  return { createdAt };
+}
+
+export function suppressesCompletionAnnouncement(thread: {
+  readonly latestRunId?: OrchestrationV2ThreadShell["latestRunId"] | undefined;
+  readonly attention?: OrchestrationV2ThreadShell["attention"] | undefined;
+}): boolean {
+  const { attention } = thread;
+  return (
+    attention !== undefined &&
+    attention.runId === thread.latestRunId &&
+    (attention.kind !== "result" || attention.sourceRunId !== attention.runId)
+  );
+}
+
 export interface ProjectThreadAwarenessV2Input {
   readonly environmentId: EnvironmentId;
   readonly project: Pick<Project, "title">;
@@ -131,6 +169,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "attention"
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "modelSelection"
@@ -140,7 +179,8 @@ export interface ProjectThreadAwarenessV2Input {
     | "status"
     | "title"
     | "updatedAt"
-  >;
+  > &
+    Partial<Pick<OrchestrationV2ThreadShell, "latestRunId">>;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -161,7 +201,9 @@ export function projectThreadAwarenessV2(
   // A stopped run, or a scheduled check that said nothing, has no result to announce.
   if (
     phase === "completed" &&
-    (thread.latestRunStopRequested === true || thread.latestRunQuiet === true)
+    (thread.latestRunStopRequested === true ||
+      thread.latestRunQuiet === true ||
+      suppressesCompletionAnnouncement(thread))
   ) {
     return null;
   }
@@ -233,6 +275,8 @@ function resolveThreadAwarenessPhaseV2(
     case "waiting":
       return "running";
     case "completed":
+      if (thread.attention?.kind === "input" && thread.attention.runId === thread.latestRunId)
+        return "waiting_for_input";
       return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
         monitorHoldsWakeCompletion(thread)
         ? "running"

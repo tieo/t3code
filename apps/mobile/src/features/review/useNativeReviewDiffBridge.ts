@@ -30,7 +30,7 @@ export function useNativeReviewDiffBridge(input: {
     viewedFileIds,
   } = input;
   const { nativeReviewDiffStyle } = useAppearanceCodeSurface();
-  const { themeAppearance: scheme, themeId } = useAppearancePreferences();
+  const { customThemes, themeAppearance: scheme, themeId } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const [surfaceGeneration, setSurfaceGeneration] = useState(0);
   const hasMountedContentRef = useRef(false);
@@ -40,8 +40,8 @@ export function useNativeReviewDiffBridge(input: {
 
   const diffColors = useDiffColorOverrides();
   const theme = useMemo(
-    () => ({ ...createNativeReviewDiffTheme(scheme, themeId, appTheme), ...diffColors }),
-    [appTheme, diffColors, scheme, themeId],
+    () => ({ ...createNativeReviewDiffTheme(scheme, themeId, appTheme, customThemes), ...diffColors }),
+    [appTheme, customThemes, diffColors, scheme, themeId],
   );
   const collapsedFileIdsSet = useMemo(() => new Set(collapsedFileIds), [collapsedFileIds]);
   const rowsJson = useMemo(() => JSON.stringify(data.rows), [data.rows]);

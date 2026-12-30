@@ -150,6 +150,8 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
       : thread.settledOverride === "settled"
         ? "unsettleThread"
         : "settleThread",
+    // Settling a snoozed thread clears its snooze server-side, so it stays on the menu.
+    settle: snoozed ? ("settleThread" as const) : null,
     snooze: !snoozed && canSnooze(thread, { now }),
     settleSnoozed:
       snoozed &&
@@ -221,10 +223,11 @@ export function resolveThreadListSwipeActions(input: {
   readonly snoozed?: boolean;
 }): {
   readonly primary: Exclude<ThreadListSwipeAction, "snooze">;
-  readonly secondary: "snooze" | null;
+  readonly secondary: "snooze" | "settle" | null;
 } {
   if (input.snoozed === true) {
-    return { primary: "unsnooze", secondary: null };
+    // Settle stays reachable from a snoozed row; the server clears the snooze with it.
+    return { primary: "unsnooze", secondary: input.settlementSupported ? "settle" : null };
   }
   const primary = input.settlementSupported
     ? input.variant === "slim"
@@ -823,7 +826,9 @@ export interface ThreadListLayout {
   /** The settled rows the shelf may list, before its visible limit. */
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly workingCount: number;
+  readonly maybeCount?: number;
   readonly workingShelfHeaderIndex: number | null;
+  readonly maybeShelfHeaderIndex?: number | null;
   readonly snoozedCount: number;
   readonly snoozedShelfHeaderIndex: number | null;
   readonly settledCount: number;
@@ -875,6 +880,14 @@ export interface ThreadListWorkingShelfListItem {
   readonly disabled: boolean;
 }
 
+interface ThreadListMaybeShelfListItem extends Omit<
+  ThreadListWorkingShelfListItem,
+  "type" | "key"
+> {
+  readonly type: "list-maybe-shelf";
+  readonly key: "list-maybe-shelf";
+}
+
 export interface ThreadListSnoozedShelfListItem {
   readonly type: "list-snoozed-shelf";
   readonly key: "list-snoozed-shelf";
@@ -916,6 +929,7 @@ export type ThreadListRowItem<P extends ThreadListPendingTask = ThreadListPendin
   | ThreadListProjectFolderListItem
   | ThreadListProjectFolderMoreListItem
   | ThreadListWorkingShelfListItem
+  | ThreadListMaybeShelfListItem
   | ThreadListSnoozedShelfListItem
   | ThreadListSettledShelfListItem;
 
@@ -1042,9 +1056,10 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
     case "list-project-folder":
     case "list-project-folder-more":
       return projectFolderListItemsAreEqual(previous, item);
+    case "list-maybe-shelf":
     case "list-working-shelf":
       return (
-        previous.type === "list-working-shelf" &&
+        previous.type === item.type &&
         previous.count === item.count &&
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
@@ -1123,8 +1138,11 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly pendingTasks: ReadonlyArray<P>;
   readonly projectFolders?: ThreadListLayout["projectFolders"];
   readonly workingCount?: number;
+  readonly maybeCount?: number;
   readonly workingShelfExpanded?: boolean;
+  readonly maybeShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
+  readonly maybeShelfHeaderIndex?: number | null;
   readonly snoozedCount?: number;
   readonly snoozedShelfExpanded?: boolean;
   readonly snoozedShelfHeaderIndex?: number | null;
@@ -1190,13 +1208,16 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
     showTrailingDivider: false,
   }));
   const workingCount = input.workingCount ?? 0;
+  const maybeCount = input.maybeCount ?? 0;
   const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
+  const maybeShelfHeaderIndex = input.maybeShelfHeaderIndex ?? null;
   const snoozedCount = input.snoozedCount ?? 0;
   const snoozedShelfHeaderIndex = input.snoozedShelfHeaderIndex ?? null;
   const settledCount = input.settledCount ?? 0;
   const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
   const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
-  const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
+  const maybeEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
+  const workingEnd = maybeShelfHeaderIndex ?? maybeEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
   const shelfDisabled = input.shelfPreferencesLoading === true;
   const toGroupItem = (heading: ThreadListGroupHeading): ThreadListGroupListItem => ({
@@ -1233,6 +1254,16 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
       disabled: shelfDisabled,
     });
     result.push(...section(workingShelfHeaderIndex, workingEnd, ["working"]));
+  }
+  if (maybeShelfHeaderIndex !== null && maybeCount > 0) {
+    result.push({
+      type: "list-maybe-shelf",
+      key: "list-maybe-shelf",
+      count: maybeCount,
+      expanded: input.maybeShelfExpanded === true,
+      disabled: shelfDisabled,
+    });
+    result.push(...threadItems.slice(maybeShelfHeaderIndex, maybeEnd));
   }
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
@@ -1277,6 +1308,8 @@ export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId | null;
+  /** The hosts a host filter shows; null or empty shows every host. */
+  readonly environmentIds?: ReadonlyArray<EnvironmentId> | null;
   readonly projectRefs?: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -1291,6 +1324,7 @@ export function buildThreadListItems(input: {
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
+  readonly maybeShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListProjectFolders | null;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
@@ -1328,6 +1362,7 @@ export function buildThreadListItems(input: {
     threads: input.threads,
     now,
     environmentId: input.environmentId,
+    environmentIds: input.environmentIds,
     scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
     queuedThreadKeys: input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined,
@@ -1344,7 +1379,7 @@ export function buildThreadListItems(input: {
     // the web sidebar use. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
     const { results, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      filterSearchableThreads(partition.searchableThreads, input.searchQuery),
       input.searchQuery,
       input.messageMatches,
       Date.parse(now),
@@ -1477,6 +1512,13 @@ export function buildThreadListItems(input: {
     { variant: "card", snoozed: false, pinned: false },
     input.workingShelfExpanded ? partition.workingThreads : null,
   );
+  const maybeShelfHeaderIndex = partition.maybeThreads.length > 0 ? items.length : null;
+  const visibleMaybe = input.maybeShelfExpanded
+    ? partition.maybeThreads
+    : partition.maybeThreads.filter(
+        (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
+      );
+  push("active", visibleMaybe, { variant: "card", snoozed: false, pinned: false }, null);
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
   push(
     "snoozed",
@@ -1500,6 +1542,9 @@ export function buildThreadListItems(input: {
     projectFolders: folders,
     hiddenSettledCount: shelves.hiddenSettledCount,
     listedSettledThreads: shelves.listedSettledThreads,
+    ...(maybeShelfHeaderIndex === null
+      ? {}
+      : { maybeCount: partition.maybeThreads.length, maybeShelfHeaderIndex }),
     workingCount: shelves.workingCount,
     workingShelfHeaderIndex,
     snoozedCount: shelves.snoozedCount,

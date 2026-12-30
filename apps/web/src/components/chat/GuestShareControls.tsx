@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
@@ -36,7 +37,7 @@ import {
 import { Input } from "../ui/input";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useAssetUrls } from "~/assets/assetUrls";
-import { type ChatFileAttachment, isImageAttachment } from "../../types";
+import { type ChatFileAttachment, isFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
@@ -111,7 +112,7 @@ function GuestShareDialog({
     const error = squashAtomCommandFailure(result);
     setState({
       status: "failed",
-      message: error instanceof Error ? error.message : gt`Could not create a guest link.`,
+      message: thrownErrorMessage(error) ?? gt`Could not create a guest link.`,
     });
   };
 
@@ -273,10 +274,12 @@ export function GuestPendingMessages({
   threadRef,
   onImageExpand,
   onFileOpen,
+  messageId,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
-  readonly onFileOpen: (attachment: ChatFileAttachment) => void;
+  readonly messageId?: GuestMessageId;
+  readonly onFileOpen?: (attachment: ChatFileAttachment) => void;
 }) {
   const gt = useGT();
   const share = useThreadGuestShare(threadRef);
@@ -285,9 +288,19 @@ export function GuestPendingMessages({
     label: "resolve guest message",
   });
   const [busyIds, setBusyIds] = useState<ReadonlySet<GuestMessageId>>(new Set());
-  const pending = share?.messages.filter((message) => message.status === "pending") ?? [];
+  const pending =
+    share?.messages.filter(
+      (message) => message.status === "pending" && (!messageId || message.id === messageId),
+    ) ?? [];
   // The files are the thread's attachments, which the owner's environment serves like any other.
   const images = pending.flatMap((message) => message.attachments ?? []).filter(isImageAttachment);
+  const files = onFileOpen
+    ? []
+    : pending.flatMap((message) => message.attachments ?? []).filter(isFileAttachment);
+  const urls = useAssetUrls(
+    threadRef.environmentId,
+    files.map((file) => ({ _tag: "attachment" as const, attachmentId: file.id })),
+  );
   const imageUrls = useAssetUrls(
     threadRef.environmentId,
     images.map((image) => ({ _tag: "attachment" as const, attachmentId: image.id })),
@@ -348,7 +361,12 @@ export function GuestPendingMessages({
                 attachments={message.attachments ?? []}
                 imageUrl={(attachment) => imageUrlById.get(attachment.id)}
                 onOpenImage={openImage}
-                onOpenFile={onFileOpen}
+                {...(onFileOpen
+                  ? { onOpenFile: onFileOpen }
+                  : {
+                      fileHref: (file: ChatFileAttachment) =>
+                        urls[files.indexOf(file)] || undefined,
+                    })}
               />
               {message.text ? (
                 <p className="text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">

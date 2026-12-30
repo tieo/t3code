@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import DOMPurify from "dompurify";
 import type { DiagramType, MathResolver } from "pele/lazy";
 import { T, useGT, Var } from "gt-react";
@@ -248,9 +249,7 @@ export function MermaidDiagram({
       ...(math ? { math, sanitize: sanitizeMathDiagramSvg } : { sanitize: sanitizeDiagramSvg }),
       onRender: () => setRenderError(null),
       onError: (error) =>
-        setRenderError(
-          error instanceof Error ? error.message : gt`The diagram could not be rendered.`,
-        ),
+        setRenderError(thrownErrorMessage(error) ?? gt`The diagram could not be rendered.`),
     });
     return () => mounted.destroy();
   };

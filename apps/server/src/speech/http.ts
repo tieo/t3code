@@ -41,6 +41,7 @@ import * as SpeechService from "./SpeechService.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 import { rawAsset } from "../rawAsset.ts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const parseAudio = Option.liftThrowable(decodeSpeechUpload);
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -433,6 +434,13 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "installModel",
+        Effect.fn("environment.voice.installModel")(function* (args) {
+          yield* guard(args.endpoint.name);
+          return yield* speech.installModel.pipe(mapSpeechError);
+        }),
+      )
+      .handle(
         "unloadModel",
         Effect.fn("environment.voice.unloadModel")(function* (args) {
           yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
@@ -498,6 +506,19 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.voice.updateAcceleration")(function* (args) {
           yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
           return yield* speech.updateAcceleration(args.payload.acceleration).pipe(mapSpeechError);
+        }),
+      )
+      .handle(
+        "updateHost",
+        Effect.fn("environment.voice.updateHost")(function* (args) {
+          yield* guard(args.endpoint.identifier, AuthSettingsWriteScope);
+          return yield* speech
+            .updateHost(
+              args.payload.environmentId === null
+                ? null
+                : EnvironmentId.make(args.payload.environmentId),
+            )
+            .pipe(mapSpeechError);
         }),
       )
       .handle(

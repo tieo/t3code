@@ -1,3 +1,4 @@
+import { pendingTurnQuestion } from "@t3tools/shared/agentAwareness";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -24,6 +25,7 @@ import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullReque
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { PendingSubagentRequest } from "@t3tools/shared/subagentRequests";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
@@ -215,6 +217,7 @@ export interface EnvironmentThreadShell {
   readonly title: string;
   readonly providerInstanceId: ProviderInstanceId;
   readonly modelSelection: OrchestrationV2ThreadShell["modelSelection"];
+  readonly pendingModelSelection?: OrchestrationV2ThreadShell["pendingModelSelection"];
   readonly runtimeMode: OrchestrationV2ThreadShell["runtimeMode"];
   readonly interactionMode: OrchestrationV2ThreadShell["interactionMode"];
   readonly branch: string | null;
@@ -236,6 +239,7 @@ export interface EnvironmentThreadShell {
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
+  readonly hasPendingRuntimeRequest?: boolean;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
@@ -259,8 +263,13 @@ export interface EnvironmentThreadShell {
   readonly unsettledAt: string | null;
   readonly snoozedUntil: string | null;
   readonly snoozedAt: string | null;
+  /** False when a question or approval leaves this snooze in place. */
+  readonly snoozeWakesOnRequest?: boolean;
   readonly limitRecovery?:
     | import("@t3tools/contracts/orchestrationV2").OrchestrationV2LimitRecovery
+    | null;
+  readonly limitContinuation?:
+    | import("@t3tools/contracts/orchestrationV2").OrchestrationV2LimitContinuation
     | null;
   readonly pinnedAt: string | null;
   readonly autoSettleDisabledAt?: string | null;
@@ -354,7 +363,7 @@ export function scopeProject(
   return { ...project, environmentId };
 }
 
-export type PendingSubagentRequest = "approval" | "user_input";
+export type { PendingSubagentRequest };
 
 export function presentThreadShell(
   environmentId: EnvironmentId,
@@ -380,19 +389,25 @@ export function presentThreadShell(
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
   const waitsOnUserAction = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
+  const turnQuestion = pendingTurnQuestion(thread);
+  const card =
+    thread.pendingRuntimeRequest?.kind === "user_input" ? thread.pendingRuntimeRequest : null;
   // The newest of an open question and every marked wait, so a snooze outlasts unrelated runs
   // and any fresh ask wakes it. ISO stamps from the projection, so the newest sorts last.
-  const pendingUserInputAt = (thread.pendingBackgroundTasks ?? []).reduce<string | null>(
+  let pendingUserInputAt = (thread.pendingBackgroundTasks ?? []).reduce<string | null>(
     (newest, task) =>
       task.needsUserAction === true &&
       task.needsUserActionAt !== undefined &&
       (newest === null || task.needsUserActionAt > newest)
         ? task.needsUserActionAt
         : newest,
-    thread.pendingRuntimeRequest?.kind === "user_input"
-      ? iso(thread.pendingRuntimeRequest.createdAt)
-      : null,
+    card ? iso(card.createdAt) : null,
   );
+  if (turnQuestion) {
+    const askedAt = nullableIso(turnQuestion.createdAt);
+    if (askedAt === null || pendingUserInputAt === null || askedAt > pendingUserInputAt)
+      pendingUserInputAt = askedAt;
+  }
   const pullRequests = threadPullRequestsOf(thread);
   const branchPullRequest = thread.branchPullRequest ?? null;
   return {
@@ -405,6 +420,7 @@ export function presentThreadShell(
         : thread.title,
     providerInstanceId: thread.providerInstanceId,
     modelSelection: thread.modelSelection,
+    pendingModelSelection: thread.pendingModelSelection ?? null,
     runtimeMode: thread.runtimeMode,
     interactionMode: thread.interactionMode,
     branch: thread.branch,
@@ -431,13 +447,14 @@ export function presentThreadShell(
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}
       : { latestUserAuthoredMessageAt: nullableIso(thread.latestUserAuthoredMessageAt) }),
+    hasPendingRuntimeRequest: thread.pendingRuntimeRequest !== null,
     hasPendingApprovals:
       thread.pendingRuntimeRequest !== null &&
       thread.pendingRuntimeRequest.kind !== "user_input" &&
       thread.pendingRuntimeRequest.kind !== "auth_refresh",
     // Async questions count too, so a thread with any open question leaves Working. So does a
     // wait on work only the user can finish; that has no card, and its own end wakes the agent.
-    hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUserAction,
+    hasPendingUserInput: card !== null || waitsOnUserAction || turnQuestion !== null,
     pendingUserInputAt,
     pendingSubagentRequest,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
@@ -458,7 +475,9 @@ export function presentThreadShell(
     unsettledAt: nullableIso(thread.unsettledAt ?? null),
     snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
     snoozedAt: nullableIso(thread.snoozedAt ?? null),
+    ...(thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     limitRecovery: thread.limitRecovery ?? null,
+    limitContinuation: thread.limitContinuation ?? null,
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     pinOrderKey: thread.pinOrderKey ?? null,
@@ -503,6 +522,8 @@ export function resolveThreadProviderStack(
 /**
  * Both shell and detail timers count from the activity-owning run's work
  * start, never last activity. A wake keeps the start of the work it continues.
+ * Waiting for a start is not work: a run that has not started (startedAt
+ * null) has no working start, however long ago it was requested.
  */
 export function resolveThreadWorkingStartedAt(input: {
   readonly latestRun: Pick<
@@ -516,7 +537,7 @@ export function resolveThreadWorkingStartedAt(input: {
   if (input.runtime?.activityStartedAt !== undefined) return valid(input.runtime.activityStartedAt);
   const run = input.latestRun;
   if (run?.completedAt === null && run.runId === input.runtime?.activeRunId) {
-    return valid(run.startedAt) ?? valid(run.requestedAt);
+    return valid(run.startedAt);
   }
   return null;
 }

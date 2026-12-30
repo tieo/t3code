@@ -1,3 +1,4 @@
+import { CardsButton } from "../threads/CardsButton";
 import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
@@ -24,6 +25,7 @@ import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { hostFilterAdmits, type ShownValues } from "@t3tools/client-runtime/state/host-filter";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-selection";
@@ -106,6 +108,7 @@ import {
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
+  ThreadListMaybeShelfHeader,
 } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
@@ -120,11 +123,11 @@ import {
 import { useThreadListScrollAnchor } from "../threads/thread-list-scroll-anchor";
 import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
+import type { resolveHomeProjectFilter } from "./home-project-filter";
 import {
   buildHomeProjectScopes,
   homeProjectDisplayNamesByKey,
   homeProjectIconFallbacksByKey,
-  findHomeProjectScope,
   type HomeProjectSortOrder,
   sortHomeProjectScopes,
 } from "./homeThreadList";
@@ -149,6 +152,7 @@ import {
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
   readonly visible: boolean;
+  readonly pickingDestination?: boolean;
   readonly selection: ThreadSelectionState;
   readonly onSelectionChange: (
     next: ThreadSelectionState | ((current: ThreadSelectionState) => ThreadSelectionState),
@@ -165,13 +169,21 @@ interface HomeScreenProps {
   >;
   readonly searchActive?: boolean;
   readonly searchQuery: string;
-  readonly selectedEnvironmentId: EnvironmentId | null;
-  readonly selectedProjectKey: string | null;
+  /** The hosts the list shows; null shows every host, an empty list none. */
+  readonly shownEnvironmentIds: ShownValues<EnvironmentId>;
+  readonly hiddenEnvironmentIds: ReadonlyArray<string>;
+  readonly hiddenProjectKeys: ReadonlyArray<string>;
+  /** The projects the list shows: null shows every project, an empty list none. */
+  readonly projectFilter: Pick<
+    ReturnType<typeof resolveHomeProjectFilter>,
+    "shownScopes" | "projectRefs"
+  >;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
-  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-  readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onHiddenEnvironmentsChange: (hidden: ReadonlyArray<string>) => void;
+  readonly onHiddenProjectsChange: (hidden: ReadonlyArray<string>) => void;
+  readonly onResetFilters: () => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
@@ -271,8 +283,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const threadSwipes = useThreadSwipes();
   const m = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
-  const workspace = useWorkspaceTabControls();
-  const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
+  const workspaceTabs = useWorkspaceTabControls();
+  const workspace = props.pickingDestination ? null : workspaceTabs;
+  const threadsTab = useWorkspaceTabsSelector((state) =>
+    props.pickingDestination ? undefined : state.tabs.threads,
+  );
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const [scrollAnchor] = useState(createListScrollAnchor);
   const primaryColumn = use(NativePrimaryColumnContext);
@@ -315,18 +330,13 @@ export function HomeScreen(props: HomeScreenProps) {
     24,
     workspace?.bottomClearance ?? 0,
   );
-  const searchEnvironmentIds =
-    props.selectedEnvironmentId === null
-      ? props.environments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => environment.environmentId)
-      : props.environments.some(
-            (environment) =>
-              environment.environmentId === props.selectedEnvironmentId &&
-              environment.connectionState === "connected",
-          )
-        ? [props.selectedEnvironmentId]
-        : [];
+  const searchEnvironmentIds = props.environments
+    .filter(
+      (environment) =>
+        environment.connectionState === "connected" &&
+        hostFilterAdmits(props.shownEnvironmentIds, environment.environmentId),
+    )
+    .map((environment) => environment.environmentId);
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
       openSwipeableRef.current?.close();
@@ -403,18 +413,19 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
 
-  const { projects, selectedEnvironmentId, projectGroupingMode } = props;
+  const { projects, shownEnvironmentIds, projectGroupingMode } = props;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
         {
           projects,
-          environmentId: selectedEnvironmentId,
+          environmentId: null,
+          environmentIds: shownEnvironmentIds,
           projectGroupingMode,
         },
         m,
       ),
-    [projects, selectedEnvironmentId, projectGroupingMode, m],
+    [projects, shownEnvironmentIds, projectGroupingMode, m],
   );
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -428,12 +439,14 @@ export function HomeScreen(props: HomeScreenProps) {
     return map;
   })();
 
-  const projectScopeKey = props.selectedProjectKey;
-  // An archived project's filter reads as all projects, matching the filter menu.
-  const scopedProjectGroup = findHomeProjectScope(
-    pickableProjectGroups(projectScopes),
-    projectScopeKey,
-  );
+  const { shownScopes: shownProjectScopes } = props.projectFilter;
+  // The one project shown names the list's empty state and keeps its folder in boring mode.
+  const scopedProjectGroup = shownProjectScopes?.length === 1 ? shownProjectScopes[0]! : null;
+  const threadScope = {
+    environmentIds: props.shownEnvironmentIds,
+    projectRefs: props.projectFilter.projectRefs,
+  };
+  const filterActive = props.shownEnvironmentIds !== null || shownProjectScopes !== null;
   const projectDisplayNameByKey = useMemo(
     () => homeProjectDisplayNamesByKey(projects, projectScopes),
     [projects, projectScopes],
@@ -450,7 +463,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projectDisplayNameByKey,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: scopedProjectGroup?.projectRefs ?? null,
+    projectRefs: threadScope.projectRefs,
     query: props.searchQuery,
     selectedThreadKey,
   });
@@ -467,7 +480,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleUnsettleThread = props.onUnsettleThread;
   const [noticeClearance, setNoticeClearance] = useState(0);
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${projectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${props.shownEnvironmentIds?.join(",") ?? "all"}:${shownProjectScopes?.map((scope) => scope.key).join(",") ?? "all"}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -481,6 +494,7 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    maybeShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
@@ -488,6 +502,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleMaybeShelf,
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
@@ -502,7 +517,7 @@ export function HomeScreen(props: HomeScreenProps) {
     enabled: boringSidebarEnabled,
     projectScopes,
     threads: props.threads,
-    filterScope: scopedProjectGroup,
+    filterScopes: shownProjectScopes,
     collapsedKeys: collapsedProjectFolderKeys,
     selectedThreadKey,
   });
@@ -556,8 +571,8 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadList({
     threads: props.threads,
     pendingTasks: props.pendingTasks,
-    environmentId: props.selectedEnvironmentId,
-    projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
+    environmentIds: threadScope.environmentIds,
+    projectRefs: threadScope.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -574,6 +589,7 @@ export function HomeScreen(props: HomeScreenProps) {
     shelfPreferencesLoaded,
     workingShelfEnabled,
     workingShelfExpanded,
+    maybeShelfExpanded,
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -586,6 +602,10 @@ export function HomeScreen(props: HomeScreenProps) {
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const selectThread = (thread: EnvironmentThreadShell) => {
+    if (props.pickingDestination) {
+      onSelectThread(thread);
+      return;
+    }
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
     const messageId = contentOnlyThreadKeys.has(key)
       ? threadSearchMatchByKey.get(key)?.messageId
@@ -631,7 +651,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threadListLayout.settledCount > 0 ||
     (boringSidebarEnabled &&
       (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
-        scopedProjectGroup !== null ||
+        shownProjectScopes !== null ||
         (threadListLayout.projectFolders?.length ?? 0) > 0));
   const listPaddingBottom = Math.max(
     noticeClearance,
@@ -668,10 +688,10 @@ export function HomeScreen(props: HomeScreenProps) {
       !hasSearchQuery &&
       (searchMode === undefined || searchMode === "resting") &&
       pendingOrder === null &&
-      activeNewTask === null &&
+      (props.pickingDestination || activeNewTask === null) &&
       shelfPreferencesLoaded,
-    props.selectedEnvironmentId,
-    scopedProjectGroup?.key ?? null,
+    props.shownEnvironmentIds?.join(",") ?? null,
+    shownProjectScopes?.map((scope) => scope.key).join(",") ?? null,
     () => listRef.current?.getState(),
   );
   const jumpHintByKey = useThreadJumpShortcuts(
@@ -800,6 +820,17 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "list-maybe-shelf") {
+      return (
+        <ThreadListMaybeShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={toggleMaybeShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
+    }
     if (item.type === "list-snoozed-shelf") {
       return (
         <ThreadListSnoozedShelfHeader
@@ -888,10 +919,10 @@ export function HomeScreen(props: HomeScreenProps) {
         onRenameThread={handleRenameThread}
         onRegenerateThreadTitle={handleRegenerateThreadTitle}
         titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
-        canOperateThread={rowPermissions.canOperateThread}
-        triageOnly={rowPermissions.triageOnly}
-        canShareWithGuest={rowPermissions.canShareWithGuest}
-        canMoveThreads={rowPermissions.canMoveThreads}
+        canOperateThread={!props.pickingDestination && rowPermissions.canOperateThread}
+        triageOnly={!props.pickingDestination && rowPermissions.triageOnly}
+        canShareWithGuest={!props.pickingDestination && rowPermissions.canShareWithGuest}
+        canMoveThreads={!props.pickingDestination && rowPermissions.canMoveThreads}
         settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
         onSettleThread={handleSettleThread}
         snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
@@ -959,9 +990,11 @@ export function HomeScreen(props: HomeScreenProps) {
     return holdsLaunchSplash ? holdLaunchSplashForHomeRows() : undefined;
   }, [holdsLaunchSplash]);
   const selectedEnvironmentLabel =
-    props.selectedEnvironmentId === null
+    props.shownEnvironmentIds === null || props.shownEnvironmentIds.length !== 1
       ? null
-      : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
+      : props.shownEnvironmentIds
+          .map((id) => environmentLabelsById.get(id) ?? "this environment")
+          .join(", ");
   const discovering = useAtomValue(
     relayEnvironmentDiscovery.stateValueAtom,
     (state) => !props.catalogState.hasConnections && state.refreshing,
@@ -971,7 +1004,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.projects.length,
     m,
   );
-  const bottomNotice = (
+  const bottomNotice = props.pickingDestination ? null : (
     <ThreadUndoNotice
       visible={props.visible}
       onOpenThread={props.onOpenThread}
@@ -1053,6 +1086,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const listHeader = (
     <>
       {topSpacer}
+      {Platform.OS === "ios" ? <CardsButton /> : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -1068,10 +1102,11 @@ export function HomeScreen(props: HomeScreenProps) {
             key: scope.key,
             label: scope.title,
           }))}
-          selectedEnvironmentId={props.selectedEnvironmentId}
-          selectedProjectKey={props.selectedProjectKey}
-          onEnvironmentChange={props.onEnvironmentChange}
-          onProjectChange={props.onProjectChange}
+          hiddenEnvironmentIds={props.hiddenEnvironmentIds}
+          hiddenProjectKeys={props.hiddenProjectKeys}
+          onHiddenEnvironmentsChange={props.onHiddenEnvironmentsChange}
+          onHiddenProjectsChange={props.onHiddenProjectsChange}
+          onResetFilters={props.onResetFilters}
           selectionActive={selectionMode}
           onToggleSelectionMode={
             visibleThreads.length > 0 || selectionMode
@@ -1100,6 +1135,16 @@ export function HomeScreen(props: HomeScreenProps) {
       <EmptyState
         title={gt`No results`}
         detail={gt`No threads matching "${{ query: props.searchQuery }}".`}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : filterActive &&
+      scopedProjectGroup === null &&
+      !(selectedEnvironmentLabel !== null && shownProjectScopes === null) ? (
+      <EmptyState
+        title={gt`No threads match the filter`}
+        detail={gt`Change the filter to see more threads.`}
+        actionLabel={gt`Reset thread filters`}
+        onAction={props.onResetFilters}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : scopedProjectGroup !== null ? (

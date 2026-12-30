@@ -352,6 +352,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       ).toEqual({ branch: "repair-google-login" });
       expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
         title: "Repair Google login",
+        verdict: "unfit",
       });
       expect(new Set(fixture.state.workspaces).size).toBe(4);
       expect(fixture.state.workspaces).not.toContain(fixture.projectDirectory);
@@ -471,7 +472,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
               : { options: [{ id: "thinking_level", value: selected }] }),
           },
         });
-        expect(result).toEqual({ title: "Repair login" });
+        expect(result).toEqual({ title: "Repair login", verdict: "unfit" });
         expect(fixture.state.selectedModels).toEqual(
           initialModel === undefined ? [] : [modelSelection.model],
         );

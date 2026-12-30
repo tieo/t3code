@@ -6,6 +6,7 @@ import { type M, getMessages, msg } from "gt-react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 const ATTACHMENT_DOWNLOAD_DIRECTORY = "t3-attachment-downloads";
 const DOWNLOAD_RETENTION_MS = 24 * 60 * 60_000;
@@ -187,7 +188,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
 }
 
 export function nativeViewerErrorMessage(cause: unknown, m: M): string {
-  const text = cause instanceof Error ? cause.message : String(cause);
+  const text = thrownErrorMessage(cause, m) ?? m(msg("Try again."));
   return /ActivityNotFound|cannot be previewed/i.test(text)
     ? m(msg("No app on this device can show this format. Save or share it to open it elsewhere."))
     : m(msg("The file could not be opened. Check the connection and try again."));

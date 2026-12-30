@@ -35,7 +35,10 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as Stream from "effect/Stream";
 
-import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
+import {
+  replayAndBufferProjectedLiveEvents,
+  type LiveStreamBufferError,
+} from "../orchestration-v2/LiveStreamBudget.ts";
 import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
 
 import {
@@ -44,8 +47,13 @@ import {
   type OrchestrationEventStoreError,
 } from "./Errors.ts";
 
+/** Live streams also fail with the buffer's own overflow signal, which callers resume from — never a SQL failure. */
+type OrchestrationEventStoreStreamError = OrchestrationEventStoreError | LiveStreamBufferError;
+
 /** Projection metadata rows: events at or below the pruned-through sequence may be gone. */
 export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";
+/** Written by `t3 redact`: a client cursor at or before it holds rows from before the redaction. */
+export const EVENT_LOG_REDACTED_THROUGH = "event-log-redacted-through";
 export const EVENT_LOG_PRUNE_MARK = "event-log-prune-mark";
 /** One row per server run, in start order; its sequence is the log's head when that run began. */
 const EVENT_LOG_RUN_PREFIX = "event-log-run:";
@@ -129,6 +137,8 @@ export class OrchestrationEventStore extends Context.Service<
 
     /** Replay from a cursor below this misses pruned events; resync from a snapshot instead. */
     readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+    /** Resume cursors at or below this need a fresh snapshot; 0 when nothing was redacted. */
+    readonly redactedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
 
     /** Names this server run's part of the log; clients keep it with the cursors they are sent. */
     readonly eventLogId: string;
@@ -162,12 +172,12 @@ export class OrchestrationEventStore extends Context.Service<
 
     readonly streamApplicationEvents: (input?: {
       readonly afterSequence?: number;
-    }) => Stream.Stream<ApplicationStoredEvent, OrchestrationEventStoreError>;
+    }) => Stream.Stream<ApplicationStoredEvent, OrchestrationEventStoreStreamError>;
     readonly streamProjectedApplicationEvents: <A extends { readonly sequence: number }>(input: {
       readonly afterSequence?: number;
       readonly project: (event: ApplicationStoredEvent) => A;
       readonly filter?: (event: ApplicationStoredEvent) => boolean;
-    }) => Stream.Stream<A, OrchestrationEventStoreError>;
+    }) => Stream.Stream<A, OrchestrationEventStoreStreamError>;
   }
 >()("t3/persistence/OrchestrationEventStore") {}
 
@@ -924,6 +934,15 @@ const makeEventStore = Effect.gen(function* () {
     Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.prunedThroughSequence:query")),
   );
 
+  const redactedThroughSequence = sql<{ readonly last_sequence: number }>`
+    SELECT last_sequence FROM orchestration_v2_projection_metadata
+    WHERE projection_name = ${EVENT_LOG_REDACTED_THROUGH}
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows[0]?.last_sequence ?? 0),
+    Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.redactedThroughSequence:query")),
+  );
+
   // Advance over raw rows so even a full page of unknown types cannot end replay early.
   const catchUpApplicationEvents = (input: {
     readonly afterSequence: number;
@@ -985,13 +1004,7 @@ const makeEventStore = Effect.gen(function* () {
             afterSequence: input?.afterSequence ?? 0,
             throughSequence,
           }),
-      }).pipe(
-        Stream.catchTag("LiveStreamBufferError", (cause) =>
-          Stream.fail(
-            toPersistenceSqlError("OrchestrationEventStore.streamApplicationEvents:buffer")(cause),
-          ),
-        ),
-      );
+      });
 
   const streamApplicationEvents: OrchestrationEventStore["Service"]["streamApplicationEvents"] = (
     input,
@@ -1022,6 +1035,7 @@ const makeEventStore = Effect.gen(function* () {
     eventLogId,
     holdsCursor: (cursor) =>
       cursor.eventLogId === undefined || cursor.sequence <= (runEnds.get(cursor.eventLogId) ?? -1),
+    redactedThroughSequence,
     readApplicationEvents: catchUpApplicationEvents,
     shellChangesAfter: (afterSequence) =>
       Effect.sync(() => shellChanges.changesAfter(afterSequence)),

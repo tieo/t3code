@@ -7,9 +7,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
+import { makeAntigravityUsageProbe, withAntigravityModelIds } from "./antigravityUsageLimits.ts";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 
-// Recorded from `agy usage --json` 1.5.22 (descriptions trimmed).
+// Recorded from `agy usage --json` 1.5.22; group descriptions as 1.5.26 writes them, bucket ones trimmed.
 const USAGE_OUTPUT = {
   conversation_id: "",
   status: "SUCCESS",
@@ -20,6 +21,8 @@ const USAGE_OUTPUT = {
       groups: [
         {
           name: "Gemini Models",
+          description:
+            "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon)",
           buckets: [
             {
               id: "gemini-weekly",
@@ -39,6 +42,7 @@ const USAGE_OUTPUT = {
         },
         {
           name: "Claude and GPT models",
+          description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
           buckets: [
             {
               id: "3p-5h",
@@ -97,6 +101,13 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   return { ...usage, profileDirectory };
 });
 
+const model = (slug: string, name: string): ServerProviderModel => ({
+  slug,
+  name,
+  isCustom: false,
+  capabilities: null,
+});
+
 // The fake agy is a POSIX shell script.
 describe("Antigravity usage limits", () => {
   it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
@@ -107,12 +118,14 @@ describe("Antigravity usage limits", () => {
           script: [
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
             `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
-            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            // Builtins only: PATH is /usr/bin:/bin, which holds no coreutils on NixOS.
+            `IFS= read -r token < "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$token" = instance-token ] || exit 8`,
             writeLoginLog,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(yield* usage.accountEmail).toBe("person@x.com");
         // Neither credential includes an email. Replacing it invalidates the CLI's last address.
@@ -155,6 +168,7 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({
+          signedIn: false,
           script: [
             'if grep -q instance-token "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"; then',
             '  echo replacement > "$(dirname "$0")/profile/antigravity-acp/antigravity-oauth-token"',
@@ -164,7 +178,7 @@ describe("Antigravity usage limits", () => {
             "fi",
           ].join("\n"),
         });
-        const result = yield* usage.probe;
+        const { limits: result } = yield* usage.probe;
         expect(result.windows).toEqual([]);
         expect(result.unavailable?.message).toContain("Sign in");
       }).pipe(Effect.scoped),
@@ -177,7 +191,7 @@ describe("Antigravity usage limits", () => {
           signedIn: false,
           script: "exit 9",
         });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject({
           reason: "unsupported",
@@ -201,7 +215,8 @@ describe("Antigravity usage limits", () => {
           [
             "#!/bin/sh",
             `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
-            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            `IFS= read -r token < "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$token" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         );
@@ -213,7 +228,7 @@ describe("Antigravity usage limits", () => {
           [
             "#!/bin/sh",
             `tool="\${MISE_DATA_DIR:-$HOME/.local/share/mise}/installs/agy/1.5.30/bin/agy"`,
-            `if [ "$(basename "$0")" = mise ]; then [ "$1 $2" = "which agy" ] && [ -x "$tool" ] && echo "$tool" && exit 0; exit 1; fi`,
+            `if [ "\${0##*/}" = mise ]; then [ "$1 $2" = "which agy" ] && [ -x "$tool" ] && echo "$tool" && exit 0; exit 1; fi`,
             `[ -x "$tool" ] || { echo "mise ERROR agy is not a valid shim." >&2; exit 1; }`,
             `exec "$tool" "$@"`,
           ].join("\n"),
@@ -240,7 +255,7 @@ describe("Antigravity usage limits", () => {
           },
           executable: Effect.succeed({ executablePath: shim, version: "1.5.30" }),
         });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
       }).pipe(Effect.scoped),
@@ -256,11 +271,12 @@ describe("Antigravity usage limits", () => {
             `token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
             `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1 ] || exit 1`,
             `[ -f "$token-unified-session" ] && [ ! -e "$token" ] || exit 1`,
-            `grep -q 'active@example.com' "$token-unified" || exit 1`,
+            `IFS= read -r unified < "$token-unified"`,
+            `[ "$unified" = '${JSON.stringify({ id_token_email: "active@example.com" })}' ] || exit 1`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
-        expect((yield* usage.probe).windows).toHaveLength(3);
+        expect((yield* usage.probe).limits.windows).toHaveLength(3);
         expect(yield* usage.accountEmail).toBe("active@example.com");
       }).pipe(Effect.scoped),
     );
@@ -301,13 +317,52 @@ describe("Antigravity usage limits", () => {
         const usage = yield* probeWith({
           script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
         });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.windows.map((window) => [window.id, window.label])).toEqual([
           ["gemini-5h", "Session"],
           ["gemini-weekly", "Weekly"],
           ["3p-5h", "Claude and GPT session"],
           ["3p-weekly", "Claude and GPT weekly"],
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("names the models each window meters, from its group's model list", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+        });
+        const read = yield* usage.probe;
+        const named = (models: ReadonlyArray<ServerProviderModel>) =>
+          Object.fromEntries(
+            withAntigravityModelIds(read, models).windows.map((window) => [
+              window.id,
+              window.modelIds,
+            ]),
+          );
+        const gemini = ["gemini-4-neon-high", "gemini-4-neon-low", "orchestrator-neon"];
+        expect(
+          named([
+            model("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            model("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+            model("orchestrator-neon", "Orchestrator (Neon)"),
+            model("claude-opus-5-5", "Claude Opus 5.5 (Thinking)"),
+            model("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            // Neither listed nor a variant of a listed name.
+            model("gemini-4", "Gemini 4"),
+          ]),
+        ).toEqual({
+          "3p-5h": ["claude-opus-5-5", "claude-sonnet-5-5"],
+          "gemini-5h": gemini,
+          "gemini-weekly": gemini,
+        });
+        // Without a known model a window binds them all.
+        expect(named([])).toEqual({
+          "3p-5h": undefined,
+          "gemini-5h": undefined,
+          "gemini-weekly": undefined,
+        });
       }).pipe(Effect.scoped),
     );
 
@@ -366,6 +421,11 @@ describe("Antigravity usage limits", () => {
         expected: { reason: "probeFailed" },
       },
       {
+        name: "an account Google asks to verify",
+        script: "echo 'PERMISSION_DENIED (code 403): Verify your account to continue.' >&2; exit 1",
+        expected: { reason: "probeFailed", message: "Verify your account to continue." },
+      },
+      {
         name: "an unexpected payload",
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
@@ -374,7 +434,7 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
-        const limits = yield* usage.probe;
+        const { limits } = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
         expect(limits.externalUsage).toEqual(externalUsage);

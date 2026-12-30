@@ -14,6 +14,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
@@ -36,11 +37,22 @@ import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { PreviewControlsToolkit } from "../mcp/toolkits/previewControls/tools.ts";
+import { HomeWidgetToolkit } from "../mcp/toolkits/homeWidgets/tools.ts";
+import { HtmlToolkit } from "../mcp/toolkits/html/tools.ts";
+import { MessageToolkit } from "../mcp/toolkits/message/tools.ts";
+import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
+import { ThemeToolkit } from "../mcp/toolkits/theme/tools.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { WorktreeToolkit } from "../mcp/toolkits/worktree/tools.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
+import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import {
   CLAUDE_PROVIDER,
+  CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
   makeClaudeQueryOptions,
 } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as PendingSettleScripts from "../orchestration-v2/PendingSettleScripts.ts";
@@ -102,12 +114,14 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { AgentSessionImporter } from "../project/AgentSessionImporter.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import { ProviderAuthService } from "./ProviderAuthService.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
 
 const layerOfflineHttpClient = Layer.succeed(
@@ -190,6 +204,8 @@ const layerBase = Layer.mergeAll(
   SqlitePersistence.layerMemory,
   BackgroundPolicy.layer.pipe(Layer.provide(layerHostPowerMonitor)),
   SecretResolverCore.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+  Layer.mock(AgentSessionImporter)({}),
+  Layer.mock(ProviderAuthService)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
 ).pipe(Layer.provideMerge(layerRoot));
 
@@ -348,13 +364,15 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
     () =>
       Effect.gen(function* () {
         const mcp = yield* McpServer.McpServer;
+        // Which tools, not their order: registration order follows how the toolkit layers build.
         const alwaysLoad = mcp.tools
           .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
-          .map(({ tool }) => [tool.name, tool._meta]);
+          .map(({ tool }) => [tool.name, tool._meta])
+          .toSorted(([left], [right]) => String(left).localeCompare(String(right)));
         expect(alwaysLoad).toEqual([
-          ["t3_background_wait", { "anthropic/alwaysLoad": true }],
           ["request_secret", { "anthropic/alwaysLoad": true }],
           ["send_to_user", { "anthropic/alwaysLoad": true }],
+          ["t3_background_wait", { "anthropic/alwaysLoad": true }],
         ]);
       }),
   );
@@ -394,4 +412,33 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
       ).toEqual(budget);
     }),
   );
+
+  it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
+    const readOnlyToolNames = [
+      ...Object.values(OrchestratorToolkit.tools),
+      ...Object.values(ThreadToolkit.tools),
+      ...Object.values(WorktreeToolkit.tools),
+      ...Object.values(ProjectToolkit.tools),
+      ...Object.values(EnvironmentToolkit.tools),
+      ...Object.values(ThemeToolkit.tools),
+      ...Object.values(PreviewControlsToolkit.tools),
+      ...Object.values(HtmlToolkit.tools),
+      ...Object.values(HomeWidgetToolkit.tools),
+      ...Object.values(MessageToolkit.tools),
+    ]
+      .filter((tool) => {
+        const enabledWhen = Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen);
+        return (
+          Context.get(tool.annotations, Tool.Readonly) &&
+          enabledWhen !== McpInvocationContext.hiddenFromThreads &&
+          enabledWhen !== McpInvocationContext.linkedCallersOnly
+        );
+      })
+      .map((tool) => `mcp__t3-code__${tool.name}`)
+      .sort();
+
+    // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
+    expect(readOnlyToolNames).toContain("mcp__t3-code__t3_background_wait");
+    expect([...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort()).toEqual(readOnlyToolNames);
+  });
 });

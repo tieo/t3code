@@ -481,7 +481,7 @@ export function NewTaskFlowProvider(
     storedStickyModelSelection,
     selectedProject?.id ?? null,
   );
-  const modelOptions = buildModelOptions(
+  const initialOptions = buildModelOptions(
     selectedEnvironmentServerConfig,
     draftModelSelection ?? projectDefaultModelSelection ?? stickyModelSelection,
     undefined,
@@ -492,13 +492,12 @@ export function NewTaskFlowProvider(
     draftSelection: draftModelSelection,
     projectDefaultSelection: projectDefaultModelSelection,
     stickySelection: stickyModelSelection,
-    modelOptions,
+    modelOptions: initialOptions,
   });
   const selectedModel = resolveNewThreadModelSelection({
     defaultSelection: selectedDefaultModel,
-    explicitSelection:
-      draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
-    fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
+    explicitSelection: draftModelSelection,
+    modelChain: selectedEnvironmentServerConfig?.settings.modelChain ?? [],
     providers: selectedEnvironmentServerConfig?.providers ?? [],
     ...(selectedEnvironmentServerConfig
       ? { settings: selectedEnvironmentServerConfig.settings }
@@ -506,6 +505,12 @@ export function NewTaskFlowProvider(
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,
   }).selection;
+  const modelOptions = buildModelOptions(
+    selectedEnvironmentServerConfig,
+    selectedModel,
+    undefined,
+    selectedProject?.id ?? null,
+  );
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;
@@ -528,7 +533,17 @@ export function NewTaskFlowProvider(
     if (!key || !selectedProjectDraftKey) {
       return;
     }
-    const option = modelOptions.find((candidate) => candidate.key === key);
+    const option =
+      modelOptions.find((candidate) => candidate.key === key) ??
+      buildModelOptions(
+        selectedEnvironmentServerConfig,
+        selectedModel,
+        undefined,
+        selectedProject?.id ?? null,
+        true,
+      ).find(
+        (candidate) => candidate.key === key && !candidate.isHidden && !candidate.isUnavailable,
+      );
     if (!option) {
       return;
     }

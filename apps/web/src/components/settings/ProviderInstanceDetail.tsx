@@ -36,7 +36,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   AlertTriangleIcon,
   ArrowUpCircleIcon,
@@ -72,6 +72,7 @@ import {
 } from "./customModelSaves.logic";
 import { InlineCodeText } from "./InlineCodeText";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
+import { ProviderBadgeIconPicker } from "./ProviderBadgeIconPicker";
 import {
   ProviderSignInKeyRow,
   ProviderEnvironmentSection,
@@ -82,6 +83,7 @@ import {
   ProviderEnableControl,
   providerInstanceView,
   ProviderTitleIcon,
+  useProviderStatusTime,
   ProviderUpdateButton,
 } from "./ProviderInstanceParts";
 import { ProviderModelsSection } from "./ProviderModelsSection";
@@ -130,7 +132,7 @@ function ManualCommand({
           title: installs
             ? gt`Could not copy ${{ provider: name }} install command`
             : gt`Could not copy ${{ provider: name }} update command`,
-          description: thrownErrorMessage(error, m) ?? error.message,
+          description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
         }),
       );
     },
@@ -258,9 +260,11 @@ export function ProviderInstanceDetail({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const formatTime = useProviderStatusTime();
   const { name, enabled, tone, summary, versionLabel, version, ...view } = providerInstanceView(
     { instance, provider, projectOverride, isUpdateDispatching },
     m,
+    formatTime,
   );
   const { advisory, isReinstall, isUpdating, progress, problem, restartNotice, run } = version;
   const canRunUpdate = run !== null && onRunUpdate !== undefined;
@@ -278,6 +282,7 @@ export function ProviderInstanceDetail({
   const problemDetail = missing?.detail ?? summary.detail;
   const urlAuthAction = provider?.auth.action;
   const email = provider?.auth.email?.trim();
+  const verification = enabled ? provider?.accessRecovery : undefined;
 
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
@@ -378,6 +383,20 @@ export function ProviderInstanceDetail({
               <>
                 <span aria-hidden> · </span>
                 <span className="tabular-nums">{versionLabel}</span>
+              </>
+            ) : null}
+            {verification?.kind === "verification" ? (
+              <>
+                <span aria-hidden> · </span>
+                <a
+                  href={verification.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 underline"
+                >
+                  {verification.label}
+                  <ExternalLinkIcon className="size-3" aria-hidden />
+                </a>
               </>
             ) : null}
           </div>
@@ -659,7 +678,7 @@ export function ProviderInstanceDetail({
             <SettingsRow
               title={gt`Not supported`}
               description={
-                (instance.driver === "grok" ? provider?.unavailableReason : undefined) ?? (
+                provider?.unavailableReason ?? (
                   <T>
                     This provider uses{" "}
                     <code className="text-foreground">
@@ -725,6 +744,14 @@ export function ProviderInstanceDetail({
                 onCommit={(value) =>
                   nameSave.track(onUpdate(withProviderAccentColor(instance, value)))
                 }
+              />
+              <ProviderBadgeIconPicker
+                displayName={name}
+                value={instance.badgeIcon}
+                onCommit={(value) => {
+                  const { badgeIcon: _omit, ...rest } = instance;
+                  nameSave.track(onUpdate(value ? { ...rest, badgeIcon: value } : rest));
+                }}
               />
               <DraftInput
                 id={`provider-instance-${instanceId}-display-name`}

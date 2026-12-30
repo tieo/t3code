@@ -1,6 +1,7 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
 import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
+  MUSE_CHEAPEST_MODEL,
   MUSE_DEFAULT_MODEL,
 } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -23,6 +24,7 @@ import {
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import { TextGenerationSession } from "@t3tools/provider-core/server/textGenerationSession";
 import {
   generatedThreadTitle,
   investigationUnsupported,
@@ -48,7 +50,7 @@ const ItemNotification = Schema.Struct({
     itemId: Schema.String,
     kind: Schema.String,
     revision: Schema.Int,
-    turnId: Schema.optionalKey(Schema.String),
+    turnId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     text: Schema.optionalKey(Schema.String),
     retracted: Schema.optionalKey(Schema.Boolean),
     truncated: Schema.optionalKey(Schema.Boolean),
@@ -117,6 +119,7 @@ async function generateMuseText(
   modelId: string | undefined,
   reasoningEffort: string | undefined,
   signal: AbortSignal,
+  onSession: (sessionId: string) => void,
 ) {
   let sessionId: string | undefined;
   const turnId = host.connection.mintCommandId();
@@ -222,6 +225,7 @@ async function generateMuseText(
       }),
     );
     sessionId = started.session.sessionId;
+    onSession(sessionId);
     const acknowledged = host.connection.command(
       "turn/start",
       {
@@ -259,12 +263,19 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     }
     const selectedModel = input.modelSelection.model.trim();
     const models = yield* modelCatalog;
-    const catalogModel =
-      selectedModel && selectedModel !== MUSE_DEFAULT_MODEL
-        ? models.find((model) => model.slug === selectedModel)
-        : models.find((model) => model.isDefault && !model.isCustom);
-    const modelId =
-      selectedModel && selectedModel !== MUSE_DEFAULT_MODEL ? selectedModel : catalogModel?.slug;
+    // Bulk/side text never takes the catalog default: an empty or sentinel selection means
+    // "cheapest explicit model", so a seat or settings gap cannot silently spend on Wonder.
+    const explicit = selectedModel !== "" && selectedModel !== MUSE_DEFAULT_MODEL;
+    const catalogModel = explicit
+      ? models.find((model) => model.slug === selectedModel)
+      : models.find((model) => model.slug === MUSE_CHEAPEST_MODEL && !model.isCustom);
+    if (!explicit && catalogModel === undefined) {
+      return yield* new TextGenerationError({
+        operation,
+        detail: `No explicit Muse text model configured and cheapest model ${MUSE_CHEAPEST_MODEL} is not in the catalog; refusing the catalog default.`,
+      });
+    }
+    const modelId = explicit ? selectedModel : catalogModel?.slug;
     const reasoningEffort = resolveMuseReasoningEffort(
       catalogModel?.capabilities ?? museModelCapabilities(),
       getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
@@ -293,6 +304,8 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         (host: MuseSdkHost) => Effect.promise(() => host.close()),
         { interruptible: true },
       );
+      const reportSession = yield* TextGenerationSession;
+      let sessionId: string | undefined;
       return yield* Effect.tryPromise({
         try: (signal) =>
           generateMuseText(
@@ -302,9 +315,17 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
             modelId,
             reasoningEffort,
             signal,
+            (started) => {
+              sessionId = started;
+            },
           ),
         catch: (cause) => new MuseSdkError({ operation: "generate text", cause }),
-      });
+      }).pipe(
+        // A failed or cancelled call has used tokens as well.
+        Effect.ensuring(
+          Effect.suspend(() => (sessionId === undefined ? Effect.void : reportSession(sessionId))),
+        ),
+      );
     }).pipe(
       Effect.scoped,
       Effect.mapError(
@@ -387,6 +408,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     return {
       title: yield* generatedThreadTitle(generated.title),
       ...("declined" in generated && generated.declined ? { declined: true } : {}),
+      ...(generated.needsRefinement ? { needsRefinement: true as const } : {}),
+      ...("verdict" in generated && (generated.verdict === "fit" || generated.verdict === "unfit")
+        ? { verdict: generated.verdict }
+        : {}),
     };
   });
   const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =

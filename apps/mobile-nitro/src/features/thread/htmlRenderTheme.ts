@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   HTML_RENDER_DEFAULT_FONTS,
   htmlRenderTheme,
@@ -8,37 +7,46 @@ import {
   DEFAULT_MOBILE_THEME_ID,
   getMobileThemeColors,
   getMobileThemeVariables,
+  type MobileCustomTheme,
   type MobileThemeAppearance,
   nativeColors,
 } from "@t3tools/shared/mobileTheme";
-import { preferencesAtom } from "../../state/preferences.ts";
 import type { ThemeId } from "../../state/preferences.logic.ts";
 import {
   materialYouPaletteToMobileThemeVariables,
   readSystemColorPalettes,
 } from "../../ui/materialYou.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { useCustomThemes, useTheme } from "../../ui/theme.ts";
 
-const cache = new Map<string, HtmlRenderTheme>();
+const caches = new WeakMap<ReadonlyArray<MobileCustomTheme>, Map<string, HtmlRenderTheme>>();
 
 /**
  * apps/mobile's mobileHtmlRenderTheme: the app theme as CSS variables for HTML renders and MCP
  * apps. WebViews cannot load bundled fonts, so it uses system stacks.
  * One object per theme, so a changed identity means a changed theme.
  */
-function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): HtmlRenderTheme {
+function themeFor(
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<MobileCustomTheme>,
+): HtmlRenderTheme {
+  let cache = caches.get(customThemes);
+  if (cache === undefined) {
+    cache = new Map();
+    caches.set(customThemes, cache);
+  }
   const key = `${themeId}:${appearance}`;
   let theme = cache.get(key);
   if (theme === undefined) {
     const systemPalette =
       themeId === "material-you" ? (readSystemColorPalettes()?.[appearance] ?? null) : null;
     const builtinId = themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId;
-    const baseVariables = getMobileThemeVariables(builtinId, appearance);
+    const baseVariables = getMobileThemeVariables(builtinId, appearance, null, customThemes);
     const variables = systemPalette
       ? materialYouPaletteToMobileThemeVariables(systemPalette, appearance, baseVariables)
       : baseVariables;
     const canvas = variables["--color-screen"];
-    const baseColors = getMobileThemeColors(builtinId, appearance);
+    const baseColors = getMobileThemeColors(builtinId, appearance, customThemes);
     const colors = systemPalette
       ? {
           ...baseColors,
@@ -63,10 +71,6 @@ function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): HtmlRend
 }
 
 export function useHtmlRenderTheme(): HtmlRenderTheme {
-  const appearance = useTheme().appearance;
-  const preferences = useAtomValue(preferencesAtom);
-  return themeFor(
-    appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
-    appearance,
-  );
+  const { appearance, themeId } = useTheme();
+  return themeFor(themeId, appearance, useCustomThemes());
 }

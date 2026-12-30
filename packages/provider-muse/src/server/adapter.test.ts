@@ -170,6 +170,71 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("adds the thread's resolved external MCP servers next to the T3 bridge", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer [REDACTED]",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "neubuy",
+              transport: {
+                type: "http",
+                url: "https://example.test/mcp",
+                headers: [{ name: "Authorization", value: "Basic x", sensitive: true }],
+              },
+            },
+            {
+              name: "local",
+              transport: {
+                type: "stdio",
+                command: "/bin/local",
+                args: ["mcp"],
+                env: [{ name: "A", value: "1", sensitive: false }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "test",
+        },
+      });
+      const fake = yield* makeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      yield* openMuse(fake);
+      const call = yield* fake.takeCall("session/start");
+      assert.deepStrictEqual(call.params.config, {
+        mcpServers: {
+          neubuy: {
+            transport: "streamableHttp",
+            mode: "optional",
+            url: "https://example.test/mcp",
+            headers: { Authorization: "Basic x" },
+          },
+          local: {
+            transport: "stdio",
+            mode: "optional",
+            command: "/bin/local",
+            args: ["mcp"],
+            env: { A: "1" },
+          },
+          "t3-code": {
+            transport: "streamableHttp",
+            mode: "optional",
+            url: "http://127.0.0.1:43210/mcp",
+            headers: { Authorization: "Bearer [REDACTED]" },
+          },
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
     Effect.gen(function* () {
       for (const [runtimeMode, profile, approvalMode] of [
@@ -197,6 +262,43 @@ describe("MuseAdapter", () => {
           approvalMode,
         );
       }
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("waits longer than the per-request timeout for a slow session/start", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const start = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("session/start", start.promise);
+      const opening = yield* openMuse(fake).pipe(Effect.forkScoped);
+      yield* fake.takeCall("session/start");
+      // A loaded host, or one spawning every configured MCP server, can hold
+      // session/start open well past the budget that bounds ordinary requests.
+      yield* TestClock.adjust("60 seconds");
+      start.resolve({
+        session: { sessionId: fake.sessionId(), modelId: MODEL, activeTurnId: null },
+        history: { items: [] },
+      });
+      const { thread } = yield* Fiber.join(opening);
+      assert.isDefined(thread.currentProviderThread());
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("waits longer than the per-request timeout for a slow turn/start", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const admitted = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("turn/start", admitted.promise);
+      const starting = yield* thread.startTurn("Hello Muse").pipe(Effect.forkScoped);
+      const call = yield* fake.takeCall("turn/start");
+      // turn/start queues behind the same cold start as session/start, so a
+      // loaded host can hold admission past the ordinary request budget.
+      yield* TestClock.adjust("60 seconds");
+      admitted.resolve({ turnId: call.commandId! });
+      const turn = yield* Fiber.join(starting);
+      const providerTurn = yield* turn.awaitStarted();
+      assert.isDefined(providerTurn);
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
@@ -857,6 +959,7 @@ describe("MuseAdapter", () => {
 
       yield* turn.steer("Focus on the parser");
       assert.strictEqual((yield* fake.takeCall("turn/steer")).params.expectedTurnId, nativeId);
+      yield* fake.emit("turn/foregroundCompleted", { turnId: nativeId });
       const interrupt = yield* turn.interrupt().pipe(Effect.forkScoped);
       assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
       yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
@@ -884,6 +987,7 @@ describe("MuseAdapter", () => {
       });
       const { harness, thread } = yield* openMuse(fake, { initialNativeThreadId: "saved-session" });
       const resumed = yield* fake.takeCall("session/resume");
+      assert.isTrue(harness.session.canResumeAfterRestart);
       assert.strictEqual(resumed.params.sessionId, "saved-session");
       yield* harness.awaitEventOf(
         "provider_session.updated",
@@ -905,6 +1009,7 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  // state:svc.lifecycle=running,killed
   it.effect.each([
     { resume: true, label: "resumes the saved session" },
     { resume: false, label: "starts a fresh session" },
@@ -943,6 +1048,37 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("starts a distinct native session when forceNewNativeThread replaces a live one", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse("first");
+      const replacement = yield* makeMuse("second");
+      const { harness, thread } = yield* openMuse(fake, { replacement });
+      const started = yield* startTurn(thread, fake);
+      yield* fake.emit("turn/completed", { turnId: started.nativeId, terminal: "completed" });
+      assert.strictEqual((yield* started.turn.awaitTerminal()).status, "completed");
+      const prior = thread.currentProviderThread();
+      const priorNativeId = prior.nativeThreadRef?.nativeId;
+
+      const reEnsured = yield* harness.ensureThread({
+        threadId: THREAD_ID,
+        existingProviderThread: { ...prior, nativeThreadRef: null },
+        forceNewNativeThread: true,
+      });
+      const nextThread = reEnsured.currentProviderThread();
+      assert.strictEqual(nextThread.id, prior.id);
+      assert.notStrictEqual(nextThread.nativeThreadRef?.nativeId, priorNativeId);
+      const registered = yield* replacement.takeCall("session/start");
+      assert.strictEqual(registered.params.sessionId, nextThread.nativeThreadRef?.nativeId);
+
+      const next = yield* startTurn(reEnsured, replacement, "After replacement");
+      yield* replacement.emit("turn/completed", {
+        turnId: next.nativeId,
+        terminal: "completed",
+      });
+      assert.strictEqual((yield* next.turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("serializes interruption behind pending turn admission without losing the target", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
@@ -967,6 +1103,48 @@ describe("MuseAdapter", () => {
       yield* fake.emit("turn/completed", { turnId: call.commandId, terminal: "cancelled" });
       yield* Fiber.join(stopping);
       assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("treats a closed host stdin as an already-ended turn when interrupted", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      fake.queueResponse("turn/interrupt", new Error("spawned MSP host stdin is closed"));
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect.each(["cancel", "disconnect"] as const)(
+    "preserves the foreground answer on reminder wait %s",
+    (end) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("turn/foregroundCompleted", { turnId: nativeId });
+        if (end === "disconnect") yield* fake.disconnect();
+        else yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+        const terminal = yield* turn.awaitTerminal();
+        assert.strictEqual(terminal.status, "completed");
+        assert.strictEqual(terminal.failure, null);
+        assert.strictEqual(
+          terminal.threadDisposition,
+          end === "disconnect" ? "broken" : "reusable",
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("succeeds an interrupt after the host failure already ended the turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      const { turn } = yield* startTurn(thread, fake);
+      yield* fake.disconnect();
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "failed");
+      yield* turn.interrupt();
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
@@ -1265,5 +1443,155 @@ describe("MuseAdapter", () => {
         assert.deepStrictEqual(latestThread?.pendingBackgroundTasks ?? [], []);
         assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("sends /goal to Muse's goal verbs and reports the goal it announces", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const goalOf = () => harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal;
+
+      fake.queueResponse("goal/set", { turnId: "goal-turn-1" });
+      const set = yield* thread.startTurn("/goal ship it");
+      const setCall = yield* fake.takeCall("goal/set");
+      assert.strictEqual(setCall.params.objective, "ship it");
+      yield* set.awaitStarted();
+      yield* fake.emit("session/goalChanged", {
+        goal: { objective: "ship it", status: "active", percentComplete: 0 },
+      });
+      yield* fake.emit("turn/completed", { turnId: "goal-turn-1", terminal: "completed" });
+      assert.strictEqual((yield* set.awaitTerminal()).status, "completed");
+      assert.deepStrictEqual(goalOf(), { objective: "ship it", status: "active" });
+
+      const clear = yield* thread.startTurn("/goal clear");
+      yield* fake.takeCall("goal/clear");
+      yield* fake.emit("session/goalChanged", { goal: null });
+      assert.strictEqual((yield* clear.awaitTerminal()).status, "completed");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.goal === null,
+      );
+      assert.isFalse(fake.calls.some((call) => call.method === "turn/start"));
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("sends no goal request for an ordinary turn", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake);
+      yield* startTurn(thread, fake, "Explain the goal of this module");
+      assert.isFalse(fake.calls.some((call) => call.method.startsWith("goal/")));
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("hands Muse a command server's first-use address instead of its command", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const hosts: Array<string> = [];
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("test-environment"),
+        threadId: THREAD_ID,
+        providerSessionId: "test-session",
+        providerInstanceId: INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43210/mcp",
+        authorizationHeader: "Bearer [REDACTED]",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "local",
+              transport: { type: "stdio", command: "/bin/local", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "test",
+        },
+        relayCommands: (session, host) =>
+          Effect.sync(() => {
+            hosts.push(host.agent);
+            return {
+              ...session,
+              tools: {
+                ...session.tools!,
+                servers: [
+                  {
+                    name: "local",
+                    transport: {
+                      type: "http" as const,
+                      url: "http://127.0.0.1:43210/mcp/up/local",
+                      headers: [],
+                    },
+                  },
+                ],
+              },
+            };
+          }),
+      });
+      const fake = yield* makeMuse();
+      fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+      yield* openMuse(fake);
+      const call = yield* fake.takeCall("session/start");
+      assert.deepStrictEqual(
+        (call.params.config as { mcpServers: Record<string, unknown> }).mcpServers.local,
+        {
+          transport: "streamableHttp",
+          mode: "optional",
+          url: "http://127.0.0.1:43210/mcp/up/local",
+          headers: {},
+        },
+      );
+      assert.deepStrictEqual(hosts, ["muse"]);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("stops one of two running subagents and reports no stop it did not get", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { nativeId } = yield* startTurn(thread, fake);
+      const child = (name: string, extra: Record<string, unknown> = {}) =>
+        subagentItem(nativeId, {
+          itemId: `item-${name}`,
+          subagentId: `subagent-${name}`,
+          childSessionId: `session-${name}`,
+          ...extra,
+        });
+      for (const name of ["a", "b"])
+        yield* fake.emit("item/started", { turnId: nativeId, item: child(name) });
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (event) => event.subagent.nativeTaskRef?.nativeId === "session-b",
+      );
+      const stop = (name: string) =>
+        harness.session.stopSubagent!({
+          providerThread: thread.currentProviderThread(),
+          nativeTaskId: `session-${name}`,
+        });
+      const stops = () => fake.calls.filter((call) => call.method === "subagent/stop");
+
+      yield* stop("a");
+      assert.deepStrictEqual(
+        stops().map((call) => call.params.subagentId),
+        ["subagent-a"],
+      );
+      assert.isFalse(fake.calls.some((call) => call.method === "turn/interrupt"));
+
+      fake.queueResponse("subagent/stop", new Error("not allowed"));
+      assert.strictEqual((yield* Effect.exit(stop("b")))._tag, "Failure");
+
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: child("a", { revision: 2, status: "cancelled" }),
+      });
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (event) =>
+          event.subagent.nativeTaskRef?.nativeId === "session-a" &&
+          event.subagent.status !== "running",
+      );
+      const sent = stops().length;
+      assert.strictEqual((yield* stop("a"))?.status, "cancelled");
+      assert.strictEqual(stops().length, sent);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 });

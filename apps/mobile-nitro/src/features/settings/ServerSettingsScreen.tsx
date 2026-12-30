@@ -1,4 +1,5 @@
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
+import { DEFAULT_REASONING_CHOICES } from "@t3tools/client-runtime/contract-labels";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -140,7 +141,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
 interface Choice<T> {
   readonly value: T;
   readonly title: string | Msg;
-  readonly description: string | Msg;
+  readonly description?: string | Msg;
 }
 
 const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
@@ -782,6 +783,15 @@ export function ServerSettingsScreen() {
                   m(msg("Snooze threads")),
                   m(msg("Until their limits reset")),
                   autoSettleTargets,
+                )}
+                {toggle(
+                  "moveLimitedThreads",
+                  m(msg("Move to an account with room")),
+                  m(
+                    msg(
+                      "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
+                    ),
+                  ),
                 )}
               </GroupedSection>
             ) : null}

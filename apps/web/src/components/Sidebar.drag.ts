@@ -26,7 +26,8 @@ type Row = Exclude<SidebarListItem, { kind: "marker" }>;
 type Layout = Parameters<SortingStrategy>[0];
 const isShelfHeader = (item: SidebarListItem | undefined) =>
   item?.kind === "marker" &&
-  (item.marker === "working-header" ||
+  (item.marker === "maybe-header" ||
+    item.marker === "working-header" ||
     item.marker === "snoozed-header" ||
     item.marker === "settled-header");
 
@@ -74,9 +75,11 @@ function groupDragOver(
 export function restrictBelowSidebarLabel(
   { transform, containerNodeRect, draggingNodeRect }: Parameters<Modifier>[0],
   offset: number,
+  // The list's content origin; a virtual list's rows sit in containers, not at its own top.
+  listTop = containerNodeRect?.top,
 ) {
-  if (!containerNodeRect || !draggingNodeRect) return transform;
-  const minimumY = containerNodeRect.top + offset - draggingNodeRect.top;
+  if (listTop === undefined || !draggingNodeRect) return transform;
+  const minimumY = listTop + offset - draggingNodeRect.top;
   return transform.y < minimumY ? { ...transform, y: minimumY } : transform;
 }
 
@@ -306,9 +309,22 @@ export function createSidebarSortingStrategy(input: {
     projected.push(...groups.pinned);
     marker("pinned-divider");
     section("active");
+    const maybeStart = items.findIndex(
+      (item) => item.kind === "marker" && item.marker === "maybe-header",
+    );
     if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
       marker("working-header");
-      projected.push(...groups.working);
+      projected.push(
+        ...groups.working.filter(
+          (row) => maybeStart < 0 || (indices.get(sidebarListItemId(row)) ?? -1) < maybeStart,
+        ),
+      );
+    }
+    if (maybeStart >= 0) {
+      marker("maybe-header");
+      projected.push(
+        ...groups.working.filter((row) => (indices.get(sidebarListItemId(row)) ?? -1) > maybeStart),
+      );
     }
     if (
       groups.snoozed.length > 0 ||

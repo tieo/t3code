@@ -1,0 +1,254 @@
+# Builds the fork's Linux CLI archive from main and publishes it as a GitHub
+# release that the hosts pin by URL and hash. Runs on GitHub-hosted runners:
+# upstream's own workflows need Blacksmith runners and upstream secrets and
+# are disabled on the fork. See fork/README.md.
+name: Fork release
+
+on:
+  push:
+    branches: [main]
+    # fork/ holds the sync, docs and relay connector, none of which go into the archive; its
+    # connect.config.json sets the T3 Connect identifiers the archive is built with.
+    paths: ["**", "!fork/**", "fork/connect.config.json", "!.github/workflows/fork-connector.yml"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run every gate and publish nothing. Branches other than main never publish.
+        type: boolean
+        default: false
+      profile:
+        description: Choose the prepublication validation scope.
+        type: choice
+        options: [fast, medium, safe]
+        default: fast
+
+# One group per ref: GitHub keeps only the newest pending run of a group, so a
+# dry run on a branch must not share main's.
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Check and build linux-x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      sha: ${{ steps.meta.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # The base is the upstream release tag (stable or nightly) main is rebased
+      # onto; the version stays upstream's so clients see the same version as stock.
+      - name: Resolve base and version
+        id: meta
+        run: |
+          set -euo pipefail
+          base="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-preview*' HEAD)"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "version=${base#v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=fork-$base-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          brand=production
+          if [[ "$base" == *-nightly.* ]]; then brand=nightly; fi
+          echo "brand=$brand" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      # The public T3 Connect identifiers: fork/connect.config.json when filled, else the ones the
+      # stock release is built with (.env.example).
+      - name: Load public build config
+        run: node fork/connect-config.cjs env >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Build resource monitor
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/linux-x64"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$RUNNER_TEMP/cli-resource-monitor/linux-x64/"
+
+      - name: Align package versions
+        run: node scripts/update-release-package-versions.ts "${{ steps.meta.outputs.version }}"
+
+      - name: Build server and web client
+        run: vp run --filter t3 build
+
+      - name: Check the build carries our T3 Connect relay
+        run: node fork/connect-config.cjs check-dist apps/server/dist
+
+      # Upstream's release hands the client between jobs through upload-artifact,
+      # which drops hidden folders, so stock archives have no client/.well-known.
+      - name: Match the stock client contents
+        run: rm -rf apps/server/dist/client/.well-known
+
+      - name: Apply web client branding
+        run: node scripts/apply-web-brand-assets.ts "${{ steps.meta.outputs.brand }}" apps/server/dist/client
+
+      - name: Build CLI single-executable
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Install patchelf
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      - name: Build CLI archive
+        run: |
+          node scripts/build-cli-archive.ts \
+            --platform linux --arch x64 \
+            --version "${{ steps.meta.outputs.version }}" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ steps.meta.outputs.version }}"
+
+      - name: Checksum CLI archive
+        run: cd release-cli && sha256sum * > SHA256SUMS
+
+      - name: Hand the archive to publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-cli
+          path: release-cli/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  affected:
+    name: Verify affected files and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve release revision
+        id: revision
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "base=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-preview*' HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Load public build config
+        run: node fork/connect-config.cjs env >> "$GITHUB_ENV"
+
+      # Web changes bring browser tests into the check.
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      # A cached browser is not downloaded again; the system libraries it needs still are.
+      - name: Install Chromium for browser tests
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell --with-deps chromium
+
+      - name: Check our changes against the base
+        run: vp run check:changed "${{ steps.revision.outputs.base }}"
+
+  server-tests:
+    name: Verify the full server suite before publishing
+    if: inputs.dry_run || inputs.profile == 'medium' || inputs.profile == 'safe'
+    uses: ./.github/workflows/fork-server-validation.yml
+
+  workspace-tests:
+    name: Verify the other workspace suites
+    if: inputs.dry_run || inputs.profile == 'safe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell --with-deps chromium
+
+      - name: Test other workspace packages
+        run: pnpm --recursive --workspace-concurrency=2 --filter '!t3' --if-present run test
+
+  publish:
+    name: Publish release
+    needs: [build, affected, server-tests, workspace-tests]
+    if: >-
+      ${{ always() && needs.build.result == 'success' && needs.affected.result == 'success' &&
+      (needs.workspace-tests.result == 'success' ||
+      (needs.workspace-tests.result == 'skipped' && !inputs.dry_run && inputs.profile != 'safe')) &&
+      (needs.server-tests.result == 'success' ||
+      (needs.server-tests.result == 'skipped' && !inputs.dry_run &&
+      (inputs.profile == '' || inputs.profile == 'fast'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the built archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-cli
+          path: release-cli
+
+      - name: Verify the checked revision and archive
+        env:
+          CHECKED_SHA: ${{ needs.affected.outputs.sha }}
+          BUILT_SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          test "$CHECKED_SHA" = "$GITHUB_SHA"
+          test "$BUILT_SHA" = "$GITHUB_SHA"
+          cd release-cli
+          sha256sum --check --strict SHA256SUMS
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ needs.build.outputs.tag }}" release-cli/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "${{ needs.build.outputs.tag }}" --notes "" --latest
+
+  post-release-server-tests:
+    name: Verify the full server suite after publishing
+    needs: publish
+    if: github.ref == 'refs/heads/main' && !inputs.dry_run && (inputs.profile == '' || inputs.profile == 'fast')
+    uses: ./.github/workflows/fork-server-validation.yml
