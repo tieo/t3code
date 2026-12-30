@@ -118,6 +118,7 @@ interface SendOptions {
   readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly fixedModelSelection?: true;
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
   readonly outputSchema?: OrchestrationV2Run["outputSchema"];
@@ -146,6 +147,7 @@ const dispatchMessage = (
   ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
+  ...(options.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
   ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),

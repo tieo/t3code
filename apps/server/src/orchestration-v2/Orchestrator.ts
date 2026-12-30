@@ -1654,6 +1654,7 @@ function queuedRunModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): ModelSelection {
+  if (run.fixedModelSelection === true) return run.modelSelection;
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   const current = effectiveThreadModelSelection(projection.thread);
   return followsCurrentConversation(message) ||
@@ -1818,6 +1819,7 @@ function runsFollowingOffLimitedInstance(
   const pinned = projection.runs.filter(
     (run) =>
       run.status === "queued" &&
+      run.fixedModelSelection !== true &&
       run.modelSelection.instanceId === left &&
       (!sameSeat ||
         (run.modelSelection.model === leftSelection.model && run.modelPickBasis === undefined)) &&
@@ -1842,6 +1844,7 @@ function runsFollowingOffLimitedInstance(
  * the thread left the model it was picked over, so the run records the pick as ignored.
  */
 function runOnSelection(run: OrchestrationV2Run, target: ModelSelection): OrchestrationV2Run {
+  if (run.fixedModelSelection === true) return run;
   const { modelPickBasis, ...followed } = run;
   return {
     ...followed,
@@ -8260,14 +8263,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(mapDispatchError(command));
       const changesSession = plan.instanceChanged || plan.releaseProviderSessionIds.length > 0;
       if (changesSession) yield* ensureProviderCanChange(command, thread);
-      if (changesSession || guardedProviderSwitch) {
+      if (
+        changesSession ||
+        guardedProviderSwitch ||
+        !modelSelectionsEqual(thread.modelSelection, modelSelection)
+      ) {
         const projection = yield* loadProjectionForCommand(command, ["runs"], {
           runStatuses: ["preparing", "starting", "running", "waiting"],
+          ...(guardedProviderSwitch ? { includeLatestExecutedRun: true } : {}),
         });
         const latest = latestStartedRun(projection.runs);
+        const latestExecuted = guardedProviderSwitch
+          ? latestExecutedRun(projection.runs)
+          : undefined;
         if (
-          projection.runs.some(isActiveRun) ||
-          (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
+          latestExecuted?.status === "failed" &&
+          latestExecuted.fixedModelSelection === true &&
+          !modelSelectionsEqual(latestExecuted.modelSelection, modelSelection)
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The scheduled run requires its configured model.",
+          });
+        }
+        if (
+          projection.runs.some(
+            (run) =>
+              isActiveRun(run) &&
+              (changesSession || guardedProviderSwitch || run.fixedModelSelection === true),
+          ) ||
+          ((changesSession || guardedProviderSwitch) &&
+            latest !== undefined &&
+            (yield* awaitsCheckpointCapture(latest)))
         ) {
           deferModelSelection = true;
         }
@@ -11350,6 +11378,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   ) {
     let command = requested;
+    if (command.fixedModelSelection === true && command.modelSelection === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A fixed scheduled run requires a configured model.",
+      });
+    }
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
       command.manualContinuationOfRunId,
@@ -11374,6 +11409,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    const continuationSourceId =
+      command.restartContinuationOfRunId ?? command.usageLimitContinuationOfRunId;
+    if (continuationSourceId !== undefined) {
+      const source = projection.runs.find((run) => run.id === continuationSourceId);
+      if (source?.fixedModelSelection === true) {
+        command = { ...command, modelSelection: source.modelSelection, fixedModelSelection: true };
+      }
+    }
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??
@@ -12923,6 +12966,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...(command.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
         providerThreadId: queuedProviderThread.id,
         userMessageId: command.messageId,
         rootNodeId,
@@ -13457,6 +13501,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...(command.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
         providerThreadId,
         userMessageId: command.messageId,
         rootNodeId,
@@ -14358,6 +14403,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ordinal,
       providerInstanceId: modelSelection.instanceId,
       modelSelection,
+      ...(command.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
       providerThreadId: providerThread.id,
       userMessageId: command.messageId,
       rootNodeId,

@@ -560,6 +560,11 @@ const migrationEntries = [
   ],
   [202, "BackgroundCommandIndex", () => import("./Migrations/202_BackgroundCommandIndex.ts")],
   [203, "ProviderTurnTimeIndexes", () => import("./Migrations/203_ProviderTurnTimeIndexes.ts")],
+  [
+    204,
+    "ScheduledTaskFixedModelSelection",
+    () => import("./Migrations/204_ScheduledTaskFixedModelSelection.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

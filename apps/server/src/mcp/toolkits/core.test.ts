@@ -1439,6 +1439,15 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
     // Stored for when the task binds a thread; a new thread per run has no turn to steer.
     expect(upserts.at(-1)).toMatchObject({ sendMode: "auto" });
     expect(steering.structuredContent).toMatchObject({ sendMode: "queue" });
+    const fixed = yield* call("schedule_task", {
+      scheduledTaskId: "task-auto",
+      fixedModelSelection: true,
+    });
+    expect(upserts.at(-1)).toMatchObject({
+      fixedModelSelection: true,
+      modelSelection: { instanceId: "codex", model: "gpt-5" },
+    });
+    expect(fixed.structuredContent).toMatchObject({ fixedModelSelection: true });
     const incomplete = yield* call("schedule_task", { prompt: "Run nightly" });
     expect(declaredFailure(incomplete)).toMatchObject({ code: "invalid_request" });
   }).pipe(
@@ -1465,6 +1474,9 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
                   ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
                   ...(input.threadMode === undefined ? {} : { threadMode: input.threadMode }),
                   ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
+                  ...(input.fixedModelSelection === undefined
+                    ? {}
+                    : { fixedModelSelection: input.fixedModelSelection }),
                   ...(input.workspaceStrategy === undefined
                     ? {}
                     : { workspaceStrategy: input.workspaceStrategy }),

@@ -183,6 +183,47 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  // state:scheduledModelPolicy=follows-thread,fixed
+  it.effect("keeps a fixed scheduled model when the thread moves with the message queued", () => {
+    const story = Story.make({
+      name: "fixed-scheduled-queue-model",
+      defaultModel: codexModel,
+      providers: {
+        codex: { driver: "codex" },
+        codex_alt: { driver: "codex" },
+      },
+    });
+    const thread = Thread.ref("fixed-scheduled-queue-model");
+    return story(
+      Story.runningTurn(thread, "busy"),
+      Story.when(
+        Thread.queue(thread, "fixed audit", {
+          scheduledTaskId: ScheduledTaskId.make("task:fixed-audit"),
+          modelSelection: codexModel,
+          fixedModelSelection: true,
+        }),
+      ),
+      Story.when(Thread.setModel(thread, altModel)),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.thread.pendingModelSelection, altModel);
+        const queued = p.runs.find((run) => run.status === "queued");
+        assert.deepEqual(queued?.modelSelection, codexModel);
+        assert.equal(queued?.fixedModelSelection, true);
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.call(story.providers.codex.unloadThread, { threadId: thread }),
+      Story.succeed(story.providers.codex.unloadThread),
+      Story.call(story.providers.codex.startTurn, { threadId: thread, text: /fixed audit/ }),
+      Story.succeed(story.providers.codex.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.runs[1]?.modelSelection, codexModel);
+        assert.equal(p.runs[1]?.status, "completed");
+      }),
+    );
+  });
+
   it.effect("places held queued messages after a continuation that started first", () => {
     const story = Story.make({ name: "queue-continuation-order" });
     const t1 = Thread.ref("continuation-order");

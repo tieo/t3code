@@ -325,6 +325,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         },
         attachments: [],
         modelSelection: source.modelSelection,
+        ...(source.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
         dispatchMode: { type: "start_immediately" },
         createdBy: "agent",
         creationSource: "server",

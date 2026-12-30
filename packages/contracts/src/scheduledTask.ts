@@ -270,11 +270,13 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
-/** The mode a run sends with. Only a continuing conversation has a turn to join; the rest queue. */
+/** Only continuing tasks that follow the thread can join a running turn. */
 export function scheduledTaskEffectiveSendMode(
-  task: Pick<ScheduledTask, "threadId" | "threadMode" | "sendMode">,
+  task: Pick<ScheduledTask, "threadId" | "threadMode" | "sendMode" | "fixedModelSelection">,
 ): ScheduledTaskSendMode {
-  return scheduledTaskThreadMode(task) === "continue" ? task.sendMode : "queue";
+  return scheduledTaskThreadMode(task) === "continue" && task.fixedModelSelection !== true
+    ? task.sendMode
+    : "queue";
 }
 
 export const ScheduledTask = Schema.Struct({
@@ -292,6 +294,7 @@ export const ScheduledTask = Schema.Struct({
   ),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
+  fixedModelSelection: Schema.optional(Schema.Boolean),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   createdBy: OrchestrationV2Actor,
@@ -360,6 +363,7 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   sendMode: Schema.optional(ScheduledTaskSendMode),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   modelSelection: ModelSelection,
+  fixedModelSelection: Schema.optional(Schema.Boolean),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   /** Omitted: keep the stored command, or none for a new task. Null clears it. */

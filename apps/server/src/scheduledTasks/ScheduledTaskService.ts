@@ -66,6 +66,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -280,6 +281,7 @@ interface ScheduledTaskRow {
   readonly send_mode: string;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
+  readonly fixed_model_selection: number;
   readonly runtime_mode: string;
   readonly interaction_mode: string;
   readonly created_by: string;
@@ -506,6 +508,7 @@ const decodeRow = Effect.fnUntraced(
       sendMode: row.send_mode,
       workspaceStrategy,
       modelSelection,
+      fixedModelSelection: row.fixed_model_selection === 1,
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
       createdBy: row.created_by,
@@ -594,6 +597,25 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const reporting = Option.getOrElse(
+      yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+      () => ErrorReporting.disabled,
+    );
+    const reportFixedOccurrence = (
+      taskId: ScheduledTaskId,
+      selection: ScheduledTask["modelSelection"],
+      reason: "held" | "before-start",
+    ) =>
+      reporting.report({
+        kind: "fixed-scheduled-occurrence",
+        level: "error",
+        message:
+          reason === "held"
+            ? "Fixed scheduled occurrence is held"
+            : "Fixed scheduled occurrence failed before start",
+        fingerprint: ["fixed-scheduled-occurrence", taskId, reason],
+        tags: { taskId, providerInstanceId: selection.instanceId, model: selection.model },
+      });
     // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
     // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -661,6 +683,7 @@ export const layer = Layer.effect(
         send_mode,
         workspace_strategy_json,
         model_selection_json,
+        fixed_model_selection,
         runtime_mode,
         interaction_mode,
         created_by,
@@ -708,6 +731,7 @@ export const layer = Layer.effect(
         send_mode,
         workspace_strategy_json,
         model_selection_json,
+        fixed_model_selection,
         runtime_mode,
         interaction_mode,
         created_by,
@@ -795,6 +819,7 @@ export const layer = Layer.effect(
       task: ScheduledTask,
       requireExisting: boolean,
       sendMode: ScheduledTaskUpsertInput["sendMode"],
+      fixedModelSelection: 0 | 1 | null,
       /** The schedule this save read, when it left the schedule unchanged. */
       keptSchedule: ScheduledTask["schedule"] | null,
       /** The thread this save unbinds; any other stored thread is kept. */
@@ -818,6 +843,7 @@ export const layer = Layer.effect(
           send_mode,
           workspace_strategy_json,
           model_selection_json,
+          fixed_model_selection,
           runtime_mode,
           interaction_mode,
           created_by,
@@ -846,6 +872,7 @@ export const layer = Layer.effect(
           ${task.sendMode},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
+          ${task.fixedModelSelection === true ? 1 : 0},
           ${task.runtimeMode},
           ${task.interactionMode},
           ${task.createdBy},
@@ -881,6 +908,7 @@ export const layer = Layer.effect(
           send_mode = COALESCE(${sendMode ?? null}, scheduled_tasks.send_mode),
           workspace_strategy_json = excluded.workspace_strategy_json,
           model_selection_json = excluded.model_selection_json,
+          fixed_model_selection = COALESCE(${fixedModelSelection}, scheduled_tasks.fixed_model_selection),
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           gate_script = excluded.gate_script,
@@ -1113,10 +1141,11 @@ export const layer = Layer.effect(
         .toSorted((left, right) => left.ordinal - right.ordinal);
       const [firstQueued] = occurrences;
       const message = firstQueued && taskMessages.get(firstQueued.userMessageId);
-      return occurrences.some((run) => run.queueHeld === true)
-        ? { state: "held" as const }
+      const held = occurrences.find((run) => run.queueHeld === true);
+      return held !== undefined
+        ? { state: "held" as const, run: held }
         : firstQueued !== undefined && message !== undefined
-          ? { state: "queued" as const, runId: firstQueued.id, message }
+          ? { state: "queued" as const, run: firstQueued, message }
           : awaiting.some((run) => taskMessages.has(run.userMessageId))
             ? { state: "awaiting" as const }
             : null;
@@ -1377,6 +1406,14 @@ export const layer = Layer.effect(
               ${isContinuation || run.id !== messageRunId ? sql`OR (last_run_status = 'failed' AND last_run_error IS NOT ${error})` : sql``})
           RETURNING task_id
         `;
+        if (
+          updated.length > 0 &&
+          run.fixedModelSelection === true &&
+          run.status === "failed" &&
+          run.startedAt === null
+        ) {
+          reportFixedOccurrence(taskId, run.modelSelection, "before-start");
+        }
         if (updated.length > 0 || (yield* markQueued(false))) yield* notifyChanged;
         // Usage-limit recovery continues the thread in a new run; keep following until it settles.
         if (run.status === "failed" && !undelivered && failure?.class === "usage_limit") {
@@ -1589,8 +1626,8 @@ export const layer = Layer.effect(
           if (occurrence !== null) {
             const promotes =
               occurrence.state === "queued" &&
-              scheduledTaskThreadMode(active) === "continue" &&
-              active.sendMode === "auto" &&
+              scheduledTaskEffectiveSendMode(active) === "auto" &&
+              occurrence.run.fixedModelSelection !== true &&
               !isSlashCommand(occurrence.message);
             // A pause or edit during the lookup wins over promoting the waiting copy.
             if (promotes && (yield* findTask(active.id))?.updatedAt !== active.updatedAt) {
@@ -1603,15 +1640,15 @@ export const layer = Layer.effect(
                 .steerQueuedRun({
                   threadId,
                   commandId: CommandId.make(
-                    `scheduled-task-steer-queued:${occurrence.runId}:${startedAtIso}`,
+                    `scheduled-task-steer-queued:${occurrence.run.id}:${startedAtIso}`,
                   ),
-                  queuedRunId: occurrence.runId,
+                  queuedRunId: occurrence.run.id,
                 })
                 .pipe(
                   Effect.catch((error) =>
                     Effect.logWarning("Could not steer queued scheduled task", {
                       taskId: active.id,
-                      queuedRunId: occurrence.runId,
+                      queuedRunId: occurrence.run.id,
                       reason: error._tag,
                     }).pipe(Effect.as(false)),
                   ),
@@ -1625,6 +1662,9 @@ export const layer = Layer.effect(
                   ? "previous occurrence still awaiting background work"
                   : "previous occurrence still queued",
               occurrence.state === "held" ? HELD_OCCURRENCE_ERROR : undefined,
+              occurrence.state === "held" && occurrence.run.fixedModelSelection === true
+                ? occurrence.run.modelSelection
+                : undefined,
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
@@ -1716,6 +1756,9 @@ export const layer = Layer.effect(
               text: prompt,
               attachments: [],
               mode: boundMode,
+              ...(active.fixedModelSelection === true
+                ? { fixedModelSelection: true, modelSelection: active.modelSelection }
+                : {}),
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
               createdBy: active.createdBy,
               creationSource: active.creationSource,
@@ -1754,6 +1797,9 @@ export const layer = Layer.effect(
                       initialMessage: {
                         messageId,
                         scheduledTaskId: active.id,
+                        ...(active.fixedModelSelection === true
+                          ? { fixedModelSelection: true }
+                          : {}),
                         text: prompt,
                         attachments: [],
                       },
@@ -1769,8 +1815,6 @@ export const layer = Layer.effect(
                 ),
               )
             : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
                 sendBound(boundThreadId, active.projectId, 2).pipe(
                   Effect.map((sent) => ({
                     threadId: boundThreadId,
@@ -1887,6 +1931,9 @@ export const layer = Layer.effect(
                   ),
             ),
           );
+        if (!runSucceeded && active.fixedModelSelection === true) {
+          reportFixedOccurrence(active.id, active.modelSelection, "before-start");
+        }
         if (written) yield* notifyChanged;
         if (written && threadId !== null) {
           yield* watchRunOutcome(active.id, startedAtIso, threadId, messageId);
@@ -1939,6 +1986,7 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       reason = "missed",
       runError?: string,
+      heldFixedSelection?: ScheduledTask["modelSelection"],
     ) {
       const next = nextRunAt(task, now, task.nextRunAt);
       yield* Effect.logInfo("Skipping schedule task run", {
@@ -1948,7 +1996,7 @@ export const layer = Layer.effect(
         rescheduledTo: next,
       });
       // `task` can be a stale batch snapshot; a run or edit since then already moved the row on.
-      const updated = yield* sql`
+      const updated = yield* sql<{ last_run_error: string | null }>`
         UPDATE scheduled_tasks
         SET next_run_at = ${next},
             updated_at = ${iso(now)}
@@ -1966,12 +2014,19 @@ export const layer = Layer.effect(
           AND next_run_at IS ${task.nextRunAt}
           AND last_run_at IS ${task.lastRunAt}
           AND updated_at = ${task.updatedAt}
-        RETURNING task_id
+        RETURNING last_run_error
       `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not reschedule missed schedule task run.", { taskId: task.id, cause }),
         ),
       );
+      if (
+        heldFixedSelection !== undefined &&
+        task.lastRunError !== HELD_OCCURRENCE_ERROR &&
+        updated[0]?.last_run_error === HELD_OCCURRENCE_ERROR
+      ) {
+        reportFixedOccurrence(task.id, heldFixedSelection, "held");
+      }
       if (updated.length > 0) yield* notifyChanged;
     });
 
@@ -2497,7 +2552,15 @@ export const layer = Layer.effect(
         // Omitted keeps the stored mode, so clients and tools that predate it keep it on re-save.
         sendMode: input.sendMode ?? existingTask?.sendMode ?? "queue",
         workspaceStrategy: input.workspaceStrategy,
-        modelSelection: input.modelSelection,
+        modelSelection:
+          input.id === undefined &&
+          input.commandId !== undefined &&
+          existingTask !== null &&
+          (existingTask.fixedModelSelection === true || input.fixedModelSelection === true)
+            ? existingTask.modelSelection
+            : input.modelSelection,
+        fixedModelSelection:
+          input.fixedModelSelection ?? existingTask?.fixedModelSelection ?? false,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         createdBy: existingTask?.createdBy ?? initial?.createdBy ?? input.createdBy ?? "user",
@@ -2520,6 +2583,7 @@ export const layer = Layer.effect(
         task,
         input.requireExisting === true,
         input.sendMode,
+        input.fixedModelSelection === undefined ? null : input.fixedModelSelection ? 1 : 0,
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
