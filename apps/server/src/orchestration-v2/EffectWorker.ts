@@ -414,9 +414,23 @@ export const layerExecutorWithOptions = (
         (shell?.delegatedFrom != null ||
           (shell?.lineage?.relationshipToParent === "subagent" &&
             shell.lineage.parentThreadId != null));
+      // A delegate's continuation stays bound to its provider session here, so
+      // placement would only repeat the bound_thread stay. Its first turn has
+      // no session yet and may be placed on a peer before it starts.
+      let delegateFirstTurn = false;
+      if (localDelegate) {
+        const delegateRun = Option.getOrUndefined(
+          yield* projectionStore.getRun(effect.threadId, runId).pipe(Effect.option),
+        );
+        delegateFirstTurn =
+          delegateRun !== undefined &&
+          delegateRun.ordinal === 1 &&
+          delegateRun.startedAt === null &&
+          delegateRun.providerThreadId === null;
+      }
       if (
         Option.isSome(placement) &&
-        !localDelegate &&
+        (!localDelegate || delegateFirstTurn) &&
         effect.request.type === "provider-turn.start" &&
         runMessage !== undefined &&
         runMessage.role === "user"

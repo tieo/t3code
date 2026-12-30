@@ -1298,6 +1298,11 @@ it.effect(
                   requestedAt,
                   status: "starting",
                   startDeferral: latestDeferralEvent?.payload.startDeferral,
+                  // The delegated target is on its first turn: no provider
+                  // session is bound yet, so placement runs for it too.
+                  ...(targetRunId === delegatedTarget.runId
+                    ? { ordinal: 1, startedAt: null, providerThreadId: null }
+                    : {}),
                 } as never;
               }),
             getRunMessage: (_threadId, targetRunId) => {
@@ -1540,7 +1545,7 @@ it.effect(
             delegated: placementChecks.get(delegatedTarget.runId) ?? 0,
             ordinary: placementChecks.get(ordinaryTarget.runId) ?? 0,
           },
-          { delegated: 0, ordinary: 2 },
+          { delegated: 2, ordinary: 2 },
         );
         // Admission clears the wake deferral the paced run showed while waiting.
         if (fourthTarget !== undefined) {

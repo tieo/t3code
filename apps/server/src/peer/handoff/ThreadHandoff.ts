@@ -2242,14 +2242,22 @@ const make = Effect.gen(function* () {
       if (settings.balanceNeverMoveThreadIds.includes(threadId)) return yield* stay("never_move");
       if (thread.pinnedAt != null) return yield* stay("pinned");
       if (thread.settledOverride === "active") return yield* stay("active_override");
+      const firstRun = yield* projections.getRun(threadId, runId);
+      // A delegate's first turn has no provider session bound to this host yet, so
+      // peer selection may place the thread before it starts. Continuations stay
+      // bound: their provider thread lives here.
+      const firstTurnUnbound =
+        firstRun?.ordinal === 1 &&
+        firstRun.startedAt === null &&
+        firstRun.providerThreadId === null;
       if (
         thread.archivedAt !== null ||
         thread.snoozedUntil != null ||
-        thread.lineage.parentThreadId != null ||
-        thread.delegatedFrom != null ||
         thread.workflowRun != null ||
         thread.lineage.workflowStep ||
-        (thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin))
+        (thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin)) ||
+        (!firstTurnUnbound &&
+          (thread.lineage.parentThreadId != null || thread.delegatedFrom != null))
       )
         return yield* stay("bound_thread");
       const now = yield* Clock.currentTimeMillis;
@@ -2264,7 +2272,7 @@ const make = Effect.gen(function* () {
       if (message.workflowScript) return yield* stay("workflow_script");
       if (message.scheduledTaskId) return yield* stay("scheduled_task");
       if (isBufferedProviderNotification(message)) return yield* stay("provider_buffer");
-      const run = yield* projections.getRun(threadId, runId);
+      const run = firstRun;
       if (run?.restartContinuationOfRunId) return yield* stay("restart_continuation");
       if (message.notification && !completedCommandSummary(message))
         return yield* stay(`notification_${message.notification.source.kind}`);
@@ -2275,7 +2283,7 @@ const make = Effect.gen(function* () {
         run.providerInstanceId !== thread.modelSelection.instanceId ||
         run.manualContinuationOfRunId ||
         run.usageLimitContinuationOfRunId ||
-        run.delegatedTaskId ||
+        (run.delegatedTaskId && !firstTurnUnbound) ||
         run.delegatedCompletion ||
         run.carriedNotificationMessageIds?.length ||
         run.outputSchema ||
