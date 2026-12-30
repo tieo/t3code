@@ -365,6 +365,7 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       ProcessRunner.layer,
+      ErrorReporting.layerOptional,
     ),
   ),
 );

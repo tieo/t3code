@@ -344,6 +344,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
             },
         attachments: [],
         modelSelection: source.modelSelection,
+        ...(source.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
         dispatchMode: { type: "start_immediately" },
         createdBy: compact?.createdBy ?? "agent",
         // A client send would release all holds. An agent's source distinguishes manual and idle compactions.

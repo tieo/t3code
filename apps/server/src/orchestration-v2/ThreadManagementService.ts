@@ -236,6 +236,7 @@ export interface ThreadManagementSendInput {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly fixedModelSelection?: true;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
@@ -1111,7 +1112,9 @@ const make = Effect.gen(function* () {
    * usage-limit move would take it.
    */
   const routeSend = (command: Parameters<ThreadManagementServiceShape["dispatch"]>[0]) =>
-    command.type !== "message.dispatch" || Option.isNone(providerRegistry)
+    command.type !== "message.dispatch" ||
+    command.fixedModelSelection === true ||
+    Option.isNone(providerRegistry)
       ? Effect.succeed(command)
       : Effect.gen(function* () {
           const settings = yield* serverSettings.getSettings;
@@ -1431,7 +1434,10 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.sendToThread",
   )(function* (input) {
     // A fresh send, or one that asks for a result, never joins a running turn.
-    const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
+    const startsNewTurn =
+      input.freshContext === true ||
+      input.fixedModelSelection === true ||
+      input.outputSchema !== undefined;
     const mode =
       startsNewTurn && (input.mode === "steer" || input.mode === "restart") ? "queue" : input.mode;
     const target =
@@ -1518,6 +1524,7 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       messageId: input.messageId,
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
+      ...(input.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
       text: input.text,
