@@ -14,6 +14,7 @@ import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   OrchestrationV2ThreadForkSourcePoint,
   OrchestrationV2UserInputQuestion,
+  OrchestrationV2QuestionResolution,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
   ThreadAttentionVote,
@@ -191,13 +192,14 @@ const QueueTool = Tool.make("t3_queue", {
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer provider questions with `answers`. Only the user can answer ask_decision or approve permissions.",
+    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer provider questions with `answers`. close: retire your own decision once a human chat message answers or replaces the whole request, or a newer decision replaces it. Pass the original `requestId` and `resolution` with the exact message or replacement request ID. Leave unrelated or partially answered cards open. Only the user can answer ask_decision or approve permissions.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["list", "read", "respond"]),
+    action: Schema.Literals(["list", "read", "respond", "close"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
     answers: Schema.optional(ProviderUserInputAnswers),
+    resolution: Schema.optional(OrchestrationV2QuestionResolution),
   }),
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),

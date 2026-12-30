@@ -1832,6 +1832,17 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+export const OrchestrationV2QuestionResolution = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literals(["answered_in_chat", "superseded"]),
+    messageId: MessageId,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("superseded"),
+    requestId: RuntimeRequestId,
+  }),
+]);
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
@@ -1856,6 +1867,7 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalDecision),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
+  questionResolution: Schema.optional(OrchestrationV2QuestionResolution),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
@@ -2579,6 +2591,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       /** The thread whose agent answered, when a person did not. */
       answeredBy: Schema.optional(OrchestrationV2ThreadReference),
       responseMode: Schema.optional(Schema.Literal("message")),
+      questionResolution: Schema.optional(OrchestrationV2QuestionResolution),
     }),
     Schema.Struct({
       ...base,
@@ -4570,12 +4583,14 @@ export const OrchestrationV2Command = Schema.Union([
     createdBy: Schema.optional(OrchestrationV2Actor),
     creationSource: Schema.optional(OrchestrationV2CreationSource),
     answeredBy: Schema.optional(OrchestrationV2ThreadReference),
+    questionResolution: Schema.optional(OrchestrationV2QuestionResolution),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
     commandId: CommandId,
     threadId: ThreadId,
     requestId: RuntimeRequestId,
+    questionResolution: Schema.optional(OrchestrationV2QuestionResolution),
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),

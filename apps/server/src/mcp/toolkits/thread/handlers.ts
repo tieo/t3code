@@ -604,7 +604,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_pending_request: McpToolAccess.either(
-    (input) => input.action !== "respond",
+    (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         if (input.action === "list") {
@@ -625,6 +625,37 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     writesThread((input) =>
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
+        if (input.action === "close") {
+          const { scope, threads } = yield* readCaller();
+          const { thread } = yield* McpInvocationContext.requireThreadScope(
+            scope,
+            "t3_pending_request",
+          );
+          if (
+            (input.threadId !== undefined && input.threadId !== thread.threadId) ||
+            input.answers !== undefined
+          )
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Close a decision in your own thread using resolution evidence.",
+            });
+          const resolution = yield* required(input.resolution, "resolution");
+          const sourceId = "messageId" in resolution ? resolution.messageId : resolution.requestId;
+          const result = yield* threads
+            .dispatch({
+              type: "thread.user-input.dismiss",
+              threadId: thread.threadId,
+              commandId: OrchestrationMcp.stableCommandId({
+                scope,
+                operation: "close-decision",
+                requestKey: `${requestId.length}:${requestId}:${resolution.kind}:${sourceId}`,
+              }),
+              requestId,
+              questionResolution: resolution,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }
         const answers = yield* required(input.answers, "answers");
         const answeredBy = McpInvocationContext.callerThread(
           yield* McpInvocationContext.McpInvocationContext,
