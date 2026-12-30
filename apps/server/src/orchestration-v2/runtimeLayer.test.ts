@@ -6877,6 +6877,151 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  // state:agent.session=running,queued
+  it.effect("recovers a stranded transient provider failure once and leaves backlog threads alone", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const failAtProvider = Effect.fn(function* (threadId: ThreadId, runId: RunId) {
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.id === runId,
+        )!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${runId}:stranded-error`),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId: run.rootNodeId!,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${runId}:stranded-error`),
+                type: "error",
+                threadId,
+                runId,
+                nodeId: run.rootNodeId,
+                providerThreadId: run.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: run.ordinal * 100 + 50,
+                status: "failed",
+                title: "Provider failure",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "provider_error",
+                  message: "The provider stream ended without a terminal event.",
+                  code: "responseStreamDisconnected",
+                  retryable: null,
+                },
+              },
+            },
+            {
+              id: EventId.make(`${runId}:stranded-failed`),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      });
+      const createThread = (name: string) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`stranded-forward-${name}:create`),
+          threadId: ThreadId.make(`stranded-forward-${name}`),
+          projectId: ProjectId.make(`stranded-forward-${name}:project`),
+          title: "Stranded forward",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+      const send = (threadId: ThreadId, key: string, queued: boolean) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:message:${key}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:message:${key}`),
+          text: `Message ${key}`,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
+        });
+
+      // Stranded: one turn, nothing queued behind it. It gets exactly one recovery run.
+      const strandedId = ThreadId.make("stranded-forward-stranded");
+      yield* createThread("stranded");
+      yield* send(strandedId, "only", false);
+      const stranded = yield* orchestrator.getThreadProjection(strandedId);
+      const strandedRun = stranded.runs.find((run) => run.status === "starting")!;
+      const recoveryIds = yield* Queue.unbounded<RunId>();
+      const afterSequence = yield* orchestrator.getThreadEventSequence(strandedId);
+      yield* eventSink
+        .stream({ threadId: strandedId, afterSequence })
+        .pipe(
+          Stream.runForEach((stored) =>
+            stored.event.type === "run.created" &&
+            stored.event.payload.manualContinuationOfRunId !== undefined
+              ? Queue.offer(recoveryIds, stored.event.payload.id)
+              : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+      yield* Effect.yieldNow;
+      yield* failAtProvider(strandedId, strandedRun.id);
+      const recoveryRunId = yield* Queue.take(recoveryIds);
+      const afterRecovery = yield* orchestrator.getThreadProjection(strandedId);
+      assert.equal(
+        afterRecovery.runs.find((run) => run.id === recoveryRunId)?.manualContinuationOfRunId,
+        strandedRun.id,
+      );
+      // The recovery run failing the same way spends the one automatic recovery. A
+      // follow-up dispatch on the same thread serializes behind the settle reaction, so
+      // the projection afterwards proves no second recovery was dispatched.
+      yield* failAtProvider(strandedId, recoveryRunId);
+      yield* send(strandedId, "after", false);
+      const afterSecondFailure = yield* orchestrator.getThreadProjection(strandedId);
+      assert.isFalse(
+        afterSecondFailure.runs.some(
+          (run) => run.manualContinuationOfRunId === recoveryRunId,
+        ),
+      );
+
+      // Backlog: a queued run behind the failure already has its failure-retry waker.
+      const backlogId = ThreadId.make("stranded-forward-backlog");
+      yield* createThread("backlog");
+      yield* send(backlogId, "first", false);
+      yield* send(backlogId, "second", true);
+      const backlog = yield* orchestrator.getThreadProjection(backlogId);
+      const backlogFirst = backlog.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${backlogId}:message:first`),
+      )!;
+      yield* failAtProvider(backlogId, backlogFirst.id);
+      yield* send(backlogId, "third", true);
+      const afterBacklog = yield* orchestrator.getThreadProjection(backlogId);
+      assert.equal(afterBacklog.runs.length, 3);
+      assert.isTrue(
+        afterBacklog.runs.some((run) => run.id === backlogFirst.id && run.status === "failed"),
+      );
+      assert.isFalse(
+        afterBacklog.runs.some((run) => run.manualContinuationOfRunId === backlogFirst.id),
+      );
+    }),
+  );
+
   it.effect("a breaker-held human follow-up keeps one job receipt across restart", () =>
     Effect.gen(function* () {
       // state:agent.session=queued,resumed

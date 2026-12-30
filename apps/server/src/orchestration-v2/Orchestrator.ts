@@ -317,6 +317,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { draftModelPickMatchesThread, modelSelectionCommandType } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isStoredSeatFailure } from "@t3tools/shared/providerSeatFailure";
@@ -6395,6 +6396,113 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // A terminal provider failure on a thread with nothing queued and no wake pending is
+  // stranded: domain failures never reach the error-reporting logger, and no queue retry
+  // exists to redrive the turn, so it sat invisible until someone opened the thread.
+  // Forward it once to the operator's error intake (grouped by failure class and code, so
+  // every occurrence lands on one issue the app-reports bridge turns into one owner
+  // thread) and, for transient classes only, dispatch exactly one continuation recovery.
+  // Threads with queued backlog keep their existing failure-retry waker and are left alone;
+  // delegated and scheduled runs already deliver to their owners.
+  const forwardStrandedTerminalFailure = Effect.fn("Orchestrator.forwardStrandedTerminalFailure")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      if (run.status !== "failed") return;
+      if (run.delegatedTaskId !== undefined) return;
+      if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) return;
+      const shell = yield* projectionStore.getThreadShell(threadId);
+      if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return;
+      if (
+        shell.snoozedUntil !== undefined &&
+        shell.snoozedUntil !== null &&
+        DateTime.toEpochMillis(shell.snoozedUntil) > DateTime.toEpochMillis(yield* DateTime.now)
+      ) {
+        return;
+      }
+      const { runs, messages, turnItems } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs", "messages", "turnItems"],
+        { messageIds: [run.userMessageId], turnItemRunIds: [run.id] },
+      );
+      const failure = latestRootProviderFailure(run, turnItems);
+      if (failure === undefined || failure === null) return;
+      // Usage-limit recovery owns its continuation at the reset time; the thread already
+      // has a waker and an immediate continuation would only burn the exhausted quota.
+      if (failure.class === "usage_limit") return;
+      const message = messages.find((candidate) => candidate.id === run.userMessageId);
+      if (message?.scheduledTaskId !== undefined) return;
+      // Backlog with a live or queued run already has a waker (the failure-retry schedule).
+      if (
+        runs.some(
+          (candidate) =>
+            candidate.id !== run.id &&
+            (candidate.status === "queued" ||
+              candidate.status === "starting" ||
+              candidate.status === "running" ||
+              candidate.status === "preparing"),
+        )
+      ) {
+        return;
+      }
+      const tags = {
+        threadId: String(threadId),
+        runId: String(run.id),
+        failureClass: failure.class,
+        failureCode: failure.code ?? "",
+      };
+      const reporting = yield* Effect.serviceOption(ErrorReporting.ErrorReporting);
+      if (reporting._tag === "Some") {
+        reporting.value.report({
+          kind: "failed-turn-stranded",
+          level: "error",
+          message:
+            "Provider turn failed terminally with no queued work or wake pending",
+          fingerprint: ["failed-turn-stranded", failure.class, failure.code ?? ""],
+          tags,
+        });
+      } else {
+        yield* Effect.logError(
+          "Provider turn failed terminally with no queued work or wake pending",
+          tags,
+        );
+      }
+      // One automatic recovery for transient classes; terminal classes (safety, oversized,
+      // stored seat) and runs that are themselves a recovery keep the refusal as their
+      // one answer, delivered to the owner above.
+      if (
+        run.delegatedTaskId !== undefined ||
+        run.manualContinuationOfRunId !== undefined ||
+        failure.class !== "provider_error" ||
+        failure.retryable === false ||
+        isSafetyRefusalProviderFailure(failure) ||
+        isOversizedProviderRequest(failure) ||
+        isStoredSeatFailure(failure) ||
+        runs.some((candidate) => candidate.manualContinuationOfRunId === run.id)
+      ) {
+        return;
+      }
+      yield* dispatchWithReceiptEffect({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:system:failed-turn-recovery:${run.id}`),
+        threadId,
+        messageId: MessageId.make(`message:system:failed-turn-recovery:${run.id}`),
+        text: "Continue the previous turn. It failed with a transient provider error before completing; check what already landed before repeating any step.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+        manualContinuationOfRunId: run.id,
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to dispatch stranded-turn recovery", {
+            threadId,
+            runId: run.id,
+            cause,
+          }),
+        ),
+      );
+    },
+  );
+
   const resumeQueuedRuns = Effect.gen(function* () {
     const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
     let resumed = 0;
@@ -11165,13 +11273,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         source !== undefined &&
         (projection.thread.modelSelection.instanceId !== source.providerInstanceId ||
           projection.thread.modelSelection.model !== source.modelSelection.model);
+      // The server's one automatic recovery for a stranded transient failure, dispatched
+      // only by the settle path above; people and clients keep the existing eligibility.
+      const serverFailedTurnRecovery =
+        source !== undefined &&
+        source.status === "failed" &&
+        failure !== undefined &&
+        failure !== null &&
+        failure.class === "provider_error" &&
+        failure.retryable !== false &&
+        !isSafetyRefusalProviderFailure(failure) &&
+        !isOversizedProviderRequest(failure) &&
+        !isStoredSeatFailure(failure) &&
+        command.createdBy === "agent" &&
+        command.creationSource === "server";
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
           failure?.class !== "usage_limit" &&
           failure?.code !== WORKSPACE_MISSING_ERROR_CODE &&
-          !(source.status === "failed" && replacesFailedSeat)) ||
+          !(source.status === "failed" && replacesFailedSeat) &&
+          !serverFailedTurnRecovery) ||
         (replacesFailedSeat && (yield* stopReachedRun(command, command.threadId, source.id))) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
@@ -24486,6 +24609,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 recoverFailedStartDelivery(threadId, run).pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning("Failed to recover a never-started delivery", {
+                      threadId,
+                      runId: run.id,
+                      cause,
+                    }),
+                  ),
+                ),
+              ),
+              Effect.andThen(
+                forwardStrandedTerminalFailure(threadId, run).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to forward a stranded terminal failure", {
                       threadId,
                       runId: run.id,
                       cause,
