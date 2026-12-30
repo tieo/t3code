@@ -355,3 +355,97 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     ),
   );
 });
+
+it.effect("checks a decision left in prose after deferred settlement", () => {
+  const supportAsk = [
+    "I settled this thread with the remaining blocker named below.",
+    "**Exact remaining blocker, yours:** whether to approve the prorated refund.",
+    "The case window closes 28 Dec, so it is now past.",
+    "Say the word if you want a late approval pursued anyway; the Stay Seated thread owns that decision from here.",
+  ].join("\n\n");
+  const currentDecision = "Or did you have something different in mind?";
+  const corrected =
+    "**No refund approval is pending.** The specialist refused the refund, superseding the bot’s offer.";
+  const fixtures = new Map<
+    string,
+    {
+      readonly reply: string;
+      readonly card?: "current" | "earlier";
+      readonly human?: boolean;
+      readonly newerRun?: boolean;
+    }
+  >([
+    ["support", { reply: supportAsk }],
+    ["viable", { reply: currentDecision, human: true }],
+    ["card", { reply: currentDecision, human: true, card: "current" }],
+    ["earlier-card", { reply: currentDecision, human: true, card: "earlier" }],
+    [
+      "routine-relay",
+      { reply: "Which parser should I work on, and in which project or path is it?" },
+    ],
+    ["superseded", { reply: corrected }],
+    ["superseded-run", { reply: supportAsk, newerRun: true }],
+    ["quoted-decision", { reply: "> **Exact remaining blocker, yours:** whether to approve." }],
+    ["routine", { reply: "the support-history repair was verified live on the server." }],
+  ]);
+  const dispatched: Array<{ readonly text: string; readonly threadId: string }> = [];
+  const services = Layer.mergeAll(
+    Layer.succeed(Orchestrator.OrchestratorV2, {
+      dispatch: (command: (typeof dispatched)[number]) =>
+        Effect.sync(() => void dispatched.push(command)),
+    } as never),
+    Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+      getThreadRecords: (thread: string) => {
+        const fixture = fixtures.get(thread)!;
+        return Effect.succeed({
+          thread: {
+            id: thread,
+            archivedAt: null,
+            deletedAt: null,
+            lineage: { type: "root", parentThreadId: null },
+          },
+          runs: [
+            { id: `run-${thread}`, status: "completed", ordinal: 1 },
+            ...(fixture.newerRun ? [{ id: "newer", status: "completed", ordinal: 2 }] : []),
+          ],
+          messages: [message("answer", fixture.reply)],
+          runtimeRequests: fixture.card === "earlier" ? [{ kind: "user_input" }] : [],
+          turnItems: runItems([
+            { type: "user_message", createdBy: fixture.human ? "user" : "agent", text: "go" },
+            ...(fixture.card === "current"
+              ? [{ type: "user_input_request", questions: [{}] }]
+              : []),
+            { type: "assistant_message", messageId: "answer", text: fixture.reply },
+          ]),
+        });
+      },
+    } as never),
+    Layer.succeed(ProjectStore.ProjectStoreV2, {} as never),
+    Layer.succeed(ProcessRunner, {} as never),
+    Layer.succeed(HookTextRecorder, {} as never),
+  );
+  return Effect.gen(function* () {
+    const reactor = yield* TurnEndCheckReactor;
+    for (const threadId of fixtures.keys()) {
+      yield* reactor.handle({
+        type: "run.updated",
+        threadId,
+        payload: { id: `run-${threadId}`, status: "completed", userMessageId: "start", ordinal: 1 },
+      } as never);
+    }
+    assert.deepStrictEqual(
+      dispatched.map(({ threadId }) => threadId),
+      ["support", "viable"],
+    );
+    assert.include(dispatched[0]!.text, "Verify that the decision is still open");
+    assert.include(dispatched[0]!.text, "ask_decision");
+  }).pipe(
+    Effect.provide(
+      turnEndCheckLayer.pipe(
+        Layer.provide(services),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
+      ),
+    ),
+  );
+});
