@@ -34,7 +34,7 @@ export const reuseCliSession = Effect.fn("cli.reuseCliSession")(function* <E, R,
   readonly revoke: (sessionId: AuthSessionId) => Effect.Effect<unknown, E2, R2>;
 }) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const name = keptCliSessionSecretName(input.key);
+  const name = yield* keptCliSessionSecretName(input.key);
   const readKept = secrets.get(name).pipe(Effect.map(Option.map((bytes) => decoder.decode(bytes))));
   // Only a token the server no longer accepts is replaced; any other failure, a database lock
   // included, is the command's error.

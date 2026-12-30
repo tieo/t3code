@@ -3,10 +3,12 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { UserId } from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -15,6 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CLI_SESSION_TTL, reuseCliSession } from "./cliSession.ts";
+import { readKeptCliToken } from "./keptCliToken.ts";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const makeLayer = Effect.fn("makeLayer")(function* (baseDir: string) {
@@ -88,6 +91,56 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("reuseCliSession"
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("reuseCliSession", (it) => {
+  it.effect("keeps a different OS user's CLI session out of the state owner's cache", () =>
+    Effect.gen(function* () {
+      // state:svc.data=current,legacy-shape
+      const uid = yield* UserId;
+      if (uid === undefined) return;
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-session-owner-" });
+      const { layer } = yield* makeLayer(baseDir);
+      yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const key = "bearer:owner";
+        const signIn = reuseCliSession({
+          key,
+          fits: (session) => session.subject === "cli",
+          issue: sessions.issue({
+            subject: "cli",
+            method: "bearer-access-token",
+            ttl: CLI_SESSION_TTL,
+          }),
+          revoke: sessions.revoke,
+        });
+        const ownerToken = yield* signIn;
+        assert.isDefined(secrets.directory);
+        const cacheFiles = (yield* fs.readDirectory(secrets.directory)).filter(
+          (name) => name.startsWith("cli-session-") && name.endsWith(".bin"),
+        );
+        assert.lengthOf(cacheFiles, 1);
+        const ownerCache = cacheFiles[0]!.slice(0, -".bin".length);
+        yield* TestClock.adjust(Duration.hours(13));
+
+        const otherUser = uid === 0 ? 1000 : 0;
+        const otherToken = yield* signIn.pipe(Effect.provideService(UserId, otherUser));
+        const otherCached = yield* readKeptCliToken(key).pipe(
+          Effect.provideService(UserId, otherUser),
+        );
+        assert.isTrue(Option.contains(otherCached, otherToken));
+        const cachedOwner = yield* secrets.get(ownerCache);
+        assert.isTrue(
+          Option.contains(
+            Option.map(cachedOwner, (bytes) => new TextDecoder().decode(bytes)),
+            ownerToken,
+          ),
+          "The privileged CLI must leave the service owner's cache in place",
+        );
+        assert.isTrue((yield* sessions.verify(ownerToken)).token === ownerToken);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("two commands signing in at once keep one session and revoke the other", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
