@@ -1259,11 +1259,7 @@ function build(values: Map<string, string | true>): void {
     run("flock", [
       NodePath.join(cache, `android-${sha.slice(0, 12)}.lock`),
       process.execPath,
-      NodeURL.fileURLToPath(import.meta.url),
-      "build",
-      "--android",
-      "--sha",
-      sha,
+      ...process.argv.slice(1),
       "--android-locked",
     ]);
     return;
@@ -1393,12 +1389,18 @@ function buildCheckout(
       console.log(reused);
       return;
     }
+    const resumeSources = values.has("android-resume-from")
+      ? ["--resume-from", NodePath.resolve(stringFlag(values, "android-resume-from"))]
+      : (NodeFS.existsSync(outs) ? NodeFS.readdirSync(outs) : [])
+          .filter((name) => name.startsWith(`android-${sha.slice(0, 12)}-`))
+          .map((name) => NodePath.join(outs, name));
     run(process.execPath, [
       NodePath.join(HERE, "android.ts"),
       worktree,
       versionCode,
       outDir,
       String(WORKER_CPUS),
+      ...resumeSources,
     ]);
     log(`Built the Android apps of ${sha} in ${elapsed(start)}`);
     const line = ANDROID_PREFIX + JSON.stringify({ sha, outDir });
