@@ -1279,6 +1279,10 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
+        /** Records the attention marker a reply of this run ended with. */
+        readonly declareAttention?:
+          | ((marker: AttentionDeclaration) => Effect.Effect<void>)
+          | undefined;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
