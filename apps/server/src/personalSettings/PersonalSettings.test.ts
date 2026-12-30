@@ -337,6 +337,93 @@ describe("personal settings between server and the work laptop", () => {
     ),
   );
 
+  // A host declaring only the work group must never apply a personal-group entry, even
+  // when an enabled personal instance of that driver is configured on it.
+  // state:svc.host=other-host
+  it.live("never applies another host class's grouped entries on the work host", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workClaude: ModelChainEntry = {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-opus-5-5",
+          seatGroup: "work",
+        };
+        const personalMuse: ModelChainEntry = {
+          driver: ProviderDriverKind.make("muse"),
+          model: "muse-ember-1.1",
+          seatGroup: "personal",
+        };
+        const chain = [workClaude, personalMuse, claudePersonal];
+        const server = yield* machine("server", { ...serverSettings, modelChain: chain });
+        const workHost = yield* machine("workhost", {
+          hostSeatGroups: ["work"],
+          providerInstances: instances({
+            [ProviderInstanceId.make("claudeWork")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              seatGroup: "work",
+            },
+            [ProviderInstanceId.make("claudeHome")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              seatGroup: "personal",
+            },
+            [ProviderInstanceId.make("musePersonal")]: {
+              driver: ProviderDriverKind.make("muse"),
+              seatGroup: "personal",
+              enabled: true,
+            },
+          }),
+        });
+        yield* workHost.personal.merge(yield* server.personal.document, SERVER);
+        yield* drain;
+        const applied = yield* workHost.settings.getSettings;
+        expect(applied.modelChain).toEqual([workClaude]);
+        // The synced document keeps the whole union for the machines it belongs on.
+        const document = yield* workHost.personal.document;
+        expect(document.entries["server.modelChain"]?.value).toEqual(chain);
+
+        // A local edit here keeps the personal steps in the document it sends back.
+        const workSonnet: ModelChainEntry = { ...workClaude, model: "claude-sonnet-5-5" };
+        yield* workHost.settings.updateSettings({ modelChain: [workSonnet] });
+        yield* drain;
+        yield* server.personal.merge(yield* workHost.personal.document, LAPTOP);
+        yield* drain;
+        const back = yield* server.personal.document;
+        expect(back.entries["server.modelChain"]?.value).toEqual(
+          expect.arrayContaining([workSonnet, personalMuse, claudePersonal]),
+        );
+      }),
+    ),
+  );
+
+  it.live("keeps the instance rule on a host declaring no seat groups", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const groupedMuse: ModelChainEntry = {
+          driver: ProviderDriverKind.make("muse"),
+          model: "muse-ember-1.1",
+          seatGroup: "personal",
+        };
+        const server = yield* machine("server", {
+          ...serverSettings,
+          modelChain: [groupedMuse],
+        });
+        const undeclared = yield* machine("undeclared", {
+          hostSeatGroups: [],
+          providerInstances: instances({
+            [ProviderInstanceId.make("musePersonal")]: {
+              driver: ProviderDriverKind.make("muse"),
+              seatGroup: "personal",
+              enabled: true,
+            },
+          }),
+        });
+        yield* undeclared.personal.merge(yield* server.personal.document, SERVER);
+        yield* drain;
+        expect((yield* undeclared.settings.getSettings).modelChain).toEqual([groupedMuse]);
+      }),
+    ),
+  );
+
   it.live("carries an edit made on the laptop back to server without losing server's steps", () =>
     Effect.scoped(
       Effect.gen(function* () {
