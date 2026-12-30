@@ -18,6 +18,7 @@ const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
 const CLI_BUILT_PREFIX = "FORK_CLI_BUILT ";
 const GATE_PREFIX = "FORK_RELEASE_GATE ";
 const BROWSER_PREFIX = "FORK_RELEASE_BROWSER ";
+const WORKER_HOST_PREFIX = "FORK_RELEASE_WORKER_HOST ";
 const ANDROID_PREFIX = "FORK_RELEASE_ANDROID ";
 // android.ts prints one such line per signed APK.
 const APK_PREFIX = "ANDROID_APK ";
@@ -2498,10 +2499,13 @@ async function release(
     process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID || "",
   );
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
-  log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
-  if (host && !dryRun) preemptPendingReleaseJobs(host, priority);
-
-  const node = heavyHostNode(host);
+  const portableValidation = values.has("validate-only") && !values.has("control");
+  log(
+    `Releasing ${sha} on ${portableValidation ? "an eligible worker" : host}${dryRun ? " (dry run)" : ""}`,
+  );
+  if (!portableValidation && !dryRun) preemptPendingReleaseJobs(host, priority);
+  const managedNode = "/etc/t3-build/bin/node";
+  const node = portableValidation ? managedNode : heavyHostNode(host);
   // Browser tests miss their timeouts on a busy host's batch cores, so whenever workspace suites
   // run, the web browser project runs as a timing job on the cores heavy-queue keeps for one.
   const browserElsewhere = profile !== "fast" || values.has("validate-only");
@@ -2527,10 +2531,11 @@ async function release(
   };
   const worker = async (
     kind: "checks" | "archive" | "browser" | "android",
-    workerHost = host,
+    workerHost: string | null = host,
     requiredImage?: string,
+    onWorkerHost?: (worker: string) => void,
   ) => {
-    if (!dryRun && (await supersededOnWorker(workerHost))) {
+    if (workerHost !== null && !dryRun && (await supersededOnWorker(workerHost))) {
       throw new Error(
         `release ${sha.slice(0, 7)} superseded on ${workerHost}; aborting remaining phases`,
       );
@@ -2550,10 +2555,9 @@ async function release(
         const child = NodeChildProcess.spawn(
           "remote-run",
           [
-            "--host",
-            workerHost,
-            // Every step needs this host's image cache, Android SDK, signing key and outputs.
-            "--stay",
+            ...(workerHost === null
+              ? ["--requires", managedNode]
+              : ["--host", workerHost, "--stay"]),
             "--mem",
             archiveOnly
               ? stringFlag(values, "mem", asks.archive)
@@ -2573,13 +2577,15 @@ async function release(
             String(MAX_QUEUE_MINUTES),
             ...(kind === "browser" ? ["--quiet"] : []),
             "--",
-            ...(requiredImage !== undefined
+            ...(portableValidation || requiredImage !== undefined
               ? [
                   "bash",
                   "-ec",
-                  'export PATH=/etc/t3-build/bin:$PATH; exec "$@"',
+                  workerHost === null
+                    ? `export PATH=/etc/t3-build/bin:$PATH; printf "${WORKER_HOST_PREFIX}%s\\n" "$(hostname -s)"; exec "$@"`
+                    : 'export PATH=/etc/t3-build/bin:$PATH; exec "$@"',
                   "--",
-                  "/etc/t3-build/bin/node",
+                  managedNode,
                 ]
               : [node]),
             "tool/release.ts",
@@ -2606,9 +2612,19 @@ async function release(
         running.add(child);
         child.on("close", () => running.delete(child));
         let text = "";
+        let workerReported = false;
         child.stdout.on("data", (chunk: Buffer) => {
           text += chunk.toString();
           process.stdout.write(chunk);
+          if (onWorkerHost === undefined || workerReported) return;
+          const selectedHost = new RegExp(
+            `^${WORKER_HOST_PREFIX}([a-zA-Z0-9][a-zA-Z0-9.-]*)\\n`,
+            "m",
+          ).exec(text)?.[1];
+          if (selectedHost !== undefined) {
+            workerReported = true;
+            onWorkerHost(selectedHost);
+          }
         });
         child.on("error", (error) =>
           reject(
@@ -2625,8 +2641,8 @@ async function release(
             Object.assign(
               new Error(
                 code === QUEUE_GAVE_UP
-                  ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                  : `remote-run ${kind} on ${workerHost} exited with ${code}`,
+                  ? `${workerHost ?? "The eligible worker"}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                  : `remote-run ${kind} on ${workerHost ?? "an eligible worker"} exited with ${code}`,
               ),
               { output: text },
             ),
@@ -2635,6 +2651,7 @@ async function release(
       };
       const submit = () => new Promise<string>(launch);
       if (kind !== "android") return submit();
+      if (workerHost === null) throw new Error("Android requires a pinned worker");
       const { androidAdmission } = NodeModule.createRequire(import.meta.url)(
         "./android-admission.cjs",
       );
@@ -2672,11 +2689,11 @@ async function release(
       }) as Promise<string>;
     })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
   };
-  const browserTests = async (checks: Promise<string>) => {
+  const browserTests = async (checks: Promise<string>, browserHost = host) => {
     if (!browserElsewhere) return;
-    const output = await worker("browser");
+    const output = await worker("browser", browserHost);
     const line = output.split("\n").find((entry) => entry.startsWith(BROWSER_PREFIX));
-    if (!line) throw new Error(`Web browser tests on ${host} did not return a receipt`);
+    if (!line) throw new Error(`Web browser tests on ${browserHost} did not return a receipt`);
     const receipt: { sha: string; imageId: string } = JSON.parse(line.slice(BROWSER_PREFIX.length));
     // Same image-id shape the producer validates podman inspect output with.
     const validImageId = (value: unknown): value is string =>
@@ -2770,8 +2787,18 @@ async function release(
     };
   };
   if (values.has("validate-only")) {
-    const checks = worker("checks");
-    const browser = browserTests(checks);
+    let selectWorker!: (workerHost: string) => void;
+    const selectedWorker = new Promise<string>((resolve) => {
+      selectWorker = resolve;
+    });
+    const checks = portableValidation
+      ? worker("checks", null, undefined, selectWorker)
+      : worker("checks");
+    if (!portableValidation) selectWorker(host);
+    // A worker that cannot start emits no host. The browser still reports independently.
+    const useNamedWorker = () => selectWorker(host);
+    void checks.then(useNamedWorker, useNamedWorker);
+    const browser = selectedWorker.then((workerHost) => browserTests(checks, workerHost));
     // Deferred phases are independent: both run to completion and both
     // report, even when one fails. Nothing is published from here, so
     // stopping the other phase would only lose its result.

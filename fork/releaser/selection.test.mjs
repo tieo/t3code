@@ -1,6 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
-import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -62,6 +62,82 @@ test("normal releases gate on affected checks and full validation is explicit", 
   NodeAssert.throws(() => releaseProfile("unknown", false), /--profile/);
   NodeAssert.throws(() => releaseProfile("fast", true), /--full/);
 });
+
+test.skipIf(!NodeFS.existsSync("/bin/sh") || !NodeFS.existsSync("/usr/bin/env"))(
+  "full validation follows the admitted worker and keeps host-bound controls pinned",
+  () => {
+    // state:svc.capacity=room,memory-full
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "validation-placement-"));
+    const sha = "a".repeat(40);
+    const imageId = "b".repeat(64);
+    try {
+      NodeFS.writeFileSync(NodePath.join(root, "git"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+      NodeFS.writeFileSync(
+        NodePath.join(root, "ssh"),
+        "#!/bin/sh\nprintf '%s\\n' /nix/store/fixture-nodejs-24.0.0/bin/node\n",
+        { mode: 0o700 },
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(root, "remote-run"),
+        `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const host = args[0] === "--host" ? args[1] : null;
+const receipt = ${JSON.stringify({ sha, imageId })};
+if (args.includes("--browser-only")) {
+  console.log("browser on " + host);
+  console.log("FORK_RELEASE_BROWSER " + JSON.stringify(receipt));
+} else {
+  console.log("checks on " + host);
+  if (args.includes("--requires")) {
+    console.log("FORK_RELEASE_WORKER_HOST available-worker");
+  }
+  console.log("FORK_RELEASE_GATE " + JSON.stringify(receipt));
+  console.log("Full validation passed for " + receipt.sha + " in 1s");
+}
+`,
+        { mode: 0o700 },
+      );
+      const run = (...control) => {
+        const result = NodeChildProcess.spawnSync(
+          process.execPath,
+          [
+            NodeURL.fileURLToPath(new URL("./release.ts", import.meta.url)),
+            "--foreground",
+            "--dry-run",
+            "--validate-only",
+            "--profile",
+            "safe",
+            "--host",
+            "named-worker",
+            "--rev",
+            sha,
+            "--agent",
+            "fixture",
+            ...control,
+          ],
+          {
+            env: {
+              PATH: `${root}:${process.env.PATH ?? ""}`,
+              T3CODE_ERROR_REPORTING_DSN: "disabled",
+            },
+            timeout: 4_000,
+            encoding: "utf8",
+          },
+        );
+        NodeAssert.equal(result.status, 0, result.stderr);
+        return result.stdout;
+      };
+      const portable = run();
+      NodeAssert.match(portable, /^checks on null$/m);
+      NodeAssert.match(portable, /^browser on available-worker$/m);
+      const control = run("--control", "fixture");
+      NodeAssert.match(control, /^checks on named-worker$/m);
+      NodeAssert.match(control, /^browser on named-worker$/m);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("derives the check base from a matching published CLI tag and checksum", () => {
   const sha = "a".repeat(40);
