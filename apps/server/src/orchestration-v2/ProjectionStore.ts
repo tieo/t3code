@@ -14570,7 +14570,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE n.thread_id = m.thread_id AND n.created_at > m.created_at AND n.role = 'user'
             AND n.streaming = 0 AND json_extract(n.payload_json, '$.createdBy') = 'user'
             AND json_extract(n.payload_json, '$.creationSource') IN ('web', 'mobile')
-            AND trim(json_extract(n.payload_json, '$.text')) = trim(json_extract(m.payload_json, '$.text'))
+            AND lower(trim(json_extract(n.payload_json, '$.text'))) = lower(trim(json_extract(m.payload_json, '$.text')))
             AND json_extract(n.payload_json, '$.attachments') IS json_extract(m.payload_json, '$.attachments')
         )
     )`;
