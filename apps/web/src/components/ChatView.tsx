@@ -4360,6 +4360,7 @@ export default function ChatView(props: ChatViewProps) {
                   : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label)
               }
               activeProject={activeProject ?? null}
+              originKind={originLink?.kind ?? null}
               originTitle={originLink?.title ?? null}
               originDescription={originLink?.description ?? null}
               onOpenOrigin={openOriginStable}

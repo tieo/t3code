@@ -28,7 +28,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 import { render } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
-function header(title: string) {
+function header(title: string, originKind: "launched" | "side-chat" | null = null) {
   return (
     <>
       <ChatHeader
@@ -37,8 +37,15 @@ function header(title: string) {
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
-        originTitle={null}
-        originDescription={null}
+        originKind={originKind}
+        originTitle={originKind === null ? null : "Jim Knopf"}
+        originDescription={
+          originKind === "launched"
+            ? "Started by Jim Knopf"
+            : originKind === "side-chat"
+              ? "Open parent thread: Jim Knopf"
+              : null
+        }
         onOpenOrigin={() => {}}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
@@ -47,6 +54,21 @@ function header(title: string) {
     </>
   );
 }
+
+// state:ui.target=absent,unique
+it("keeps a launcher out of the breadcrumb and retains a real parent", async () => {
+  await using screen = await render(header("Recreate every song", "launched"));
+  const breadcrumb = screen.getByRole("navigation", { name: "Thread breadcrumb" });
+  await expect.element(breadcrumb.getByText("Recreate every song")).toBeVisible();
+  await expect
+    .element(breadcrumb.getByRole("button", { name: "Started by Jim Knopf" }))
+    .not.toBeInTheDocument();
+
+  await screen.rerender(header("Side chat", "side-chat"));
+  await expect
+    .element(breadcrumb.getByRole("button", { name: "Open parent thread: Jim Knopf" }))
+    .toBeVisible();
+});
 
 it.each(["blur", "Enter"] as const)(
   "preserves a concurrent title update when an untouched rename ends with %s",
@@ -100,6 +122,7 @@ it("does not open the current thread's menu when the parent is right-clicked", a
       activeThreadTitle="Child thread"
       isServerThread
       activeProject={null}
+      originKind="side-chat"
       originTitle="Parent thread"
       originDescription="Open parent thread: Parent thread"
       onOpenOrigin={() => {}}
