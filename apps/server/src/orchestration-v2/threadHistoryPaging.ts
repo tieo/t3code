@@ -1284,6 +1284,55 @@ function messagesForBoundedProjection(
     }
   }
 
+  // Cards resolve failure prompts and carried results from this projection. The
+  // store window deliberately includes unanswered failed-run human prompts and
+  // the attention source run's reply even when both sit outside the retained
+  // turn window, so the bounded pruning must keep them too.
+  if (projection.thread.attention !== undefined) {
+    if (projection.thread.attention.sourceRunId !== undefined) {
+      retainedRunIds.add(String(projection.thread.attention.sourceRunId));
+    }
+    retainedRunIds.add(String(projection.thread.attention.runId));
+  }
+  if (projection.thread.settledOverride !== "settled") {
+    const assistantRunIds = new Set<string>();
+    for (const message of projection.messages) {
+      if (message.role === "assistant" && message.runId !== null) {
+        assistantRunIds.add(String(message.runId));
+      }
+    }
+    const runById = new Map(projection.runs.map((run) => [String(run.id), run]));
+    for (const message of projection.messages) {
+      if (
+        message.role !== "user" ||
+        message.runId === null ||
+        message.streaming ||
+        message.createdBy !== "user" ||
+        (message.creationSource !== "web" && message.creationSource !== "mobile")
+      ) {
+        continue;
+      }
+      const runId = String(message.runId);
+      if (assistantRunIds.has(runId)) {
+        continue;
+      }
+      const run = runById.get(runId);
+      if (run !== undefined) {
+        if (run.status !== "failed") {
+          continue;
+        }
+        const dismissedThrough = projection.thread.dismissedFailuresThrough;
+        if (dismissedThrough !== undefined) {
+          const completedAt = run.completedAt ?? run.requestedAt;
+          if (DateTime.toEpochMillis(completedAt) <= DateTime.toEpochMillis(dismissedThrough)) {
+            continue;
+          }
+        }
+      }
+      retainedMessageIds.add(String(message.id));
+    }
+  }
+
   if (!pruneOffWindowMessages) {
     return projection.messages.filter(
       (message) =>

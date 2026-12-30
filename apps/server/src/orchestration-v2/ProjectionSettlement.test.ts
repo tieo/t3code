@@ -38,6 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
+import { buildBoundedThreadProjection } from "./threadHistoryPaging.ts";
 
 const layerSql = ProjectionStore.layer.pipe(
   Layer.provide(NodeCrypto.layerDigest),
@@ -1290,6 +1291,26 @@ it.effect(
         const messageIds = windowed.projection.messages.map((row) => row.id);
         assert.isTrue(messageIds.includes(question));
         assert.isTrue(messageIds.includes(request));
+        // The bounded wire projection must keep the same prompts: the store window
+        // includes them, and Cards bodies resolve from the bounded projection.
+        // state:pruneOffWindowMessages=true,false window:pruned,unpruned
+        // state:svc.scale=one,largest-real
+        for (const pruneOffWindowMessages of [true, false]) {
+          const bounded = buildBoundedThreadProjection({
+            snapshotSequence: windowed.snapshotSequence,
+            projection: windowed.projection,
+            pruneOffWindowMessages,
+          });
+          const boundedIds = bounded.projection.messages.map((row) => row.id);
+          assert.isTrue(
+            boundedIds.includes(question),
+            "bounded projection keeps the first unanswered prompt",
+          );
+          assert.isTrue(
+            boundedIds.includes(request),
+            "bounded projection keeps the second unanswered prompt",
+          );
+        }
       }
       const candidate = (yield* store.getSettlementCandidates()).find((row) => row.id === threadId);
       assert.isDefined(candidate);
