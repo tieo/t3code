@@ -1792,6 +1792,7 @@ function preserveRunRecordedFields(
     current.restartCancelledBackgroundWork !== undefined
       ? { restartCancelledBackgroundWork: current.restartCancelledBackgroundWork }
       : {}),
+    ...(current.restartNoteRead === true ? { restartNoteRead: true as const } : {}),
     ...(next.explicitQueue === undefined && current.explicitQueue !== undefined
       ? { explicitQueue: current.explicitQueue }
       : {}),
@@ -4343,8 +4344,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = ${keepRecordedRunOutput(
                   keepRecordedRunField(
                     keepRecordedRunField(
-                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                      "$.restartCancelledBackgroundWork",
+                      keepRecordedRunField(
+                        keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                        "$.restartCancelledBackgroundWork",
+                      ),
+                      "$.restartNoteRead",
                     ),
                     "$.explicitQueue",
                   ),
