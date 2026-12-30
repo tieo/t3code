@@ -134,10 +134,11 @@ export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
   readonly environment?: NodeJS.ProcessEnv;
-  readonly makeRuntime: (
-    input: AntigravityAdapterRuntimeInput,
-  ) => Effect.Effect<
-    AcpSessionRuntime.AcpSessionRuntime["Service"],
+  readonly makeRuntime: (input: AntigravityAdapterRuntimeInput) => Effect.Effect<
+    AcpSessionRuntime.AcpSessionRuntime["Service"] & {
+      /** The log agy writes, when it joined a process that was started with another one. */
+      readonly profileMcpLogFile?: string | undefined;
+    },
     EffectAcpErrors.AcpError | ProviderSetupError,
     Scope.Scope
   >;
@@ -209,7 +210,7 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
-      const profileMcpLogFile =
+      const newLogFile =
         profileDirectory === undefined
           ? undefined
           : options.path.join(
@@ -225,7 +226,7 @@ export function makeAntigravityAcpAdapterFlavor(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
-            ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
+            ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: [PULL_REQUEST_LINKING_INSTRUCTIONS, input.userInstructions]
               .filter((part) => part !== undefined && part !== "")
@@ -234,6 +235,7 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const profileMcpLogFile = runtime.profileMcpLogFile ?? newLogFile;
       const prompt: typeof runtime.prompt = (...args) =>
         runtime.prompt(...args).pipe(
           Effect.catchTags({
