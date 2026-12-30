@@ -437,7 +437,7 @@ it.effect("checks a decision left in prose after deferred settlement", () => {
       dispatched.map(({ threadId }) => threadId),
       ["support", "viable"],
     );
-    assert.include(dispatched[0]!.text, "verify");
+    assert.include(dispatched[0]!.text, "Verify that the decision is still open");
     assert.include(dispatched[0]!.text, "ask_decision");
   }).pipe(
     Effect.provide(
