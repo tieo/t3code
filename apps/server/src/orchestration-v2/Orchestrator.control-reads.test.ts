@@ -330,9 +330,13 @@ it.effect.each(
   ),
 );
 
-it.effect.each([false, true])(
-  "a provider.switch with an expected selection requires an idle thread (same instance: %s)",
-  (sameInstance) =>
+it.effect.each([
+  { owner: "t3", sameInstance: true },
+  { owner: "t3", sameInstance: false },
+  { owner: "external", sameInstance: false },
+] as const)(
+  "a provider.switch with an expected selection requires an idle thread ($owner, same instance: $sameInstance)",
+  ({ owner, sameInstance }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -356,7 +360,12 @@ it.effect.each([false, true])(
         instanceId: sameInstance ? instanceId : ProviderInstanceId.make("codex-other"),
         model: "gpt-6",
       };
-      const switchTo = (threadId: ThreadId, id: string, expected: typeof modelSelection) =>
+      const switchTo = (
+        threadId: ThreadId,
+        id: string,
+        expected: typeof modelSelection,
+        external = owner === "external",
+      ) =>
         orchestrator
           .dispatch({
             type: "provider.switch",
@@ -364,6 +373,7 @@ it.effect.each([false, true])(
             threadId,
             modelSelection: target,
             expectedModelSelection: expected,
+            ...(external ? { externalRecovery: true as const } : {}),
           })
           .pipe(Effect.result);
 
@@ -379,6 +389,13 @@ it.effect.each([false, true])(
         (yield* projections.getThreadProjection(picked)).thread.modelSelection,
         modelSelection,
       );
+      const wrongOwner = yield* switchTo(
+        picked,
+        "expected-switch:wrong-owner",
+        modelSelection,
+        owner !== "external",
+      );
+      assert.ok(Result.isFailure(wrongOwner));
       const current = yield* switchTo(picked, "expected-switch:current", modelSelection);
       assert.ok(Result.isSuccess(current));
       assert.deepEqual(
@@ -432,7 +449,11 @@ it.effect.each([false, true])(
               adapter,
               { ...adapter, instanceId: ProviderInstanceId.make("codex-other") },
             ]),
-            { databaseLayer: layerDatabase, runEffectWorker: false },
+            {
+              databaseLayer: layerDatabase,
+              runEffectWorker: false,
+              settings: { providerRecoveryOwner: owner },
+            },
           ),
         ),
       ),

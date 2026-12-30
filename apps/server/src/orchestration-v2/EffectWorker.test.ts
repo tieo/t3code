@@ -1284,6 +1284,24 @@ it.effect(
           return ProjectionStore.ProjectionStoreV2.of({
             ...projectionStore,
             getRunningRunIds: () => Effect.sync(() => [...running]),
+            getThreadRecords: (targetThreadId, fields, filter) =>
+              targetThreadId === delegatedTarget.threadId &&
+              filter?.providerThreadIds?.includes(providerThreadId)
+                ? Effect.succeed({
+                    providerThreads: [
+                      {
+                        id: providerThreadId,
+                        status: "not_loaded",
+                        appThreadId: delegatedTarget.threadId,
+                        ownerNodeId: null,
+                        nativeThreadRef: null,
+                        nativeConversationHeadRef: null,
+                        forkedFrom: null,
+                        handoffIds: [],
+                      },
+                    ],
+                  } as never)
+                : projectionStore.getThreadRecords(targetThreadId, fields, filter),
             getRun: (_targetThreadId, targetRunId) =>
               Effect.gen(function* () {
                 const requestedAt =
@@ -1298,10 +1316,8 @@ it.effect(
                   requestedAt,
                   status: "starting",
                   startDeferral: latestDeferralEvent?.payload.startDeferral,
-                  // The delegated target is on its first turn: no provider
-                  // session is bound yet, so placement runs for it too.
                   ...(targetRunId === delegatedTarget.runId
-                    ? { ordinal: 1, startedAt: null, providerThreadId: null }
+                    ? { ordinal: 1, startedAt: null, providerThreadId }
                     : {}),
                 } as never;
               }),
