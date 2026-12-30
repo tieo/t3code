@@ -285,6 +285,15 @@ test("publication requires archive and gate receipts for the same revision and i
     files: [name, "SHA256SUMS"],
   };
   NodeAssert.equal(selection.archiveFromReceipts(sha, gate, archive), name);
+  NodeAssert.equal(selection.archiveFromReceipts(sha, undefined, archive), name);
+  NodeAssert.throws(
+    () => selection.archiveFromReceipts(sha, undefined, { ...archive, sha: "c".repeat(40) }),
+    /do not match/,
+  );
+  NodeAssert.throws(
+    () => selection.archiveFromReceipts(sha, undefined, { ...archive, imageId: "unknown" }),
+    /do not match/,
+  );
   NodeAssert.throws(
     () => selection.archiveFromReceipts(sha, { ...gate, sha: "c".repeat(40) }, archive),
     /do not match/,
