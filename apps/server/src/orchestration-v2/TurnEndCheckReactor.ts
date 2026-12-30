@@ -24,6 +24,9 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 
+const DETACHED_UNIT = /\bsetsid\s+-f\s+systemd-run\b[^;\n]*?\s--unit(?:=|\s+)[\w@.-]+/;
+const WAKE_PROMISE = /\bwill wake (?:me|this thread|the thread)\b/i;
+
 const PUSH_MESSAGE_PREFIX = "message:turn-end-check:";
 // Hooks may keep a session working on purpose; this bounds how long they can hold it.
 const MAX_CONSECUTIVE_PUSHES = 3;
@@ -328,6 +331,19 @@ const make = Effect.gen(function* () {
           `Your last message announces work and ends the turn: "${sentence.slice(0, 200)}". Start that work now. If it truly needs the user's decision first (a product or UX choice, something outward-facing or irreversible), end with that one question in full instead of announcing.`,
         );
         checks.push("announced-work");
+      }
+      if (
+        depth === 0 &&
+        WAKE_PROMISE.test(reply.slice(-2_000)) &&
+        records.turnItems.some(
+          (item) => item.type === "command_execution" && DETACHED_UNIT.test(item.input),
+        ) &&
+        !(yield* projections.getThreadJobHolds(thread.id)).some((job) => job.wake === "pending")
+      ) {
+        reasons.push(
+          "Your reply promises a wake for a detached unit. This thread has no registered T3 job with a pending wake. Check the existing unit and register a waiter with t3_job_start that waits for that unit and wakes this thread, or finish the downstream work if it has already exited.",
+        );
+        checks.push("unbound-job-wake");
       }
       if (hooks.length > 0) {
         const project = yield* projects.get(thread.projectId);

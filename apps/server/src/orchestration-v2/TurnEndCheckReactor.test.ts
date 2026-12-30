@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
 
-import { ProcessRunner } from "../processRunner.ts";
+import { ProcessRunner, type ProcessRunInput } from "../processRunner.ts";
 import { HookTextRecorder, type HookTextEntry } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -223,7 +223,7 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
   const hook = NodePath.join(dir, "t3-turn-end-claims");
   NodeFS.writeFileSync(hook, "#!/bin/sh\n");
   const reason = "Verify before you claim it works: ünïcode.";
-  const dispatched: Array<unknown> = [];
+  const dispatched: Array<{ readonly text: string }> = [];
   const recorded: Array<HookTextEntry> = [];
   const warnings: Array<unknown> = [];
   const completed = (provider: string, thread: string) => ({
@@ -236,6 +236,12 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
       providerInstanceId: provider,
     },
   });
+  // state:svc.data=current,missing-field
+  const waiterThreads = new Set(["t-waiter-missing", "t-waiter-pending"]);
+  const reply = (thread: string) =>
+    waiterThreads.has(thread)
+      ? "A waiter will wake me when the scan finishes. Next steps once the scan lands: join and verify."
+      : "Done.";
   const records = (provider: string, thread: string) => ({
     thread: {
       id: thread,
@@ -248,7 +254,7 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     },
     runs: [],
     messages: [
-      { id: "answer", text: "Done.", streaming: false, createdBy: "user", role: "assistant" },
+      { id: "answer", text: reply(thread), streaming: false, createdBy: "user", role: "assistant" },
     ],
     turnItems: [
       {
@@ -258,12 +264,25 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
         createdBy: "user",
         text: "go",
       },
-      { ordinal: 1, type: "assistant_message", messageId: "answer", text: "Done." },
+      ...(waiterThreads.has(thread)
+        ? [
+            {
+              ordinal: 1,
+              type: "command_execution",
+              input: "ssh worker 'setsid -f systemd-run --user --unit=scan-resume --collect scan'",
+            },
+          ]
+        : []),
+      { ordinal: 2, type: "assistant_message", messageId: "answer", text: reply(thread) },
     ],
   });
   const layers = Layer.mergeAll(
     Layer.succeed(Orchestrator.OrchestratorV2, {
-      dispatch: (command: { readonly commandId: string; readonly threadId: string }) =>
+      dispatch: (command: {
+        readonly commandId: string;
+        readonly threadId: string;
+        readonly text: string;
+      }) =>
         command.threadId === "t-moving"
           ? Effect.fail(
               new Orchestrator.OrchestratorThreadMovedError({
@@ -281,14 +300,18 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     Layer.succeed(ProjectionStore.ProjectionStoreV2, {
       getThreadRecords: (thread: string) =>
         Effect.succeed(records(thread === "t-claude" ? "claudeAgent" : "codex", thread)),
+      getThreadJobHolds: (thread: string) =>
+        Effect.succeed(thread === "t-waiter-pending" ? [{ wake: "pending" }] : []),
     } as never),
     Layer.succeed(ProjectStore.ProjectStoreV2, { get: () => Effect.succeedNone } as never),
     Layer.succeed(ProcessRunner, {
-      run: () =>
+      run: ({ stdin }: ProcessRunInput) =>
         Effect.succeed({
           code: 0,
           timedOut: false,
-          stdout: JSON.stringify({ decision: "block", reason }),
+          stdout: stdin?.includes('"thread_id":"t-waiter-')
+            ? ""
+            : JSON.stringify({ decision: "block", reason }),
           stderr: "",
         }),
     } as never),
@@ -305,7 +328,11 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     assert.deepStrictEqual(warnings, []);
     yield* reactor.handle(completed("codex", "t-broken") as never);
     assert.deepStrictEqual(warnings, [["turn end check failed"]]);
-    assert.strictEqual(dispatched.length, 2);
+    yield* reactor.handle(completed("codex", "t-waiter-missing") as never);
+    yield* reactor.handle(completed("codex", "t-waiter-pending") as never);
+    yield* reactor.handle(completed("codex", "t-waiter-missing") as never);
+    assert.strictEqual(dispatched.length, 3);
+    assert.include(dispatched[2]!.text, "register a waiter with t3_job_start");
     assert.deepStrictEqual(
       recorded.map((entry) => [
         entry.threadId,
