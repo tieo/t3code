@@ -1,3 +1,5 @@
+import type { AttentionDeckFilter } from "@t3tools/client-runtime/state/attention-deck";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
@@ -266,7 +268,9 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   NativeChildWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadGroupEdit: ThreadGroup;
-  Cards: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | undefined;
+  Cards:
+    | { readonly scope?: ScopedThreadRef; readonly filter?: AttentionDeckFilter | undefined }
+    | undefined;
   ThreadArrangement: undefined;
   /** apps/mobile's composer `/usage`: the limits behind the thread's current provider. */
   /** A linked environment's thread, read-only through `viaEnvironmentId`'s link. */

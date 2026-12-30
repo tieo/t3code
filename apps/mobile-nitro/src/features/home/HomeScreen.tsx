@@ -1,6 +1,7 @@
+import { attentionDeckFilter } from "@t3tools/client-runtime/state/attention-deck";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
-import { cardsCountAtom } from "../../state/attention-deck.ts";
+import { cardsCountAtom, cardsFilteredCountAtom } from "../../state/attention-deck.ts";
 import {
   hostFilterAdmits,
   hostFilterOptions,
@@ -687,7 +688,6 @@ function ChatsContent() {
       : steadyNavigationThreadShellsAtom,
     focused,
   );
-  const cardsCount = useAtomValueWhileVisible(cardsCountAtom, focused || inSidebar);
   const launching = useAtomValueWhileVisible(launchingChatsAtom, focused);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
   const activeDraftKey = useAtomValue(newChatDraftAtom, (draft) =>
@@ -815,6 +815,15 @@ function ChatsContent() {
   const shownProjectKeysKey = shownProjectScopes?.map((scope) => scope.key).join(",") ?? "all";
   const scopedEnvironmentIds = shownEnvironmentIds;
   const scopedProjectRefs = projectRefs;
+  const cardsFilter = useMemo(
+    () => attentionDeckFilter(scopedEnvironmentIds, scopedProjectRefs),
+    [scopedEnvironmentIds, scopedProjectRefs],
+  );
+  const countAtom = useMemo(
+    () => (cardsFilter ? cardsFilteredCountAtom(cardsFilter) : cardsCountAtom),
+    [cardsFilter],
+  );
+  const cardsCount = useAtomValueWhileVisible(countAtom, focused || inSidebar);
   const saveFilters = useCallback(
     (patch: Partial<typeof savedFilters>) =>
       void savePreferences({
@@ -2112,7 +2121,7 @@ function ChatsContent() {
             },
           ],
           onSelect: (id) => {
-            if (id === "cards") stackNavigation.push("Cards", undefined);
+            if (id === "cards") stackNavigation.push("Cards", { filter: cardsFilter });
           },
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}

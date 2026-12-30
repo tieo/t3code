@@ -1,4 +1,7 @@
 import { cardsDeckAtom } from "~/state/attention-deck";
+import { ProjectFavicon, ThreadGroupIcon } from "../ProjectFavicon";
+import { openFileLinkFromChat } from "../files/FilePreviewDialog";
+import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { GuestPendingMessages } from "./GuestShareControls";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -9,6 +12,7 @@ import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   type AttentionCard,
   type AttentionDeck,
+  type AttentionDeckFilter,
   attentionCardPreview,
   attentionCardLabel,
   cardKinds,
@@ -16,7 +20,6 @@ import {
   createAttentionBodyAtom,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { nextMissingQuestion } from "@t3tools/client-runtime/state/pending-user-input";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -28,8 +31,6 @@ import { useGT, useMessages } from "gt-react";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
-  ArrowRightIcon,
-  ArrowUpIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CircleCheckIcon,
@@ -83,7 +84,7 @@ import { ChatComposer, type ChatComposerHandle } from "./ChatComposer";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import type { ComposerPromptHistory } from "./composerPromptHistory";
-import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
+import { ComposerSurface } from "./ComposerSurface";
 import { ApprovalCard } from "./TimelinePendingApprovalRow";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
@@ -114,12 +115,14 @@ const rowIcons = {
 
 export default function AttentionDeckDialog({
   scope,
+  filter,
   onClose,
 }: {
   scope?: ScopedThreadRef;
+  filter?: AttentionDeckFilter | undefined;
   onClose: () => void;
 }) {
-  const deck = useAtomValue(cardsDeckAtom(scope));
+  const deck = useAtomValue(cardsDeckAtom(scope, filter));
   return <AttentionDeckView deck={deck} onClose={onClose} />;
 }
 
@@ -134,6 +137,9 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
   const [previous, setPrevious] = useState(deck);
   const [now] = useState(() => new Date().toISOString());
   const { card, items, index, snoozedCount } = attentionPage(deck, selected, snoozed, previous);
+  const project = useProject(
+    card ? scopeProjectRef(card.environmentId, card.thread.projectId) : null,
+  );
   if (card && !deck.loading && card.key !== selected) setSelected(card.key);
   if (deck !== previous && !deck.loading) setPrevious(deck);
   const allowed = useEnvironmentScope(card?.environmentId ?? null, AuthOrchestrationOperateScope);
@@ -162,6 +168,17 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
       params: buildThreadRouteParams(card),
     });
   };
+  const openCardFile = (
+    ref: ScopedThreadRef,
+    path: string,
+    line: number | undefined,
+    directory?: boolean,
+  ) => {
+    onClose();
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }).then(
+      () => openFileLinkFromChat(ref, path, line, directory),
+    );
+  };
   const m = useMessages();
   return (
     <Dialog
@@ -185,15 +202,32 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
           <div className="min-w-0 flex-1">
             {card ? (
               <DialogTitle>
-                <button
-                  type="button"
-                  className="block max-w-full truncate text-start hover:underline"
-                  dir="auto"
-                  aria-label={`${gt`Open thread`} ${card.title}`}
-                  onClick={openCurrentThread}
-                >
-                  {card.title}
-                </button>
+                <span className="flex min-w-0 items-center gap-2">
+                  {card.thread.group ? (
+                    <ThreadGroupIcon icon={card.thread.group.icon} className="size-4 shrink-0" />
+                  ) : project ? (
+                    <ProjectFavicon project={project} className="size-4 shrink-0" />
+                  ) : null}
+                  <span className="min-w-0">
+                    <button
+                      type="button"
+                      className="block max-w-full truncate text-start hover:underline"
+                      dir="auto"
+                      aria-label={`${gt`Open thread`} ${card.title}`}
+                      onClick={openCurrentThread}
+                    >
+                      {card.title}
+                    </button>
+                    {project ? (
+                      <span
+                        className="block truncate text-xs font-normal text-muted-foreground"
+                        dir="auto"
+                      >
+                        {project.title}
+                      </span>
+                    ) : null}
+                  </span>
+                </span>
               </DialogTitle>
             ) : (
               <DialogTitle>{gt`Cards`}</DialogTitle>
@@ -379,22 +413,24 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
           </nav>
           <div className={cn("flex min-w-0 flex-1 flex-col", list && "max-lg:hidden")}>
             {card ? (
-              <CardDetail
-                key={card.key}
-                card={card}
-                next={(n) =>
-                  choose(
-                    items.find(
-                      (item) =>
-                        item.threadId === card.threadId &&
-                        item.environmentId === card.environmentId &&
-                        item.kind === "question" &&
-                        item.requestId === card.requestId &&
-                        item.questionIndex === n,
-                    ),
-                  )
-                }
-              />
+              <FileLinkOpenerContext value={openCardFile}>
+                <CardDetail
+                  key={card.key}
+                  card={card}
+                  next={(n) =>
+                    choose(
+                      items.find(
+                        (item) =>
+                          item.threadId === card.threadId &&
+                          item.environmentId === card.environmentId &&
+                          item.kind === "question" &&
+                          item.requestId === card.requestId &&
+                          item.questionIndex === n,
+                      ),
+                    )
+                  }
+                />
+              </FileLinkOpenerContext>
             ) : (
               <div className="m-auto text-muted-foreground">
                 {deck.loading ? gt`Loading…` : gt`All caught up`}
@@ -483,9 +519,6 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
     questionIndex,
   });
   const question = input?.questions[questionIndex];
-  const missing = input
-    ? nextMissingQuestion(input.questions, draft.activePendingDraftAnswers, questionIndex)
-    : null;
   const disabled = !allowed || activePendingIsResponding;
   const reportSendError = (error: unknown) => {
     toastManager.add({
@@ -637,70 +670,7 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
           )}
         </div>
       </div>
-      {card.guest ? null : question ? (
-        <div className="px-3 pb-3 pt-2 sm:px-6">
-          <ComposerSurface.Shell>
-            <ComposerSurface.Host>
-              <div className={composerMainSurfaceClassName("flex items-end gap-2 px-2 py-1.5")}>
-                {question.allowCustomAnswer !== false ? (
-                  <textarea
-                    rows={1}
-                    className="max-h-36 min-h-9 w-full flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-50"
-                    placeholder={gt`Your answer`}
-                    aria-label={gt`Your answer`}
-                    disabled={disabled}
-                    value={draft.activePendingProgress?.customAnswer ?? ""}
-                    onChange={(event) =>
-                      handlers.onChangeActivePendingUserInputCustomAnswer(
-                        question.id,
-                        event.target.value,
-                      )
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                        return;
-                      const blocked =
-                        disabled ||
-                        missing === questionIndex ||
-                        (!draft.activePendingResolvedAnswers && missing === null);
-                      if (blocked) return;
-                      event.preventDefault();
-                      handlers.onAdvanceActivePendingUserInput();
-                    }}
-                  />
-                ) : (
-                  <div className="flex-1" />
-                )}
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        aria-label={missing === null ? gt`Submit answers` : gt`Next question`}
-                        disabled={
-                          disabled ||
-                          missing === questionIndex ||
-                          (!draft.activePendingResolvedAnswers && missing === null)
-                        }
-                        onClick={handlers.onAdvanceActivePendingUserInput}
-                      />
-                    }
-                  >
-                    {missing === null ? (
-                      <ArrowUpIcon className="size-4" aria-hidden="true" />
-                    ) : (
-                      <ArrowRightIcon className="size-4" aria-hidden="true" />
-                    )}
-                  </TooltipTrigger>
-                  <TooltipPopup>
-                    {missing === null ? gt`Submit answers` : gt`Next question`}
-                  </TooltipPopup>
-                </Tooltip>
-              </div>
-            </ComposerSurface.Host>
-          </ComposerSurface.Shell>
-        </div>
-      ) : (
+      {card.guest ? null : (
         <div className="px-3 pb-3 pt-2 sm:px-6">
           <ComposerSurface.Shell>
             <ComposerSurface.Host>
@@ -741,7 +711,8 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
                 activePendingApproval={null}
                 pendingApprovals={[]}
                 onHeldRequestIdsChange={NOOP}
-                pendingUserInputs={[]}
+                pendingUserInputs={question && input ? [input] : []}
+                pendingUserInputDeckIndex={question ? questionIndex : undefined}
                 activePendingIsResponding={activePendingIsResponding}
                 respondingRequestIds={handlers.respondingRequestIds}
                 runtimeMode={draftRuntimeMode ?? thread.runtimeMode}
@@ -776,7 +747,7 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
                 editingQueuedAttachments={null}
                 onRemoveEditingQueuedAttachment={NOOP}
                 onCompactContext={NOOP}
-                onSend={() => void send()}
+                onSend={question ? handlers.onAdvanceActivePendingUserInput : () => void send()}
                 onSteerNextQueuedMessage={RETURN_FALSE}
                 threadOwesWork={RETURN_FALSE}
                 onResume={NOOP}
@@ -784,8 +755,10 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
                 onSelectActivePendingUserInputOption={RETURN_FALSE}
                 onAdvanceActivePendingUserInput={NOOP}
                 onDismissActivePendingUserInput={NOOP}
-                onPreviousActivePendingUserInputQuestion={NOOP}
-                onChangeActivePendingUserInputCustomAnswer={NOOP}
+                onPreviousActivePendingUserInputQuestion={() => next(questionIndex - 1)}
+                onChangeActivePendingUserInputCustomAnswer={
+                  handlers.onChangeActivePendingUserInputCustomAnswer
+                }
                 onProviderModelSelect={(instanceId, model) => {
                   useComposerDraftStore
                     .getState()

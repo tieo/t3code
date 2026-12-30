@@ -1,3 +1,4 @@
+import type { AttentionDeckFilter } from "@t3tools/client-runtime/state/attention-deck";
 import { AttentionDeckButton } from "../chat/AttentionDeckButton";
 import { useGT } from "gt-react";
 import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
@@ -23,6 +24,7 @@ import {
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;
   projectScope: ReactNode;
+  cardsFilter?: AttentionDeckFilter | undefined;
   onNewThread: (event: ReactMouseEvent) => void;
   newThreadDisabled: boolean;
   newThreadShortcutLabel: string | null | undefined;
@@ -42,6 +44,7 @@ export interface SidebarThreadHeaderProps {
 export function SidebarThreadHeader({
   hasProjects,
   projectScope,
+  cardsFilter,
   onNewThread,
   newThreadDisabled,
   newThreadShortcutLabel,
@@ -90,7 +93,7 @@ export function SidebarThreadHeader({
       </div>
       <div className="flex shrink-0 items-center">
         {hasProjects ? projectScope : null}
-        <AttentionDeckButton />
+        <AttentionDeckButton filter={cardsFilter} />
         <SidebarHeaderIconButton
           label={gt`New thread`}
           tooltip={

@@ -96,9 +96,11 @@ export function openFileLinkFromChat(
   threadRef: ScopedThreadRef,
   relativePath: string,
   line: number | undefined,
+  directory = false,
 ): void {
   const panels = useRightPanelStore.getState();
   if (
+    directory ||
     getClientSettings().fileLinkOpenTarget === "panel" ||
     relativePath === "." ||
     /[\\/]$/.test(relativePath)
