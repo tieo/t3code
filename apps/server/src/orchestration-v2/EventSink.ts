@@ -57,6 +57,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { makeStreamingTextLinker } from "./streamingText.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -495,6 +496,7 @@ const layerBase: Layer.Layer<
         ),
       );
     });
+    const linkStreamingText = makeStreamingTextLinker();
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -510,6 +512,9 @@ const layerBase: Layer.Layer<
             ) {
               queuedMessageIntake.observe(events.map((stored) => stored.event));
             }
+            // Links hold on to text, so a thread nobody is subscribed to gets none.
+            for (const { event } of events)
+              if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
           }),
         ),
         Effect.andThen(reportFailures(events)),
