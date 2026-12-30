@@ -1696,11 +1696,13 @@ describe("delegated limit recovery sweep", () => {
     const cases = [
       {
         text: "The repository patch pilot is ready for its first submission. The [contributor guide](/repo/CONTRIBUTING.md) and [review workflow](/repo/research/review.md) are in the repository. The candidate rebuilt all 12 articles. Two published articles were replayed through the checker. The other ten still need editorial review.",
-        summary: "The chosen repository patch pilot is ready for review. The real-store candidate rebuilt 12 articles and replayed two published articles.",
+        summary:
+          "The chosen repository patch pilot is ready for review on master. The real-store candidate rebuilt 12 articles and replayed two published articles.",
       },
       {
         text: "The four extractions are complete. The [source-linked synthesis](/repo/workflow-extraction.md) records the historical decisions, pilots, failures and open questions. Two archives remain unavailable.",
-        summary: "Completed and reconciled the workflow extractions. The source-linked synthesis is ready for discussion.",
+        summary:
+          "Completed and reconciled the workflow extractions. The source-linked synthesis is ready for discussion, with separate evidence for state and event behavior.",
       },
     ];
     const evidence = { runId, human: false, hasHumanParticipation: true, hasOutput: false };
