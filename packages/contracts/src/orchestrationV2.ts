@@ -4657,12 +4657,21 @@ export const OrchestrationV2Command = Schema.Union([
     modelSelection: ModelSelection,
     /** Refused unless the idle thread still holds this selection, so a pick made since stands. */
     expectedModelSelection: Schema.optional(ModelSelection),
+    externalRecovery: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("queued-run.recover-external"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    expectedModelSelection: ModelSelection,
+    modelSelection: ModelSelection,
+  }),
   // The usage-limit worker's plan for a thread no seat can take now.
   Schema.Struct({
     type: Schema.Literal("thread.limit-continuation.set"),

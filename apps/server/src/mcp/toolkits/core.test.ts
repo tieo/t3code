@@ -1251,6 +1251,16 @@ it.effect("a read-only client reads threads and is refused every write before it
       threadId: otherThreadId,
     });
     expect(declaredFailure(pinned)).toMatchObject({ code: "capability_denied" });
+    const recovery = yield* call("t3_thread_move_seat", {
+      threadId: otherThreadId,
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      queueRecovery: {
+        clientRequestId: "read-only-recovery",
+        runId: "usage-limited-run",
+        expectedModelSelection: { instanceId: "codex", model: "gpt-5" },
+      },
+    });
+    expect(declaredFailure(recovery)).toMatchObject({ code: "capability_denied" });
     expect(dispatched).toEqual([]);
 
     const configure = yield* call("t3_thread_configure", {

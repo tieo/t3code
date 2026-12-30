@@ -374,7 +374,7 @@ export function pickBySeatRoom<
  * Seats of `group` that may run `entry`, with their room. A seat that has not listed its models
  * yet takes the entry's model as named.
  */
-function chainSeatCandidates(
+export function chainSeatCandidates(
   entry: ModelChainEntry,
   providers: readonly ServerProvider[],
   now: number,

@@ -1,7 +1,8 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
-  type CommandId,
+  CommandId,
   type RuntimeRequestId,
   type RunId,
   ThreadId,
@@ -242,6 +243,21 @@ const required = <A>(value: A | undefined, name: string) =>
         }),
       )
     : Effect.succeed(value);
+const checkModelPick = Effect.fn("thread.checkModelPick")(function* (
+  current: ModelSelection,
+  modelSelection: ModelSelection,
+) {
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  yield* refuseAgentModePick({
+    callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
+    picked: modelSelection.options,
+    descriptors: providerOptionDescriptors(
+      providers.find((provider) => provider.instanceId === modelSelection.instanceId),
+    ),
+    held: current.instanceId === modelSelection.instanceId ? current.options : undefined,
+  });
+});
+
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
@@ -373,6 +389,83 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           return { sequence: result.sequence, targetThreadId };
         }),
     ),
+  ),
+  t3_thread_move_seat: writesThread((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (
+        scope.thread !== undefined ||
+        scope.client === undefined ||
+        scope.client.linked === true
+      ) {
+        return yield* unavailable();
+      }
+      const {
+        threads,
+        projection: { thread },
+      } = yield* readThread(input.threadId);
+      if (input.queueRecovery !== undefined) {
+        if (input.fromInstanceId !== undefined) return yield* unavailable();
+        const { runId, expectedModelSelection, clientRequestId } = input.queueRecovery;
+        yield* checkModelPick(expectedModelSelection, input.modelSelection);
+        const result = yield* threads
+          .dispatch({
+            type: "queued-run.recover-external",
+            threadId: thread.id,
+            runId,
+            commandId: CommandId.make(
+              `command:external-queue-recovery:${thread.id.length}:${thread.id}:${clientRequestId}`,
+            ),
+            expectedModelSelection,
+            modelSelection: input.modelSelection,
+          })
+          .pipe(Effect.mapError(dispatchFailure));
+        const started = result.storedEvents.find(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === runId &&
+            event.payload.status === "starting" &&
+            modelSelectionsEqual(event.payload.modelSelection, input.modelSelection),
+        )?.event;
+        if (started?.type !== "run.updated") {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The queue start receipt is missing.",
+          });
+        }
+        return {
+          sequence: result.sequence,
+          recovery: {
+            runId,
+            messageId: started.payload.userMessageId,
+            modelSelection: started.payload.modelSelection,
+            replayed: result.replayed === true,
+          },
+        };
+      }
+      if (
+        thread.modelSelection.instanceId !== input.fromInstanceId ||
+        input.modelSelection.instanceId === input.fromInstanceId ||
+        thread.pendingModelSelection != null
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The seat move no longer applies.",
+        });
+      }
+      yield* checkModelPick(thread.modelSelection, input.modelSelection);
+      const result = yield* threads
+        .dispatch({
+          type: "provider.switch",
+          threadId: thread.id,
+          commandId: yield* newCommandId(),
+          modelSelection: input.modelSelection,
+          expectedModelSelection: thread.modelSelection,
+          externalRecovery: true,
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
   ),
   t3_thread_configure: McpToolAccess.either(
     (input) => input.modelSelection === undefined && input.compactWindowTokens === undefined,

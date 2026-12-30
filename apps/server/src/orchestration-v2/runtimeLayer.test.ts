@@ -6878,100 +6878,100 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   // state:agent.session=running,queued
-  it.effect("recovers a stranded transient provider failure once and leaves backlog threads alone", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const failAtProvider = Effect.fn(function* (threadId: ThreadId, runId: RunId) {
-        const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
-          (candidate) => candidate.id === runId,
-        )!;
-        const now = yield* DateTime.now;
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make(`${runId}:stranded-error`),
-              type: "turn-item.updated",
-              threadId,
-              runId,
-              nodeId: run.rootNodeId!,
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
-              payload: {
-                id: TurnItemId.make(`${runId}:stranded-error`),
-                type: "error",
+  it.effect(
+    "recovers a stranded transient provider failure once and leaves backlog threads alone",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const failAtProvider = Effect.fn(function* (threadId: ThreadId, runId: RunId) {
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (candidate) => candidate.id === runId,
+          )!;
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${runId}:stranded-error`),
+                type: "turn-item.updated",
                 threadId,
                 runId,
-                nodeId: run.rootNodeId,
-                providerThreadId: run.providerThreadId,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: run.ordinal * 100 + 50,
-                status: "failed",
-                title: "Provider failure",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-                failure: {
-                  class: "provider_error",
-                  message: "The provider stream ended without a terminal event.",
-                  code: "responseStreamDisconnected",
-                  retryable: null,
+                nodeId: run.rootNodeId!,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`${runId}:stranded-error`),
+                  type: "error",
+                  threadId,
+                  runId,
+                  nodeId: run.rootNodeId,
+                  providerThreadId: run.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: run.ordinal * 100 + 50,
+                  status: "failed",
+                  title: "Provider failure",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  failure: {
+                    class: "provider_error",
+                    message: "The provider stream ended without a terminal event.",
+                    code: "responseStreamDisconnected",
+                    retryable: null,
+                  },
                 },
               },
-            },
-            {
-              id: EventId.make(`${runId}:stranded-failed`),
-              type: "run.updated",
-              threadId,
-              runId,
-              occurredAt: now,
-              payload: { ...run, status: "failed", startedAt: now, completedAt: now },
-            },
-          ],
+              {
+                id: EventId.make(`${runId}:stranded-failed`),
+                type: "run.updated",
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
         });
-      });
-      const createThread = (name: string) =>
-        orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`stranded-forward-${name}:create`),
-          threadId: ThreadId.make(`stranded-forward-${name}`),
-          projectId: ProjectId.make(`stranded-forward-${name}:project`),
-          title: "Stranded forward",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: process.cwd(),
-        });
-      const send = (threadId: ThreadId, key: string, queued: boolean) =>
-        orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:message:${key}`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:message:${key}`),
-          text: `Message ${key}`,
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
-        });
+        const createThread = (name: string) =>
+          orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`stranded-forward-${name}:create`),
+            threadId: ThreadId.make(`stranded-forward-${name}`),
+            projectId: ProjectId.make(`stranded-forward-${name}:project`),
+            title: "Stranded forward",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: process.cwd(),
+          });
+        const send = (threadId: ThreadId, key: string, queued: boolean) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:message:${key}`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:${key}`),
+            text: `Message ${key}`,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
+          });
 
-      // Stranded: one turn, nothing queued behind it. It gets exactly one recovery run.
-      const strandedId = ThreadId.make("stranded-forward-stranded");
-      yield* createThread("stranded");
-      yield* send(strandedId, "only", false);
-      const stranded = yield* orchestrator.getThreadProjection(strandedId);
-      const strandedRun = stranded.runs.find((run) => run.status === "starting")!;
-      const recoveryIds = yield* Queue.unbounded<RunId>();
-      const afterSequence = yield* orchestrator.getThreadEventSequence(strandedId);
-      yield* eventSink
-        .stream({ threadId: strandedId, afterSequence })
-        .pipe(
+        // Stranded: one turn, nothing queued behind it. It gets exactly one recovery run.
+        const strandedId = ThreadId.make("stranded-forward-stranded");
+        yield* createThread("stranded");
+        yield* send(strandedId, "only", false);
+        const stranded = yield* orchestrator.getThreadProjection(strandedId);
+        const strandedRun = stranded.runs.find((run) => run.status === "starting")!;
+        const recoveryIds = yield* Queue.unbounded<RunId>();
+        const afterSequence = yield* orchestrator.getThreadEventSequence(strandedId);
+        yield* eventSink.stream({ threadId: strandedId, afterSequence }).pipe(
           Stream.runForEach((stored) =>
             stored.event.type === "run.created" &&
             stored.event.payload.manualContinuationOfRunId !== undefined
@@ -6980,46 +6980,44 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ),
           Effect.forkScoped,
         );
-      yield* Effect.yieldNow;
-      yield* failAtProvider(strandedId, strandedRun.id);
-      const recoveryRunId = yield* Queue.take(recoveryIds);
-      const afterRecovery = yield* orchestrator.getThreadProjection(strandedId);
-      assert.equal(
-        afterRecovery.runs.find((run) => run.id === recoveryRunId)?.manualContinuationOfRunId,
-        strandedRun.id,
-      );
-      // The recovery run failing the same way spends the one automatic recovery. A
-      // follow-up dispatch on the same thread serializes behind the settle reaction, so
-      // the projection afterwards proves no second recovery was dispatched.
-      yield* failAtProvider(strandedId, recoveryRunId);
-      yield* send(strandedId, "after", false);
-      const afterSecondFailure = yield* orchestrator.getThreadProjection(strandedId);
-      assert.isFalse(
-        afterSecondFailure.runs.some(
-          (run) => run.manualContinuationOfRunId === recoveryRunId,
-        ),
-      );
+        yield* Effect.yieldNow;
+        yield* failAtProvider(strandedId, strandedRun.id);
+        const recoveryRunId = yield* Queue.take(recoveryIds);
+        const afterRecovery = yield* orchestrator.getThreadProjection(strandedId);
+        assert.equal(
+          afterRecovery.runs.find((run) => run.id === recoveryRunId)?.manualContinuationOfRunId,
+          strandedRun.id,
+        );
+        // The recovery run failing the same way spends the one automatic recovery. A
+        // follow-up dispatch on the same thread serializes behind the settle reaction, so
+        // the projection afterwards proves no second recovery was dispatched.
+        yield* failAtProvider(strandedId, recoveryRunId);
+        yield* send(strandedId, "after", false);
+        const afterSecondFailure = yield* orchestrator.getThreadProjection(strandedId);
+        assert.isFalse(
+          afterSecondFailure.runs.some((run) => run.manualContinuationOfRunId === recoveryRunId),
+        );
 
-      // Backlog: a queued run behind the failure already has its failure-retry waker.
-      const backlogId = ThreadId.make("stranded-forward-backlog");
-      yield* createThread("backlog");
-      yield* send(backlogId, "first", false);
-      yield* send(backlogId, "second", true);
-      const backlog = yield* orchestrator.getThreadProjection(backlogId);
-      const backlogFirst = backlog.runs.find(
-        (run) => run.userMessageId === MessageId.make(`${backlogId}:message:first`),
-      )!;
-      yield* failAtProvider(backlogId, backlogFirst.id);
-      yield* send(backlogId, "third", true);
-      const afterBacklog = yield* orchestrator.getThreadProjection(backlogId);
-      assert.equal(afterBacklog.runs.length, 3);
-      assert.isTrue(
-        afterBacklog.runs.some((run) => run.id === backlogFirst.id && run.status === "failed"),
-      );
-      assert.isFalse(
-        afterBacklog.runs.some((run) => run.manualContinuationOfRunId === backlogFirst.id),
-      );
-    }),
+        // Backlog: a queued run behind the failure already has its failure-retry waker.
+        const backlogId = ThreadId.make("stranded-forward-backlog");
+        yield* createThread("backlog");
+        yield* send(backlogId, "first", false);
+        yield* send(backlogId, "second", true);
+        const backlog = yield* orchestrator.getThreadProjection(backlogId);
+        const backlogFirst = backlog.runs.find(
+          (run) => run.userMessageId === MessageId.make(`${backlogId}:message:first`),
+        )!;
+        yield* failAtProvider(backlogId, backlogFirst.id);
+        yield* send(backlogId, "third", true);
+        const afterBacklog = yield* orchestrator.getThreadProjection(backlogId);
+        assert.equal(afterBacklog.runs.length, 3);
+        assert.isTrue(
+          afterBacklog.runs.some((run) => run.id === backlogFirst.id && run.status === "failed"),
+        );
+        assert.isFalse(
+          afterBacklog.runs.some((run) => run.manualContinuationOfRunId === backlogFirst.id),
+        );
+      }),
   );
 
   it.effect("a breaker-held human follow-up keeps one job receipt across restart", () =>
@@ -10174,6 +10172,41 @@ const spentSeats = new Set<string>();
 const layerSeatReadingsTest = layerTest.pipe(
   Layer.provide(
     Layer.succeed(SeatUsageReadings.SeatUsageReadings, {
+      recoveryProviders: (nowMs) => {
+        const checkedAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+        return Effect.succeed([
+          {
+            instanceId: alternateInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt,
+            models: ["gpt-5.5", "gpt-5.6", "unknown-room"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              capabilities: null,
+            })),
+            slashCommands: [],
+            skills: [],
+            usageLimits: {
+              checkedAt,
+              windows: [
+                {
+                  id: "session",
+                  label: "Session",
+                  usedPercent: 20,
+                  kind: "session",
+                  modelIds: ["gpt-5.5", "gpt-5.6"],
+                },
+              ],
+            },
+          } satisfies ServerProvider,
+        ]);
+      },
       spent: (instanceId, model) => Effect.sync(() => spentSeats.has(`${instanceId}/${model}`)),
       sharesQuota: (instanceId, limitedModel, model) =>
         Effect.succeed(
@@ -10203,6 +10236,7 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
     name: string,
     extra: ReadonlyArray<readonly [string, ModelSelection, ModelSelection?]> = [],
     pickWhileRunning?: ModelSelection,
+    followsThread = false,
   ) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -10224,7 +10258,7 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       });
       const send = (
         message: string,
-        selection: ModelSelection,
+        selection: ModelSelection | undefined,
         type: "start_immediately" | "queue_after_active",
         basis?: ModelSelection,
       ) =>
@@ -10237,12 +10271,12 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
           attachments: [],
           createdBy: "user",
           creationSource: "web",
-          modelSelection: selection,
+          ...(selection === undefined ? {} : { modelSelection: selection }),
           ...(basis === undefined ? {} : { modelPickBasis: basis }),
           dispatchMode: { type },
         });
       yield* send("limited", modelSelection, "start_immediately");
-      yield* send("queued", modelSelection, "queue_after_active");
+      yield* send("queued", followsThread ? undefined : modelSelection, "queue_after_active");
       for (const [message, selection, basis] of extra) {
         yield* send(message, selection, "queue_after_active", basis);
       }
@@ -10316,6 +10350,253 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       }
       return { orchestrator, eventSink, threadId, queuedRun, send };
     });
+
+  const firstRecoveryEntry = {
+    driver: ProviderDriverKind.make("codex"),
+    instanceId: alternateInstanceId,
+    model: switchedSelection.model,
+  };
+  const laterRecoveryEntry = { ...firstRecoveryEntry, model: "gpt-5.6" };
+
+  const setExternalRecoveryPolicy = Effect.fnUntraced(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const previous = yield* settings.getSettings;
+    yield* Effect.addFinalizer(() =>
+      settings
+        .updateSettings({
+          providerRecoveryOwner: previous.providerRecoveryOwner,
+          continueLimitedThreadsDownModelChain: previous.continueLimitedThreadsDownModelChain,
+          modelChain: previous.modelChain,
+          providerInstances: previous.providerInstances,
+          projectSettingsOverrides: previous.projectSettingsOverrides,
+        })
+        .pipe(Effect.ignore),
+    );
+    yield* settings.updateSettings({
+      providerRecoveryOwner: "external",
+      continueLimitedThreadsDownModelChain: true,
+      providerInstances: {
+        ...previous.providerInstances,
+        [modelSelection.instanceId]: { driver: "codex", enabled: true, seatGroup: "personal" },
+        [alternateInstanceId]: { driver: "codex", enabled: true, seatGroup: "personal" },
+      },
+      modelChain: [firstRecoveryEntry, laterRecoveryEntry],
+    });
+    return settings;
+  });
+
+  // state:externalQueueRecovery=eligible-head,held-or-stale-head
+  it.effect("external queue recovery starts the same head once and keeps the remaining queue", () =>
+    Effect.gen(function* () {
+      yield* setExternalRecoveryPolicy();
+      const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue(
+        "external-recovery",
+        [["later", modelSelection]],
+        undefined,
+        true,
+      );
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const before = (yield* queuedRun())!;
+      const command = {
+        type: "queued-run.recover-external",
+        commandId: CommandId.make(`${threadId}:recover`),
+        threadId,
+        runId: before.id,
+        expectedModelSelection: modelSelection,
+        modelSelection: switchedSelection,
+      } as const;
+      const competing = { ...command, commandId: CommandId.make(`${threadId}:competing`) };
+      const outcomes = yield* Effect.all(
+        [
+          orchestrator.dispatch(command).pipe(Effect.result),
+          orchestrator.dispatch(competing).pipe(Effect.result),
+        ],
+        { concurrency: 2 },
+      );
+      assert.equal(outcomes.filter(Result.isSuccess).length, 1);
+      const accepted = Result.isSuccess(outcomes[0]) ? command : competing;
+      const rejected = accepted === command ? competing : command;
+      const replay = yield* orchestrator.dispatch(accepted);
+      assert.isTrue(replay.replayed);
+      const started = (yield* queuedRun())!;
+      assert.equal(started.status, "starting");
+      assert.equal(started.id, before.id);
+      assert.equal(started.userMessageId, before.userMessageId);
+      assert.deepEqual(started.modelSelection, switchedSelection);
+      const later = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:later`),
+      );
+      assert.equal(later?.status, "queued");
+      assert.equal(later?.queueHoldReason, "usageLimit");
+      assert.deepEqual(later?.modelSelection, modelSelection);
+      const starts = (yield* outbox.listByCommandId(accepted.commandId)).filter(
+        ({ request }) => request.type === "provider-turn.start",
+      );
+      assert.deepEqual(
+        starts.map(({ request }) => request),
+        [{ type: "provider-turn.start", runId: before.id, fromQueue: true }],
+      );
+      assert.deepEqual(yield* outbox.listByCommandId(rejected.commandId), []);
+    }),
+  );
+
+  it.effect(
+    "external queue recovery refuses stale state, user holds, and unauthorized targets",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* setExternalRecoveryPolicy();
+        const { orchestrator, eventSink, threadId, queuedRun } = yield* limitedWithQueue(
+          "external-recovery-refused",
+          [["later", modelSelection]],
+          undefined,
+          true,
+        );
+        const head = (yield* queuedRun())!;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const refuse = (
+          name: string,
+          patch: {
+            runId?: RunId;
+            expectedModelSelection?: ModelSelection;
+            modelSelection?: ModelSelection;
+          } = {},
+        ) =>
+          Effect.gen(function* () {
+            const commandId = CommandId.make(`${threadId}:${name}`);
+            const result = yield* orchestrator
+              .dispatch({
+                type: "queued-run.recover-external",
+                commandId,
+                threadId,
+                runId: head.id,
+                expectedModelSelection: modelSelection,
+                modelSelection: switchedSelection,
+                ...patch,
+              })
+              .pipe(Effect.result);
+            assert.isTrue(Result.isFailure(result), name);
+            assert.deepEqual(yield* outbox.listByCommandId(commandId), [], name);
+            assert.equal((yield* queuedRun())?.status, "queued", name);
+          });
+        const later = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:later`),
+        )!;
+        yield* refuse("head-changed", { runId: later.id });
+        yield* refuse("stale-selection", { expectedModelSelection: switchedSelection });
+        yield* refuse("wrong-order", {
+          modelSelection: { ...switchedSelection, model: laterRecoveryEntry.model },
+        });
+        yield* refuse("unlisted", { modelSelection: { ...switchedSelection, model: "unlisted" } });
+        yield* settings.updateSettings({ providerRecoveryOwner: "t3" });
+        yield* refuse("wrong-owner");
+        yield* settings.updateSettings({
+          providerRecoveryOwner: "external",
+          continueLimitedThreadsDownModelChain: false,
+        });
+        yield* refuse("chain-disabled");
+        yield* settings.updateSettings({
+          continueLimitedThreadsDownModelChain: true,
+          modelChain: [],
+        });
+        yield* refuse("empty-chain");
+        yield* settings.updateSettings({
+          modelChain: [{ ...firstRecoveryEntry, model: "unknown-room" }],
+        });
+        yield* refuse("unknown-room", {
+          modelSelection: { ...switchedSelection, model: "unknown-room" },
+        });
+        const original = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        yield* settings.updateSettings({
+          modelChain: [firstRecoveryEntry, laterRecoveryEntry],
+          projectSettingsOverrides: {
+            [original.projectId]: {
+              providerInstances: { [alternateInstanceId]: { enabled: false } },
+            },
+          },
+        });
+        yield* refuse("project-disabled");
+        yield* settings.updateSettings({
+          projectSettingsOverrides: { [original.projectId]: null },
+        });
+        const now = yield* DateTime.now;
+        const updateThread = (key: string, patch: Partial<typeof original>) =>
+          eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${key}`),
+                type: "thread.metadata-updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...original, ...patch },
+              },
+            ],
+          });
+        yield* updateThread("pending", { pendingModelSelection: switchedSelection });
+        yield* refuse("pending-selection");
+        yield* updateThread("pin", { pinnedAt: now });
+        yield* refuse("pinned");
+        yield* updateThread("snooze", { snoozedUntil: DateTime.add(now, { hours: 1 }) });
+        yield* refuse("snoozed");
+        yield* updateThread("awake", {});
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const failed = runs.find((run) => run.status === "failed")!;
+        const updateRun = (key: string, payload: typeof failed) =>
+          eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${key}`),
+                type: "run.updated",
+                threadId,
+                runId: payload.id,
+                providerInstanceId: payload.providerInstanceId,
+                occurredAt: now,
+                payload,
+              },
+            ],
+          });
+        yield* updateRun("busy", { ...failed, status: "running", completedAt: null });
+        yield* refuse("active");
+        yield* updateRun("idle", failed);
+        yield* updateRun("stop-hold", { ...head, queueHoldReason: "stop" });
+        yield* refuse("stopped");
+      }),
+  );
+
+  it.effect(
+    "external queue recovery preserves an explicit queued pick and manual queue start",
+    () =>
+      Effect.gen(function* () {
+        yield* setExternalRecoveryPolicy();
+        const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue(
+          "external-recovery-explicit",
+          [["manual", switchedSelection]],
+        );
+        const original = (yield* queuedRun())!;
+        const refused = yield* orchestrator
+          .dispatch({
+            type: "queued-run.recover-external",
+            commandId: CommandId.make(`${threadId}:recover`),
+            threadId,
+            runId: original.id,
+            expectedModelSelection: modelSelection,
+            modelSelection: switchedSelection,
+          })
+          .pipe(Effect.result);
+        assert.isTrue(Result.isFailure(refused));
+        const manual = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:manual`),
+        )!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make(`${threadId}:manual-start`),
+          threadId,
+          runId: manual.id,
+        });
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(runs.find((run) => run.id === manual.id)?.status, "starting");
+        assert.equal((yield* queuedRun())?.status, "queued");
+      }),
+  );
 
   // Codeguard, 9 Dec: limited on one seat with runs queued for it, the thread was moved to
   // another seat, and the queue started back on the full seat or Send all was refused.

@@ -24,7 +24,7 @@ const REFRESH_BACKOFF_MS = 5 * 60_000;
  * Separate quota buckets (such as Antigravity's Gemini vs 3p Claude/GPT pools, or
  * model/provider-scoped windows that do not overlap `model`) stay independent.
  */
-function seatLimitAppliesToModel(
+export function seatLimitAppliesToModel(
   seat: Pick<ServerProvider, "driver" | "models" | "usageLimits">,
   limitedModel: string,
   model: string,
@@ -82,6 +82,7 @@ export function seatLimitReading(
 
 /** Reads a seat's usage readings for the orchestrator; without readings nothing reads as spent. */
 export class SeatUsageReadings extends Context.Reference<{
+  readonly recoveryProviders: (nowMs: number) => Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly spent: (instanceId: ProviderInstanceId, model: string) => Effect.Effect<boolean>;
   readonly sharesQuota: (
     instanceId: ProviderInstanceId,
@@ -101,6 +102,7 @@ export class SeatUsageReadings extends Context.Reference<{
   ) => Effect.Effect<{ readonly resetAt: string; readonly seatName: string } | undefined>;
 }>("t3/orchestration-v2/SeatUsageReadings", {
   defaultValue: () => ({
+    recoveryProviders: () => Effect.succeed([]),
     spent: () => Effect.succeed(false),
     sharesQuota: () => Effect.succeed(true),
     supersedes: () => Effect.succeed(false),
@@ -157,6 +159,9 @@ export const layer = Layer.effect(
         );
     });
     return {
+      recoveryProviders: Effect.fn("SeatUsageReadings.recoveryProviders")(function* (nowMs) {
+        return yield* hubPools.apply(yield* registry.getProviders, nowMs);
+      }),
       spent: Effect.fn("SeatUsageReadings.spent")(function* (instanceId, model) {
         const seat = yield* provider(instanceId);
         return (
