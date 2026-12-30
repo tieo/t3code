@@ -1691,6 +1691,39 @@ describe("delegated limit recovery sweep", () => {
   });
 
   // state:agent.session=idle,resumed
+  it("keeps a requested deliverable visible after an agent follow-up", () => {
+    const runId = RunId.make("delivery");
+    const cases = [
+      {
+        text: "The repository patch pilot is ready for its first submission. The [contributor guide](/repo/CONTRIBUTING.md) and [review workflow](/repo/research/review.md) are in the repository. The candidate rebuilt all 12 articles. Two published articles were replayed through the checker. The other ten still need editorial review.",
+        summary: "The chosen repository patch pilot is ready for review. The real-store candidate rebuilt 12 articles and replayed two published articles.",
+      },
+      {
+        text: "The four extractions are complete. The [source-linked synthesis](/repo/workflow-extraction.md) records the historical decisions, pilots, failures and open questions. Two archives remain unavailable.",
+        summary: "Completed and reconciled the workflow extractions. The source-linked synthesis is ready for discussion.",
+      },
+    ];
+    const evidence = { runId, human: false, hasHumanParticipation: true, hasOutput: false };
+    for (const { text, summary } of cases) {
+      const declaration = { runId, vote: "result" as const, summary };
+      expect(decideThreadAttention({ ...evidence, text, declaration }).kind).toBe("result");
+      expect(
+        decideThreadAttention({
+          ...evidence,
+          text,
+          declaration: { ...declaration, runId: RunId.make("earlier") },
+        }).kind,
+      ).toBe("unclassified");
+    }
+    expect(
+      decideThreadAttention({
+        ...evidence,
+        text: "The [build log](/repo/build.log) is available. The final review build is queued and validation is still pending.",
+        declaration: { runId, vote: "result", summary: "The report is ready for review." },
+      }).kind,
+    ).toBe("maybe");
+  });
+
   it("clears stale carried input/result on explicit nothing votes and requires structured asks", () => {
     const runId = RunId.make("run-140");
     const earlier = RunId.make("run-139");
