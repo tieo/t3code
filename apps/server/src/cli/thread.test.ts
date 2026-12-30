@@ -1046,6 +1046,19 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
     const withSession = provideToolSession((tool, args) => {
       if (tool === "t3_thread_move_seat") {
         calls.push({ tool, args });
+        if ("queueRecovery" in args) {
+          return Effect.succeed({
+            structuredContent: {
+              sequence: 6,
+              recovery: {
+                runId: "queued-run",
+                messageId: "queued-message",
+                modelSelection: { instanceId: "codex-other", model: "gpt-5.5" },
+                replayed: true,
+              },
+            },
+          });
+        }
         modelSelection = (args as { modelSelection: unknown }).modelSelection;
         return Effect.succeed({ structuredContent: { sequence: 5 } });
       }
@@ -1151,6 +1164,33 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
       },
       { threadId },
     ]);
+    const request = {
+      threadId,
+      modelSelection: { instanceId: "codex-other", model: "gpt-5.5" },
+      queueRecovery: {
+        runId: "queued-run",
+        expectedModelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        clientRequestId: "stable-recovery-id",
+      },
+    };
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "recover-queue",
+      "--request",
+      JSON.stringify(request),
+      "--base-dir",
+      baseDir,
+      "--json",
+    ]).pipe(withSession);
+    assert.deepStrictEqual(calls.slice(8), [{ tool: "t3_thread_move_seat", args: request }]);
+    assert.deepStrictEqual(JSON.parse(String((yield* TestConsole.logLines).at(-1))), {
+      sequence: 6,
+      recovery: {
+        runId: "queued-run",
+        messageId: "queued-message",
+        modelSelection: request.modelSelection,
+        replayed: true,
+      },
+    });
   }).pipe(
     Effect.scoped,
     Effect.provide(

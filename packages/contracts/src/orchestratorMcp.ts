@@ -123,6 +123,19 @@ export const OrchestratorMcpModelSelection = Schema.Any.check(
   Schema.makeFilter(() => true, { toJsonSchema: () => OrchestratorMcpModelSelectionJsonSchema }),
 ).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
 
+export const OrchestratorMcpQueueRecoveryRequest = Schema.Struct({
+  runId: RunId,
+  expectedModelSelection: OrchestratorMcpModelSelection,
+  clientRequestId: TrimmedNonEmptyString,
+});
+
+export const OrchestratorMcpQueueRecoveryReceipt = Schema.Struct({
+  runId: RunId,
+  messageId: MessageId,
+  modelSelection: ModelSelection,
+  replayed: Schema.Boolean,
+});
+
 export const OrchestratorMcpTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({
