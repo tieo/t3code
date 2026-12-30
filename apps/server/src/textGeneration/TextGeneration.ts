@@ -73,6 +73,9 @@ const resolveInstance = (
   );
 
 /** @public */
+const isSeatUnavailableFailureText = (detail: string) =>
+  /no seat can take|no eligible account|not signed in|claude-seats pick: no room/i.test(detail);
+
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
@@ -214,16 +217,19 @@ export const make = Effect.gen(function* () {
           ),
         );
     const first = selection;
-    // Readings lag: a model can refuse on its limit while they still show room. One retry on
-    // the next seat of the group keeps the operation from failing for the whole limit.
+    // Readings lag: a model can refuse on its limit while they still show room, and a seat
+    // picker can refuse a signed-out seat the same way. One retry on the next seat of the
+    // group keeps the operation from failing for the whole limit or outage.
     return yield* run(first).pipe(
       Effect.catchIf(
-        (error) => error._tag === "TextGenerationError" && isUsageLimitFailureText(error.detail),
+        (error) =>
+          error._tag === "TextGenerationError" &&
+          (isUsageLimitFailureText(error.detail) || isSeatUnavailableFailureText(error.detail)),
         (error) => {
           const next = roomPick(first);
           return next === null
             ? Effect.fail(error)
-            : Effect.logInfo("text generation moved off a model at its usage limit", {
+            : Effect.logInfo("text generation moved to the next seat after a refusal", {
                 operation,
                 from: `${first.instanceId}/${first.model}`,
                 to: `${next.instanceId}/${next.model}`,
