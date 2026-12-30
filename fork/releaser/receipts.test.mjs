@@ -175,18 +175,37 @@ test("archive reuse requires a completed recipe and the original staged bytes", 
     };
     const errors = [];
     const reuse = (key = "recipe") =>
-      receipts.reusableArchive(scratch, tag, key, name, (error) => errors.push(error));
+      receipts.reusableArchive(scratch, key, name, (error) => errors.push(error));
     write("original");
     NodeAssert.equal(reuse(), undefined);
     receipts.recordArchive(scratch, run, "recipe", name);
     NodeAssert.equal(reuse(), dir);
     NodeAssert.equal(reuse("other-image"), undefined);
     NodeAssert.deepEqual(errors, []);
-    NodeFS.writeFileSync(archive, "modified");
+    // A later revision with the same build inputs reuses an earlier revision's archive:
+    // record a second run under a different tag, remove the first, and reuse finds it.
+    const laterRun = "fork-v1.2.3-9999999-test-archive";
+    const laterDir = NodePath.join(scratch, "out", laterRun);
+    NodeFS.mkdirSync(laterDir, { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(scratch, "logs", laterRun), { recursive: true });
+    NodeFS.copyFileSync(archive, NodePath.join(laterDir, name));
+    NodeFS.copyFileSync(sums, NodePath.join(laterDir, "SHA256SUMS"));
+    receipts.recordArchive(scratch, laterRun, "recipe", name);
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+    NodeFS.rmSync(NodePath.join(scratch, "logs", run), { recursive: true, force: true });
+    NodeAssert.equal(reuse(), laterDir);
+    const laterArchive = NodePath.join(laterDir, name);
+    const laterSums = NodePath.join(laterDir, "SHA256SUMS");
+    NodeFS.writeFileSync(laterArchive, "modified");
     NodeAssert.equal(reuse(), undefined);
-    write("other archive and matching checksum");
+    const other = "other archive and matching checksum";
+    NodeFS.writeFileSync(laterArchive, other);
+    NodeFS.writeFileSync(
+      laterSums,
+      NodeCrypto.createHash("sha256").update(other).digest("hex") + "  " + name + "\n",
+    );
     NodeAssert.equal(reuse(), undefined);
-    NodeFS.unlinkSync(sums);
+    NodeFS.unlinkSync(laterSums);
     NodeAssert.equal(reuse(), undefined);
     NodeAssert.equal(errors.length, 3);
   } finally {

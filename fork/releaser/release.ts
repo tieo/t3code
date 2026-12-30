@@ -44,6 +44,21 @@ const TOOL_FILES = [
   "android.ts",
   "android-admission.cjs",
 ];
+// The paths whose tree at HEAD determines the CLI archive's bytes, besides the tool
+// hashes above: app sources, build scripts, the shipped fork tools, and the lockfile
+// that pins every dependency version the build resolves.
+const BUILD_INPUT_PATHS = [
+  "apps/server",
+  "apps/web",
+  "packages",
+  "scripts",
+  "native",
+  "fork/tools",
+  "fork/connect-config.cjs",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
@@ -1367,13 +1382,18 @@ function buildCheckout(
   if (requiredImage !== undefined && imageId !== requiredImage) {
     throw new Error("Archive worker image changed before the build");
   }
+  // The archive carries the version, image, tool and build-input digests, never the
+  // revision: a revision that touches none of those rebuilds byte-identical bytes, so
+  // its key matches and the verified archive is reused instead of rebuilt (measured
+  // build steps alone ran about 110s on the last publish).
   const archiveKey =
     archiveOnly && !browserOnly && !values.has("validate-only")
       ? NodeCrypto.createHash("sha256")
           .update(
             JSON.stringify({
-              sha,
-              tag,
+              inputs: NodeCrypto.createHash("sha256")
+                .update(git("ls-tree", "-r", "HEAD", "--", ...BUILD_INPUT_PATHS))
+                .digest("hex"),
               version,
               brand,
               imageId,
@@ -1389,9 +1409,11 @@ function buildCheckout(
       : undefined;
   const archiveName = `t3-${version}-linux-x64.tar.gz`;
   if (archiveKey) {
-    const prior = reusableArchive(root, tag, archiveKey, archiveName, log);
+    const prior = reusableArchive(root, archiveKey, archiveName, log);
     if (prior) {
-      log(`Reusing verified archive for ${tag} in ${elapsed(start)}`);
+      log(
+        `Reusing verified archive for ${tag} from ${NodePath.basename(prior)} in ${elapsed(start)}`,
+      );
       console.log(
         RESULT_PREFIX +
           JSON.stringify({

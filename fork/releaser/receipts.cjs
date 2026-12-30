@@ -234,12 +234,13 @@ function recordArchive(root, run, key, name) {
   NodeFS.renameSync(receipt + ".tmp", receipt);
 }
 
-function reusableArchive(root, tag, key, name, report) {
+function reusableArchive(root, key, name, report) {
   const outputs = NodePath.join(root, "out");
   if (!NodeFS.existsSync(outputs)) return;
   for (const run of NodeFS.readdirSync(outputs, { withFileTypes: true })) {
-    if (!run.isDirectory() || !run.name.startsWith(tag + "-") || !run.name.endsWith("-archive"))
-      continue;
+    // Any revision's run may serve: the key digests the archive's build inputs, and the
+    // receipt plus staged-byte re-hash below are what makes reuse safe, not the tag.
+    if (!run.isDirectory() || !run.name.endsWith("-archive")) continue;
     const receipt = NodePath.join(root, "logs", run.name, "archive.json");
     if (!NodeFS.existsSync(receipt)) continue;
     try {
