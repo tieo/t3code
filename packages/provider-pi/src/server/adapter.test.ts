@@ -2786,6 +2786,7 @@ describe("PiAdapter", () => {
           { status: terminal.status, failure: terminal.failure?.message },
           { status: "failed", failure: error },
         );
+        assert.isFalse(terminal.failure?.retryable);
       }),
   );
 

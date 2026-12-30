@@ -3143,6 +3143,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 compactTurn.failure = makeProviderFailure({
                   message: recordString(event, "error") ?? "Pi compact failed.",
                   class: "provider_error",
+                  retryable: false,
                 });
                 if (state !== null) yield* finalizeTurn(state);
                 return;
