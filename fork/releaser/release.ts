@@ -15,6 +15,7 @@ import * as NodeURL from "node:url";
 const REPO = "tieo/t3code";
 const REPO_URL = `https://github.com/${REPO}.git`;
 const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
+const CLI_BUILT_PREFIX = "FORK_CLI_BUILT ";
 const GATE_PREFIX = "FORK_RELEASE_GATE ";
 const BROWSER_PREFIX = "FORK_RELEASE_BROWSER ";
 const ANDROID_PREFIX = "FORK_RELEASE_ANDROID ";
@@ -2771,6 +2772,20 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     }
     const archiveSha256 = sums[0][0];
     log(`Verified ${archiveName}`);
+    // The archive is built and verified locally; only the GitHub upload remains, and
+    // fleet prepare needs the store build, not the published release. Emitting here
+    // lets a driver start prepare while the upload runs instead of after it.
+    console.log(
+      CLI_BUILT_PREFIX +
+        JSON.stringify({
+          sha,
+          tag: result.tag,
+          archiveSha256,
+          archiveHost,
+          outDir: result.outDir,
+          localDir: local,
+        }),
+    );
     if (dryRun) {
       log(`Dry run: ${result.tag} CLI archive built in ${elapsed(start)}, not published`);
     } else {
