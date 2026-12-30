@@ -1006,7 +1006,11 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       "--owner=0",
       "--group=0",
       "--numeric-owner",
-      "-czf",
+      // Level 1 gzip: the archive is fetched over LAN/GitHub and hash-verified, so the
+      // level-6 size saving costs more publish time (16s measured) than the upload it saves.
+      "-I",
+      "gzip -1",
+      "-cf",
       NodePath.join(outDir, archiveName),
       "-C",
       stageRoot,
