@@ -188,6 +188,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`organization`,
     msg({ context: "settings search keyword" })`sidebar`,
     msg({ context: "settings search keyword" })`working section`,
+    msg({ context: "settings search keyword" })`boring sidebar`,
+    msg({ context: "settings search keyword" })`group by project`,
+    msg({ context: "settings search keyword" })`project folders`,
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`last project`,
   ],
@@ -293,6 +296,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`branch prefix`,
     msg({ context: "settings search keyword" })`submodules`,
     msg({ context: "settings search keyword" })`start from remote`,
+    msg({ context: "settings search keyword" })`fast worktree checkout`,
+    msg({ context: "settings search keyword" })`clone cache`,
   ],
   SettingsDiffs: [
     msg({ context: "settings search keyword" })`diffs`,
@@ -304,13 +309,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
-    msg({ context: "settings search keyword" })`boring sidebar`,
-    msg({ context: "settings search keyword" })`group by project`,
-    msg({ context: "settings search keyword" })`project folders`,
-    msg({ context: "settings search keyword" })`fast worktree checkout`,
-    msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`background compaction`,
-    msg("Fold background updates"),
     msg("Delete old tool calls"),
   ],
   SettingsEnvironmentMaintenance: [
