@@ -18,6 +18,7 @@ import { HookTextRecorder, type HookTextEntry } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { sidebarTendingRevision } from "./SidebarTending.ts";
 
 import {
   checkDepth,
@@ -381,4 +382,263 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
       ),
     ),
   );
+});
+
+it.effect("checks a decision left in prose after deferred settlement", () => {
+  const supportAsk = [
+    "I settled this thread with the remaining blocker named below.",
+    "**Exact remaining blocker, yours:** whether to approve the prorated refund.",
+    "The case window closes 28 Dec, so it is now past.",
+    "Say the word if you want a late approval pursued anyway; the Stay Seated thread owns that decision from here.",
+  ].join("\n\n");
+  const currentDecision = "Or did you have something different in mind?";
+  const corrected =
+    "**No refund approval is pending.** The specialist refused the refund, superseding the bot’s offer.";
+  const fixtures = new Map<
+    string,
+    {
+      readonly reply: string;
+      readonly card?: "current" | "earlier";
+      readonly human?: boolean;
+      readonly newerRun?: boolean;
+    }
+  >([
+    ["support", { reply: supportAsk }],
+    ["viable", { reply: currentDecision, human: true }],
+    ["card", { reply: currentDecision, human: true, card: "current" }],
+    ["earlier-card", { reply: currentDecision, human: true, card: "earlier" }],
+    [
+      "routine-relay",
+      { reply: "Which parser should I work on, and in which project or path is it?" },
+    ],
+    ["superseded", { reply: corrected }],
+    ["superseded-run", { reply: supportAsk, newerRun: true }],
+    ["quoted-decision", { reply: "> **Exact remaining blocker, yours:** whether to approve." }],
+    ["routine", { reply: "the support-history repair was verified live on the server." }],
+  ]);
+  const dispatched: Array<{ readonly text: string; readonly threadId: string }> = [];
+  const services = Layer.mergeAll(
+    Layer.succeed(Orchestrator.OrchestratorV2, {
+      dispatch: (command: (typeof dispatched)[number]) =>
+        Effect.sync(() => void dispatched.push(command)),
+    } as never),
+    Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+      getThreadRecords: (thread: string) => {
+        const fixture = fixtures.get(thread)!;
+        return Effect.succeed({
+          thread: {
+            id: thread,
+            archivedAt: null,
+            deletedAt: null,
+            lineage: { type: "root", parentThreadId: null },
+          },
+          runs: [
+            { id: `run-${thread}`, status: "completed", ordinal: 1 },
+            ...(fixture.newerRun ? [{ id: "newer", status: "completed", ordinal: 2 }] : []),
+          ],
+          messages: [message("answer", fixture.reply)],
+          runtimeRequests: fixture.card === "earlier" ? [{ kind: "user_input" }] : [],
+          turnItems: runItems([
+            { type: "user_message", createdBy: fixture.human ? "user" : "agent", text: "go" },
+            ...(fixture.card === "current"
+              ? [{ type: "user_input_request", questions: [{}] }]
+              : []),
+            { type: "assistant_message", messageId: "answer", text: fixture.reply },
+          ]),
+        });
+      },
+    } as never),
+    Layer.succeed(ProjectStore.ProjectStoreV2, {} as never),
+    Layer.succeed(ProcessRunner, {} as never),
+    Layer.succeed(HookTextRecorder, {} as never),
+  );
+  return Effect.gen(function* () {
+    const reactor = yield* TurnEndCheckReactor;
+    for (const threadId of fixtures.keys()) {
+      yield* reactor.handle({
+        type: "run.updated",
+        threadId,
+        payload: { id: `run-${threadId}`, status: "completed", userMessageId: "start", ordinal: 1 },
+      } as never);
+    }
+    assert.deepStrictEqual(
+      dispatched.map(({ threadId }) => threadId),
+      ["support", "viable"],
+    );
+    assert.include(dispatched[0]!.text, "Verify that the decision is still open");
+    assert.include(dispatched[0]!.text, "ask_decision");
+  }).pipe(
+    Effect.provide(
+      turnEndCheckLayer.pipe(
+        Layer.provide(services),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
+      ),
+    ),
+  );
+});
+
+it("matches a current accepted wake before consuming the producer revision", () => {
+  const owner = ThreadId.make("thread:tending-owner");
+  const revision = "3c02b36164a04895f62d420b02cad0542363cf1282ff0334601797ea6e529ea7";
+  const actionable = { threadId: "thread:actionable", owner, disposition: "tend" };
+  const ignored = [
+    { ...actionable, threadId: "thread:unread", unread: true },
+    { ...actionable, threadId: "thread:other-owner", owner: "thread:other" },
+    { ...actionable, threadId: "thread:card", disposition: "card" },
+    { ...actionable, threadId: "thread:running", disposition: "active-work" },
+    { ...actionable, threadId: "thread:wake", disposition: "external-wait" },
+  ];
+  const run = { id: "run:tend", messageIds: ["message:tend"] };
+  const clientRequestId = `sidebar-tend:${owner}:${revision}`;
+  const receipt = { revision, clientRequestId, runId: run.id, messageId: "message:tend" };
+  const register = {
+    sidebarCases: [actionable, ...ignored],
+    sidebarRevisions: { [owner]: revision },
+    sidebarUnreadHosts: ["offline-worker"],
+    sidebarWakeReceipts: { [owner]: receipt },
+  };
+
+  assert.deepStrictEqual(sidebarTendingRevision(register, owner, run), {
+    revision,
+    unreadHosts: ["offline-worker"],
+  });
+  assert.isNull(sidebarTendingRevision({ ...register, sidebarCases: ignored }, owner, run));
+  assert.isNull(
+    sidebarTendingRevision(register, owner, { id: "run:ordinary", messageIds: ["message:other"] }),
+  );
+  assert.isNull(
+    sidebarTendingRevision(
+      { ...register, sidebarRevisions: { [owner]: "0".repeat(64) } },
+      owner,
+      run,
+    ),
+  );
+  assert.strictEqual(
+    sidebarTendingRevision(
+      { ...register, sidebarWakeReceipts: { [owner]: { ...receipt, messageId: null } } },
+      owner,
+      run,
+    )?.revision,
+    revision,
+  );
+
+  const reserved = {
+    ...register,
+    sidebarWakeReceipts: { [owner]: { ...receipt, messageId: null, runId: null } },
+  };
+  const markedInput = {
+    messageId: `message:mcp:client%3Alocal:thread-send:${encodeURIComponent(clientRequestId)}`,
+    creationSource: "mcp",
+    text: `Orchestrator wake\n${clientRequestId}`,
+  };
+  assert.strictEqual(
+    sidebarTendingRevision(reserved, owner, { ...run, inputs: [markedInput] })?.revision,
+    revision,
+  );
+  assert.isNull(
+    sidebarTendingRevision(reserved, owner, {
+      ...run,
+      inputs: [{ ...markedInput, messageId: "message:mcp:client:thread-send:elsewhere" }],
+    }),
+  );
+});
+
+// state:agent.session=idle,queued
+it.effect("continues only the accepted sidebar wake with Doner disabled", () => {
+  const owner = ThreadId.make("thread:tending-owner");
+  const revision = "a".repeat(64);
+  const wakeMessage = "message:tending-wake";
+  const revisionState = {
+    sidebarCases: [{ owner, disposition: "tend" }],
+    sidebarRevisions: { [owner]: revision },
+    sidebarUnreadHosts: ["offline-worker"],
+    sidebarWakeReceipts: {
+      [owner]: {
+        revision,
+        clientRequestId: `sidebar-tend:${owner}:${revision}`,
+        runId: "run:tend",
+        messageId: wakeMessage,
+      },
+    },
+  };
+  const continuations = new Map<string, { readonly messageId: string; readonly text: string }>();
+  let steerByHuman = false;
+  let successorQueued = false;
+  const layers = Layer.mergeAll(
+    Layer.succeed(Orchestrator.OrchestratorV2, {
+      dispatch: (command: {
+        readonly commandId: string;
+        readonly messageId: string;
+        readonly text: string;
+      }) => Effect.sync(() => void continuations.set(command.commandId, command)),
+    } as never),
+    Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+      getThreadRecords: () =>
+        Effect.succeed({
+          thread: {
+            id: owner,
+            archivedAt: null,
+            deletedAt: null,
+            lineage: { type: "root", parentThreadId: null },
+          },
+          runs: successorQueued ? [{ status: "queued" }] : [],
+          messages: [{ id: "answer", text: "Done.", streaming: false }],
+          turnItems: runItems([
+            ...(steerByHuman
+              ? [{ type: "user_message", createdBy: "user", inputIntent: "steer", text: "Stop." }]
+              : []),
+            { type: "assistant_message", messageId: "answer", text: "Done." },
+          ]),
+        }),
+    } as never),
+    Layer.succeed(ProjectStore.ProjectStoreV2, {} as never),
+    Layer.succeed(ProcessRunner, {} as never),
+    Layer.succeed(HookTextRecorder, {} as never),
+  );
+  return Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sidebar-wake-"))),
+      (path) => Effect.sync(() => NodeFS.rmSync(path, { force: true, recursive: true })),
+    );
+    const register = NodePath.join(dir, "wake-state.json");
+    NodeFS.writeFileSync(register, JSON.stringify(revisionState));
+    const reactor = yield* TurnEndCheckReactor.pipe(
+      Effect.provide(
+        turnEndCheckLayer.pipe(
+          Layer.provide(layers),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromUnknown({
+                T3CODE_SIDEBAR_WAKE_STATE: register,
+                T3CODE_SIDEBAR_TENDING_OWNER: owner,
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const finish = (id: string, userMessageId: string) =>
+      reactor.handle({
+        type: "run.updated",
+        threadId: owner,
+        payload: { id, userMessageId, status: "completed" },
+      } as never);
+
+    yield* finish("run:ordinary", "message:ordinary");
+    steerByHuman = true;
+    yield* finish("run:stopped", wakeMessage);
+    steerByHuman = false;
+    successorQueued = true;
+    yield* finish("run:has-successor", wakeMessage);
+    successorQueued = false;
+    assert.strictEqual(continuations.size, 0);
+    yield* finish("run:tend", wakeMessage);
+    yield* finish("run:second-delivery", wakeMessage);
+    const continuation = continuations.values().next().value;
+    assert.strictEqual(continuations.size, 1);
+    assert.include(continuation?.text ?? "", "Unread hosts: offline-worker.");
+    assert.strictEqual(pushDepth(continuation?.messageId), 1);
+  }).pipe(Effect.scoped);
 });

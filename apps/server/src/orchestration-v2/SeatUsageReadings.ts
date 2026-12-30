@@ -1,4 +1,11 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
+  chainSeatCandidates,
   quotaEpochSupersedesLimit,
   SEAT_READINGS_FRESH_MS,
   seatModelsMayShareQuota,
@@ -10,11 +17,69 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+
+// provider-specific: this exact advertised OpenRouter slug is equivalent to native Muse Ember.
+const OPENROUTER_MUSE_EMBER = "openrouter/meta/muse-ember-1.1";
+const NATIVE_MUSE_EMBER = "muse-ember-1.1";
+
+export function usesMeteredMuseEmber(driver: ProviderDriverKind, selection: ModelSelection) {
+  return driver === "opencode" && selection.model === OPENROUTER_MUSE_EMBER;
+}
+
+export const checkNativeMuseEmberSeat = Effect.fn("SeatUsageReadings.checkNativeMuseEmberSeat")(
+  function* <E>(input: {
+    readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
+    readonly getSettings: Effect.Effect<ServerSettings, E>;
+    readonly selection: ModelSelection;
+    readonly projectId: ProjectId | null;
+    readonly runtimeMode: RuntimeMode;
+  }) {
+    const settings = yield* Effect.option(input.getSettings);
+    if (Option.isNone(settings)) return undefined;
+    return nativeMuseEmberSeat({
+      settings: settings.value,
+      providers: yield* input.getProviders,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+      selectedInstanceId: input.selection.instanceId,
+      projectId: input.projectId,
+      runtimeMode: input.runtimeMode,
+    });
+  },
+);
+
+export function nativeMuseEmberSeat(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly now: number;
+  readonly settings: ServerSettings;
+  readonly selectedInstanceId: ProviderInstanceId;
+  readonly projectId: ProjectId | null;
+  readonly runtimeMode: RuntimeMode;
+}) {
+  const selected = input.settings.providerInstances[input.selectedInstanceId];
+  if (selected?.driver !== "opencode") return undefined;
+  const nativeSeats = input.providers.filter(
+    (seat) =>
+      seat.driver === "muse" &&
+      seat.auth.status === "authenticated" &&
+      seat.auth.endpoint === undefined &&
+      seat.auth.endpointUnknown !== true &&
+      seat.models.some(({ slug, isCustom }) => slug === NATIVE_MUSE_EMBER && !isCustom),
+  );
+  return chainSeatCandidates(
+    { driver: ProviderDriverKind.make("muse"), model: NATIVE_MUSE_EMBER },
+    nativeSeats,
+    input.now,
+    input.settings,
+    selected.seatGroup,
+    input.projectId,
+    [],
+    input.runtimeMode,
+  ).find(({ room }) => room._tag === "room");
+}
 
 const REFRESH_TIMEOUT = "20 seconds";
 const REFRESH_BACKOFF_MS = 5 * 60_000;

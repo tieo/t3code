@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -12,10 +13,12 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { ProcessRunner } from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import { announcedWork } from "./announcedWork.ts";
+import { mayNeedDecisionCard } from "./decisionQuestion.ts";
 import { HookTextRecorder } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { sidebarTendingRevision } from "./SidebarTending.ts";
 import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isCompactionCommandMessage,
@@ -31,6 +34,10 @@ const PUSH_MESSAGE_PREFIX = "message:turn-end-check:";
 // Hooks may keep a session working on purpose; this bounds how long they can hold it.
 const MAX_CONSECUTIVE_PUSHES = 3;
 const HOOKS_ENV = "T3CODE_TURN_END_HOOKS";
+const SIDEBAR_WAKE_STATE_ENV = "T3CODE_SIDEBAR_WAKE_STATE";
+const SIDEBAR_TENDING_OWNER_ENV = "T3CODE_SIDEBAR_TENDING_OWNER";
+const SIDEBAR_WAKE_STATE_LIMIT = 4 * 1024 * 1024;
+const decodeSidebarWakeState = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 /** How many pushes in a row led to this run: 0 when the user or anything else started it. */
 export function pushDepth(userMessageId: string | undefined): number {
@@ -264,6 +271,8 @@ const make = Effect.gen(function* () {
   const processes = yield* ProcessRunner;
   const recorder = yield* HookTextRecorder;
   const fileSystem = yield* FileSystem.FileSystem;
+  const sidebarPath = yield* Config.String(SIDEBAR_WAKE_STATE_ENV).pipe(Config.option);
+  const sidebarOwner = yield* Config.String(SIDEBAR_TENDING_OWNER_ENV).pipe(Config.option);
   const hooksValue = yield* Config.String(HOOKS_ENV).pipe(Config.option);
   const hooks = yield* Option.match(hooksValue, {
     onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
@@ -321,6 +330,57 @@ const make = Effect.gen(function* () {
       const reply = turnReply(records.turnItems, records.messages);
       if (reply === null) return;
 
+      const latestInput = lastUserMessage(records.turnItems);
+      if (
+        depth === 0 &&
+        latestInput?.createdBy !== "user" &&
+        Option.getOrUndefined(sidebarOwner) === thread.id &&
+        Option.isSome(sidebarPath)
+      ) {
+        const register = yield* fileSystem.open(sidebarPath.value, { flag: "r" }).pipe(
+          Effect.flatMap((file) => file.readAlloc(SIDEBAR_WAKE_STATE_LIMIT + 1)),
+          Effect.flatMap((bytes) =>
+            Option.isSome(bytes) && bytes.value.length <= SIDEBAR_WAKE_STATE_LIMIT
+              ? decodeSidebarWakeState(new TextDecoder().decode(bytes.value))
+              : Effect.succeed(null),
+          ),
+          Effect.scoped,
+          Effect.timeout("1 second"),
+          Effect.tapError(() => Effect.logWarning("Could not read the sidebar tending register")),
+          Effect.orElseSucceed(() => null),
+        );
+        const tending = sidebarTendingRevision(register, thread.id, {
+          id: run.id,
+          messageIds: [run.userMessageId, latestInput?.messageId],
+          inputs: records.turnItems.flatMap((item) =>
+            item.type === "user_message" &&
+            (item.messageId === run.userMessageId || item.messageId === latestInput?.messageId)
+              ? [item]
+              : [],
+          ),
+        });
+        if (tending !== null) {
+          const key = `sidebar-tending:${thread.id}:${tending.revision}`;
+          const unread = tending.unreadHosts.length
+            ? ` Unread hosts: ${tending.unreadHosts.join(", ")}.`
+            : "";
+          yield* engine
+            .dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`server:turn-end-check:${key}`),
+              threadId: thread.id,
+              messageId: MessageId.make(`${PUSH_MESSAGE_PREFIX}1:c=sidebar-tending:${key}`),
+              text: `[T3 Code turn check, not the user]\n\nContinue tending the remaining actionable Maybe and Snoozed rows you own.${unread}`,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "agent",
+              creationSource: "server",
+            })
+            .pipe(Effect.catchTags({ OrchestratorThreadMovedError: () => Effect.void }));
+          return;
+        }
+      }
+
       const reasons: Array<string> = [];
       const checks: Array<string> = [];
       const hookTexts: Array<{ readonly command: string; readonly text: string }> = [];
@@ -345,6 +405,25 @@ const make = Effect.gen(function* () {
         );
         checks.push("unbound-job-wake");
       }
+      const asked = lastUserMessage(records.turnItems);
+      if (
+        depth === 0 &&
+        !records.runs.some((candidate) => candidate.ordinal > run.ordinal) &&
+        !records.turnItems.some((item) => item.type === "user_input_request") &&
+        mayNeedDecisionCard(reply, asked?.createdBy === "user")
+      ) {
+        const { runtimeRequests } = yield* projections.getThreadRecords(
+          event.threadId,
+          ["runtimeRequests"],
+          { runtimeRequestStatuses: ["pending"] },
+        );
+        if (!runtimeRequests.some((request) => request.kind === "user_input")) {
+          reasons.push(
+            "Your reply leaves a possible user decision without a question card. Verify that the decision is still open, viable, and needs the user now. If you own it, use ask_decision with the current context and choices. If another thread owns it, check for its existing card first. Send the verified decision to its owner if needed and read back acceptance before claiming the handoff. If the decision was withdrawn, resolved, or superseded, correct the status and end without asking. Do not retry or perform any action described in the reply.",
+          );
+          checks.push("decision-card");
+        }
+      }
       if (hooks.length > 0) {
         const project = yield* projects.get(thread.projectId);
         const cwd =
@@ -354,7 +433,6 @@ const make = Effect.gen(function* () {
           messageIds: [run.userMessageId],
         });
         const opening = started.messages.at(0);
-        const asked = lastUserMessage(records.turnItems);
         const assistantTexts = assistantTextsOf(
           records.messages.filter((message) => !message.streaming).map((message) => message.text),
         );

@@ -21,10 +21,14 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+
+import * as SeatUsageReadings from "./SeatUsageReadings.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -111,6 +115,7 @@ export const layer: Layer.Layer<
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
+  | ServerSettings.ServerSettingsService
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
@@ -118,6 +123,8 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -430,6 +437,42 @@ export const layer: Layer.Layer<
               providerTurnId: input.providerTurnId,
               cause: "The persisted steering message or target run is missing.",
             });
+          }
+          // OpenCode's steer delivers into the active turn on its existing model.
+          if (
+            SeatUsageReadings.usesMeteredMuseEmber(
+              loaded.providerThread.driver,
+              run.modelSelection,
+            ) &&
+            Option.isSome(providerRegistry)
+          ) {
+            const thread = yield* projections.getThreadShell(input.threadId);
+            if (thread !== null) {
+              const attemptId = loaded.providerTurn.runAttemptId;
+              const attempt =
+                attemptId === null
+                  ? undefined
+                  : (yield* projections.getThreadRecords(input.threadId, ["attempts"], {
+                      attemptIds: [attemptId],
+                    })).attempts[0];
+              const nativeSeat = yield* SeatUsageReadings.checkNativeMuseEmberSeat({
+                getSettings: serverSettings.getSettings,
+                getProviders: providerRegistry.value.getProviders,
+                selection: run.modelSelection,
+                projectId: thread.projectId,
+                runtimeMode: attempt?.startedModes?.runtimeMode ?? "full-access",
+              });
+              if (nativeSeat !== undefined) {
+                // A declined steer keeps the message in the queue, where start checks eligibility again.
+                return yield* new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  steerDeclined: true,
+                  cause: `Use ${nativeSeat.instanceId}/${nativeSeat.model} while its native subscription has room.`,
+                });
+              }
+            }
           }
           const message = withMessageReferences(storedMessage, loaded.session.value, false);
           const appContext = yield* McpAppModelContext.forProvider(

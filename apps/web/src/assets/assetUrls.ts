@@ -11,15 +11,20 @@ import {
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AssetResource } from "@t3tools/contracts/assets";
+import { AssetAccessError, AssetResource } from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { assetEnvironment } from "~/state/assets";
+import { useEnvironmentConnected } from "~/state/environments";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { environmentPresentations } from "~/state/presentation";
 import { usePreparedConnection } from "~/state/session";
@@ -29,6 +34,7 @@ export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 
 export type AssetUrlState = RuntimeAssetUrlState & { readonly waiting?: boolean };
 
+const isAssetAccessError = Schema.is(AssetAccessError);
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
 
 /**
@@ -39,6 +45,7 @@ export function useAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
   revision?: string | null,
+  options?: { readonly reportDocumentPreviewFailure?: boolean },
 ): AssetUrlState {
   const blocked = blockedAssetUrlState(
     resource,
@@ -52,6 +59,27 @@ export function useAssetUrlState(
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
         : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
   );
+  const connected = useEnvironmentConnected(
+    options?.reportDocumentPreviewFailure ? environmentId : null,
+  );
+  const failure =
+    connected && blocked === null && result._tag === "Failure" && !result.waiting
+      ? Option.getOrUndefined(Cause.findErrorOption(result.cause))
+      : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends each terminal document-preview refusal to the environment's error intake
+  useEffect(() => {
+    if (environmentId === null || !isAssetAccessError(failure)) return;
+    reportClientError(
+      {
+        kind: "workspace-document-preview-unavailable",
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- diagnostic sent only to error intake
+        message: "Workspace document preview could not create an asset URL.",
+        level: "warning",
+        fingerprint: ["workspace-document-preview-unavailable", failure._tag],
+      },
+      environmentId,
+    );
+  }, [environmentId, failure]);
   if (blocked !== null) return blocked;
   return {
     ...assetUrlStateFromResult(

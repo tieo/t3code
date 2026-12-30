@@ -1,3 +1,4 @@
+import { attentionDeckFilter } from "@t3tools/client-runtime/state/attention-deck";
 import { CardsButton } from "../threads/CardsButton";
 import {
   createListedThreadGroupsCache,
@@ -1086,7 +1087,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const listHeader = (
     <>
       {topSpacer}
-      {Platform.OS === "ios" ? <CardsButton /> : null}
+      {Platform.OS === "ios" ? (
+        <CardsButton
+          filter={attentionDeckFilter(threadScope.environmentIds, threadScope.projectRefs)}
+        />
+      ) : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

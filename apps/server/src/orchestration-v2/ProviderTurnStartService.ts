@@ -1811,6 +1811,42 @@ export const layer: Layer.Layer<
             .getThreadRecords(threadId, ["checkpoints"], { checkpointIds: [checkpointId] })
             .pipe(Effect.orElseSucceed(() => ({ checkpoints: [] }))),
       );
+      if (
+        SeatUsageReadings.usesMeteredMuseEmber(providerThread.driver, run.modelSelection) &&
+        Option.isSome(providerRegistry)
+      ) {
+        const nativeSeat = yield* SeatUsageReadings.checkNativeMuseEmberSeat({
+          getSettings: serverSettings.getSettings,
+          getProviders: providerRegistry.value.getProviders,
+          selection: run.modelSelection,
+          projectId: projection.thread.projectId,
+          runtimeMode: resolvedRuntimePolicy.runtimeMode,
+        });
+        if (nativeSeat !== undefined) {
+          yield* writeBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "native-subscription-available",
+            status: "failed",
+            now: yield* DateTime.now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "error",
+              title: "Native subscription available",
+              failure: makeProviderFailure({
+                class: "permission_error",
+                code: "native-subscription-available",
+                message: `Use ${nativeSeat.instanceId}/${nativeSeat.model} while its native subscription has room.`,
+                retryable: false,
+              }),
+            },
+          });
+          return;
+        }
+      }
       // A seat fresh readings prove spent fails the turn anyway, after a session start that can
       // take minutes, so an automatic send stops on the limit before opening one. A person's
       // send, and the continuation at the reset, try the seat.

@@ -7,6 +7,7 @@ type FileLinkOpener = (
   threadRef: ScopedThreadRef,
   relativePath: string,
   line: number | undefined,
+  directory?: boolean,
 ) => void;
 
 /** The side panel, unless the surface hosts the file dialog: a link elsewhere would open nothing. */

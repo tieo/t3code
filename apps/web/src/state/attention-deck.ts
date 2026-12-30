@@ -1,7 +1,7 @@
 import { createCardsAtoms } from "@t3tools/client-runtime/state/attention-deck";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
-export const { cardsCountAtom, cardsDeckAtom } = createCardsAtoms({
+export const { cardsCountAtom, cardsDeckAtom, cardsFilteredCountAtom } = createCardsAtoms({
   threadShellsAtom: environmentThreadShells.threadShellsAtom,
   visibleTurnItemsAtom: environmentThreadDetails.visibleTurnItemsAtom,
   quietThreadAtom: environmentThreadDetails.quietThreadAtom,

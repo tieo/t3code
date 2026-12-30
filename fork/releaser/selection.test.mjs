@@ -1,5 +1,10 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { test } from "vite-plus/test";
 import ci from "../../.github/scripts/ci-changes.cjs";
 import selection from "./selection.cjs";
@@ -1338,4 +1343,100 @@ test("migration history check parses entries and fails on a renumbered id", () =
     "185_RunProviderInstanceIndex (candidate: missing)",
   ]);
   NodeAssert.deepEqual(migrationHistoryViolations(previous, [...previous, [194, "NewIndex"]]), []);
+});
+
+test("the release CLI checks the remote revision before worker admission", () => {
+  // state:svc.host=same-host,other-host
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-revision-test-"));
+  try {
+    const remote = NodePath.join(scratch, "remote");
+    const bin = NodePath.join(scratch, "bin");
+    const local = NodePath.join(scratch, "local");
+    const fork = NodePath.join(local, "fork");
+    const cli = NodePath.join(fork, "releaser", "release.ts");
+    const git = (...args) =>
+      NodeChildProcess.execFileSync("git", args, { encoding: "utf8", stdio: "pipe" }).trim();
+    git("init", "--quiet", local);
+    git("init", "--bare", "--quiet", remote);
+    NodeFS.mkdirSync(NodePath.dirname(cli), { recursive: true });
+    for (const file of ["release.ts", "selection.cjs", "receipts.cjs", "../connect-config.cjs"]) {
+      NodeFS.copyFileSync(
+        NodePath.join(import.meta.dirname, file),
+        NodePath.join(NodePath.dirname(cli), file),
+      );
+    }
+    const relay = NodePath.join(fork, "relay");
+    NodeFS.mkdirSync(relay);
+    NodeFS.writeFileSync(NodePath.join(relay, "fixture.txt"), "Connector fixture");
+    git("-C", local, "add", "fork/relay");
+    const commit = (title) => {
+      git(
+        "-C",
+        local,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        title,
+      );
+      return git("-C", local, "rev-parse", "HEAD");
+    };
+    const fetchable = commit("Published release");
+    git("-C", local, "push", "--quiet", remote, "HEAD:refs/heads/main");
+    const unpublished = commit("Unpublished release");
+
+    NodeFS.mkdirSync(bin);
+    for (const command of ["remote-run", "systemctl", "systemd-run"]) {
+      NodeFS.writeFileSync(
+        NodePath.join(bin, command),
+        `#!${process.execPath}
+console.error("Reached the worker admission boundary"); process.exit(73);
+`,
+        { mode: 0o755 },
+      );
+    }
+    const run = (revision, foreground) =>
+      NodeChildProcess.spawnSync(
+        process.execPath,
+        [
+          cli,
+          ...(foreground ? ["--foreground"] : []),
+          "--connector",
+          "--dry-run",
+          "--rev",
+          revision,
+        ],
+        {
+          cwd: local,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}${NodePath.delimiter}${process.env.PATH}`,
+            FORK_RELEASE_HOST: "",
+            T3CODE_ERROR_REPORTING_DSN: "disabled",
+            GIT_CONFIG_COUNT: "1",
+            GIT_CONFIG_KEY_0: `url.${NodeURL.pathToFileURL(remote).href}.insteadOf`,
+            GIT_CONFIG_VALUE_0: "https://github.com/tieo/t3code.git",
+          },
+          timeout: 15_000,
+        },
+      );
+    for (const foreground of [false, true]) {
+      const rejected = run(unpublished, foreground);
+      NodeAssert.equal(rejected.status, 1, rejected.stderr);
+      NodeAssert.match(rejected.stderr, /Could not fetch release revision/);
+      NodeAssert.doesNotMatch(rejected.stderr, /Reached the worker admission boundary/);
+    }
+
+    const admitted = run(fetchable, true);
+    NodeAssert.equal(admitted.status, 1, admitted.stderr);
+    NodeAssert.match(admitted.stderr, /Reached the worker admission boundary/);
+    NodeAssert.doesNotMatch(admitted.stderr, /Could not fetch release revision/);
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
 });

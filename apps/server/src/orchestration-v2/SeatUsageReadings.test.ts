@@ -6,10 +6,11 @@ import { describe } from "vite-plus/test";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SeatUsageReadings from "./SeatUsageReadings.ts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { limitedSendSelection } from "@t3tools/shared/usageLimits";
-import type { ServerProvider } from "@t3tools/contracts/server";
 
 const nowMs = Date.parse("2026-12-09T06:00:00.000Z");
 const resetsAt = "2026-12-14T00:34:56.000Z";
@@ -33,6 +34,126 @@ const readings = (overrides: Partial<NonNullable<ServerProvider["usageLimits"]>>
   checkedAt: "2026-12-09T05:55:00.000Z",
   windows: [spentWindow],
   ...overrides,
+});
+
+describe("nativeMuseEmberSeat", () => {
+  // state:svc.capacity=room,quota-exhausted
+  const muse = ProviderInstanceId.make("muse");
+  const openrouter = ProviderInstanceId.make("openrouter");
+  const projectId = ProjectId.make("project:native-subscription");
+  const model = "muse-ember-1.1";
+  const native: ServerProvider = {
+    instanceId: muse,
+    driver: ProviderDriverKind.make("muse"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-09T05:55:00.000Z",
+    models: [{ slug: model, name: "Muse Ember 1.1", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+    usageLimits: readings({
+      windows: [{ ...spentWindow, id: "muse-weekly", usedPercent: 17 }],
+    }),
+  };
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      [muse]: { driver: native.driver, enabled: true, seatGroup: "personal", config: {} },
+      [openrouter]: {
+        driver: ProviderDriverKind.make("opencode"),
+        enabled: true,
+        seatGroup: "personal",
+        config: {},
+      },
+    },
+  };
+  const input = {
+    now: nowMs,
+    settings,
+    selectedInstanceId: openrouter,
+    projectId,
+    runtimeMode: "full-access" as const,
+  };
+
+  it("finds the authenticated native subscription with room in the selected route's seat group", () => {
+    assert.include(SeatUsageReadings.nativeMuseEmberSeat({ ...input, providers: [native] }), {
+      instanceId: muse,
+      model,
+    });
+  });
+
+  it.each([
+    { auth: { status: "unknown" } },
+    { auth: { status: "authenticated", endpointUnknown: true } },
+    { usageLimits: readings() },
+    { usageLimits: readings({ checkedAt: "2026-12-09T05:00:00.000Z" }) },
+    { models: [] },
+    { supportedRuntimeModes: ["approval-required"] },
+  ] satisfies ReadonlyArray<Partial<ServerProvider>>)(
+    "requires a usable native seat with a fresh, model-matching quota reading (%j)",
+    (overrides) => {
+      assert.isUndefined(
+        SeatUsageReadings.nativeMuseEmberSeat({
+          ...input,
+          providers: [{ ...native, ...overrides }],
+        }),
+      );
+    },
+  );
+
+  it("recognizes the metered route used in the five stored delegations", () => {
+    const selection = {
+      instanceId: openrouter,
+      model: "openrouter/meta/muse-ember-1.1",
+      options: [{ id: "variant", value: "high" }],
+    };
+    assert.isTrue(
+      SeatUsageReadings.usesMeteredMuseEmber(ProviderDriverKind.make("opencode"), selection),
+    );
+    assert.isFalse(
+      SeatUsageReadings.usesMeteredMuseEmber(native.driver, { instanceId: muse, model }),
+    );
+    assert.isFalse(
+      SeatUsageReadings.usesMeteredMuseEmber(ProviderDriverKind.make("opencode"), {
+        ...selection,
+        model: "openrouter/other/model",
+      }),
+    );
+  });
+
+  it("uses project provider eligibility", () => {
+    assert.isUndefined(
+      SeatUsageReadings.nativeMuseEmberSeat({
+        ...input,
+        providers: [native],
+        settings: {
+          ...settings,
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [muse]: { enabled: false } } },
+          },
+        },
+      }),
+    );
+  });
+
+  it("does not use a different seat group as the equivalent", () => {
+    assert.isUndefined(
+      SeatUsageReadings.nativeMuseEmberSeat({
+        ...input,
+        providers: [native],
+        settings: {
+          ...settings,
+          providerInstances: {
+            ...settings.providerInstances,
+            [muse]: { ...settings.providerInstances[muse]!, seatGroup: "work" },
+          },
+        },
+      }),
+    );
+  });
 });
 
 describe("seatLimitReading", () => {

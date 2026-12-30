@@ -41,6 +41,30 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  // state:svc.data=legacy-shape,current
+  it.effect("indexes global run completion windows on upgrade from 204", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 204 });
+      const rangePlan = sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT provider, json_extract(payload_json, '$.modelSelection.model'), requested_at,
+               json_extract(payload_json, '$.startedAt'), completed_at
+        FROM orchestration_v2_projection_runs
+        WHERE completed_at >= '2026-01-01T00:00:00.000Z'
+          AND completed_at < '2026-01-01T01:00:00.000Z'
+      `;
+      assert.match((yield* rangePlan)[0]?.detail ?? "", /^SCAN /);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 205 }), [
+        [205, "RunCompletionRangeIndex"],
+      ]);
+      assert.match(
+        (yield* rangePlan)[0]?.detail ?? "",
+        /SEARCH .* USING INDEX orchestration_v2_projection_runs_completed_at_idx/,
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("retires Agenda writers on upgrade while preserving history and other triggers", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -1,0 +1,17 @@
+cards:
+  composer:
+    source: "message:429ce4c5-e814-44f0-aa62-ca8b506cb67f"
+    user_words: "why is this not the normal input field"
+    requirement: "Use the normal web composer for typed decision answers and submit to the active question request."
+  active_filter:
+    source: "message:3a040071-170e-4a4f-870c-01a5c628fdfe"
+    user_words: "And also when I have a filter active the cards should be filtered the same way."
+    requirement: "The global Cards deck and badge share the active thread-list host and project filters."
+  thread_icon:
+    source: "message:6ce694d0-9883-4c03-b063-3755e2a22437"
+    user_words: "And also, why is there no icon next to the thread name?"
+    requirement: "Show the existing thread-group or project icon beside the thread title in Cards."
+  project_name:
+    source: "message:d71062d4-18ef-46e9-9e7d-d18a3a5195a3"
+    user_words: "I can and maybe even the name of the project, Small."
+    requirement: "Show the project name in small type alongside the thread identity in Cards."

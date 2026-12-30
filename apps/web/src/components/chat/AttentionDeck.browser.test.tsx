@@ -1,14 +1,25 @@
 import { RegistryContext } from "@effect/atom-react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { attentionDeck } from "@t3tools/client-runtime/state/attention-deck";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
+import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
 import { makeThreadFixture } from "~/test-fixtures";
 import { AttentionDeckView } from "./AttentionDeck";
@@ -48,55 +59,65 @@ it("keeps the fourth answer while finding missing questions within its own reque
     }),
     thread.createdAt,
   );
-  const registry = AtomRegistry.make({
-    initialValues: [
-      Atom.initialValue(
-        environmentSession.sessionStateAtom(thread.environmentId),
-        AsyncResult.success({
-          authenticated: true,
-          auth: {
-            policy: "loopback-browser",
-            bootstrapMethods: [],
-            sessionMethods: [],
-            sessionCookieName: "test",
-          },
-          scopes: [AuthOrchestrationOperateScope],
-        }),
-      ),
-    ],
+  const sessionAtom = environmentSession.sessionStateAtom(thread.environmentId);
+  const session = AsyncResult.success({
+    authenticated: true as const,
+    auth: {
+      policy: "loopback-browser" as const,
+      bootstrapMethods: [],
+      sessionMethods: [],
+      sessionCookieName: "test",
+    },
+    scopes: [AuthOrchestrationOperateScope],
   });
+  const registry = AtomRegistry.make({
+    initialValues: [Atom.initialValue(sessionAtom, session, { skipInitialRun: true })],
+  });
+  const globalSessionNode = appAtomRegistry.ensureNode(sessionAtom);
+  const previousSession = globalSessionNode.value();
+  const unmountSession = appAtomRegistry.mount(sessionAtom);
+  globalSessionNode.setInitialValue(session);
   try {
     await using _screen = await render(
       <RegistryContext value={registry}>
         <AttentionDeckView deck={deck} onClose={() => {}} />
       </RegistryContext>,
     );
-    const next = page.getByRole("button", { name: "Next", exact: true });
+    const next = page.getByLabelText("Next", { exact: true });
     await expect.element(page.getByText("1 / 5")).toBeVisible();
     for (let i = 0; i < 3; i++) {
       await expect.element(next).toBeEnabled();
       await next.click();
       await expect.element(page.getByText(`${i + 2} / 5`)).toBeVisible();
     }
-    const answer = page.getByRole("textbox", { name: "Your answer" });
+    const answer = page.getByRole("textbox", { name: /^Message/ });
+    await expect.element(answer).toBeVisible();
+    expect(answer.element().closest("[data-chat-composer-main-surface]")).not.toBeNull();
     await answer.fill("33");
-    await page.getByRole("button", { name: "Next question" }).click();
+    await page
+      .getByRole("button", { name: /^Next( question)?$/ })
+      .and(page.getByText(/^Next( question)?$/))
+      .click();
     await expect.element(page.getByText("1 / 5")).toBeVisible();
     for (let i = 0; i < 3; i++) {
       await answer.fill(String(i + 1));
       await next.click();
     }
-    await expect.element(answer).toHaveValue("33");
-    await expect.element(page.getByRole("button", { name: "Submit answers" })).toBeEnabled();
+    await expect.element(page.getByText("4 / 5")).toBeVisible();
+    expect(answer.element().textContent?.trim()).toBe("33");
+    await expect.element(page.getByRole("button", { name: /^Submit( answers?)?$/ })).toBeEnabled();
     await next.click();
-    await expect.element(answer).toHaveValue("");
+    await expect.element(page.getByText("5 / 5")).toBeVisible();
+    expect(answer.element().textContent?.trim()).toBe("");
   } finally {
+    globalSessionNode.setInitialValue(previousSession);
+    unmountSession();
     registry.dispose();
   }
 });
 
 // state:ui.content=ready,empty
-it("renders Markdown and composer icon controls for result cards", async () => {
+it("renders result cards and opens their file links on the source thread", async () => {
   const base = makeThreadFixture();
   const runId = RunId.make("result-1");
   const thread = {
@@ -119,7 +140,8 @@ it("renders Markdown and composer icon controls for result cards", async () => {
         kind: "result" as const,
         runId,
         sourceRunId: runId,
-        summary: "**Cards** verified on `b4162f86b0a`",
+        summary:
+          "**Cards** verified on `b4162f86b0a`\n\n[Home resource ranking](/tmp/ranking.md:12)",
       },
       settledAt: null,
       settledOverride: null,
@@ -143,11 +165,28 @@ it("renders Markdown and composer icon controls for result cards", async () => {
       ),
     ],
   });
+  const close = vi.fn();
+  const root = createRootRoute({
+    component: () => <AttentionDeckView deck={deck} onClose={close} />,
+  });
+  const threadRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/$environmentId/$threadId",
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([threadRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    disableGlobalCatchBoundary: true,
+  });
+  const settings = getClientSettings();
+  const panels = useRightPanelStore.getState();
+  __setClientSettingsForTests({ ...settings, fileLinkOpenTarget: "panel" });
   try {
     await using _screen = await render(
       <RegistryContext value={registry}>
-        <AttentionDeckView deck={deck} onClose={() => {}} />
+        <RouterProvider router={router} />
       </RegistryContext>,
+      { router: false },
     );
     await expect.element(page.getByRole("button", { name: "Settle" })).toBeEnabled();
     await expect.element(page.getByRole("button", { name: "Close" })).toBeEnabled();
@@ -157,7 +196,20 @@ it("renders Markdown and composer icon controls for result cards", async () => {
     expect(document.querySelector("nav")?.textContent).not.toContain("`");
     expect(document.querySelector("strong")?.textContent).toBe("Cards");
     expect(document.querySelector("code")?.textContent).toBe("b4162f86b0a");
+    await page.getByRole("link", { name: /Home resource ranking/ }).click();
+    expect(close).toHaveBeenCalledOnce();
+    const key = scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id });
+    await expect
+      .poll(() => router.state.location.pathname)
+      .toBe(`/${thread.environmentId}/${thread.id}`);
+    await expect
+      .poll(() => useRightPanelStore.getState().byThreadKey[key]?.surfaces)
+      .toContainEqual(
+        expect.objectContaining({ kind: "file", relativePath: "/tmp/ranking.md", revealLine: 12 }),
+      );
   } finally {
+    useRightPanelStore.setState(panels);
+    __setClientSettingsForTests(settings);
     registry.dispose();
   }
 });

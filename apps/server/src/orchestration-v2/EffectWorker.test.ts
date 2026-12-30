@@ -87,11 +87,12 @@ function makeExecutorLayer(input: {
       return ThreadManagementService.ThreadManagementService.of(input.decorateThreads(threads));
     }),
   ).pipe(Layer.provide(baseRuntime));
+  const layerSettings = ServerSettings.layerTest(
+    input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
+  );
   const overrides = Layer.mergeAll(
     decoratedThreads,
-    ServerSettings.layerTest(
-      input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
-    ),
+    layerSettings,
     Layer.effect(
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       Effect.map(ProviderTurnControlService.ProviderTurnControlServiceV2, (control) => ({
@@ -99,7 +100,7 @@ function makeExecutorLayer(input: {
         ...(input.steer === undefined ? {} : { steer: input.steer }),
       })),
     ).pipe(
-      Layer.provide(ProviderTurnControlService.layer),
+      Layer.provide(ProviderTurnControlService.layer.pipe(Layer.provide(layerSettings))),
       Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provide(baseRuntime),
     ),
@@ -1140,6 +1141,7 @@ it.effect("a start that hung before its attempt was captured settles by the dura
         });
       }),
     ).pipe(Layer.provide(baseRuntime));
+    const layerSettings = ServerSettings.layerTest({});
     const layer = Layer.fresh(EffectWorker.layerExecutor).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1177,8 +1179,9 @@ it.effect("a start that hung before its attempt was captured settles by the dura
               execute: () => Effect.void,
             }),
           ),
-          ServerSettings.layerTest({}),
+          layerSettings,
           ProviderTurnControlService.layer.pipe(
+            Layer.provide(layerSettings),
             Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
             Layer.provide(baseRuntime),
           ),
@@ -1420,6 +1423,7 @@ it.effect(
           ),
         ),
       );
+      const layerSettings = ServerSettings.layerTest({ startPriorityThreadIds: [listedThreadId] });
       const layerExecutor = Layer.fresh(
         EffectWorker.layerExecutorWithOptions({
           readHostHealth: () => healthSnapshot,
@@ -1469,8 +1473,9 @@ it.effect(
                 execute: () => Effect.void,
               }),
             ),
-            ServerSettings.layerTest({ startPriorityThreadIds: [listedThreadId] }),
+            layerSettings,
             ProviderTurnControlService.layer.pipe(
+              Layer.provide(layerSettings),
               Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
               Layer.provide(baseRuntime),
             ),

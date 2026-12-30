@@ -9,6 +9,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { ThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -62,7 +63,7 @@ interface ChatHeaderProps {
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
-  /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
+  originKind: ThreadOrigin["kind"] | null;
   originTitle: string | null;
   /** How it came from there, for the link's tooltip and accessible name. */
   originDescription: string | null;
@@ -94,7 +95,8 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
-  originTitle,
+  originKind,
+  originTitle: sourceTitle,
   originDescription,
   onOpenOrigin,
   originThreadEnvironmentId,
@@ -114,6 +116,7 @@ export const ChatHeader = memo(function ChatHeader({
       resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
     : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const originTitle = originKind === "launched" ? null : sourceTitle;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
