@@ -184,10 +184,12 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     );
   });
 
+  // state:restartQueueHold=terminal-continuation,explicit-stop
   it.effect(
-    "stops auto-continuing after 3 consecutive process losses even across 22+ minutes",
+    "releases the original queue once when a continuation reaches the process loss cap",
     () => {
       const t1 = Thread.ref("restart-process-loss-cap");
+      let queuedMessageId: string | undefined;
       return autoContinueStory(
         Story.runningTurn(t1, "long running job"),
 
@@ -201,10 +203,22 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
         Story.reconcile("startup"),
         Story.turnStarts(t1),
 
-        // The 4th process loss exceeds the continuation cap even outside the 5m loop window.
+        Story.when(Thread.queue(t1, "original queued follow-up")),
+        Story.projection(t1, (p) => {
+          queuedMessageId = p.runs.find((run) => run.status === "queued")?.userMessageId;
+          assert.isDefined(queuedMessageId);
+        }),
+        // The fourth process loss exceeds the continuation cap outside the five-minute loop window.
         Story.advance("8 minutes"),
         Story.reconcile("startup"),
-        Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled"]),
+        Story.turnStarts(t1, "original queued follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled", "completed"]),
+        Story.projection(t1, (p) => {
+          const deliveries = p.runs.filter((run) => run.userMessageId === queuedMessageId);
+          assert.lengthOf(deliveries, 1);
+          assert.equal(deliveries[0]?.status, "completed");
+        }),
       );
     },
   );

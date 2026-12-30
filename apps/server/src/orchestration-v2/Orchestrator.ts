@@ -230,6 +230,7 @@ import {
   latestRestartContinuation,
   otherLostWorkOwners,
   restartContinuationBlockReason,
+  restartStopRequested,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import {
@@ -2623,6 +2624,10 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  const restartQueueErrorReporting = Option.getOrElse(
+    yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+    () => ErrorReporting.disabled,
+  );
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -5774,7 +5779,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (latestExecutedRun(projection.runs)?.id !== endedRunId) return;
     if (
       held.some((run) => run.queueHoldReason === "restart") &&
-      Option.isSome(yield* effectOutbox.get(`effect:restart-continuation:${endedRunId}`))
+      Option.exists(
+        yield* effectOutbox.get(`effect:restart-continuation:${endedRunId}`),
+        isPendingRestartContinuation,
+      )
     ) {
       return;
     }
@@ -5960,6 +5968,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const releaseRestartHolds = Effect.fn("Orchestrator.releaseRestartHolds")(function* (
     threadId: ThreadId,
     deliveries: RestartDeliveries,
+    declinedContinuationOfRunId?: RunId,
   ) {
     const queue = yield* projectionStore.getHeldQueuedRuns(threadId);
     // Release the restart-held subset only: other holds (failure, stop) keep their own
@@ -5981,7 +5990,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A continuation resumes the cut run first; its completion releases the holds.
     if (
       latest !== undefined &&
-      (isActiveRun(latest) || (yield* awaitsRestartContinuation(latest)))
+      (isActiveRun(latest) ||
+        (latest.id !== declinedContinuationOfRunId && (yield* awaitsRestartContinuation(latest))))
     ) {
       return;
     }
@@ -26122,6 +26132,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         if (!runs.some((run) => run.restartContinuationOfRunId === sourceRunId)) {
           yield* endRestartLoad(threadId, sourceRunId);
+          const restartDecision = restartDecisions.get(threadId);
+          if (restartDecision !== undefined) yield* Deferred.await(restartDecision);
+          yield* threadDispatch
+            .withLock(
+              threadId,
+              Effect.gen(function* () {
+                if (restartDecisions.has(threadId)) return;
+                const projection = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                  includeRestartContinuations: true,
+                });
+                const latest = latestExecutedRun(projection.runs);
+                if (
+                  latest?.id !== sourceRunId ||
+                  delegatedTaskTerminalStatus(latest.status) === null ||
+                  (yield* restartStopRequested(
+                    projectionStore.getThreadRecords,
+                    projection.thread,
+                    latest,
+                  ))
+                ) {
+                  return;
+                }
+                yield* releaseRestartHolds(threadId, new Map(), sourceRunId);
+              }),
+            )
+            .pipe(
+              Effect.catch((error) =>
+                Effect.gen(function* () {
+                  restartQueueErrorReporting.report({
+                    kind: "restart-queue-recovery-failed",
+                    level: "error",
+                    message: "Failed to recover queued work after a restart continuation ended",
+                    fingerprint: ["restart-queue-recovery-failed"],
+                    tags: { threadId, sourceRunId },
+                  });
+                  yield* Effect.logWarning(
+                    "Failed to recover queued work after a restart continuation ended",
+                    {
+                      threadId,
+                      sourceRunId,
+                      error,
+                    },
+                  );
+                }),
+              ),
+            );
         }
       }
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
