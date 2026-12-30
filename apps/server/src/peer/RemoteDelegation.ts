@@ -46,6 +46,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
 import { chooseHost, type PlacementWorkload } from "../scheduling/ClusterPlacement.ts";
+import * as ToolFailures from "../mcp/ToolFailures.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { type ProjectListRow, ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -759,15 +760,13 @@ const make = Effect.gen(function* () {
               cause,
             }),
           ),
-          Effect.mapError(
-            () =>
-              new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message:
-                  request.clientRequestId === undefined
-                    ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
-                    : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
-              }),
+          Effect.mapError(() =>
+            ToolFailures.orchestrationFailure(
+              "follow_up",
+              request.clientRequestId === undefined
+                ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
+                : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
+            ),
           ),
         );
       const taskEvent = recorded.storedEvents.find(
