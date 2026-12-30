@@ -626,7 +626,10 @@ describe("Regressions: Run Execution", () => {
         ),
         Story.runs(t1, ["failed"]),
         Story.projection(t1, (p) => {
-          assert.isTrue(errorText(p).some((message) => message.includes(rejection)));
+          const failure = p.turnItems.find((item) => item.type === "error")?.failure;
+          assert.include(failure?.message ?? "", rejection);
+          assert.equal(failure?.class, "validation_error");
+          assert.isFalse(failure?.retryable);
         }),
       );
     },
