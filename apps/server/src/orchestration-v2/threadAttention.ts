@@ -5,6 +5,7 @@ import type {
   ThreadAttentionDeclaration,
   ThreadAttentionMove,
 } from "@t3tools/contracts/orchestrationV2";
+import { extractMarkdownLinkHrefs, parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
 import * as DateTime from "effect/DateTime";
 import { isDecisionQuestion } from "./decisionQuestion.ts";
 
@@ -59,6 +60,19 @@ export function needsReview(thread: {
     /\?\s*[*_]*$|\b(?:for (?:your )?review|ready (?:for you|to (?:try|test|review|verify))|please (?:review|check|verify|try|test)|you (?:can|should|need to|must) (?:review|check|verify|try|test|approve|sign in)|your (?:input|approval|decision)|action required)\b/iu.test(
       reply.trim(),
     )
+  );
+}
+
+const readyForReview =
+  /\bis ready for (?:your )?(?:review|discussion)\b(?!\s+(?:if|once|when|after|pending|subject to)\b)/iu;
+const verificationPending =
+  /\b(?:validation|verification) (?:is )?(?:still )?pending\b|\b(?:is|remains) unverified\b/iu;
+
+function hasLinkedReviewDeliverable(text: string, summary: string): boolean {
+  return (
+    readyForReview.test(summary) &&
+    !verificationPending.test(text) &&
+    extractMarkdownLinkHrefs(text).some((href) => parseMarkdownFileLink(href)?.path.startsWith("/"))
   );
 }
 
@@ -129,11 +143,13 @@ export function decideThreadAttention(input: {
     if (receipt) return current("maybe");
     if (human || input.hasOutput) return current("result", declaredSummary);
     // Automated/inter-agent turns without review output collapse into Maybe unless
-    // the thread has human participation and the reply explicitly asks for review.
+    // the thread has human participation and the reply requests review or links a
+    // deliverable whose declaration says it is ready.
     if (
       input.hasHumanParticipation !== false &&
       declaredSummary &&
-      needsReview({ latestAssistantTextTail: text })
+      (needsReview({ latestAssistantTextTail: text }) ||
+        hasLinkedReviewDeliverable(text, declaredSummary))
     ) {
       return current("result", declaredSummary);
     }
