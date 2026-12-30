@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -27,6 +28,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -231,6 +234,27 @@ function makeControlSession(
   };
 }
 
+const layerControlSession = (session: ProviderAdapter.ProviderAdapterSessionRuntime) =>
+  Layer.succeed(
+    ProviderSessionManager.ProviderSessionManagerV2,
+    ProviderSessionManager.ProviderSessionManagerV2.of({
+      shutdown: Effect.void,
+      checkCompatible: () => Effect.void,
+      open: () => Effect.die("Unexpected open in ProjectionControlReads"),
+      get: () => Effect.succeedSome(session),
+      isLive: () => Effect.succeed(true),
+      close: () => Effect.void,
+      closeInstance: () => Effect.void,
+      release: () => Effect.void,
+      detach: () => Effect.void,
+      otherWorkingThreads: () => Effect.succeed([]),
+      releaseUnlessBusy: () => Effect.succeed(true),
+      forgetLoadedProviderThread: () => Effect.void,
+      holdForTurnStart: (_input, effect) => effect,
+      subscribePromptSuggestion: () => Stream.empty,
+    }),
+  );
+
 it.effect("finds the active root turn without an attempt reverse link", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -350,26 +374,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
     assert.instanceOf(missingThread, ProjectionStore.ProjectionStoreThreadNotFoundError);
 
     const calls: string[] = [];
-    const controlSession = makeControlSession(now, calls);
-    const layerSessions = Layer.succeed(
-      ProviderSessionManager.ProviderSessionManagerV2,
-      ProviderSessionManager.ProviderSessionManagerV2.of({
-        shutdown: Effect.void,
-        checkCompatible: () => Effect.void,
-        open: () => Effect.die("Unexpected open in ProjectionControlReads"),
-        get: () => Effect.succeedSome(controlSession),
-        isLive: () => Effect.succeed(true),
-        close: () => Effect.void,
-        closeInstance: () => Effect.void,
-        release: () => Effect.void,
-        detach: () => Effect.void,
-        otherWorkingThreads: () => Effect.succeed([]),
-        releaseUnlessBusy: () => Effect.succeed(true),
-        forgetLoadedProviderThread: () => Effect.void,
-        holdForTurnStart: (_input, effect) => effect,
-        subscribePromptSuggestion: () => Stream.empty,
-      }),
-    );
+    const layerSessions = layerControlSession(makeControlSession(now, calls));
     // Each pull is announced, so a second pull proves Stop evaluated the first event and kept waiting.
     const pulls = yield* Queue.unbounded<void>();
     const layerEvents = Layer.succeed(
@@ -487,10 +492,117 @@ it.effect("controls and replies read only their exact durable targets", () =>
               layerSessions,
               layerEvents,
               McpAppModelContext.layerEmpty,
+              ServerSettings.layerTest(),
             ),
           ),
         ),
       ),
     );
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect("declines a steer into metered Ember when native Ember has room", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const metered = ProviderInstanceId.make("openrouter");
+    const muse = ProviderInstanceId.make("muse");
+    const opencodeDriver = ProviderDriverKind.make("opencode");
+    const museDriver = ProviderDriverKind.make("muse");
+    const paidSelection = {
+      instanceId: metered,
+      model: "openrouter/meta/muse-ember-1.1",
+      options: [{ id: "variant", value: "high" }],
+    };
+    const nativeModel = "muse-ember-1.1";
+    const native: ServerProvider = {
+      instanceId: muse,
+      driver: museDriver,
+      enabled: true,
+      installed: true,
+      status: "ready",
+      version: null,
+      auth: { status: "authenticated" },
+      checkedAt: DateTime.formatIso(now),
+      models: [{ slug: nativeModel, name: "Muse Ember 1.1", isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: DateTime.formatIso(now),
+        windows: [{ id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 17 }],
+      },
+    };
+    const events = fixtureEvents(now).map((event): OrchestrationV2DomainEvent => {
+      switch (event.type) {
+        case "thread.created":
+          return {
+            ...event,
+            payload: {
+              ...event.payload,
+              providerInstanceId: metered,
+              modelSelection: paidSelection,
+            },
+          };
+        case "run.created":
+          return {
+            ...event,
+            payload: {
+              ...event.payload,
+              providerInstanceId: metered,
+              modelSelection: paidSelection,
+            },
+          };
+        case "provider-thread.updated":
+          return {
+            ...event,
+            payload: { ...event.payload, providerInstanceId: metered, driver: opencodeDriver },
+          };
+        case "run-attempt.created":
+          return { ...event, payload: { ...event.payload, providerInstanceId: metered } };
+        default:
+          return event;
+      }
+    });
+    yield* eventSink.write({ events });
+    const calls: string[] = [];
+    let providers: ReadonlyArray<ServerProvider> = [native];
+    const services = Layer.mergeAll(
+      Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
+      Layer.succeed(EventSink.EventSinkV2, eventSink),
+      layerControlSession(makeControlSession(now, calls)),
+      Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Effect.sync(() => providers),
+        })),
+      ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+      ServerSettings.layerTest({
+        providerInstances: {
+          [metered]: { driver: opencodeDriver, enabled: true, seatGroup: "personal" },
+          [muse]: { driver: museDriver, enabled: true, seatGroup: "personal" },
+        },
+      }),
+      McpAppModelContext.layerEmpty,
+    );
+    yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      const steer = {
+        threadId,
+        providerSessionId,
+        providerThreadId,
+        providerTurnId,
+        messageId,
+        modelSelection: { instanceId: metered, model: "openrouter/other/model" },
+      };
+      const refused = yield* Effect.result(control.steer(steer));
+      assert.deepEqual(calls, [], "The metered adapter must receive no prompt");
+      assert.isTrue(refused._tag === "Failure" && refused.failure.steerDeclined === true);
+
+      providers = [];
+      yield* control.steer(steer);
+      assert.deepEqual(calls, ["Use the smaller fix."]);
+    }).pipe(Effect.provide(ProviderTurnControlService.layer.pipe(Layer.provide(services))));
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
