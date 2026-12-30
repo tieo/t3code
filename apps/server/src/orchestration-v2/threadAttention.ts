@@ -104,7 +104,10 @@ export function decideThreadAttention(input: {
   // earlier non-card input/result instead of carrying them forward across agent turns.
   if (vote === "nothing") {
     if (human && isDecisionQuestion(text)) return current("input");
-    return current(receipt && !human && previous?.kind !== "maybe" ? "routine" : "maybe");
+    // An automated run's own declaration that nothing is left for the human is
+    // final: a substantive receipt/report text must not resurrect it as maybe.
+    if (!human) return current("routine");
+    return current(receipt && previous?.kind !== "maybe" ? "routine" : "maybe");
   }
 
   // Input requires a structured ask (`summary`) or a real decision question in the text.
