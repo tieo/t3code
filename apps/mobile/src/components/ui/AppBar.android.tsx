@@ -170,6 +170,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
     >
       <View className="flex-row items-center gap-1.5">
+        {props.titleLeading}
         <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
           {props.title}
         </AppText>

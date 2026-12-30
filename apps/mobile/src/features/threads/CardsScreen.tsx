@@ -1,3 +1,5 @@
+import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { ThreadGroupIcon } from "./ThreadGroupEditSheet";
 import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar";
@@ -12,6 +14,7 @@ import {
   attentionPage,
   createAttentionBodyAtom,
   type AttentionCard,
+  type AttentionDeckFilter,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -19,7 +22,15 @@ import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { Modal, Pressable, Keyboard, ScrollView, useWindowDimensions, View } from "react-native";
+import {
+  Modal,
+  Platform,
+  Pressable,
+  Keyboard,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -44,7 +55,9 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const NO_SIDE_CHAT = async () => false;
 
-export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadRef }>) {
+export function CardsScreen({
+  route,
+}: StaticScreenProps<{ scope?: ScopedThreadRef; filter?: AttentionDeckFilter | undefined }>) {
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
@@ -53,7 +66,8 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   const { bottom } = useSafeAreaInsets();
   const keyboard = useKeyboardState((s) => s.isVisible);
   const scope = route.params?.scope;
-  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
+  const filter = route.params?.filter;
+  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope, filter), [scope, filter]));
   const actions = useThreadListActions();
   const [now] = useState(() => new Date().toISOString());
   const [snoozed, setSnoozed] = useState(false);
@@ -63,6 +77,22 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   if (list && items.length <= 1 && !deck.loading) setList(false);
   if (card && !deck.loading && card.key !== key) setKey(card.key);
   if (deck !== previous && !deck.loading) setPrevious(deck);
+  const project = useProject(
+    card ? { environmentId: card.environmentId, projectId: card.thread.projectId } : null,
+  );
+  const groupIcon = card?.thread.group?.icon;
+  const projectIcon = groupIcon ? (
+    <ThreadGroupIcon icon={groupIcon} size={16} />
+  ) : project ? (
+    <ProjectFavicon
+      environmentId={project.environmentId}
+      projectTitle={project.title}
+      workspaceRoot={project.workspaceRoot}
+      faviconPath={project.faviconPath ?? null}
+      projectIcon={project.projectIcon ?? null}
+      size={16}
+    />
+  ) : null;
   const openThread = useOpenLinkedThread();
   const canOperate = useEnvironmentScope(
     card?.environmentId ?? null,
@@ -278,7 +308,12 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
       )}
       <AppBar
         title={card ? card.title : gt`Cards`}
-        subtitle={subtitle}
+        subtitle={
+          Platform.OS === "android" && project
+            ? [project.title, subtitle].filter(Boolean).join(" · ")
+            : subtitle
+        }
+        titleLeading={projectIcon}
         titleMenu={menuItems.length > 0 ? { items: menuItems, paneWidth: width } : undefined}
         actions={barActions}
         onClose={() => navigation.goBack()}
@@ -288,6 +323,14 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
         className="w-full max-w-3xl self-center flex-1 px-4 pt-2 gap-3"
         style={{ paddingBottom: keyboard ? 6 : bottom + 8 }}
       >
+        {Platform.OS === "ios" && project ? (
+          <View className="flex-row items-center gap-2">
+            {projectIcon}
+            <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
+              {project.title}
+            </Text>
+          </View>
+        ) : null}
         {card ? (
           <CardBody
             key={card.key}

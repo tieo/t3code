@@ -21,11 +21,12 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { environmentThreadDetails } from "../../state/threads.ts";
+import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { ProjectFavicon, ThreadGroupGlyph } from "../../ui/ProjectFavicon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -35,12 +36,14 @@ import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 
 export function CardsScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const scope = useRoute().params as DetailRoutes["Cards"];
+  const params = useRoute().params as DetailRoutes["Cards"];
+  const scope = params?.scope;
+  const filter = params?.filter;
   const m = useMessages();
   const theme = useTheme();
   const insets = useSafeArea("top", "left", "right");
   const bottom = useBottomInset();
-  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
+  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope, filter), [scope, filter]));
   const [now] = useState(() => new Date().toISOString());
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
@@ -193,9 +196,7 @@ export function CardsScreen() {
                 })
               }
             >
-              <Text fontSize={14} color={theme.primaryText} numberOfLines={1}>
-                {card.title}
-              </Text>
+              <CardThreadTitle card={card} />
             </Pressable>
             {canOperate ? (
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -310,4 +311,36 @@ function ResultMarkdown({ card }: { card: AttentionCard }) {
     );
   }
   return <MessageMarkdown threadRef={card} text={body.text} />;
+}
+
+function CardThreadTitle({ card }: { card: AttentionCard }) {
+  const theme = useTheme();
+  const project = useAtomValue(projectAtomOrNone(card.environmentId, card.thread.projectId));
+  const groupIcon = card.thread.group?.icon;
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {groupIcon && groupIcon.kind !== "lucide" ? (
+        <ThreadGroupGlyph icon={groupIcon} size={16} />
+      ) : project ? (
+        <ProjectFavicon
+          environmentId={project.environmentId}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+          faviconPath={project.faviconPath ?? null}
+          projectIcon={project.projectIcon ?? null}
+          size={16}
+        />
+      ) : null}
+      <View layout={{ flex: 1, minWidth: 0 }}>
+        <Text fontSize={14} color={theme.primaryText} numberOfLines={1}>
+          {card.title}
+        </Text>
+        {project ? (
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            {project.title}
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
 }

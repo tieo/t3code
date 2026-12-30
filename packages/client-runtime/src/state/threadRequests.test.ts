@@ -751,6 +751,37 @@ it("counts every question across requests and environments without duplicating a
   });
 });
 
+it("applies the same host and project filter to the Cards badge and deck", () => {
+  const home = EnvironmentId.make("home");
+  const otherHost = EnvironmentId.make("other");
+  const messageId = MessageId.make("unanswered");
+  const base = presentThreadShell(home, {
+    ...v2ThreadShell,
+    unansweredMessageIds: [messageId],
+  });
+  const other = { ...base, environmentId: otherHost };
+  const { cardsCountAtom, cardsDeckAtom, cardsFilteredCountAtom } = createCardsAtoms({
+    threadShellsAtom: Atom.make([base, other]),
+    pendingRequestsAtom: () => Atom.make(null),
+    quietThreadAtom: () => Atom.make(null),
+    visibleTurnItemsAtom: () => Atom.make([]),
+  });
+  const registry = AtomRegistry.make();
+  try {
+    expect(registry.get(cardsCountAtom)).toBe(2);
+    const filter = { environmentIds: [home], projectKeys: [`${home}:${base.projectId}`] };
+    expect(registry.get(cardsFilteredCountAtom(filter))).toBe(1);
+    expect(
+      registry.get(cardsDeckAtom(undefined, filter)).items.map((card) => card.environmentId),
+    ).toEqual([home]);
+    const empty = { ...filter, environmentIds: [otherHost] };
+    expect(registry.get(cardsFilteredCountAtom(empty))).toBe(0);
+    expect(registry.get(cardsDeckAtom(undefined, empty)).items).toEqual([]);
+  } finally {
+    registry.dispose();
+  }
+});
+
 it("includes a request for a reply without a runtime question and leaves routine work out", () => {
   const runId = RunId.make("reply");
   const shell = presentThreadShell(EnvironmentId.make("local"), {

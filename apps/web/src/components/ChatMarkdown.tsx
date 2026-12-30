@@ -1207,9 +1207,7 @@ function useChatMarkdownState(
   ) => {
     if (!threadRef) return;
     if (isDirectory) {
-      useRightPanelStore
-        .getState()
-        .openFile(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd));
+      openFileLink(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd), undefined, true);
       onOpenFilePanel?.();
       return;
     }

@@ -1,14 +1,21 @@
+import type { AttentionDeckFilter } from "@t3tools/client-runtime/state/attention-deck";
+import { useMemo } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { ControlPill } from "../../components/ui/ControlPill";
-import { cardsCountAtom } from "../../state/attention-deck";
+import { cardsCountAtom, cardsFilteredCountAtom } from "../../state/attention-deck";
 
-export function CardsToolbarButton(props: { readonly onPress: () => void }) {
+export function CardsToolbarButton(props: {
+  readonly onPress: () => void;
+  readonly filter?: AttentionDeckFilter | undefined;
+}) {
   const gt = useGT();
-  const count = useAtomValue(cardsCountAtom);
+  const filter = props.filter;
+  const atom = useMemo(() => (filter ? cardsFilteredCountAtom(filter) : cardsCountAtom), [filter]);
+  const count = useAtomValue(atom);
   return (
     <ControlPill
       variant="pill"
@@ -20,14 +27,22 @@ export function CardsToolbarButton(props: { readonly onPress: () => void }) {
   );
 }
 
-export function CardsButton(props: { readonly scope?: ScopedThreadRef }) {
+export function CardsButton(props: {
+  readonly scope?: ScopedThreadRef;
+  readonly filter?: AttentionDeckFilter | undefined;
+}) {
   const gt = useGT();
   const navigation = useNavigation();
   return (
     <Button
       label={gt`Cards`}
       icon="square.grid.2x2"
-      onPress={() => navigation.navigate("Cards", props.scope ? { scope: props.scope } : {})}
+      onPress={() =>
+        navigation.navigate(
+          "Cards",
+          props.scope ? { scope: props.scope } : { filter: props.filter },
+        )
+      }
     />
   );
 }

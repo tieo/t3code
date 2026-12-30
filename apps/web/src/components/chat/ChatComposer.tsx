@@ -576,6 +576,7 @@ export interface ChatComposerProps {
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
   pendingUserInputs: PendingUserInput[];
+  pendingUserInputDeckIndex?: number | undefined;
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
 
@@ -791,6 +792,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingApprovals,
     onHeldRequestIdsChange,
     pendingUserInputs: incomingPendingUserInputs,
+    pendingUserInputDeckIndex,
     activePendingIsResponding: incomingPendingIsResponding,
     runtimeMode,
     lockedProvider,
@@ -852,6 +854,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeThreadId,
       activePendingUserInput: incomingPendingUserInputs[0] ?? null,
       supportsQuestionAttachments,
+      ...(pendingUserInputDeckIndex === undefined
+        ? {}
+        : { questionIndex: pendingUserInputDeckIndex }),
     });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
@@ -863,7 +868,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onSend: onTypingGuardSend,
   } = useComposerTypingGuard(composerDraftTargetKey, [
     ...pendingApprovals.map((request) => request.requestId),
-    ...incomingPendingUserInputs.map((request) => request.requestId),
+    ...(pendingUserInputDeckIndex === undefined
+      ? incomingPendingUserInputs.map((request) => request.requestId)
+      : []),
   ]);
   // A layout effect so the timeline never paints a held approval as answerable.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes held requests to the timeline without lifting per-keystroke typing state
@@ -1661,7 +1668,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isDecisionNote =
     activePendingProgress?.activeQuestion?.decision &&
     activePendingProgress.selectedOptionValues.length > 0;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const showComposerTopDrawer =
+    pendingUserInputDeckIndex === undefined && pendingUserInputs.length > 0;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
@@ -2510,15 +2518,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activePendingUserInput.requestId,
       activePendingUserInput.questions,
     );
+  const isPendingSubmission =
+    pendingUserInputDeckIndex === undefined
+      ? activePendingProgress?.isLastQuestion === true
+      : activePendingResolvedAnswers !== null;
   const pendingPrimaryAction = activePendingProgress
     ? {
         questionIndex: activePendingProgress.questionIndex,
-        isLastQuestion: activePendingProgress.isLastQuestion,
+        isLastQuestion: isPendingSubmission,
         canAdvance:
           activePendingProgress.canAdvance &&
           !attachmentBlockReason &&
           !(questionPreparations[attachmentTargetKey] ?? 0) &&
-          !(activePendingProgress.isLastQuestion && otherQuestionVoiceActive),
+          !(isPendingSubmission && otherQuestionVoiceActive),
         isResponding: activePendingIsResponding,
         isComplete: Boolean(activePendingResolvedAnswers),
       }
@@ -3005,7 +3017,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return false;
     }
     if (activePendingProgress) {
-      return activePendingProgress.isLastQuestion && Boolean(activePendingResolvedAnswers);
+      return isPendingSubmission && Boolean(activePendingResolvedAnswers);
     }
     return hasMessageToSend;
   };
@@ -3130,7 +3142,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return false;
     }
     if (
-      (activePendingProgress?.isLastQuestion && otherQuestionVoiceActive) ||
+      (isPendingSubmission && otherQuestionVoiceActive) ||
       submissionBlocked ||
       (offlineDraft
         ? readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope)

@@ -1,10 +1,11 @@
 import { msg } from "gt-i18n";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type { MessageId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import { scopedProjectKey } from "../environment/scoped.ts";
 import { reportMissingAttentionCardBody } from "../errorReporting.ts";
 import type { EnvironmentThreadShell, EnvironmentThreadStructure } from "./models.ts";
 import type { PendingThreadRequests } from "./threadRequests.ts";
@@ -201,16 +202,47 @@ export function createAttentionDeckAtom(input: {
   readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
   readonly quietThreadAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadStructure | null>;
   readonly scope?: ScopedThreadRef;
+  readonly filter?: AttentionDeckFilter;
 }) {
-  return Atom.make((get) =>
-    attentionDeck(
-      get(input.threadShellsAtom),
+  const environments =
+    input.filter?.environmentIds == null ? null : new Set(input.filter.environmentIds);
+  const projects = input.filter?.projectKeys == null ? null : new Set(input.filter.projectKeys);
+  return Atom.make((get) => {
+    const threads = get(input.threadShellsAtom);
+    return attentionDeck(
+      input.scope || (environments === null && projects === null)
+        ? threads
+        : threads.filter(
+            (thread) =>
+              (environments === null || environments.has(thread.environmentId)) &&
+              (projects === null ||
+                projects.has(
+                  scopedProjectKey({
+                    environmentId: thread.environmentId,
+                    projectId: thread.projectId,
+                  }),
+                )),
+          ),
       (ref) => get(input.pendingRequestsAtom(ref)),
       DateTime.formatIso(DateTime.nowUnsafe()),
       input.scope,
       (ref) => get(input.quietThreadAtom(ref))?.projection.thread.guestShare,
-    ),
-  ).pipe(Atom.setIdleTTL(0), Atom.withLabel("attention-deck"));
+    );
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel("attention-deck"));
+}
+
+export interface AttentionDeckFilter {
+  readonly environmentIds?: readonly ScopedThreadRef["environmentId"][] | null | undefined;
+  readonly projectKeys?: readonly string[] | null | undefined;
+}
+
+export function attentionDeckFilter(
+  environmentIds: AttentionDeckFilter["environmentIds"],
+  projectRefs: readonly ScopedProjectRef[] | null,
+): AttentionDeckFilter | undefined {
+  return environmentIds == null && projectRefs === null
+    ? undefined
+    : { environmentIds, projectKeys: projectRefs?.map(scopedProjectKey) };
 }
 
 export function createAttentionCountAtom(deckAtom: Atom.Atom<AttentionDeck>) {
@@ -221,14 +253,24 @@ export function createAttentionCountAtom(deckAtom: Atom.Atom<AttentionDeck>) {
 }
 
 export function createCardsAtoms(
-  sources: Omit<Parameters<typeof createAttentionDeckAtom>[0], "scope"> &
+  sources: Omit<Parameters<typeof createAttentionDeckAtom>[0], "scope" | "filter"> &
     Parameters<typeof createAttentionBodyAtom>[1],
 ) {
   const globalDeck = createAttentionDeckAtom(sources);
+  const deckSource = (scope?: ScopedThreadRef, filter?: AttentionDeckFilter) =>
+    scope || filter
+      ? createAttentionDeckAtom({
+          ...sources,
+          ...(scope ? { scope } : {}),
+          ...(filter ? { filter } : {}),
+        })
+      : globalDeck;
   return {
     cardsCountAtom: createAttentionCountAtom(globalDeck),
-    cardsDeckAtom: (scope?: ScopedThreadRef) => {
-      const source = scope ? createAttentionDeckAtom({ ...sources, scope }) : globalDeck;
+    cardsFilteredCountAtom: (filter: AttentionDeckFilter) =>
+      createAttentionCountAtom(deckSource(undefined, filter)),
+    cardsDeckAtom: (scope?: ScopedThreadRef, filter?: AttentionDeckFilter) => {
+      const source = deckSource(scope, filter);
       // Only an open deck needs to load answers missing from the sidebar summary.
       return Atom.make((get) => {
         const deck = get(source);
