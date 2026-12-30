@@ -409,7 +409,7 @@ export type ProjectionSettlementCandidate = Pick<
 > &
   Pick<
     OrchestrationV2AppThread,
-    "lastSnoozeWakeAt" | "attentionDeclaration" | "attentionFeedback"
+    "lastSnoozeWakeAt" | "attentionDeclaration" | "attentionFeedback" | "settleOnMerge"
   > & {
     readonly lastVisitedAt?: OrchestrationV2AppThread["lastVisitedAt"] | undefined;
     readonly opens?: OrchestrationV2AppThread["opens"] | undefined;
@@ -2419,6 +2419,7 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
   lastVisitedAt: fields.lastVisitedAt,
   opens: fields.opens,
+  settleOnMerge: fields.settleOnMerge,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 
