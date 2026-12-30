@@ -24,3 +24,12 @@ export function isDecisionQuestion(text: string): boolean {
   const last = sentences.at(-1);
   return last !== undefined && isDecisionSentence(last);
 }
+
+const userDecisionHeading =
+  /^(?:#{1,6}\s+)?(?:\*{1,3}|_{1,3})?(?:exact\s+)?(?:remaining\s+)?(?:blocker,\s*yours|decision\s+(?:for\s+you|you\s+need\s+to\s+make))\s*:/imu;
+
+/** An explicit decision handoff, or a decision question answering the user directly. */
+export function mayNeedDecisionCard(text: string, answersUser: boolean): boolean {
+  const prose = text.replace(/^```[^\n]*\n[\s\S]*?^```[^\S\n]*$|^>.*$/gmu, "");
+  return userDecisionHeading.test(prose) || (answersUser && isDecisionQuestion(prose));
+}

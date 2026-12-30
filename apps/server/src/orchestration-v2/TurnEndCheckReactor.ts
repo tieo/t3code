@@ -12,6 +12,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { ProcessRunner } from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import { announcedWork } from "./announcedWork.ts";
+import { mayNeedDecisionCard } from "./decisionQuestion.ts";
 import { HookTextRecorder } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -329,6 +330,25 @@ const make = Effect.gen(function* () {
         );
         checks.push("announced-work");
       }
+      const asked = lastUserMessage(records.turnItems);
+      if (
+        depth === 0 &&
+        !records.runs.some((candidate) => candidate.ordinal > run.ordinal) &&
+        !records.turnItems.some((item) => item.type === "user_input_request") &&
+        mayNeedDecisionCard(reply, asked?.createdBy === "user")
+      ) {
+        const { runtimeRequests } = yield* projections.getThreadRecords(
+          event.threadId,
+          ["runtimeRequests"],
+          { runtimeRequestStatuses: ["pending"] },
+        );
+        if (!runtimeRequests.some((request) => request.kind === "user_input")) {
+          reasons.push(
+            "Your reply leaves a possible user decision without a question card. Verify that the decision is still open, viable, and needs the user now. If you own it, use ask_decision with the current context and choices. If another thread owns it, check for its existing card first. Send the verified decision to its owner if needed and read back acceptance before claiming the handoff. If the decision was withdrawn, resolved, or superseded, correct the status and end without asking. Do not retry or perform any action described in the reply.",
+          );
+          checks.push("decision-card");
+        }
+      }
       if (hooks.length > 0) {
         const project = yield* projects.get(thread.projectId);
         const cwd =
@@ -338,7 +358,6 @@ const make = Effect.gen(function* () {
           messageIds: [run.userMessageId],
         });
         const opening = started.messages.at(0);
-        const asked = lastUserMessage(records.turnItems);
         const assistantTexts = assistantTextsOf(
           records.messages.filter((message) => !message.streaming).map((message) => message.text),
         );
