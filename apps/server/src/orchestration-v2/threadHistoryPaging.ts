@@ -1295,9 +1295,16 @@ function messagesForBoundedProjection(
     retainedRunIds.add(String(projection.thread.attention.runId));
   }
   if (projection.thread.settledOverride !== "settled") {
+    // Mirrors the shell unanswered predicate: only a finished, non-empty reply
+    // answers a prompt; a streaming or empty partial reply does not.
     const assistantRunIds = new Set<string>();
     for (const message of projection.messages) {
-      if (message.role === "assistant" && message.runId !== null) {
+      if (
+        message.role === "assistant" &&
+        message.runId !== null &&
+        !message.streaming &&
+        (message.text.trim().length > 0 || message.attachments.length > 0)
+      ) {
         assistantRunIds.add(String(message.runId));
       }
     }
@@ -1324,7 +1331,10 @@ function messagesForBoundedProjection(
         const dismissedThrough = projection.thread.dismissedFailuresThrough;
         if (dismissedThrough !== undefined) {
           const completedAt = run.completedAt ?? run.requestedAt;
-          if (DateTime.toEpochMillis(completedAt) <= DateTime.toEpochMillis(dismissedThrough)) {
+          if (
+            DateTime.toEpochMillis(completedAt) <=
+            DateTime.toEpochMillis(DateTime.makeUnsafe(dismissedThrough))
+          ) {
             continue;
           }
         }
