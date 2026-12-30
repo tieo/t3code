@@ -80,6 +80,7 @@ import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -6991,7 +6992,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
-        const failAtProvider = Effect.fn(function* (threadId: ThreadId, runId: RunId) {
+        const reporting = yield* ErrorReporting.ErrorReporting;
+        const reportSpy = vi.spyOn(reporting, "report");
+        yield* Effect.addFinalizer(() => Effect.sync(() => reportSpy.mockRestore()));
+        const reportsStranded = (runId: RunId) =>
+          reportSpy.mock.calls.some(
+            ([report]) => report.kind === "failed-turn-stranded" && report.tags?.runId === runId,
+          );
+        const failAtProvider = Effect.fn(function* (
+          threadId: ThreadId,
+          runId: RunId,
+          failureClass: "provider_error" | "network" = "provider_error",
+        ) {
           const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
             (candidate) => candidate.id === runId,
           )!;
@@ -7023,7 +7035,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   completedAt: now,
                   updatedAt: now,
                   failure: {
-                    class: "provider_error",
+                    class: failureClass,
                     message: "The provider stream ended without a terminal event.",
                     code: "responseStreamDisconnected",
                     retryable: null,
@@ -7103,6 +7115,46 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const afterSecondFailure = yield* orchestrator.getThreadProjection(strandedId);
         assert.isFalse(
           afterSecondFailure.runs.some((run) => run.manualContinuationOfRunId === recoveryRunId),
+        );
+
+        const networkId = ThreadId.make("stranded-forward-network");
+        yield* createThread("network");
+        yield* send(networkId, "only", false);
+        const {
+          thread: networkThread,
+          runs: [networkRun],
+        } = yield* orchestrator.getThreadProjection(networkId);
+        assert.isDefined(networkRun);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${networkId}:pending-pick`),
+              type: "thread.metadata-updated",
+              threadId: networkId,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...networkThread,
+                pendingModelSelection: { ...modelSelection, model: "gpt-5.5" },
+              },
+            },
+          ],
+        });
+        const applied = orchestrator
+          .streamStoredEventsFrom({
+            threadId: networkId,
+            afterSequence: yield* eventSink.latestSequence(),
+            eventType: "thread.model-selection-updated",
+          })
+          .pipe(Stream.take(1), Stream.runDrain);
+        yield* failAtProvider(networkId, networkRun.id, "network");
+        yield* applied;
+        assert.isTrue(
+          reportsStranded(strandedRun.id),
+          "Expected a stranded report for the unrecovered provider failure",
+        );
+        assert.isFalse(
+          reportsStranded(networkRun.id),
+          "Network recovery owns the network failure report",
         );
 
         // Backlog: a queued run behind the failure already has its failure-retry waker.
