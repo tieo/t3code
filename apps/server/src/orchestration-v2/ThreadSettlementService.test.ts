@@ -1633,6 +1633,63 @@ describe("delegated limit recovery sweep", () => {
     );
   });
 
+  // state:svc.scale=one,beyond-limit
+  it("keeps automated nothing-vote receipt tails out of Maybe while genuine human results still card", () => {
+    const runId = RunId.make("run-688");
+    // Real CAD (3D) tail: turn-check automated prompt, agent verified a filing
+    // receipt, declared vote=nothing, and an old feedback move says result.
+    const cadReceipt =
+      "Verified filing receipt [my5b57o2-c169bcb8](~/codeguard-incidents/my5b57o2-c169bcb8.json), updated Dec 29 at 02:37 UTC, `foundBy: live`.";
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: cadReceipt,
+        hasOutput: false,
+        declaration: { runId, vote: "nothing" },
+        feedback: {
+          move: { runId: RunId.make("run-673"), from: "unclassified", to: "result" },
+          pattern: "stale-pattern-from-run-673",
+        },
+        previous: { runId, sourceRunId: runId, kind: "maybe" },
+      }).kind,
+    ).toBe("routine");
+    // Automated output with a result vote stays a result card (existing contract):
+    // only the nothing declaration on automated runs leaves the piles.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: false,
+        text: "Rendered the layout comparison mock.",
+        hasOutput: true,
+        declaration: { runId, vote: "result", summary: "Rendered the layout comparison mock." },
+      }),
+    ).toMatchObject({ kind: "result", summary: "Rendered the layout comparison mock." });
+    // The same output on a human-participated thread is a genuine result card.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: false,
+        hasHumanParticipation: true,
+        text: "The updated Blender assembly and all 25 renders are synced and verified.",
+        hasOutput: true,
+        declaration: { runId, vote: "result", summary: "Renders synced and verified." },
+      }),
+    ).toMatchObject({ kind: "result", summary: "Renders synced and verified." });
+    // A human run that declared nothing over a substantive report stays maybe.
+    expect(
+      decideThreadAttention({
+        runId,
+        human: true,
+        text: cadReceipt,
+        hasOutput: false,
+        declaration: { runId, vote: "nothing" },
+      }).kind,
+    ).toBe("maybe");
+  });
+
   // state:agent.session=idle,resumed
   it("clears stale carried input/result on explicit nothing votes and requires structured asks", () => {
     const runId = RunId.make("run-140");
@@ -1657,7 +1714,7 @@ describe("delegated limit recovery sweep", () => {
         declaration: { runId, vote: "nothing" },
         previous: { runId: earlier, sourceRunId: earlier, kind: "input" },
       }).kind,
-    ).toBe("maybe");
+    ).toBe("routine");
     // Explicit nothing clears carried result from an earlier run.
     expect(
       decideThreadAttention({
@@ -1668,7 +1725,7 @@ describe("delegated limit recovery sweep", () => {
         declaration: { runId, vote: "nothing" },
         previous: { runId: earlier, sourceRunId: earlier, kind: "result" },
       }).kind,
-    ).toBe("maybe");
+    ).toBe("routine");
     // Stored same-run bad input reclassifies on sweep unless user explicitly moved it.
     expect(
       decideThreadAttention({
