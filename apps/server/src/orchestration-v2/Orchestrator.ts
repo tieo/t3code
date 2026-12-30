@@ -1621,20 +1621,15 @@ function delegatedTaskTerminalStatus(
 }
 
 /**
- * Failed worktree setup keeps the queue held so queued messages cannot start in the project checkout.
- * A run that started had its worktree, so ending it later is not a failed setup.
+ * Whether releasing a held message could start it in the project checkout. It cannot while setup
+ * is still preparing: the message waits behind that run, and a failed setup holds it again.
  */
-function worktreeSetupPending(
+function worktreeSetupBlocksQueue(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
 ): boolean {
   return (
-    projection.thread.worktreePath === null &&
-    projection.runs.some(
-      (run) =>
-        (run.status === "failed" || run.status === "interrupted") &&
-        run.startedAt === null &&
-        run.workspacePreparation?.type === "worktree",
-    )
+    !projection.runs.some((run) => run.status === "preparing") &&
+    orchestrationV2WorktreePending(projection.thread.worktreePath, projection.runs)
   );
 }
 
@@ -3962,7 +3957,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         restartDecisions.has(thread.id) ||
         rewindStarts.has(thread.id) ||
         (thread.worktreePath === null &&
-          worktreeSetupPending(
+          worktreeSetupBlocksQueue(
             yield* projectionStore.getThreadRecords(thread.id, ["runs"], {
               runStatuses: ["failed", "interrupted"],
             }),
@@ -5879,7 +5874,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         completed?.id !== completedRunId ||
         projection.turnItems.length > 0 ||
-        worktreeSetupPending(projection)
+        worktreeSetupBlocksQueue(projection)
       )
         return;
       const { messages } = projection;
@@ -5996,16 +5991,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemRunIds: [endedRunId],
       },
     );
-    if (latestExecutedRun(projection.runs)?.id !== endedRunId) return;
+    // Only the newest run completing shows the thread moved past the hold; a late or
+    // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
-      held.some((run) => run.queueHoldReason === "restart") &&
-      Option.exists(
-        yield* effectOutbox.get(`effect:restart-continuation:${endedRunId}`),
-        isPendingRestartContinuation,
-      )
-    ) {
+      latestExecutedRun(projection.runs)?.id !== endedRunId ||
+      projection.turnItems.length > 0 ||
+      worktreeSetupBlocksQueue(projection)
+    )
       return;
-    }
     const unattended = new Set(
       projection.messages
         .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
@@ -13329,7 +13322,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // A client send resumes a held queue. Answering a question leaves it paused.
     // Provider failure or usage limits re-hold the queue.
-    const worktreeSetupUnresolved = worktreeSetupPending(projection);
+    const worktreeSetupUnresolved = worktreeSetupBlocksQueue(projection);
     const heldRunsToRelease = new Set(
       !holdingInQueue &&
         ((sentByUserFromClient && !options?.preserveQueueHold) || replacesFailedSeat) &&
@@ -18687,7 +18680,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection.instanceId,
         projection.runs.some(isActiveRun) ? now : undefined,
       );
-      if (worktreeSetupPending(projection)) {
+      if (worktreeSetupBlocksQueue(projection)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -24248,15 +24241,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Provider instance ${nextInstanceId} is disabled for this project. Choose another provider or enable it before sending this message.`,
           });
         }
+        yield* ensureQueueProviderAvailable(command, projection, nextInstanceId);
         // A later run can finish while an older worktree setup still blocks the queue.
-        if (
-          thread.worktreePath === null &&
-          worktreeSetupPending(
-            yield* loadProjectionForCommand(command, ["runs"], {
-              runStatuses: ["failed", "interrupted"],
-            }),
-          )
-        ) {
+        if (worktreeSetupBlocksQueue(projection)) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
