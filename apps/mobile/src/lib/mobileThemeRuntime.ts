@@ -5,11 +5,7 @@ import {
   type MobileMonoFontId,
 } from "./fontFamilies";
 import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@t3tools/shared/themePalettes";
-import {
-  type MobileThemeAppearance,
-  type MobileThemeChoice,
-  type MobileThemeMode,
-} from "./mobileTheme";
+import type { MobileThemeAppearance, MobileThemeChoice, MobileThemeMode } from "./mobileTheme";
 
 export type MobileUniwindThemeName =
   | MobileThemeAppearance
@@ -49,9 +45,9 @@ export function getMobileUniwindThemeName(
   themeId: MobileThemeChoice,
   appearance: MobileThemeAppearance,
 ): MobileUniwindThemeName {
-  return (BUILT_IN_THEME_IDS as readonly string[]).includes(themeId)
-    ? `${themeId as BuiltInThemeId}-${appearance}`
-    : appearance;
+  // Other themes have no generated stylesheet; their variables are scoped over the default one.
+  const builtIn = BUILT_IN_THEME_IDS.find((id) => id === themeId);
+  return builtIn === undefined ? appearance : `${builtIn}-${appearance}`;
 }
 
 export function createMobileThemeRuntimeOperations(

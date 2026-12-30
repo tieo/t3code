@@ -8,6 +8,9 @@ import {
 } from "../../../lib/androidNavigationStyle";
 
 import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { withMobileTheme } from "@t3tools/client-runtime/theme-editor";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
@@ -42,11 +45,11 @@ import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
+  customMobileThemeId,
+  customThemesPatch,
+  mobileThemeAppearances,
   normalizeMobileThemeMode,
-  parseMobileCustomThemes,
-  resolveMobileThemeAppearance,
   resolveMobileThemeIds,
-  type MobileCustomTheme,
   type MobileThemeAppearance,
   type MobileThemeChoice,
   type MobileThemeIds,
@@ -62,8 +65,15 @@ interface AppearancePreferencesContextValue {
   readonly appearance: ResolvedAppearance;
   readonly themeId: MobileThemeChoice;
   readonly themeIds: MobileThemeIds;
-  /** Palettes from the synced theme library, offered beside the built-in themes. */
-  readonly customThemes: ReadonlyArray<MobileCustomTheme>;
+  /** Added and synced palettes, offered beside the built-in themes. */
+  readonly customThemes: ReadonlyArray<ThemeDefinition>;
+  /** Adds or replaces a theme, and with `select` uses it where it has a palette. */
+  /** Rejects when the theme could not be stored; the list is then as it was. */
+  readonly saveCustomTheme: (
+    theme: ThemeDefinition,
+    options: { readonly select: boolean },
+  ) => Promise<void>;
+  readonly removeCustomTheme: (theme: ThemeDefinition) => void;
   readonly themeMode: MobileThemeMode;
   readonly androidNavigationStyle: AndroidNavigationStyle;
   readonly setAndroidNavigationStyle: (value: AndroidNavigationStyle) => void;
@@ -127,14 +137,65 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
   return initial;
 }).pipe(Atom.withLabel("mobile:system-color-palettes"));
 
+const NO_CUSTOM_THEMES: ReadonlyArray<ThemeDefinition> = [];
+
+// Every preference save reads the themes again. Keeping the same array when nothing in it changed
+// keeps the palettes, and the whole app under them, from being rebuilt.
+const customThemesAtom = Atom.make(
+  (get) => storedPreferencesOf(get(mobilePreferencesAtom))?.customThemes ?? NO_CUSTOM_THEMES,
+).pipe(
+  Atom.withEquality(
+    (left: ReadonlyArray<ThemeDefinition>, right: ReadonlyArray<ThemeDefinition>) =>
+      left === right ||
+      (left.length === right.length && JSON.stringify(left) === JSON.stringify(right)),
+  ),
+);
+
+function themeForId(
+  themeId: string,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): ThemeDefinition | undefined {
+  return customThemes.find(
+    (theme) => theme.id === themeId || customMobileThemeId(theme) === themeId,
+  );
+}
+
+/** A custom palette made for one appearance draws in that one, as in the synced library. */
+function resolvedAppearanceFor(
+  themeId: string,
+  slot: MobileThemeAppearance,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): MobileThemeAppearance {
+  const theme = themeForId(themeId, customThemes);
+  return theme && !mobileThemeAppearances(theme).includes(slot) ? theme.appearance : slot;
+}
+
+/** Synced selections name a palette by its bare id; added themes use the `custom:` form. */
+function mappedThemeId(value: unknown, customThemes: ReadonlyArray<ThemeDefinition>): unknown {
+  if (typeof value !== "string" || value.startsWith("custom:")) return value;
+  const theme = customThemes.find((candidate) => candidate.id === value);
+  return theme ? customMobileThemeId(theme) : value;
+}
+
+function mappedStoredThemeIds(
+  stored: Preferences,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): Pick<Preferences, "themeId" | "lightThemeId" | "darkThemeId"> {
+  return {
+    themeId: mappedThemeId(stored.themeId, customThemes) as Preferences["themeId"],
+    lightThemeId: mappedThemeId(stored.lightThemeId, customThemes) as Preferences["lightThemeId"],
+    darkThemeId: mappedThemeId(stored.darkThemeId, customThemes) as Preferences["darkThemeId"],
+  };
+}
+
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
-  customThemes: ReadonlyArray<MobileCustomTheme>,
+  customThemes: ReadonlyArray<ThemeDefinition>,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (slot: MobileThemeAppearance) => {
     const themeId = themeIds[slot];
-    const appearance = resolveMobileThemeAppearance(themeId, slot, customThemes);
+    const appearance = resolvedAppearanceFor(themeId, slot, customThemes);
     const base = getMobileThemeRuntimeVariables(themeId, appearance, Platform.OS, customThemes);
     return themeId === "material-you" && palettes
       ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
@@ -232,10 +293,17 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const deviceAppearance = themeMode === "system" ? systemColorScheme : themeMode;
-  const customThemes = parseMobileCustomThemes(storedPreferences?.customThemes);
-  const themeIds: MobileThemeIds = resolveMobileThemeIds(storedPreferences ?? {}, customThemes);
+  const customThemes = useAtomValue(customThemesAtom);
+  const resolvedThemeIds = resolveMobileThemeIds({
+    ...mappedStoredThemeIds(storedPreferences ?? {}, customThemes),
+    customThemes,
+  });
+  const themeIds = useMemo<MobileThemeIds>(
+    () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
+    [resolvedThemeIds.dark, resolvedThemeIds.light],
+  );
   const themeId = themeIds[deviceAppearance];
-  const themeAppearance = resolveMobileThemeAppearance(themeId, deviceAppearance, customThemes);
+  const themeAppearance = resolvedAppearanceFor(themeId, deviceAppearance, customThemes);
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
@@ -264,10 +332,11 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setThemeIdForAppearance = (appearance: MobileThemeAppearance, value: MobileThemeChoice) => {
     // Read at call time: a second pick before the next render must build on
     // the first one's optimistic write.
-    const selected = resolveMobileThemeIds(
-      storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
+    const current = storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {};
+    const selected = resolveMobileThemeIds({
+      ...mappedStoredThemeIds(current, customThemes),
       customThemes,
-    );
+    });
     updateThemePreferences(
       createMobileThemeSelectionPatch(selected, deviceAppearance, appearance, value),
     );
@@ -276,6 +345,32 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setThemeIdForBothAppearances = (value: MobileThemeChoice) => {
     updateThemePreferences(createMobileThemePairPatch(value));
   };
+
+  const updateCustomThemes = (
+    change: (themes: ReadonlyArray<ThemeDefinition>) => ReadonlyArray<ThemeDefinition>,
+    selected?: ThemeDefinition,
+  ) => {
+    const current = storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {};
+    const themes = change(current.customThemes ?? []);
+    const patch = customThemesPatch(
+      { ...mappedStoredThemeIds(current, themes), customThemes: themes },
+      themes,
+      selected,
+    );
+    return savePreferences({
+      ...patch,
+      themeId: themeAppearance === "dark" ? patch.darkThemeId : patch.lightThemeId,
+    });
+  };
+  const saveCustomTheme = async (theme: ThemeDefinition, options: { readonly select: boolean }) => {
+    const result = await updateCustomThemes(
+      (themes) => withMobileTheme(themes, theme),
+      options.select ? theme : undefined,
+    );
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  };
+  const removeCustomTheme = (theme: ThemeDefinition) =>
+    void updateCustomThemes((themes) => themes.filter(({ id }) => id !== theme.id));
 
   const setThemeMode = (value: MobileThemeMode) => {
     const current = currentRuntimeState();
@@ -342,6 +437,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeId,
       themeIds,
       customThemes,
+      saveCustomTheme,
+      removeCustomTheme,
       themeMode,
       androidNavigationStyle,
       setAndroidNavigationStyle,
@@ -373,6 +470,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeId,
       themeIds,
       customThemes,
+      saveCustomTheme,
+      removeCustomTheme,
       themeMode,
       androidNavigationStyle,
       setAndroidNavigationStyle,

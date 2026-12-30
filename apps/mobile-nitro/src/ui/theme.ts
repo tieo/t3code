@@ -1,20 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ProjectIconColor } from "@t3tools/contracts/project";
 import {
+  customMobileThemeId,
   DEFAULT_MOBILE_THEME_ID,
+  findCustomMobileTheme,
+  MOBILE_THEME_IDS,
   PROJECT_ICON_COLORS,
   flattenThemeColor,
   getMobileThemeVariables,
   iconTileColor,
-  normalizeMobileThemeChoice,
-  parseMobileCustomThemes,
-  resolveMobileThemeAppearance,
-  type MobileCustomTheme,
+  mobileThemeAppearances,
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
   themeColorWithContrast,
 } from "@t3tools/shared/mobileTheme";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
@@ -167,12 +168,11 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
 function buildTheme(
   themeId: ThemeId,
   appearance: MobileThemeAppearance,
-  customThemes: ReadonlyArray<MobileCustomTheme>,
+  customThemes: ReadonlyArray<ThemeDefinition>,
 ) {
   const baseVariables = getMobileThemeVariables(
     themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId,
     appearance,
-    null,
     customThemes,
   );
   const systemPalettes = themeId === "material-you" ? readSystemColorPalettes() : null;
@@ -275,24 +275,48 @@ function buildTheme(
 
 export type Theme = ReturnType<typeof buildTheme>;
 
-const NO_CUSTOM_THEMES: ReadonlyArray<MobileCustomTheme> = [];
-const caches = new WeakMap<ReadonlyArray<MobileCustomTheme>, Map<string, Theme>>();
+const cache = new Map<string, Theme>();
+
+const customCache = new WeakMap<ThemeDefinition, Map<MobileThemeAppearance, Theme>>();
 
 /**
- * One object per theme and library, so a changed identity means a changed theme. A custom palette
- * made for one appearance draws in that appearance whatever the device asks for.
+ * Themes are kept by id, and added ones by their definition, which an edit replaces, so a changed
+ * identity means a changed theme. A choice the library no longer holds falls back to the default
+ * theme, a plain pre-prefix id still names its added theme, and a custom palette made for one
+ * appearance draws in that appearance whatever the device asks for.
  */
 export function themeFor(
   choice: ThemeId,
   deviceAppearance: MobileThemeAppearance,
-  customThemes: ReadonlyArray<MobileCustomTheme> = NO_CUSTOM_THEMES,
+  customThemes: ReadonlyArray<ThemeDefinition>,
 ): Theme {
-  const themeId = normalizeMobileThemeChoice(choice, customThemes);
-  const appearance = resolveMobileThemeAppearance(themeId, deviceAppearance, customThemes);
-  let cache = caches.get(customThemes);
-  if (cache === undefined) {
-    cache = new Map();
-    caches.set(customThemes, cache);
+  let themeId = choice;
+  let custom = findCustomMobileTheme(themeId, customThemes);
+  if (custom === undefined && !(MOBILE_THEME_IDS as ReadonlyArray<string>).includes(themeId)) {
+    const byPlainId = customThemes.find((theme) => theme.id === themeId);
+    if (byPlainId !== undefined) {
+      custom = byPlainId;
+      themeId = customMobileThemeId(byPlainId);
+    } else {
+      themeId = DEFAULT_MOBILE_THEME_ID;
+    }
+  }
+  const appearance =
+    custom !== undefined && !mobileThemeAppearances(custom).includes(deviceAppearance)
+      ? custom.appearance
+      : deviceAppearance;
+  if (custom !== undefined) {
+    let themes = customCache.get(custom);
+    if (themes === undefined) {
+      themes = new Map();
+      customCache.set(custom, themes);
+    }
+    let theme = themes.get(appearance);
+    if (theme === undefined) {
+      theme = buildTheme(themeId, appearance, customThemes);
+      themes.set(appearance, theme);
+    }
+    return theme;
   }
   const key = `${themeId}:${appearance}`;
   let theme = cache.get(key);
@@ -303,11 +327,9 @@ export function themeFor(
   return theme;
 }
 
-/** The synced theme library as this phone holds it. */
-export function useCustomThemes(): ReadonlyArray<MobileCustomTheme> {
-  return parseMobileCustomThemes(
-    useAtomValue(preferencesAtom, (preferences) => preferences.customThemes),
-  );
+/** The added and synced themes as this phone holds them. */
+export function useCustomThemes(): ReadonlyArray<ThemeDefinition> {
+  return useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
 }
 
 const appearanceListeners = new Set<() => void>();
@@ -347,7 +369,8 @@ export function useTheme(): Theme {
   const themeId = useAtomValue(preferencesAtom, (preferences) =>
     appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
   );
-  return themeFor(themeId, appearance, useCustomThemes());
+  const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
+  return themeFor(themeId, appearance, customThemes);
 }
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */

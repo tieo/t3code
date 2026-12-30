@@ -33,8 +33,12 @@ import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import type { ReviewDefaultSection } from "../features/review/reviewModel";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import {
   isMobileThemeChoice,
+  isMobileThemeId,
+  parseMobileCustomThemes,
+  readSavedMobileThemes,
   type MobileThemeChoice,
   type MobileThemeMode,
 } from "../lib/mobileTheme";
@@ -159,8 +163,8 @@ export interface Preferences {
   readonly themeId?: MobileThemeChoice;
   readonly lightThemeId?: MobileThemeChoice;
   readonly darkThemeId?: MobileThemeChoice;
-  /** The synced theme library, kept as the environment sent it. */
-  readonly customThemes?: ReadonlyArray<unknown>;
+  /** Added and synced themes; added ids are named `custom:<id>`, synced ones keep their bare id. */
+  readonly customThemes?: ReadonlyArray<ThemeDefinition>;
   readonly themeMode?: MobileThemeMode;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly baseFontSize?: number;
@@ -231,7 +235,6 @@ export interface Preferences {
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
-  readonly threadListMaybeShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
   /** Thread groups collapsed or expanded away from how their section starts. */
   readonly threadListToggledGroups?: readonly string[];
@@ -286,6 +289,42 @@ const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
+/**
+ * Added themes are read the strict way. Synced library entries can carry native color forms the
+ * stricter reader replaces role by role, so their parsed palettes (filled like the web app fills
+ * them) win the colors and variants for the same id, while added-only entries stay as read.
+ */
+function decodeCustomThemes(value: unknown): ReadonlyArray<ThemeDefinition> {
+  const saved = readSavedMobileThemes(value);
+  const synced = parseMobileCustomThemes(value).map((theme): ThemeDefinition => {
+    const base = theme.colors[theme.appearance]!;
+    const other = theme.appearance === "light" ? "dark" : "light";
+    const variant = theme.colors[other];
+    return {
+      id: theme.id,
+      label: theme.label,
+      appearance: theme.appearance,
+      colors: base,
+      ...(variant ? { variants: { [other]: variant } } : {}),
+    };
+  });
+  const byId = new Map(saved.map((theme) => [theme.id, theme]));
+  for (const theme of synced) {
+    const existing = byId.get(theme.id);
+    byId.set(
+      theme.id,
+      existing
+        ? {
+            ...existing,
+            colors: theme.colors,
+            ...(theme.variants ? { variants: theme.variants } : {}),
+          }
+        : theme,
+    );
+  }
+  return [...byId.values()];
+}
+
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     personalBaseline?: string;
@@ -303,7 +342,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     themeId?: MobileThemeChoice;
     lightThemeId?: MobileThemeChoice;
     darkThemeId?: MobileThemeChoice;
-    customThemes?: ReadonlyArray<unknown>;
+    customThemes?: ReadonlyArray<ThemeDefinition>;
     themeMode?: MobileThemeMode;
     androidNavigationStyle?: AndroidNavigationStyle;
     baseFontSize?: number;
@@ -356,7 +395,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
-    threadListMaybeShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
     threadListToggledGroups?: readonly string[];
     threadListFilters?: ThreadListFilters;
@@ -412,10 +450,18 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
   }
-  if (isMobileThemeChoice(parsed.themeId)) preferences.themeId = parsed.themeId;
-  if (isMobileThemeChoice(parsed.lightThemeId)) preferences.lightThemeId = parsed.lightThemeId;
-  if (isMobileThemeChoice(parsed.darkThemeId)) preferences.darkThemeId = parsed.darkThemeId;
-  if (Array.isArray(parsed.customThemes)) preferences.customThemes = parsed.customThemes;
+  if (parsed.customThemes !== undefined) {
+    preferences.customThemes = decodeCustomThemes(parsed.customThemes);
+  }
+  if (isMobileThemeId(parsed.themeId) || isMobileThemeChoice(parsed.themeId)) {
+    preferences.themeId = parsed.themeId;
+  }
+  if (isMobileThemeId(parsed.lightThemeId) || isMobileThemeChoice(parsed.lightThemeId)) {
+    preferences.lightThemeId = parsed.lightThemeId;
+  }
+  if (isMobileThemeId(parsed.darkThemeId) || isMobileThemeChoice(parsed.darkThemeId)) {
+    preferences.darkThemeId = parsed.darkThemeId;
+  }
   if (
     parsed.themeMode === "system" ||
     parsed.themeMode === "light" ||
@@ -600,9 +646,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
-  }
-  if (typeof parsed.threadListMaybeShelfExpanded === "boolean") {
-    preferences.threadListMaybeShelfExpanded = parsed.threadListMaybeShelfExpanded;
   }
   const uniqueKeys = (keys: readonly unknown[]) => [
     ...new Set(keys.filter((key): key is string => typeof key === "string" && key.length > 0)),

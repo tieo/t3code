@@ -22,7 +22,12 @@ import {
 } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { isMobileThemeChoice, type MobileThemeChoice } from "@t3tools/shared/mobileTheme";
+import {
+  MOBILE_THEME_IDS,
+  type MobileThemeId,
+  readSavedMobileThemes,
+} from "@t3tools/shared/mobileTheme";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 
 import { NAVIGATION_TAB_ORDER, type NavigationTab } from "../navigation/navigationTabs.ts";
 
@@ -158,11 +163,12 @@ export function resolveCodeSurfaceMetrics(codeFontSize: number): ResolvedCodeSur
 export const ThemePreference = Schema.Literals(["auto", "light", "dark"]);
 export type ThemePreference = typeof ThemePreference.Type;
 
-/** apps/mobile's color themes, including Android Material You, or a synced custom palette. */
-export const ThemeId = Schema.String.check(
-  Schema.makeFilter((value: string) => isMobileThemeChoice(value)),
-);
-export type ThemeId = MobileThemeChoice;
+/** apps/mobile's color themes, including Android Material You and those added on this device. */
+export const ThemeId = Schema.Union([
+  Schema.Literals(MOBILE_THEME_IDS),
+  Schema.TemplateLiteral(["custom:", Schema.String]),
+]);
+export type ThemeId = MobileThemeId;
 
 export const MobileFontId = Schema.Literals(["system", "dm-sans"]);
 export type MobileFontId = typeof MobileFontId.Type;
@@ -250,12 +256,16 @@ const ThreadRowLayoutSchema = Schema.Record(Schema.String, Schema.Array(Schema.S
 const Preferences = Schema.Struct({
   /** The client `language` setting: a locale code or "system", as apps/mobile saves it. */
   personalBaseline: Schema.optionalKey(Schema.String),
-  /** The synced theme library, kept as the environment sent it. */
-  customThemes: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   language: Schema.String,
   theme: ThemePreference,
   lightThemeId: ThemeId,
   darkThemeId: ThemeId,
+  /** Themes added on this device; the theme ids name them as `custom:<id>`. */
+  customThemes: Schema.Array(
+    Schema.declare(
+      (value): value is ThemeDefinition => typeof value === "object" && value !== null,
+    ),
+  ),
   toolCallVisibility: ToolCallVisibility,
   /** `null` follows the platform default (`system` on iOS, `dm-sans` on Android). */
   fontId: Schema.NullOr(MobileFontId),
@@ -301,7 +311,6 @@ const Preferences = Schema.Struct({
   threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
-  threadListMaybeShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
   /** Thread groups collapsed or expanded away from how their section starts. */
   threadListToggledGroups: Schema.Array(Schema.String),
@@ -344,6 +353,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "auto",
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
+  customThemes: [],
   toolCallVisibility: "showAll",
   fontId: null,
   monoFontId: "system",
@@ -381,7 +391,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
-  threadListMaybeShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
   threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
@@ -480,15 +489,26 @@ export function decodePreferences(raw: string | undefined): Preferences {
     typeof rawCodeSize === "number" && Number.isFinite(rawCodeSize)
       ? normalizeCodeFontSize(rawCodeSize)
       : null;
+  const customThemes = readSavedMobileThemes(record.customThemes);
+  // Choices saved before custom ids were prefixed name the added theme by its plain id.
+  const themeIdOr = (value: unknown, fallback: ThemeId): ThemeId => {
+    const migrated =
+      typeof value === "string" &&
+      !value.startsWith("custom:") &&
+      customThemes.some((theme) => theme.id === value)
+        ? `custom:${value}`
+        : value;
+    return fieldOr(ThemeId, migrated, fallback);
+  };
   return {
     ...(typeof record.personalBaseline === "string"
       ? { personalBaseline: record.personalBaseline }
       : {}),
-    ...(Array.isArray(record.customThemes) ? { customThemes: record.customThemes } : {}),
     language: stringOr(record.language, DEFAULT_PREFERENCES.language),
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
-    lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
-    darkThemeId: fieldOr(ThemeId, record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
+    lightThemeId: themeIdOr(record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
+    darkThemeId: themeIdOr(record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
+    customThemes,
     toolCallVisibility: fieldOr(
       ToolCallVisibility,
       record.toolCallVisibility,
@@ -615,10 +635,6 @@ export function decodePreferences(raw: string | undefined): Preferences {
     threadListWorkingShelfExpanded: boolOr(
       record.threadListWorkingShelfExpanded,
       DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,
-    ),
-    threadListMaybeShelfExpanded: boolOr(
-      record.threadListMaybeShelfExpanded,
-      DEFAULT_PREFERENCES.threadListMaybeShelfExpanded,
     ),
     threadListCollapsedProjectFolders: decodeUniqueKeys(
       record.threadListCollapsedProjectFolders,
