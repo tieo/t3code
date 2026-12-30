@@ -5,7 +5,12 @@ import type { EnvironmentThreadShell } from "./models.ts";
 
 function runShell(
   id: string,
-  run: { status: string; attentionKind?: string | null; lastErrorClass?: string | null },
+  run: {
+    status: string;
+    attentionKind?: string | null;
+    attentionRunId?: string;
+    lastErrorClass?: string | null;
+  },
 ): EnvironmentThreadShell {
   const thread = shell(id, null) as unknown as Record<string, unknown>;
   thread.latestRun = { runId: `run:${id}`, status: run.status };
@@ -21,7 +26,13 @@ function runShell(
   thread.source = {
     pendingRuntimeRequest: null,
     ...(run.attentionKind
-      ? { attention: { runId: `run:${id}`, sourceRunId: `run:${id}`, kind: run.attentionKind } }
+      ? {
+          attention: {
+            runId: run.attentionRunId ?? `run:${id}`,
+            sourceRunId: run.attentionRunId ?? `run:${id}`,
+            kind: run.attentionKind,
+          },
+        }
       : {}),
   };
   return thread as unknown as EnvironmentThreadShell;
@@ -118,6 +129,39 @@ describe("partitionThreadList", () => {
       "result",
       "running",
     ]);
+  });
+
+  it("keeps routine completions searchable without placing them in Maybe", () => {
+    const routine = runShell("routine", { status: "completed", attentionKind: "routine" });
+    const stale = runShell("stale-routine", {
+      status: "completed",
+      attentionKind: "routine",
+      attentionRunId: "run:older",
+    });
+    const result = runShell("result", { status: "completed", attentionKind: "result" });
+    const failure = runShell("failure", { status: "failed", lastErrorClass: "provider_error" });
+    const uncertain = runShell("uncertain", { status: "completed", attentionKind: "maybe" });
+    const partition = partitionThreadList({
+      threads: [
+        routine,
+        { ...routine, id: ThreadId.make("pinned-routine"), pinnedAt: routine.updatedAt },
+        stale,
+        result,
+        failure,
+        uncertain,
+      ],
+      now: "2026-04-10T12:00:00.000Z",
+    });
+
+    expect(partition.maybeThreads.map((thread) => thread.id)).toEqual(["uncertain"]);
+    expect(partition.activeThreads.map((thread) => thread.id).sort()).toEqual([
+      "failure",
+      "result",
+      "stale-routine",
+    ]);
+    expect(partition.pinnedThreads.map((thread) => thread.id)).toEqual(["pinned-routine"]);
+    expect(partition.searchableThreads).toContain(routine);
+    expect(partition.settledThreads).toEqual([]);
   });
 
   it("collapses 0-item idle agent/system threads into Maybe while keeping user drafts active", () => {

@@ -280,6 +280,7 @@ export interface ThreadListPartition<T> {
   readonly snoozedThreads: readonly T[];
   readonly settledThreads: readonly T[];
   readonly maybeThreads: readonly T[];
+  readonly routineThreads: readonly T[];
   readonly searchableThreads: readonly T[];
   readonly nextSnoozeWakeAt: string | null;
 }
@@ -300,6 +301,7 @@ export function partitionThreadList<T extends PartitionableThread>(
   const pinned: T[] = [];
   const active: T[] = [];
   const maybeThreads: T[] = [];
+  const routineThreads: T[] = [];
   const working: T[] = [];
   const snoozed: T[] = [];
   const settled: T[] = [];
@@ -349,15 +351,18 @@ export function partitionThreadList<T extends PartitionableThread>(
       thread.latestUserMessageAt == null &&
       thread.latestUserAuthoredMessageAt == null &&
       (thread.source?.createdBy === "agent" || thread.source?.createdBy === "system");
-    // Collapse rows that ask nothing of the user: maybe/routine/unclassified completions,
+    const currentCompletedAttention =
+      attention &&
+      thread.latestRun?.status === "completed" &&
+      thread.latestRun.runId === attention.runId
+        ? attention.kind
+        : null;
+    // Collapse rows that ask nothing of the user: maybe/unclassified completions,
     // self-recovering limit/seat failures, cancelled runs, and idle empty agent/system threads.
     // A later classification, request, or run moves the row back out on its own.
     const collapsesToMaybe =
       isIdleEmptyAgentThread ||
-      (attention != null &&
-        (attention.kind === "maybe" || attention.kind === "routine") &&
-        thread.latestRun?.status === "completed" &&
-        thread.latestRun.runId === attention.runId) ||
+      currentCompletedAttention === "maybe" ||
       (thread.latestRun?.status === "completed" &&
         (attention == null ||
           (attention.kind === "unclassified" && thread.latestRun.runId === attention.runId))) ||
@@ -369,13 +374,14 @@ export function partitionThreadList<T extends PartitionableThread>(
       section === "active" &&
       !thread.group &&
       thread.settledOverride == null &&
-      collapsesToMaybe &&
+      (collapsesToMaybe || currentCompletedAttention === "routine") &&
       !thread.source?.pendingRuntimeRequest &&
       !needsAction &&
       !queuedThreadKeys?.has(key) &&
       !checkWorking(thread)
     ) {
-      maybeThreads.push(thread);
+      if (currentCompletedAttention === "routine") routineThreads.push(thread);
+      else maybeThreads.push(thread);
       continue;
     }
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
@@ -412,6 +418,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     snoozedThreads,
     settledThreads,
     maybeThreads,
+    routineThreads,
     searchableThreads: [
       ...pinnedThreads,
       ...activeThreads,
@@ -419,6 +426,7 @@ export function partitionThreadList<T extends PartitionableThread>(
       ...maybeThreads,
       ...snoozedThreads,
       ...settledThreads,
+      ...routineThreads,
     ],
     nextSnoozeWakeAt,
   };
