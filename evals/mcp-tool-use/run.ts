@@ -189,6 +189,14 @@ class EvalToolCallError extends Schema.TaggedError<EvalToolCallError>()("EvalToo
     return `The ${this.tool} tool call failed.`;
   }
 }
+class NoGradedMcpEvalSamples extends Schema.TaggedError<NoGradedMcpEvalSamples>()(
+  "NoGradedMcpEvalSamples",
+  { sampleCount: Schema.Number },
+) {
+  override get message(): string {
+    return `No MCP eval samples could be graded (${this.sampleCount} attempted). See results.jsonl and summary.md.`;
+  }
+}
 const DEFERRED_LIST =
   /(The following deferred tools are now available via ToolSearch\.[^\n]*\n)((?:[^\n]+\n)*)/;
 const MODEL_LINE = /You are powered by the model named .+?\. The exact model ID is [\w.-]+\./;
@@ -4172,6 +4180,9 @@ const main = Effect.gen(function* () {
   yield* fs.writeFileString(path.join(out, "results.jsonl"), `${lines.join("\n")}\n`);
   yield* fs.writeFileString(path.join(out, "summary.md"), summary);
   yield* Effect.log(`Wrote ${rows.length} samples to ${out}.\n\n${summary}`);
+  if (rows.every((row) => row.error !== undefined)) {
+    return yield* new NoGradedMcpEvalSamples({ sampleCount: rows.length });
+  }
 });
 
 if (import.meta.main) {
