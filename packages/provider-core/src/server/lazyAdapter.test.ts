@@ -13,6 +13,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -354,7 +355,7 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
     const adapter = yield* makeLazyProviderAdapter({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
-      hasReadSteers: true,
+      hasMessageDelivery: true,
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => Promise.resolve(),
       create: () =>
@@ -365,7 +366,7 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
             driver: DRIVER,
             getCapabilities: () => Effect.succeed(loadedCapabilities),
             planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-            readSteers: ({ steers }) => Effect.succeed(steers.map((steer) => steer.messageId)),
+            messageDelivery: () => Effect.succeed("delivered"),
             openSession: () => Effect.succeed({} as ProviderAdapterSessionRuntime),
           });
         }),
@@ -375,12 +376,14 @@ it.effect("reads capabilities from the loaded adapter once it has loaded", () =>
     // A restarted server asks before any session has loaded the adapter.
     const messageId = MessageId.make("steer");
     assert.deepStrictEqual(
-      yield* adapter.readSteers!({
-        cwd: null,
+      yield* adapter.messageDelivery!({
         providerThread: {} as OrchestrationV2ProviderThread,
-        steers: [{ providerTurnId: ProviderTurnId.make("turn"), messageId }],
+        providerTurnId: ProviderTurnId.make("turn"),
+        attemptId: null,
+        messageId,
+        sentAt: DateTime.makeUnsafe(0),
       }),
-      [messageId],
+      "delivered",
     );
     assert.deepStrictEqual(yield* adapter.getCapabilities(), loadedCapabilities);
     assert.deepStrictEqual(yield* adapter.getCapabilities(), loadedCapabilities);

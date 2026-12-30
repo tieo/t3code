@@ -24,6 +24,7 @@ import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
+import { type CardAnswerContext, parseCardAnswerText } from "@t3tools/contracts/cardAnswer";
 
 /** The working row while T3 Code's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
@@ -151,6 +152,8 @@ export function resolveUserMessagePresentation(message: {
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
+  /** The card the user's words answer; `text` holds the words alone. */
+  readonly cardAnswer?: CardAnswerContext;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
@@ -181,6 +184,16 @@ export function resolveUserMessagePresentation(message: {
       text: message.text.slice(legacyPrefix[0].length),
       attribution: "automation",
       scheduledTaskId: legacyTaskId === undefined ? undefined : ScheduledTaskId.make(legacyTaskId),
+    };
+  }
+  // The agent reads the question a card's answer settles above the words; people see it as a header.
+  const cardAnswer = message.createdBy === "user" ? parseCardAnswerText(message.text) : null;
+  if (cardAnswer !== null) {
+    return {
+      text: cardAnswer.words,
+      attribution: null,
+      scheduledTaskId: undefined,
+      cardAnswer: cardAnswer.context,
     };
   }
   return {

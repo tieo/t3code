@@ -1050,6 +1050,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // OpenRouter's in-flight 402 clears as running requests settle, unlike an empty balance.
+  it.effect.each([
+    {
+      type: "provider.quota",
+      message:
+        "This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.",
+      status: 402,
+    },
+    {
+      type: "provider.quota",
+      message: "Payment required",
+      status: 402,
+      response: {
+        body: JSON.stringify({
+          error: {
+            message: "Payment required",
+            code: 402,
+            metadata: { reason: "in_flight_budget_exhausted" },
+          },
+        }),
+      },
+    },
+  ] as const)(
+    "classifies an in-flight credit 402 as a usage limit rechecked in a minute",
+    (error) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          retryEv(2, 2_000, error),
+          execFail(error),
+        ]);
+        const before = yield* DateTime.now;
+        const { terminal } = yield* thread.turn("hi");
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.failure?.class, "usage_limit");
+        assert.equal(
+          DateTime.toEpochMillis(DateTime.makeUnsafe(terminal.failure?.resetAt ?? "")) -
+            DateTime.toEpochMillis(before),
+          60_000,
+        );
+        assert.equal(errorItems(harness)[0]?.failure?.class, "usage_limit");
+      }),
+  );
+
   it.effect("parses weekly limit resetAt and ends unknown interrupt reasons", () =>
     Effect.gen(function* () {
       const weekly =
@@ -3892,6 +3936,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ],
         );
       }),
+  );
+
+  it.effect("stops one of two running subagents and reports no stop it did not get", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        ...subagentStart(SESSION, "call-second", MIDDLE, "Second"),
+        returnedRunning("call-second", MIDDLE),
+        execStart(MIDDLE),
+        out("session.interrupt", { sessionID: CHILD }),
+        reply("session.interrupt", { interrupted: true }),
+        out("session.interrupt", { sessionID: MIDDLE }),
+        reply("session.interrupt", { interrupted: false }),
+      ]);
+      yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Second" && e.subagent.childThreadId !== null,
+      );
+      const stop = (title: string) =>
+        harness.session.stopSubagent!({
+          providerThread: thread.currentProviderThread(),
+          nativeTaskId: harness.subagents().findLast((s) => s.title === title)!.nativeTaskRef!
+            .nativeId!,
+        });
+      const statusOf = (title: string) =>
+        harness.subagents().findLast((s) => s.title === title)?.status;
+
+      assert.isUndefined(yield* stop("Sleep"));
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "interrupted");
+      assert.equal(statusOf("Second"), "running");
+      // A second press reports how the child ended, and sends nothing.
+      assert.equal((yield* stop("Sleep"))?.status, "cancelled");
+      assert.strictEqual((yield* Effect.exit(stop("Second")))._tag, "Failure");
+      assert.equal(statusOf("Second"), "running");
+      assert.lengthOf(harness.eventsOf("turn.terminal"), 0);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("lets a child left from an expired session carry on without its requests", () =>

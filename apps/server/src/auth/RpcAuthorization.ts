@@ -34,8 +34,8 @@ import { RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contract
 import { SecretRequestAnswerInput, SecretStorePastedInput } from "@t3tools/contracts/secretRequest";
 import {
   ServerSettingsPatch,
-  requiredScopesForServerSettingsPatch,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsUpdate,
 } from "@t3tools/contracts/settings";
 import { containsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Effect from "effect/Effect";
@@ -74,6 +74,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
+  [WS_METHODS.webPushGetPublicKey]: AuthSettingsWriteScope,
+  [WS_METHODS.webPushList]: AuthSettingsWriteScope,
   [WS_METHODS.serverGetNpmRelease]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
   [WS_METHODS.serverUpdateProvider]: AuthProvidersManageScope,
@@ -111,14 +113,19 @@ export const RPC_REQUIRED_SCOPES = {
   // Other agents' configs can name private URLs and commands; only someone who manages agents sees them.
   [WS_METHODS.toolsAgentMcpServers]: AuthProvidersManageScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
+  // Lists whitelisted threads by title, so it needs the same read as searching threads.
+  [WS_METHODS.peerLinksInbound]: AuthOrchestrationReadScope,
   // Names only, so a client that reads threads can open a linked environment's.
   [WS_METHODS.peerLinksNames]: AuthOrchestrationReadScope,
   // A linked environment's thread is read as this one's own are.
   [WS_METHODS.peerLinksSubscribeThread]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksThreadHistoryPage]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksThreadItem]: AuthOrchestrationReadScope,
+  // Lists only what the client could pair at with pairForward, which checks its own scope.
+  [WS_METHODS.peerLinksSubscribeForwards]: AuthOrchestrationReadScope,
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
+  [WS_METHODS.threadHandoffPull]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
@@ -144,6 +151,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetResourceTelemetryHistory]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverRetryResourceTelemetry]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetUsageSummary]: AuthDiagnosticsReadScope,
+  [WS_METHODS.serverGetRequestTiming]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetWrappedHistory]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
@@ -222,6 +230,20 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.filesystemGetMetadata]: AuthFilesystemReadScope,
   [WS_METHODS.agentSessionsScan]: AuthOrchestrationReadScope,
   [WS_METHODS.agentSessionsImport]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.sessionEditorReadEntry]: AuthOrchestrationReadScope,
+  [WS_METHODS.sessionEditorApply]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorPutBack]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorArmApply]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorDisarmApply]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorGetPendingApply]: AuthOrchestrationReadScope,
+  // Memory files and rules are read and changed on the host's disk.
+  [WS_METHODS.sessionEditorMemoryList]: AuthFilesystemReadScope,
+  [WS_METHODS.sessionEditorMemoryRead]: AuthFilesystemReadScope,
+  [WS_METHODS.sessionEditorMemorySave]: AuthFilesystemWriteScope,
+  [WS_METHODS.sessionEditorMemoryDelete]: AuthFilesystemWriteScope,
+  [WS_METHODS.sessionEditorMemoryRestore]: AuthFilesystemWriteScope,
+  [WS_METHODS.sessionEditorMessagesList]: AuthOrchestrationReadScope,
   [WS_METHODS.assetsCreateUrl]: AuthOrchestrationReadScope,
   [WS_METHODS.assetsPersistChatAttachments]: AuthOrchestrationOperateScope,
   [WS_METHODS.attachmentsCreateUploadUrl]: AuthOrchestrationOperateScope,
@@ -303,14 +325,8 @@ const SettingsUpdate = Schema.Struct({
 // Middleware receives the payload already decoded, so it is checked against the decoded shape.
 const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpdate));
 
-const requiredScopesForSettingsUpdate = (payload: unknown) => {
-  const input = decodeSettingsUpdate(payload);
-  const scopes = requiredScopesForServerSettingsPatch(input.patch);
-  if (input.providerInstanceMutation === undefined) return scopes;
-  return Object.values(input.patch).every((value) => value === undefined)
-    ? [AuthProvidersManageScope]
-    : [...new Set([...scopes, AuthProvidersManageScope])];
-};
+const requiredScopesForSettingsUpdate = (payload: unknown) =>
+  requiredScopesForServerSettingsUpdate(decodeSettingsUpdate(payload));
 
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);

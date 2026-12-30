@@ -7,6 +7,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
@@ -62,5 +63,31 @@ export function buildCodexAdditionalContext(
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
+  };
+}
+
+export function observeCodexSubmittedPrefix(
+  context: Readonly<Record<string, V2AdditionalContextEntry>> | undefined,
+) {
+  const values = (select: (key: string) => boolean) =>
+    Object.entries(context ?? {})
+      .sort(([left], [right]) => left.localeCompare(right))
+      .filter(([key, entry]) => entry.kind === "application" && select(key))
+      .map(([, entry]) => entry.value);
+  return {
+    runtimeInstructions: observeContextPrefixComponent(
+      values(
+        (key) =>
+          key === "t3_code_runtime" ||
+          key === "t3_code_tools" ||
+          key.startsWith("t3_code_orchestration_"),
+      ),
+    ),
+    appliedRuleFiles: observeContextPrefixComponent(
+      values((key) => key.startsWith("t3_user_instructions_")),
+    ),
+    workspaceInstructions: observeContextPrefixComponent(
+      values((key) => key === "t3_code_workspace"),
+    ),
   };
 }

@@ -4,8 +4,10 @@ import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
+
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
+import { CardsToolbarButton } from "../../threads/CardsButton";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
@@ -67,6 +69,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   return (
     <AppBar
       title="T3 Code"
+      trailing={<CardsToolbarButton onPress={() => navigation.navigate("Cards", {})} />}
       titleContent={
         <WorkspaceBrandTitle
           accessibilityLabel={props.accessibilityLabel}

@@ -471,6 +471,10 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
 
 function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
+    case "hook_text": {
+      const { hookText: _hookText, ...projected } = item;
+      return projected;
+    }
     case "notification": {
       if (item.source.kind !== "command") return item;
       const detail = truncateDetail(item.detail);
@@ -633,6 +637,10 @@ export const isToolOutputExpired = (item: OrchestrationV2TurnItem): boolean =>
 
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
+    case "hook_text": {
+      const { hookText: _hookText, ...projected } = item;
+      return projected;
+    }
     case "notification":
       return item.source.kind === "command" && item.detail !== undefined
         ? { ...item, detail: truncateDetail(item.detail, MAX_ON_DEMAND_BYTES) ?? "" }

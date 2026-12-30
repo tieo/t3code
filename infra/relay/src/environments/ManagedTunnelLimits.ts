@@ -98,6 +98,16 @@ export const countedAllocations = (input: {
     ),
   );
 
+/**
+ * Deployment-wide cap from `RELAY_MANAGED_TUNNEL_LIMIT`. It acts as the manual override of every
+ * account without its own row: an exact cap, shown to clients as `maxTunnelsOverride`, never raised
+ * by a T3 Chat plan. `null` keeps the default cap.
+ */
+export const ManagedTunnelDeploymentLimit = Context.Reference<number | null>(
+  "t3code-relay/environments/ManagedTunnelDeploymentLimit",
+  { defaultValue: () => null },
+);
+
 export class ManagedTunnelLimits extends Context.Service<
   ManagedTunnelLimits,
   {
@@ -106,7 +116,7 @@ export class ManagedTunnelLimits extends Context.Service<
       input: { readonly userId: string; readonly environmentId: string },
       reserve: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ManagedTunnelLimitExceeded | ManagedTunnelLimitPersistenceError, R>;
-    /** The user's manual cap, which replaces the default and any T3 Chat plan cap. */
+    /** The user's manual cap (else the deployment's), which replaces the default and any T3 Chat plan cap. */
     readonly getOverride: (input: {
       readonly userId: string;
     }) => Effect.Effect<number | null, ManagedTunnelLimitPersistenceError>;
@@ -116,6 +126,7 @@ export class ManagedTunnelLimits extends Context.Service<
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
   const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
+  const deploymentLimit = yield* ManagedTunnelDeploymentLimit;
 
   // Asked only at the cap, so most links never call T3 Chat. Any failure keeps the lower cap.
   const t3ChatTunnelLimit = (userId: string) =>
@@ -137,7 +148,7 @@ const make = Effect.gen(function* () {
       .where(eq(relayManagedTunnelLimits.userId, userId))
       .limit(1)
       .pipe(
-        Effect.map((rows) => rows[0]?.maxTunnels ?? null),
+        Effect.map((rows) => rows[0]?.maxTunnels ?? deploymentLimit),
         Effect.mapError(
           (cause) =>
             new ManagedTunnelLimitPersistenceError({ operation: "load-limit", userId, cause }),

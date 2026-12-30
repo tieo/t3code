@@ -9,6 +9,8 @@ import {
   resolveQueuedEditExit,
   type QueuedRunStatus,
 } from "./queuedRunEdit.ts";
+import { queuedRunEditModelPick } from "./queuedRunEdit.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 const RUN = RunId.make("run-1");
 const queued = (status = "queued"): ReadonlyArray<QueuedRunStatus> => [{ id: RUN, status }];
@@ -146,5 +148,31 @@ describe("makeQueuedRunsAtom", () => {
     expect(exits).toEqual([]);
     registry.set(detail, []);
     expect(exits).toEqual(["env:thread"]);
+  });
+});
+
+describe("queuedRunEditModelPick", () => {
+  const model = (slug: string) => ({ instanceId: ProviderInstanceId.make("codex"), model: slug });
+
+  it("sends no model when the edit keeps the run's model", () => {
+    expect(
+      queuedRunEditModelPick({ edited: model("b"), original: model("b"), basis: model("c") }),
+    ).toEqual({});
+  });
+
+  it("sends a changed model over the thread model shown when the edit opened", () => {
+    expect(
+      queuedRunEditModelPick({ edited: model("d"), original: model("b"), basis: model("c") }),
+    ).toEqual({ modelSelection: model("d"), modelPickBasis: model("c") });
+  });
+
+  it("treats Fast off and Fast unset as the same model", () => {
+    expect(
+      queuedRunEditModelPick({
+        edited: { ...model("b"), options: [{ id: "fastMode", value: false }] },
+        original: model("b"),
+        basis: model("c"),
+      }),
+    ).toEqual({});
   });
 });

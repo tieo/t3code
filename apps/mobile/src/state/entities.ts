@@ -227,7 +227,10 @@ export function useLiveThreadLinkLabels(
       if (machine !== undefined) {
         return label?.trim() || gt`Thread on ${{ label: machine }}`;
       }
-      return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
+      return (
+        title &&
+        (label?.trim() || resolve(msg({ context: "fallback title of a linked thread" })`Thread`))
+      );
     },
     resolve,
   );

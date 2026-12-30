@@ -35,6 +35,12 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
+import { makeEmulatorUnits } from "./emulatorUnits.ts";
+import type {
+  EmulatorOwnershipListing,
+  OwnedEmulatorStopResult,
+  OwnedEmulatorUnit,
+} from "./emulatorUnits.ts";
 import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 
 import * as DeviceService from "./DeviceService.ts";
@@ -2097,6 +2103,49 @@ describe("Android boot and stream readiness", () => {
       platformAvailable: () => Effect.succeed(true),
     });
 
+  // state:svc.capacity=room,memory-full
+  it.effect.each([0, 75])(
+    "checks emulator admission before asking the hub to boot (exit %i)",
+    (code) =>
+      Effect.gen(function* () {
+        const stderr = code === 0 ? "" : "only 12807 MiB available, scope needs 19040 MiB";
+        const commands: string[] = [];
+        const run: DeviceHost.DeviceHostReady["run"] = (command) =>
+          Effect.sync(() => {
+            commands.push(command);
+            return command === "sh"
+              ? { code, stdout: "", stderr }
+              : { code: 0, stdout: "", stderr: "" };
+          });
+        const requests: string[] = [];
+        const operations = makeDeviceHubOperations({
+          hostId: LOCAL_DEVICE_HOST_ID,
+          origin: "http://device.test",
+          http: HttpClient.make((request) =>
+            Effect.sync(() => {
+              requests.push(new URL(request.url).pathname);
+              return HttpClientResponse.fromWeb(request, Response.json({ ok: true, id: avd.id }));
+            }),
+          ),
+          run,
+          platformAvailable: () => Effect.succeed(true),
+          emulatorUnits: makeEmulatorUnits({ run, nodePath: "node", ownersDir: "/owners" }),
+        });
+
+        if (code === 0) {
+          expect(yield* operations.boot(avd)).toBe(avd.id);
+          expect(commands).toEqual(["sh", "node"]);
+          expect(requests).toEqual(["/api/devices/boot"]);
+        } else {
+          const error = yield* operations.boot(avd).pipe(Effect.flip);
+          expect(error).toMatchObject({ _tag: "DeviceBootError", diagnostics: stderr });
+          expect(error.message).toContain(stderr);
+          expect(commands).toEqual(["sh"]);
+          expect(requests).toEqual([]);
+        }
+      }),
+  );
+
   it.effect("waits for sys.boot_completed=1 beyond the hub boot window and warms serve-emu", () =>
     Effect.gen(function* () {
       let bootCompletedPolls = 0;
@@ -2300,5 +2349,206 @@ describe("Android boot and stream readiness", () => {
         reason: "launch_failed",
       });
     }),
+  );
+});
+
+describe("releasing idle T3-owned Android emulators", () => {
+  const hostId = LOCAL_DEVICE_HOST_ID;
+  const ownerThread = ThreadId.make("owner-thread");
+  const otherThread = ThreadId.make("other-thread");
+  const ownedUnit: OwnedEmulatorUnit = {
+    unit: "t3-emulator-Pixel_9-5556.scope",
+    serial: "emulator-5556",
+    threadId: ownerThread,
+    invocationId: "inv-1",
+  };
+
+  const makeOwnedEmulatorHost = (options: {
+    readonly currentReady?: boolean;
+    readonly listOwned?: () => Effect.Effect<EmulatorOwnershipListing>;
+    readonly stopOwned?: (observed: OwnedEmulatorUnit) => Effect.Effect<OwnedEmulatorStopResult>;
+    readonly onReleaseAgentSession?: (session: string, deviceId: string) => void;
+    readonly onEnsureReady?: () => void;
+  }): DeviceHost.DeviceHost["Service"] => {
+    const device = {
+      id: ownedUnit.serial,
+      name: "Pixel_9",
+      platform: "android" as const,
+      version: "15",
+      booted: true,
+      physical: false,
+    };
+    const ready: DeviceHost.DeviceHostReady = {
+      nodePath: process.execPath,
+      hub: { origin: "http://device.test" },
+      devices: {
+        list: Effect.succeed({ devices: [device], detail: undefined }),
+        boot: () => Effect.succeed(device.id),
+        attach: () => Effect.void,
+        shutdown: () => Effect.void,
+        screenshot: () => Effect.succeed(new Uint8Array()),
+        ...(options.listOwned ? { listOwnedEmulators: options.listOwned } : {}),
+        ...(options.stopOwned ? { stopOwnedEmulator: options.stopOwned } : {}),
+      },
+      ...(options.onReleaseAgentSession
+        ? {
+            releaseAgentSession: (session, deviceId) =>
+              Effect.sync(() => options.onReleaseAgentSession!(session, deviceId)),
+          }
+        : {}),
+      run: () => Effect.succeed({ code: 0, stdout: " V....D libx264", stderr: "" }),
+      helpers: { serveSimAxSettings: null, serveSimCli: null },
+    };
+    return {
+      id: hostId,
+      label: "This machine",
+      summary: Effect.succeed({
+        id: hostId,
+        label: "This machine",
+        kind: "local",
+        platforms: [{ platform: "android", available: true }],
+        hubInstalled: true,
+        agentDeviceInstalled: false,
+      }),
+      platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+      ensureReady: () => Effect.sync(() => options.onEnsureReady?.()).pipe(Effect.as(ready)),
+      ensureAgentReady: () => Effect.die("Agent access is not used in this test"),
+      current: Effect.succeed(options.currentReady === false ? null : ready),
+      stopAgent: Effect.void,
+      stop: Effect.void,
+    };
+  };
+
+  it.effect("stops an owned emulator after its owner finishes when no other thread uses it", () =>
+    Effect.gen(function* () {
+      const stopped: Array<OwnedEmulatorUnit> = [];
+      const releasedAgentSessions: Array<string> = [];
+      const host = makeOwnedEmulatorHost({
+        listOwned: () => Effect.succeed({ status: "ok", units: [ownedUnit] }),
+        stopOwned: (unit) =>
+          Effect.sync(() => {
+            stopped.push(unit);
+            return { status: "stopped", unit: unit.unit } as const;
+          }),
+        onReleaseAgentSession: (session) => releasedAgentSessions.push(session),
+      });
+      const service = yield* DeviceService.makeWithHosts(new Map([[host.id, host]])).pipe(
+        Effect.provide(NodeCrypto.layer),
+      );
+      yield* service.list;
+      yield* service.open({
+        threadId: ownerThread,
+        hostId,
+        deviceId: DeviceId.make(ownedUnit.serial),
+        platform: "android",
+      });
+
+      const result = yield* service.releaseOwnedIdleEmulators((tid) =>
+        Effect.succeed(tid === ownerThread),
+      );
+      expect(result).toEqual([{ hostId, unit: ownedUnit.unit, serial: ownedUnit.serial }]);
+      expect(stopped).toEqual([ownedUnit]);
+      expect(releasedAgentSessions).toHaveLength(1);
+      const state = yield* service.state;
+      expect(state.sessions).toEqual([]);
+      expect(state.devices.find((entry) => entry.id === ownedUnit.serial)?.booted).toBe(false);
+    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped),
+  );
+
+  it.effect("keeps an owned emulator running while another thread has a session on it", () =>
+    Effect.gen(function* () {
+      const stopped: Array<OwnedEmulatorUnit> = [];
+      const host = makeOwnedEmulatorHost({
+        listOwned: () => Effect.succeed({ status: "ok", units: [ownedUnit] }),
+        stopOwned: (unit) =>
+          Effect.sync(() => {
+            stopped.push(unit);
+            return { status: "stopped", unit: unit.unit } as const;
+          }),
+      });
+      const service = yield* DeviceService.makeWithHosts(new Map([[host.id, host]])).pipe(
+        Effect.provide(NodeCrypto.layer),
+      );
+      yield* service.list;
+      yield* service.open({
+        threadId: otherThread,
+        hostId,
+        deviceId: DeviceId.make(ownedUnit.serial),
+        platform: "android",
+      });
+
+      const result = yield* service.releaseOwnedIdleEmulators((tid) =>
+        Effect.succeed(tid === ownerThread),
+      );
+      expect(result).toEqual([]);
+      expect(stopped).toEqual([]);
+      expect((yield* service.state).sessions).toHaveLength(1);
+    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped),
+  );
+
+  it.effect(
+    "skips unowned scopes, unfinished owners, unavailable listings, and unready hosts",
+    () =>
+      Effect.gen(function* () {
+        const stopped: Array<OwnedEmulatorUnit> = [];
+        let ensureReadyCalls = 0;
+        const unreadyHost = makeOwnedEmulatorHost({
+          currentReady: false,
+          onEnsureReady: () => {
+            ensureReadyCalls += 1;
+          },
+          listOwned: () => Effect.succeed({ status: "ok", units: [ownedUnit] }),
+          stopOwned: (unit) =>
+            Effect.sync(() => {
+              stopped.push(unit);
+              return { status: "stopped", unit: unit.unit } as const;
+            }),
+        });
+        const unreadyService = yield* DeviceService.makeWithHosts(
+          new Map([[unreadyHost.id, unreadyHost]]),
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        expect(yield* unreadyService.releaseOwnedIdleEmulators(() => Effect.succeed(true))).toEqual(
+          [],
+        );
+        expect(ensureReadyCalls).toBe(0);
+
+        const unavailableHost = makeOwnedEmulatorHost({
+          listOwned: () => Effect.succeed({ status: "unavailable", detail: "offline" }),
+          stopOwned: (unit) =>
+            Effect.sync(() => {
+              stopped.push(unit);
+              return { status: "stopped", unit: unit.unit } as const;
+            }),
+        });
+        const unavailableService = yield* DeviceService.makeWithHosts(
+          new Map([[unavailableHost.id, unavailableHost]]),
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        expect(
+          yield* unavailableService.releaseOwnedIdleEmulators(() => Effect.succeed(true)),
+        ).toEqual([]);
+
+        const unownedHost = makeOwnedEmulatorHost({
+          listOwned: () =>
+            Effect.succeed({
+              status: "ok",
+              units: [{ ...ownedUnit, threadId: undefined }, ownedUnit],
+            }),
+          stopOwned: (unit) =>
+            Effect.sync(() => {
+              stopped.push(unit);
+              return { status: "stopped", unit: unit.unit } as const;
+            }),
+        });
+        const unownedService = yield* DeviceService.makeWithHosts(
+          new Map([[unownedHost.id, unownedHost]]),
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        expect(
+          yield* unownedService.releaseOwnedIdleEmulators(() => Effect.succeed(false)),
+        ).toEqual([]);
+        expect(stopped).toEqual([]);
+      }).pipe(
+        Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
+        Effect.scoped,
+      ),
   );
 });

@@ -5,6 +5,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
+import { adoptHostVoiceDestination } from "../../state/voice.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
@@ -13,6 +14,8 @@ import {
   useGlobalVoiceInput,
   type VoiceInputTarget,
 } from "../voice/voiceSession.ts";
+import type { VoiceUnavailableReason } from "../voice/voiceUnavailable.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const EMPTY_LEVELS: ReadonlyArray<number> = [];
@@ -21,6 +24,7 @@ export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly rawAudio: boolean;
+  readonly unavailableReason: VoiceUnavailableReason | null;
   readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
   readonly stop: () => void;
@@ -39,7 +43,13 @@ export type Dictation = {
  * transcription keep running if the user navigates away (with GlobalVoiceInputControl showing
  * the floating edge pill).
  */
-export function useDictation(draft: VoiceInputTarget & { readonly disabled: boolean }): Dictation {
+export function useDictation(
+  draft: VoiceInputTarget & {
+    readonly disabled: boolean;
+    /** The host this thread runs on; dictation goes there until a destination is chosen. */
+    readonly environmentId?: EnvironmentId | null;
+  },
+): Dictation {
   const global = useGlobalVoiceInput();
   const isFocused = useIsFocused();
   const draftRef = useRef(draft);
@@ -55,6 +65,7 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
+  const busyElsewhere = global.isBusy && !isOwner;
   const isAvailable = global.isBusy ? isOwner : global.isAvailable || !!draft.recordingHandler;
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
@@ -67,6 +78,7 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
     state,
     isAvailable,
     rawAudio: isOwner && global.rawAudio,
+    unavailableReason: global.unavailableReason ?? (busyElsewhere ? "busy" : null),
     levels: isOwner ? global.levels : EMPTY_LEVELS,
     start: () => {
       const captured = draftRef.current;
@@ -78,7 +90,10 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
         voiceInputBlocksSubmission(snapshot.state)
       )
         return;
-      void globalVoiceSession.start(captured);
+      const begin = () => void globalVoiceSession.start(captured);
+      void (captured.environmentId
+        ? adoptHostVoiceDestination(captured.environmentId).then(begin, begin)
+        : begin());
     },
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),

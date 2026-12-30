@@ -102,7 +102,9 @@ export function HostPressurePill(props: {
   if (strained.length === 0) return props.fallback;
   const only = strained.length === 1 ? strained[0]! : null;
   const title = m(
-    only === null ? hostPressureSummary(strained) : hostPressureTitle(only.kinds[0]!, only.label),
+    only === null
+      ? hostPressureSummary(strained)
+      : hostPressureTitle(only.kinds[0]!, only.label, only.pressure.memoryCause),
   );
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   const hide = (choice: HostPressureHide) => {
@@ -214,7 +216,7 @@ function SingleMachineDetails(props: {
         <View key={kind} className="gap-1">
           {props.entry.kinds.length > 1 ? (
             <AppText textRole="footnote" className="font-t3-medium text-foreground">
-              {m(hostPressureTitle(kind, props.machineName))}
+              {m(hostPressureTitle(kind, props.machineName, pressure.memoryCause))}
             </AppText>
           ) : null}
           <AppText textRole="footnote" className="text-foreground-muted">
@@ -258,7 +260,9 @@ function MachinesDetails(props: {
             </AppText>
             {kinds.length > 1 ? (
               <AppText textRole="caption" className="text-foreground-muted">
-                {entry.kinds.map((kind) => m(hostPressureTitle(kind, null))).join(" · ")}
+                {entry.kinds
+                  .map((kind) => m(hostPressureTitle(kind, null, entry.pressure.memoryCause)))
+                  .join(" · ")}
               </AppText>
             ) : null}
           </View>

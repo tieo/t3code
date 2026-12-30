@@ -1,6 +1,7 @@
 import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
+  PROVIDER_DEFINITIONS,
   type ModelCapabilities,
 } from "@t3tools/contracts/model";
 import {
@@ -9,25 +10,16 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared/model";
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
-const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
-const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
-  "codex",
-  "opencode",
-  "antigravity",
-  "cursor",
-  "githubCopilot",
-  "pi",
-  "acpRegistry",
-]);
-
+const DEFAULT_DRIVER_KIND = providerClients.definitions[0]!.driverKind;
 // These drivers discover models at runtime, so a refresh can briefly omit a model the user chose.
 export function hasRuntimeModelCatalog(provider: ProviderDriverKind): boolean {
-  return RUNTIME_MODEL_CATALOG_DRIVERS.has(provider);
+  return PROVIDER_DEFINITIONS[provider]?.runtimeModelCatalog === true;
 }
 
 // These markers follow the session's current model rather than naming an unavailable model.
@@ -36,7 +28,7 @@ export function isRuntimeModelDefaultAlias(
   model: string | null | undefined,
 ): boolean {
   return (
-    (provider === "antigravity" || provider === "acpRegistry") &&
+    PROVIDER_DEFINITIONS[provider]?.runtimeDefaultAlias === true &&
     model === DEFAULT_MODEL_BY_PROVIDER[provider]
   );
 }
@@ -47,7 +39,7 @@ export function keepsUnavailableModelOptions(
   model: string | null | undefined,
 ): boolean {
   return (
-    provider !== "antigravity" &&
+    !PROVIDER_DEFINITIONS[provider]?.completeModelCatalog &&
     !isRuntimeModelDefaultAlias(provider, model) &&
     hasRuntimeModelCatalog(provider)
   );
@@ -84,7 +76,11 @@ export function resolveSelectableProvider(
   if (requestedEntry?.enabled) {
     return requestedEntry.driver;
   }
-  return providers.find((candidate) => candidate.enabled)?.driver ?? DEFAULT_DRIVER_KIND;
+  return (
+    providers.find((candidate) => candidate.enabled)?.driver ??
+    providers[0]?.driver ??
+    DEFAULT_DRIVER_KIND
+  );
 }
 
 export function getProviderModelCapabilities(

@@ -546,7 +546,7 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("clears the marker and keeps the title when generation fails", () =>
+  it.effect("clears the marker, keeps the title, and queues a retry when generation fails", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: () =>
@@ -572,10 +572,13 @@ describe("ThreadTitleRegenerationService", () => {
         });
         const requestId = yield* armRegeneration({ command: "command:title:failure:1", threadId });
 
-        yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+        const fiber = yield* Effect.forkChild(
+          titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } }),
+        );
+        yield* TestClock.adjust("6 seconds");
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
-        const projection = yield* threads.getThreadProjection(threadId);
+        let projection = yield* threads.getThreadProjection(threadId);
         assert.equal(projection.thread.title, "Seed title");
         assert.isNotOk(projection.thread.titleRegeneration);
         assert.deepInclude(projection.thread.lastTitleRegeneration, {
@@ -583,6 +586,22 @@ describe("ThreadTitleRegenerationService", () => {
           status: "failed",
           message: "model unavailable",
         });
+
+        // The failure queues a deferred regenerate once a reply exists and a minute has passed,
+        // instead of keeping the seed title forever.
+        yield* recordRun({
+          threadId,
+          runId: RunId.make("thread:title:failure:run"),
+          ordinal: 2,
+          user: "Some conversation",
+          assistant: "Working on it.",
+        });
+        yield* TestClock.adjust("65 seconds");
+
+        projection = yield* threads.getThreadProjection(threadId);
+        assert.isOk(projection.thread.titleRegeneration);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+        yield* Fiber.interrupt(fiber);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -646,9 +665,25 @@ describe("ThreadTitleRegenerationService", () => {
           service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
         );
         yield* TestClock.adjust("1 minute");
-        yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+
+        // Exhausting the initial retries queues a deferred regenerate from the conversation
+        // instead of leaving the seed title in place.
+        yield* recordRun({
+          threadId,
+          runId: RunId.make("thread:title:timeout:run"),
+          ordinal: 2,
+          user: "Fix the flaky login test",
+          assistant: "Looking into the flake now.",
+        });
+        yield* TestClock.adjust("65 seconds");
+
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const projection = yield* threads.getThreadProjection(threadId);
+        assert.isOk(projection.thread.titleRegeneration);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+        yield* Fiber.interrupt(fiber);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -692,6 +727,197 @@ describe("ThreadTitleRegenerationService", () => {
         yield* Fiber.interrupt(fiber);
 
         assert.isNotOk(projection.thread.titleRegeneration);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("defers a needsRefinement initial title until the first reply, then regenerates", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const harness = makeHarness({
+        generateTitle: () => {
+          calls += 1;
+          return Effect.succeed(
+            calls === 1
+              ? { title: "Unexplained screenshot question", needsRefinement: true as const }
+              : { title: "Fix the login redirect" },
+          );
+        },
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:refine:create",
+          thread: "thread:title:refine",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:refine:message",
+          threadId,
+          text: "why are these named this badly?",
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:refine", threadId });
+        const messageId = MessageId.make("command:title:refine:message:message");
+
+        const fiber = yield* Effect.forkChild(
+          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+        );
+        yield* TestClock.adjust("6 seconds");
+
+        let projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.title, "Seed title");
+        assert.isNotOk(projection.thread.titleRegeneration);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+
+        yield* recordRun({
+          threadId,
+          runId: RunId.make("thread:title:refine:run"),
+          ordinal: 2,
+          user: "why are these named this badly?",
+          assistant: "Because the first title ran before this reply existed.",
+        });
+        yield* TestClock.adjust("10 seconds");
+        yield* Fiber.join(fiber);
+
+        projection = yield* threads.getThreadProjection(threadId);
+        assert.isOk(projection.thread.titleRegeneration);
+        const refineRequestId = projection.thread.titleRegeneration.requestId;
+        // The harness runs no worker, so run the armed regeneration as the worker would.
+        yield* service.execute({
+          threadId,
+          requestId: refineRequestId,
+          kind: { type: "regenerate" },
+        });
+
+        projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.title, "Fix the login redirect");
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 2);
+        assert.equal(harness.generateThreadTitle.mock.calls[1]?.[0]?.previousTitle, "Seed title");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("does not queue a retry when the provider refuses generation", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail: "Codex CLI request failed: 401 Unauthorized",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:refusal:create",
+          thread: "thread:title:refusal",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:refusal:message",
+          threadId,
+          text: "Some conversation",
+        });
+        const requestId = yield* armRegeneration({
+          command: "command:title:refusal:1",
+          threadId,
+        });
+
+        yield* service.execute({ threadId, requestId, kind: { type: "regenerate" } });
+
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+        let projection = yield* threads.getThreadProjection(threadId);
+        assert.deepInclude(projection.thread.lastTitleRegeneration, {
+          requestId,
+          status: "failed",
+        });
+
+        yield* recordRun({
+          threadId,
+          runId: RunId.make("thread:title:refusal:run"),
+          ordinal: 2,
+          user: "Some conversation",
+          assistant: "Working on it.",
+        });
+        yield* TestClock.adjust("2 minutes");
+
+        projection = yield* threads.getThreadProjection(threadId);
+        assert.isNotOk(projection.thread.titleRegeneration);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("keeps a fit title verbatim and renames only on an unfit verdict", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        generateTitle: (input) =>
+          Effect.succeed(
+            input.previousTitle === "Session connectivity test"
+              ? { title: "Monitor and robot vacuum shopping", verdict: "unfit" as const }
+              : input.previousTitle === "Ultra-fast Android UI interaction"
+                ? { title: "Fast Android interactions", verdict: "fit" as const }
+                : { title: "Fleet orchestration", verdict: "fit" as const },
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const regenerate = Effect.fn("test.regenerate")(function* (input: {
+          readonly key: string;
+          readonly previousTitle: string;
+          readonly text: string;
+        }) {
+          const threadId = yield* createThread({
+            command: `command:title:verdict:${input.key}:create`,
+            thread: `thread:title:verdict:${input.key}`,
+          });
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`command:title:verdict:${input.key}:rename`),
+            threadId,
+            title: input.previousTitle,
+          });
+          yield* dispatchUserMessage({
+            command: `command:title:verdict:${input.key}:message`,
+            threadId,
+            text: input.text,
+          });
+          const requestId = yield* armRegeneration({
+            command: `command:title:verdict:${input.key}:1`,
+            threadId,
+          });
+
+          yield* service.execute({ threadId, requestId, kind: { type: "regenerate" } });
+          return yield* threads.getThreadProjection(threadId);
+        });
+
+        // The live fixtures behind the verdict gate: rewording a fit title is the bug.
+        const orchestrator = yield* regenerate({
+          key: "orchestrator",
+          previousTitle: "Orchestrator",
+          text: "Keep coordinating the fleet rollout",
+        });
+        assert.equal(orchestrator.thread.title, "Orchestrator");
+        assert.deepInclude(orchestrator.thread.lastTitleRegeneration, { status: "unchanged" });
+
+        const launch = yield* regenerate({
+          key: "launch",
+          previousTitle: "Ultra-fast Android UI interaction",
+          text: "Make the same speed work on all platforms",
+        });
+        assert.equal(launch.thread.title, "Ultra-fast Android UI interaction");
+        assert.deepInclude(launch.thread.lastTitleRegeneration, { status: "unchanged" });
+
+        const drifted = yield* regenerate({
+          key: "drifted",
+          previousTitle: "Session connectivity test",
+          text: "Price robot vacuum docks and monitor mounts",
+        });
+        assert.equal(drifted.thread.title, "Monitor and robot vacuum shopping");
+        assert.deepInclude(drifted.thread.lastTitleRegeneration, { status: "renamed" });
       }).pipe(Effect.provide(harness.layer));
     }),
   );

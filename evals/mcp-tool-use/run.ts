@@ -1473,7 +1473,9 @@ export const buildMessages = (sample: Sample) => {
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
-    sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),
+    [sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled))]
+      .filter(Boolean)
+      .join("\n\n"),
     userText,
   );
   const childPrompt = () => {
@@ -3343,6 +3345,8 @@ const callCodex = Effect.fn("evaluateMcpToolUse.callCodex")(function* (
 // lets a sample wait out a busy spell, with jitter so samples do not retry in step.
 const RETRY = Schedule.min([Schedule.exponential("2 seconds"), Schedule.spaced("1 minute")]).pipe(
   Schedule.jittered,
+  // retryTransient can extend the backoff to a full quota reset. Leave that sample ungraded.
+  Schedule.while(HttpClient.retryAfterAtMost("1 minute")),
 );
 
 const postModel = Effect.fn("evaluateMcpToolUse.postModel")(function* (
@@ -3712,6 +3716,7 @@ const Flags = Schema.Struct({
   "user-instructions": Schema.Literals(["keep", "drop"]),
   arm: Schema.Literals(ARMS),
   "diff-design": Schema.Literals(DIFF_DESIGNS),
+  "ordinary-context": Schema.Boolean,
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
@@ -3756,6 +3761,7 @@ const main = Effect.gen(function* () {
       arm: { ...string, default: "tools" },
       // How pull_request_read returns a diff on a pull request machine, to compare designs.
       "diff-design": { ...string, default: "current" },
+      "ordinary-context": { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
@@ -3990,6 +3996,7 @@ const main = Effect.gen(function* () {
       kind,
       pattern,
       role: testCase.setup.role,
+      context: "ordinary",
       arm: flags.arm,
       ...(testCase.setup.world?.pullRequestMachine ? { diffDesign: config.diffDesign } : {}),
       shellModel: config.shellModel,

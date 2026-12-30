@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorText } from "@t3tools/client-runtime/errors";
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -143,7 +143,7 @@ function NativeVideoPreview(props: {
               ),
             )
           : error instanceof Error
-            ? (errorDisplayMessage(error, readMessages()) ?? error.message)
+            ? errorText(error, readMessages())
             : readMessages()(msg("Could not load this video.")),
       );
       onRequestClose();

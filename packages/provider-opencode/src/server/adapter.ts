@@ -21,20 +21,21 @@ import type {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PlanStep,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  isOrchestrationV2WorkActive,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   defaultInstanceIdForDriver,
@@ -74,9 +75,16 @@ import {
   structuralProtocolMethod,
   summarizeNativeProtocolPayload,
 } from "@t3tools/provider-core/server/nativeProtocolLogging";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  formatUserInstructions,
+  OPENCODE_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -566,6 +574,8 @@ interface OpenCodeSubagentContext {
   result: string | null;
   // A background task call returns at launch; held here until its child session stops.
   launch: ToolPart | null;
+  /** Set once the call ended, so a late Stop can report how. */
+  outcome: ProviderAdapter.ProviderAdapterSubagentOutcome | null;
 }
 
 /** Root work OpenCode began with no T3 turn, such as a background task's result; held until a run admits it. */
@@ -1311,6 +1321,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           ...options.environment,
           ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
         };
+        const mcpSession = yield* mcpSessions.read(input.threadId);
         const connection = yield* runtime.connectToOpenCodeServer({
           binaryPath: options.settings.binaryPath,
           directory: cwd,
@@ -1319,7 +1330,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
           // An external server keeps the environment it was started with.
-          environment,
+          environment: OpenCodeRuntime.withDisabledOpenCodeMcpServers(
+            environment,
+            mcpSession?.tools?.disabledAgentMcpServers ?? [],
+            "v1",
+          ),
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",
@@ -1341,13 +1356,21 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             : {}),
         });
 
-        const mcpSession = yield* mcpSessions.read(input.threadId);
         const hasT3Mcp = mcpSession !== undefined && !connection.external;
         const orchestrationSystemPrompt = t3OrchestrationSystemPrompt(
           hasT3Mcp,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
         );
+        const userInstructions =
+          input.userInstructions === undefined
+            ? ""
+            : formatUserInstructions(
+                yield* input.userInstructions({
+                  cwd: input.runtimePolicy.cwd,
+                  ...OPENCODE_INSTRUCTION_SOURCES,
+                }),
+              );
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
@@ -1982,6 +2005,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               model: null,
               result: null,
               launch: null,
+              outcome: null,
             };
             subagentsByNativeItemId.set(part.id, context);
           }
@@ -2124,6 +2148,17 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 ? toolCompletedAt(part, now)
                 : now;
           const subagentStatus: OrchestrationV2Subagent["status"] = status.item;
+          context.outcome =
+            completedAt === null || isOrchestrationV2WorkActive(subagentStatus)
+              ? null
+              : {
+                  status:
+                    subagentStatus === "completed" || subagentStatus === "failed"
+                      ? subagentStatus
+                      : "cancelled",
+                  completedAt,
+                  result: context.result,
+                };
           const subagent: OrchestrationV2Subagent = {
             id: nodeId,
             threadId: turn.threadId,
@@ -4095,6 +4130,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
               runtimePolicy: turn.runtimePolicy,
             }),
+            userInstructions,
           ]
             .filter(Boolean)
             .join("\n\n");
@@ -5420,6 +5456,54 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 ),
               ),
           ),
+          stopSubagent: Effect.fn("OpencodeAdapter.stopSubagent")(function* (input) {
+            const context = subagentsByNativeItemId.get(input.nativeTaskId);
+            // A nested child can be stopped from its own parent's thread or from the root.
+            let owner = context?.parentState;
+            while (
+              owner !== undefined &&
+              owner.providerThread.appThreadId !== input.providerThread.appThreadId
+            ) {
+              owner = owner.parentSubagent?.parentState;
+            }
+            if (context === undefined || owner === undefined) {
+              return yield* protocolError("OpenCode subagent is unknown to this session");
+            }
+            if (
+              input.requestedAt !== undefined &&
+              DateTime.toEpochMillis(context.startedAt) > DateTime.toEpochMillis(input.requestedAt)
+            )
+              return;
+            if (context.outcome !== null) return context.outcome;
+            const childSessionId = context.childSessionId;
+            if (childSessionId === null) {
+              return yield* protocolError("OpenCode has not named this subagent's session yet");
+            }
+            const reply = yield* sdkCall("session.abort", { sessionID: childSessionId }, (signal) =>
+              client.session.abort({ sessionID: childSessionId }, { signal }),
+            ).pipe(
+              Effect.timeout("10 seconds"),
+              Effect.mapError((cause) =>
+                protocolError("OpenCode did not stop the subagent", cause),
+              ),
+            );
+            if (reply.data === false) {
+              return yield* protocolError("OpenCode did not stop the subagent", reply);
+            }
+            // No idle event settles a launched child that is aborted before it reports busy.
+            if (context.launch !== null && unstartedSessionIds.has(childSessionId)) {
+              yield* emitSubagent(
+                context.parentState,
+                context.parentTurn,
+                context.launch,
+                "interrupted",
+              ).pipe(
+                Effect.mapError((cause) =>
+                  protocolError("OpenCode did not stop the subagent", cause),
+                ),
+              );
+            }
+          }),
           interruptTurn: Effect.fn("OpencodeAdapter.interruptTurn")(
             function* (interruptInput) {
               const sessionId = nativeThreadId(interruptInput.providerThread);
@@ -5761,7 +5845,9 @@ export const OpenCodeAdapterDriver: ProviderAdapterDriver<
       return yield* makeOpenCodeAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: yield* withVendorCliInstallPath(
+          yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        ),
         ...(providerEventLoggers.native === undefined
           ? {}
           : { nativeEventLogger: providerEventLoggers.native }),

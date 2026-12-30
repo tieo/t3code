@@ -12,7 +12,6 @@ import {
   type SharePayload,
 } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
-import * as Atom from "effect/reactivity/Atom";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { CommonActions } from "@react-navigation/native";
@@ -30,10 +29,9 @@ import { persistComposerAttachmentFile } from "../../lib/composerImages";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
 import { rootNavigationRef } from "../../lib/rootNavigation";
-import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 import { isDraftThreadRoute } from "../threads/thread-route-state";
 import { makeIncomingShareImports } from "../threads/incomingShareImport";
-import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-state";
+import { liveNewTaskFlowKeys } from "../threads/new-task-flow-state";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
@@ -47,6 +45,7 @@ import {
   EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
   transitionIncomingSharePresentation,
 } from "./incoming-share-presentation";
+import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 import {
   loadIncomingShareDrafts,
   removeIncomingShareDraft,
@@ -208,6 +207,15 @@ const incomingShareInbox = new IncomingShareInbox({
   cleanupReplayedPayloads: removeReplayedPayloadFiles,
   idForPayloads: incomingShareIdForPayloads,
   now: () => new Date().toISOString(),
+  onRedelivery: (shareId) => {
+    // Android can send the same content URIs again after the picker was dismissed.
+    if (Platform.OS === "android") {
+      presentation = {
+        ...presentation,
+        dismissedShareIds: presentation.dismissedShareIds.filter((id) => id !== shareId),
+      };
+    }
+  },
   onClearError: (error) => {
     console.warn("[incoming-share] could not acknowledge native payload", error);
   },
@@ -224,42 +232,6 @@ interface IncomingShareSnapshot {
 let snapshot: IncomingShareSnapshot = { drafts: [], isLoading: true };
 const snapshotListeners = new Set<() => void>();
 let presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
-
-// A share that arrives while a new-task draft is on screen goes into that draft, by its flow key.
-const handedSharesAtom = Atom.make<Readonly<Record<string, string>>>({}).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:incoming-share-handed"),
-);
-
-/** The share handed to the open draft of `flowKey`, if any. */
-export const handedShareIdAtom = Atom.family((flowKey: string) =>
-  Atom.make((get) => get(handedSharesAtom)[flowKey] ?? null).pipe(
-    Atom.withLabel("mobile:incoming-share-handed:flow"),
-  ),
-);
-
-export const noHandedShareIdAtom = Atom.make<string | null>(null).pipe(
-  Atom.withLabel("mobile:incoming-share-handed:none"),
-);
-
-function isPendingShare(shareId: string | undefined): boolean {
-  return shareId !== undefined && snapshot.drafts.some((draft) => draft.id === shareId);
-}
-
-/** Hands the oldest pending share to the draft on screen once that draft's own imports finished. */
-function handPendingShareToOpenDraft(route: { readonly key: string; readonly params?: object }) {
-  const pendingShareId = snapshot.drafts[0]?.id;
-  const flowKey = newTaskFlowKey(route);
-  if (pendingShareId === undefined || flowKey === undefined) return;
-  const draft = (route.params as { draft?: { incomingShareId?: string | string[] } }).draft;
-  const routeShareId = Array.isArray(draft?.incomingShareId)
-    ? draft.incomingShareId[0]
-    : draft?.incomingShareId;
-  const handed = appAtomRegistry.get(handedSharesAtom);
-  if (isPendingShare(routeShareId) || isPendingShare(handed[flowKey])) return;
-  if (Object.values(handed).includes(pendingShareId)) return;
-  appAtomRegistry.set(handedSharesAtom, { ...handed, [flowKey]: pendingShareId });
-}
 
 function publish(drafts: ReadonlyArray<IncomingShareDraft>) {
   snapshot = { drafts, isLoading: false };
@@ -286,7 +258,7 @@ function reportRefreshFailure(cause: unknown, m: M) {
   );
   const message =
     cause instanceof Error
-      ? (errorDisplayMessage(cause, m) ?? cause.message)
+      ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
       : m(msg("Could not import shared content."));
   Dialog.alert(m(msg("Could not import shared content")), message, [
     { text: m(msg("Dismiss")), style: "cancel" },
@@ -308,7 +280,7 @@ const refreshIncomingShares = coalescedRun(async () => {
 });
 
 /**
- * Opens the oldest pending share as a new-task draft unless the user already
+ * Opens the destination picker for the first pending share unless the user already
  * dismissed it. Runs whenever the inbox or the root navigation state changes.
  */
 export function presentPendingIncomingShare(): void {
@@ -316,10 +288,10 @@ export function presentPendingIncomingShare(): void {
   const state = rootNavigationRef.getRootState();
   if (!state) return;
   const route = state.routes[state.index];
-  if (route && isDraftThreadRoute(route)) handPendingShareToOpenDraft(route);
+  const draft = (route?.params as { draft?: { incomingShareId?: unknown } } | undefined)?.draft;
   const transition = transitionIncomingSharePresentation(presentation, {
-    isShareSheetPresented: isDraftThreadRoute(state.routes[state.index]),
-    pendingShareId: snapshot.drafts[0]?.id ?? null,
+    isShareSheetPresented: isDraftThreadRoute(route) && Boolean(draft?.incomingShareId),
+    pendingShares: snapshot.drafts,
   });
   presentation = transition.state;
   if (!transition.shareIdToPresent) return;
@@ -356,7 +328,7 @@ async function releaseShareReservation(
   publish(await incomingShareInbox.releaseReservation(shareId, expectedDestination));
 }
 
-/** Moves shares into new-task drafts; see makeIncomingShareImports. */
+/** Moves shares into composer drafts; see makeIncomingShareImports. */
 export const incomingShareImports = makeIncomingShareImports({
   registry: appAtomRegistry,
   getShare: (shareId) => snapshot.drafts.find((draft) => draft.id === shareId) ?? null,
@@ -386,7 +358,7 @@ export const incomingShareImports = makeIncomingShareImports({
     Dialog.alert(
       m(msg("Could not import shared content")),
       error instanceof Error
-        ? (errorDisplayMessage(error, m) ?? error.message)
+        ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
         : m(msg("The shared content could not be saved.")),
       [
         {
@@ -404,7 +376,7 @@ export const incomingShareImports = makeIncomingShareImports({
     Dialog.alert(
       m(msg("Could not cancel import")),
       error instanceof Error
-        ? (errorDisplayMessage(error, m) ?? error.message)
+        ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
         : m(msg("The shared content could not be restored safely.")),
       [
         { text: m(msg("Retry import")), onPress: () => incomingShareImports.retry(target) },
@@ -426,13 +398,6 @@ export const incomingShareImports = makeIncomingShareImports({
 export function pruneIncomingShareImports(state: Parameters<typeof liveNewTaskFlowKeys>[0]) {
   const live = liveNewTaskFlowKeys(state);
   void incomingShareImports.prune(live);
-  const handed = appAtomRegistry.get(handedSharesAtom);
-  if (Object.keys(handed).some((flowKey) => !live.has(flowKey))) {
-    appAtomRegistry.set(
-      handedSharesAtom,
-      Object.fromEntries(Object.entries(handed).filter(([flowKey]) => live.has(flowKey))),
-    );
-  }
 }
 
 export function useIncomingShare() {

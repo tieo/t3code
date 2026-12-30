@@ -13,6 +13,7 @@ import { DEFAULT_TEXT_GENERATION_REASONING_EFFORT } from "@t3tools/contracts/mod
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { CodexSettings } from "@t3tools/contracts/settings";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { allowedReasoningEffort } from "@t3tools/shared/reasoningDefault";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
@@ -314,11 +315,19 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       // The selection's options were chosen for the requested model and may not fit a fallback.
       const fellBack = matchedModel === undefined && model !== requestedModel;
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
+      const reasoningDescriptor = models
+        .find((candidate) => candidate.slug === model)
+        ?.capabilities?.optionDescriptors?.find(
+          (descriptor) => descriptor.id === "reasoningEffort",
+        );
       const reasoningEffort =
-        (fellBack
-          ? undefined
-          : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")) ??
-        DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
+        allowedReasoningEffort(
+          model,
+          fellBack
+            ? undefined
+            : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort"),
+          reasoningDescriptor?.type === "select" ? reasoningDescriptor.options : undefined,
+        ) ?? DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
       const serviceTier =
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
@@ -382,6 +391,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "features.codex_hooks=false",
           "--config",
           "features.hooks=false",
+          // Headless generation cannot answer approval prompts: a seat configured
+          // approval_policy=on-request fails the whole call when Codex rejects one.
+          "--config",
+          'approval_policy="never"',
           ...(disableDaybreak ? ["--config", "daybreak=false"] : []),
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
           "--output-schema",

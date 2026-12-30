@@ -36,7 +36,7 @@ import {
   type AgentSetupStep,
   type WelcomeSetupStep,
 } from "../../onboarding/welcomeSetup.logic";
-import { isFirstClassAgentDriver, welcomeAgentState } from "../../onboarding/welcomePage.logic";
+import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -136,7 +136,7 @@ export function ReadyMark() {
 function commandFailureMessage(result: AtomCommandResult<unknown, unknown>, m: M) {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const cause = squashAtomCommandFailure(result);
-  return cause instanceof Error ? (thrownErrorMessage(cause, m) ?? cause.message) : null;
+  return cause instanceof Error ? (thrownErrorMessage(cause, m) ?? m(msg("Try again."))) : null;
 }
 
 /**
@@ -973,9 +973,7 @@ function StepBody({
       const startError = setup.installErrors.get(instanceId) ?? null;
       const failed = startError !== null || install?.phase === "failed";
       const installerNote = vendorInstallerNote(provider, install);
-      const command = isFirstClassAgentDriver(provider.driver)
-        ? vendorCliInstallCommand(provider.driver, platform)
-        : null;
+      const command = vendorCliInstallCommand(provider.driver, platform);
       return (
         <>
           {title}

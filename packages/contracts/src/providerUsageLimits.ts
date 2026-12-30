@@ -12,7 +12,7 @@ import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 /** Stable per-provider ids let sparse updates merge with full probes. */
 export const ServerProviderUsageWindow = Schema.Struct({
   id: TrimmedNonEmptyString,
-  kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+  kind: Schema.Literals(["session", "weekly", "monthly", "daily", "other"]),
   label: TrimmedNonEmptyString,
   /** When present, this limit applies only to these provider model IDs. */
   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
@@ -94,20 +94,46 @@ export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
   providerInstanceId: Schema.optional(ProviderInstanceId),
+  /** The T3 driver the account runs on and its sign-in: how an account without an instance id binds to a thread's instance. */
+  driver: Schema.optional(ProviderDriverKind),
+  email: Schema.optional(TrimmedNonEmptyString),
+  plan: Schema.optional(TrimmedNonEmptyString),
   windows: Schema.Array(
     Schema.Struct({
       id: ServerProviderUsageWindow.fields.id,
       kind: ServerProviderUsageWindow.fields.kind,
       label: ServerProviderUsageWindow.fields.label,
+      /** When present, this limit applies only to these models (a per-model scoped window). */
+      modelIds: ServerProviderUsageWindow.fields.modelIds,
+      providerIds: ServerProviderUsageWindow.fields.providerIds,
       usedPercent: ServerProviderUsageWindow.fields.usedPercent,
       resetsAt: ServerProviderUsageWindow.fields.resetsAt,
+      windowDurationMins: ServerProviderUsageWindow.fields.windowDurationMins,
     }),
   ),
 });
 
+/** What a paid account cost. `from` counts, `until` does not; the running period has no `until`. */
+export const AccountFees = Schema.Struct({
+  /** The same on every server that reports this account, so its fee counts once. */
+  account: TrimmedNonEmptyString,
+  driver: ProviderDriverKind,
+  /** Empty when the account is paid but its fee is not known. */
+  periods: Schema.Array(
+    Schema.Struct({
+      amount: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+      currency: TrimmedNonEmptyString,
+      from: TrimmedNonEmptyString,
+      until: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
+});
+export type AccountFees = typeof AccountFees.Type;
+
 export const HttpQuotaResponse = Schema.Struct({
   version: Schema.Literal(1),
   accounts: Schema.Array(HttpQuotaAccount),
+  fees: Schema.optional(ForwardCompatibleArray(AccountFees)),
 });
 
 export const UsageLimitSourceSnapshot = Schema.Struct({
@@ -121,6 +147,7 @@ export const UsageLimitSourceSnapshot = Schema.Struct({
   checkedAt: IsoDateTime,
   accounts: ForwardCompatibleArray(UsageLimitSourceAccount),
   quotaAccounts: Schema.optional(ForwardCompatibleArray(HttpQuotaAccount)),
+  fees: Schema.optional(ForwardCompatibleArray(AccountFees)),
   /** Hub provider names of enabled accounts that T3 Code cannot read. */
   unreadProviders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   error: Schema.optional(TrimmedNonEmptyString),

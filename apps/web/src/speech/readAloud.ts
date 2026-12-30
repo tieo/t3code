@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { getMessages } from "gt-react";
 import { prepareReadAloudMath } from "./readAloudMath";
 import {
@@ -11,6 +12,18 @@ import {
 import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+
+class SystemVoiceError extends Schema.TaggedError<
+  SystemVoiceError,
+  { readonly brand: unique symbol }
+>()("SystemVoiceError", { code: Schema.String, message: Schema.String }) {}
+
+function systemVoiceError(code: SpeechSynthesisErrorCode) {
+  return new SystemVoiceError({
+    code,
+    message: `The system voice could not read this response (${code}).`,
+  });
+}
 
 // Chromium starts loading the voices when they are first asked for, and returns none until then.
 // A computer without voices never reports any, so the wait is bounded.
@@ -42,8 +55,8 @@ async function systemPlayback(
   language: string,
   signal: AbortSignal,
 ): Promise<SpeechPlayback> {
-  if (!("speechSynthesis" in window))
-    throw new Error("System voices are not available in this browser.");
+  if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window))
+    throw systemVoiceError("synthesis-unavailable");
   if (voice) await loadSystemVoices();
   signal.throwIfAborted();
   const systemVoice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
@@ -58,8 +71,7 @@ async function systemPlayback(
       if (language !== "auto") utterance.lang = language;
       utterance.voice = systemVoice;
       utterance.onend = onDone;
-      utterance.onerror = () =>
-        onError(new Error("The system voice could not read this response."));
+      utterance.onerror = (event) => onError(systemVoiceError(event.error));
       // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
       utterance.onboundary = (event) => {
         if (event.name === "word") onWord(event.charIndex);

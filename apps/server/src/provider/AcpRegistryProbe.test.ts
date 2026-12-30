@@ -39,6 +39,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const mockAgentPath = NodePath.join(__dirname, "../../scripts/acp-mock-agent.ts");
+const devReplayAgentPath = NodePath.join(__dirname, "../../scripts/dev-replay-agent.ts");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const localMockSettings = decodeSettings({
   source: "local",
@@ -151,6 +152,34 @@ const npmRepairCases: ReadonlyArray<{
 ];
 
 describe("ACP Registry probe", () => {
+  it("reads usage windows an agent reports in initialize _meta, and ignores malformed ones", () => {
+    const usageLimits = {
+      checkedAt: "2026-10-19T12:00:00.000Z",
+      windows: [
+        {
+          id: "usage-limit",
+          kind: "session",
+          label: "Usage limit",
+          usedPercent: 100,
+          resetsAt: "2026-10-19T17:00:00.000Z",
+          modelIds: ["usage-limit"],
+        },
+      ],
+    } as const;
+    const probe = (meta: unknown) =>
+      acpRegistryProbeResult(instanceId, {
+        sessionId: "probe-session",
+        initializeResult: {
+          protocolVersion: 1,
+          agentCapabilities: {},
+          _meta: { "t3code/usageLimits": meta } as never,
+        },
+        sessionSetupResult: { sessionId: "probe-session" },
+      } as unknown as AcpSessionRuntime.AcpSessionRuntimeStartResult);
+    expect(probe(usageLimits).usageLimits).toEqual(usageLimits);
+    expect(probe({ windows: "nope" }).usageLimits).toBeUndefined();
+  });
+
   it("returns advertised auth methods and de-duplicated models", () => {
     const result = acpRegistryProbeResult(instanceId, {
       sessionId: "probe-session",
@@ -587,6 +616,40 @@ describe("ACP Registry probe", () => {
       }).pipe(Effect.scoped, Effect.provide(layerNpmAgentHost)),
     );
   });
+
+  it.live("probes the dev replay agent's usage windows: its usage-limit scenarios full", () =>
+    Effect.gen(function* () {
+      const realCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
+      const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
+        ...realCatalog,
+        refreshIndex: () => Effect.succeed(false),
+        invalidateIndex: () => Effect.void,
+        resolve: () =>
+          Effect.succeed({
+            agent: {
+              id: "dev-replay",
+              name: "Replay",
+              version: "1",
+              description: "Dev replay agent",
+              distribution: { npx: { package: "dev-replay@1" } },
+            },
+            distribution: "npx" as const,
+            spawn: { command: process.execPath, args: [devReplayAgentPath], env: process.env },
+          }),
+      });
+      const result = yield* probeAcpRegistryConfiguration({
+        instanceId,
+        settings: decodeSettings({ agentId: "dev-replay" }),
+        cwd: process.cwd(),
+        environment: process.env,
+      }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+      const windows = result.probe.usageLimits?.windows ?? [];
+      expect(windows.find((window) => window.modelIds?.includes("usage-limit"))?.usedPercent).toBe(
+        100,
+      );
+      expect(windows.find((window) => window.modelIds?.includes("showcase"))?.usedPercent).toBe(10);
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
 
   it.live.each([
     { model: "default", writes: 0 },

@@ -289,6 +289,65 @@ describe("V2 storage cleanup eligibility", () => {
   }
 });
 
+describe("storage cleanup sweep summary", () => {
+  const entry = (outcome: "removed" | "kept" | "failed", reason: string) =>
+    ({
+      kind: "worktree",
+      outcome,
+      reason,
+      path: "/w",
+      projectPath: null,
+      threadId: null,
+      threadTitle: null,
+      bytes: null,
+      files: null,
+    }) as const;
+
+  it("carries counts and stable reason keys from a report", () => {
+    expect(
+      StorageCleanup.sweepSummaryFields(
+        "automatic",
+        [
+          entry("removed", "Settled for 3 days"),
+          entry("kept", "Has uncommitted changes (2 files)"),
+          entry("kept", "Has uncommitted changes (1 file)"),
+          entry("kept", "Open terminal"),
+          entry("kept", "Settled moments ago"),
+          entry("failed", "git: boom"),
+        ],
+        1024,
+        57,
+      ),
+    ).toEqual({
+      trigger: "automatic",
+      removed: 1,
+      freedBytes: 1024,
+      keptByReason: {
+        "uncommitted-changes": 2,
+        "open-terminal": 1,
+        "not-settled-yet": 1,
+        failed: 1,
+      },
+      durationMs: 57,
+    });
+  });
+
+  // 2026-12-26: event-triggered automatic sweeps chained back-to-back
+  // (140-335 s each) and held a core for 45 min, starving RPCs. Automatic
+  // starts are paced at least one interval apart; the first sweep and any
+  // request after the interval run at once.
+  it("paces automatic sweep starts one interval apart", () => {
+    const minute = 60_000;
+    const base = 1_700_000_000_000;
+    // First sweep after boot (no previous start) runs at once.
+    expect(StorageCleanup.automaticSweepDelayMs(null, base)).toBe(0);
+    expect(StorageCleanup.automaticSweepDelayMs(base + 10 * minute, base + 11 * minute)).toBe(
+      14 * minute,
+    );
+    expect(StorageCleanup.automaticSweepDelayMs(base + 10 * minute, base + 25 * minute)).toBe(0);
+  });
+});
+
 describe("merged pull request cleanup", () => {
   const HEAD_SHA = "a".repeat(40);
   const integrated = {
@@ -1357,6 +1416,14 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       setTaskFolders(taskFolders);
       setThreads([shell({ branch: "task", worktreePath: root })]);
 
+      if ((yield* HostProcess.Platform) === "linux") {
+        const admin = (yield* command(`${root}/dist/api`, [
+          "rev-parse",
+          "--absolute-git-dir",
+        ])).stdout.trim();
+        yield* fs.writeFileString(`${admin}/index.lock`, "");
+        yield* fs.utimes(`${admin}/index.lock`, 1, 1);
+      }
       const report = yield* service.runNow;
 
       expect(
@@ -2118,6 +2185,8 @@ describe("subagent worktree ownership", () => {
       yield* TestClock.setTime(NOW_MS);
       const fixture = yield* cleanupFixture({
         ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeOnMerge: false,
+        worktreeUnchanged: false,
         worktreeSettledAfterDays: scenario === "immediate" ? 0 : 8,
       });
       const root = shell({
@@ -2430,6 +2499,8 @@ describe("subagent worktree ownership", () => {
       fixture.setSettings({
         storageCleanup: {
           ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: false,
+          worktreeUnchanged: false,
           worktreeSettledAfterDays: scenario === "recent-inactive" ? null : 8,
           worktreeAfterDays: scenario === "recent-inactive" ? 8 : null,
         },
@@ -2732,6 +2803,10 @@ describe("deleted thread worktrees", () => {
       yield* fixture.service.drain;
       yield* beforeStop;
       const readsBefore = fixture.snapshotReads();
+      // Automatic sweeps are paced one interval apart (2026-12-26), so the
+      // event-triggered sweep under test waits out the startup sweep's
+      // interval before it may start.
+      yield* TestClock.setTime(NOW_MS + StorageCleanup.AUTOMATIC_SWEEP_MIN_INTERVAL_MS);
       yield* Deferred.succeed(startupSwept, undefined);
       yield* Deferred.await(delivered);
       yield* fixture.service.drain;
@@ -2884,6 +2959,26 @@ describe("orphan worktree reports", () => {
           ).toBe("true");
         }),
       ),
+  );
+
+  it.live("keeps a worktree until a job in a nested directory finishes", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const fixture = yield* cleanupFixture(undefined, sql);
+        const cwd = `${fixture.worktree}/nested`;
+        yield* fixture.fs.makeDirectory(cwd);
+        yield* sql`CREATE TABLE t3_jobs (cwd TEXT, state TEXT)`;
+        yield* sql`INSERT INTO t3_jobs VALUES (${cwd}, 'running'), (${cwd + "-other"}, 'exited')`;
+        expect((yield* fixture.service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Running background job",
+        });
+        yield* sql`UPDATE t3_jobs SET state = 'exited'`;
+        yield* sql`INSERT INTO t3_jobs VALUES (${fixture.worktree + "-other"}, 'running')`;
+        expect((yield* fixture.service.runNow).entries[0]?.outcome).toBe("removed");
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
   );
 
   it.live("uses the worktree-path index and tolerates malformed payloads", () =>
@@ -3402,7 +3497,7 @@ describe("storage cleanup reports and local file policies", () => {
   it.effect.each([
     { days: 8, reason: "Inactive for 1 of 8 days" },
     { days: 1, reason: "Inactive for 1 of 1 day" },
-    { days: null, reason: "No rules apply" },
+    { days: null, reason: "Not merged" },
   ])("keeps an ineligible age/delete-only worktree without Git ($days)", ({ days, reason }) =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -3426,7 +3521,7 @@ describe("storage cleanup reports and local file policies", () => {
           reason,
           bytes: null,
         });
-        expect(fixture.gitInspections()).toBe(0);
+        expect(fixture.gitInspections()).toBe(4);
         expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
       }),
     ),

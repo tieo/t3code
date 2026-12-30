@@ -56,6 +56,7 @@ import {
   hasSavedBearerRoute,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
+  repairForwardedRouteUrls,
   routesAfterRemoving,
   routesAfterSignOut,
   routesWithLabel,
@@ -102,6 +103,7 @@ interface RegistrationOptions {
   readonly knownAddressOnly?: boolean;
   readonly sshTunnelClaim?: string;
   readonly adopt?: number;
+  readonly onlyIfNew?: boolean;
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
 }
 
@@ -114,10 +116,9 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
-     * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
-     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
-     * route takes the registration's label, the name its server reported.
+     * `false`, changing nothing, for a platform environment. `adopt` (a T3 Connect listing's
+     * `relayGeneration`, which a sign-out ends) and `onlyIfNew` skip one saved or removed here.
+     * `knownAddressOnly` fails like `assertKnownAddress`. Routes take the server-reported label.
      */
     readonly register: (
       registration: ConnectionRegistration,
@@ -326,8 +327,27 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     ),
   );
+  // A forwarded route saved at its forwarder's origin root loses asset routing (its
+  // URLs resolve against the forwarder's own server): restore the peer prefix on load.
+  const catalogEnvironments = [...initialEntries.values()].map((entry) => ({ entry }));
+  const repairedInitialEntries = new Map(
+    [...initialEntries].map(
+      ([environmentId, entry]) =>
+        [
+          environmentId,
+          entryWithRoutes(
+            entry,
+            connectionRoutes(entry).map((route) =>
+              repairForwardedRouteUrls(route, catalogEnvironments),
+            ),
+          ),
+        ] as const,
+    ),
+  );
   const entries =
-    yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
+    yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+      repairedInitialEntries,
+    );
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
@@ -473,6 +493,7 @@ export const make = Effect.gen(function* () {
           const supervisor = yield* EnvironmentSupervisor.make(entry, {
             // Seed the intent to avoid publishing a false switched-off state
             // before an enabled, compatible environment starts connecting.
+            persisted: (yield* Ref.get(persistedEnvironmentIds)).has(environmentId),
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
             initialPreferredRouteId,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
@@ -688,8 +709,19 @@ export const make = Effect.gen(function* () {
     route: ConnectionRoute,
   ) {
     const environmentId = route.target.environmentId;
-    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
     const saved = (yield* SubscriptionRef.get(entries)).get(environmentId);
+    // A platform environment ignores registrations, so pairing it here would spend the code. Its
+    // address is not saved here: the caller pairs it again only at the page's own origin.
+    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        savedEnvironmentId: environmentId,
+        ...translatableDetail(
+          msg`That address answers as ${{ host: saved?.target.label ?? route.target.label }}, which this app already lists.`,
+        ),
+      });
+    }
+    // The id is the server's own claim, so a new address joins an entry only by adding a route.
     if (
       saved !== undefined &&
       findRouteToSameAddress(connectionRoutes(saved), route) === undefined
@@ -748,14 +780,16 @@ export const make = Effect.gen(function* () {
           yield* assertKnownAddress(incoming);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (options?.adopt !== undefined && options.adopt !== (yield* Ref.get(relayGeneration))) {
+          return false;
+        }
+        if (
+          (options?.adopt !== undefined || options?.onlyIfNew === true) &&
+          (previous !== undefined || (yield* storage.listRemoved).includes(environmentId))
+        ) {
+          return false;
+        }
         if (options?.adopt !== undefined) {
-          if (
-            options.adopt !== (yield* Ref.get(relayGeneration)) ||
-            previous !== undefined ||
-            (yield* storage.listRemoved).includes(environmentId)
-          ) {
-            return false;
-          }
           const stored = (yield* storage.list).filter(
             (target) => target.environmentId === environmentId,
           );

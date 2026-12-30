@@ -361,6 +361,8 @@ function makeSendResult(
     run: makeRun({ id: runId, threadId: input.threadId, ordinal: 1, status: "queued" }),
     turnItem: null,
     delivery: "started",
+    queuePosition: null,
+    queueLength: 0,
   };
 }
 
@@ -1044,6 +1046,49 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           }
           expect(positions).toEqual(rows.map((row) => row.position));
 
+          // The default bound pages the same fixture at 20kB, says so, and loses nothing.
+          const defaultPositions: Array<number> = [];
+          let defaultAfter: number | undefined;
+          let sawPageNote = false;
+          for (let page = 0; page < rows.length; page++) {
+            const result = yield* service.readThread(makeScope(), {
+              threadId: parentThreadId,
+              view: "activity",
+              limit: 100,
+              maxCharsPerItem: 1_500,
+              afterPosition: defaultAfter ?? -1,
+            });
+            expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(20_000);
+            sawPageNote ||= result.note?.includes("maxBytes") ?? false;
+            defaultPositions.push(...result.items.map((item) => item.position));
+            if (!result.hasMore) break;
+            defaultAfter = result.nextPosition ?? undefined;
+          }
+          expect(defaultPositions).toEqual(rows.map((row) => row.position));
+          expect(sawPageNote).toBe(true);
+
+          // An explicit larger bound is honored instead of the default.
+          const defaultItem = yield* service.readThread(makeScope(), {
+            threadId: parentThreadId,
+            view: "activity",
+            itemId: rows[0]!.sourceItemId,
+            maxCharsPerItem: 50_000,
+          });
+          expect(Buffer.byteLength(JSON.stringify(defaultItem))).toBeLessThanOrEqual(20_000);
+          const wideItem = yield* service.readThread(makeScope(), {
+            threadId: parentThreadId,
+            view: "activity",
+            itemId: rows[0]!.sourceItemId,
+            maxCharsPerItem: 50_000,
+            maxBytes: 100_000,
+          });
+          expect(Buffer.byteLength(JSON.stringify(wideItem))).toBeGreaterThan(20_000);
+          expect(Buffer.byteLength(JSON.stringify(wideItem))).toBeLessThanOrEqual(100_000);
+          const defaultOutput = defaultItem.items[0]?.commandOutput ?? "";
+          const wideOutput = wideItem.items[0]?.commandOutput ?? "";
+          expect(defaultOutput.length).toBeGreaterThan(0);
+          expect(wideOutput.length).toBeGreaterThan(defaultOutput.length);
+
           const redacted = input.replace("token", "[withheld]");
           const outsideScope = {
             ...makeScope(),
@@ -1560,6 +1605,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         const records = dispatched.filter((command) => command.type === "secret_request.record");
         expect(records.map((command) => command.secretStatus)).toEqual(["pending", "cancelled"]);
         expect(records.every((command) => command.nodeId === originalRoot)).toBe(true);
+        // The user steered the run, so they are right there: nothing is posted for later.
+        expect(dispatched.some((command) => command.type === "message.dispatch")).toBe(false);
       }).pipe(Effect.provide(layer));
     }),
   );

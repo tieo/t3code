@@ -142,6 +142,11 @@ export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> =
   kind: "transcripts",
   provider: "claude",
   format: claudeUsageFormat,
+  encodedFolder: (transcriptPath) =>
+    // Work in a session's scratchpad belongs to the folder that session was started in.
+    /[\\/]projects[\\/]([^\\/]+)[\\/]/
+      .exec(transcriptPath)?.[1]
+      ?.replace(/^-tmp-claude-\d+-(?=-)/, ""),
   directories: Effect.fn("claudeUsageReader.directories")(function* ({ config, environment }) {
     if (config === undefined) return [];
     const path = yield* Path.Path;

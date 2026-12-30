@@ -47,6 +47,7 @@ const buttonVariants = cva(
         /* Touch height at every width, for controls that sit on a full-screen surface. */
         touch:
           "h-11 gap-1.5 px-[calc(--spacing(3)-1px)] text-[13px] sm:px-[calc(--spacing(4)-1px)] sm:text-sm",
+        "2xl": "h-12 rounded-xl px-5 text-base font-semibold sm:text-base before:rounded-xl",
         xl: "h-11 px-[calc(--spacing(4)-1px)] text-lg sm:h-10 sm:text-base [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
         xs: "h-7 gap-1.5 px-[calc(--spacing(2)-1px)] text-sm sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
         "xs-multiline":
@@ -57,6 +58,8 @@ const buttonVariants = cva(
       variant: {
         default:
           "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-primary bg-primary text-primary-foreground shadow-primary/24 shadow-xs focus-visible:ring-primary-foreground focus-visible:ring-offset-ring [:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-primary/90",
+        contrast:
+          "border-transparent bg-foreground text-background [:hover,[data-pressed]]:bg-foreground/90",
         destructive:
           "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-destructive bg-destructive text-white shadow-destructive/24 shadow-xs [:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-destructive/90",
         "destructive-outline":

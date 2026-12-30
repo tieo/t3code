@@ -5,11 +5,14 @@ import type {
   UsageDay,
   UsageModelFilter,
   UsageModelSelector,
+  UsageProject,
   UsageResolution,
+  UsageSession,
   UsageTokenTotals,
 } from "@t3tools/contracts/usage";
 
-import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import { EMPTY_TOTALS, totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import type { UsageOrigin } from "./UsageProjectAttribution.ts";
 import { formatUsageDay } from "@t3tools/shared/usageFormat";
 import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
 
@@ -131,6 +134,11 @@ export interface AggregateOptions {
   readonly t3Sessions?: ReadonlySet<string>;
   /** Ids derived from what T3 Code stores. They count only for their own provider's records. */
   readonly t3ProviderSessions?: ReadonlyMap<UsageRecord["provider"], ReadonlySet<string>>;
+  /** Width of the buckets an hourly read returns; an hour by default. */
+  readonly slotMs?: number;
+  readonly includeSessions?: boolean;
+  /** False adds every session up into its project's row, without titles or ids. */
+  readonly nameSessions?: boolean;
 }
 
 export function usageTimestampFilter(
@@ -393,7 +401,25 @@ function accumulateRecord(
 
 export interface AggregateResult {
   readonly buckets: readonly UsageBucket[];
+  readonly sessions?: readonly UsageSession[];
 }
+
+/** Sessions listed on their own per window and per period; the rest add up into one row each. */
+const LISTED_SESSIONS = 120;
+const LISTED_SESSIONS_PER_PERIOD = 12;
+
+interface BucketKey {
+  readonly day: string;
+  readonly hourStart: string;
+  readonly provider: UsageRecord["provider"];
+  readonly model: string;
+  readonly source: string;
+  readonly origin: UsageOrigin;
+  /** Empty unless the read lists sessions. */
+  readonly sessionId: string;
+}
+
+const NO_ORIGIN: UsageOrigin = {};
 
 /**
  * Partial copies share a billed message's key: keep each token channel's maximum and the larger
@@ -479,7 +505,11 @@ interface Contribution {
 
 /** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
 export class UsageAggregator {
-  readonly #buckets = new Map<string, MutableBucket>();
+  readonly #buckets = new Map<
+    string,
+    { readonly key: BucketKey; readonly bucket: MutableBucket }
+  >();
+  readonly #slotMs: number;
   readonly #seen = new Map<string, Contribution>();
   readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
@@ -490,11 +520,14 @@ export class UsageAggregator {
     readonly provider: string;
     readonly model: string;
     readonly source: string;
+    readonly project: string;
+    readonly sessionId: string;
     readonly bucket: MutableBucket;
   } | null = null;
 
   constructor(options: AggregateOptions) {
     this.#options = options;
+    this.#slotMs = options.slotMs ?? HOUR_MS;
     this.#toDay = makeDayFormatter(options.timeZone);
     if (options.resolution === "hour") {
       if (options.sinceTimeMs === undefined || options.untilTimeMs === undefined) {
@@ -509,7 +542,12 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string, sessionId = input.sessionId): boolean {
+  add(
+    input: UsageRecord,
+    sourcePath?: string,
+    origin: UsageOrigin = NO_ORIGIN,
+    sessionId = input.sessionId,
+  ): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
@@ -526,7 +564,7 @@ export class UsageAggregator {
       }
     }
 
-    const bucket = this.#placeInWindow(record, sourcePath ?? "");
+    const bucket = this.#placeInWindow(record, sourcePath ?? "", origin, sessionId);
     if (record.dedupeKey !== null) {
       this.#seen.set(record.dedupeKey, {
         record,
@@ -548,7 +586,11 @@ export class UsageAggregator {
     if (held !== undefined) held.ranByT3 ||= this.#ranByT3(held.record.provider, sessionId);
   }
 
-  addPreAggregated(entry: PreAggregatedDayBucket, sourcePath?: string): boolean {
+  addPreAggregated(
+    entry: PreAggregatedDayBucket,
+    sourcePath?: string,
+    origin: UsageOrigin = NO_ORIGIN,
+  ): boolean {
     if (
       this.#hourlyWindow !== null ||
       entry.day < this.#options.sinceDay ||
@@ -556,7 +598,15 @@ export class UsageAggregator {
     ) {
       return false;
     }
-    const bucket = this.#bucketFor(entry.day, -1, entry.provider, entry.model, sourcePath ?? "");
+    const bucket = this.#bucketFor(
+      entry.day,
+      -1,
+      entry.provider,
+      entry.model,
+      sourcePath ?? "",
+      origin,
+      entry.sessionIds.length === 1 ? entry.sessionIds[0]! : "",
+    );
     const totals = bucket.totals;
     totals.uncachedInputTokens += entry.totals.uncachedInputTokens;
     totals.cachedInputTokens += entry.totals.cachedInputTokens;
@@ -594,7 +644,12 @@ export class UsageAggregator {
     return true;
   }
 
-  #placeInWindow(record: UsageRecord, source: string): MutableBucket | null {
+  #placeInWindow(
+    record: UsageRecord,
+    source: string,
+    origin: UsageOrigin,
+    sessionId: string,
+  ): MutableBucket | null {
     if (
       this.#hourlyWindow !== null &&
       (record.timestampMs < this.#hourlyWindow.sinceTimeMs ||
@@ -615,8 +670,16 @@ export class UsageAggregator {
     const hourIndex =
       this.#hourlyWindow === null
         ? -1
-        : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
-    return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
+        : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / this.#slotMs);
+    return this.#bucketFor(
+      day,
+      hourIndex,
+      record.provider,
+      record.model,
+      source,
+      origin,
+      sessionId,
+    );
   }
 
   #ranByT3(provider: UsageRecord["provider"], sessionId: string): boolean {
@@ -649,10 +712,14 @@ export class UsageAggregator {
   #bucketFor(
     day: string,
     hourIndex: number,
-    provider: string,
+    provider: UsageRecord["provider"],
     model: string,
     source: string,
+    origin: UsageOrigin,
+    session: string,
   ): MutableBucket {
+    const sessionId = this.#options.includeSessions === true ? session : "";
+    const project = origin.project?.key ?? "";
     const last = this.#lastBucket;
     if (
       last !== null &&
@@ -660,36 +727,45 @@ export class UsageAggregator {
       last.hourIndex === hourIndex &&
       last.provider === provider &&
       last.model === model &&
-      last.source === source
+      last.source === source &&
+      last.project === project &&
+      last.sessionId === sessionId
     ) {
       return last.bucket;
     }
     const window = this.#hourlyWindow;
     const hourStart =
-      window === null ? "" : new Date(window.sinceTimeMs + hourIndex * HOUR_MS).toISOString();
-    const key = `${day}\u0000${hourStart}\u0000${provider}\u0000${model}\u0000${source}`;
-    let bucket = this.#buckets.get(key);
-    if (bucket === undefined) {
-      bucket = {
-        totals: { ...EMPTY_TOTALS },
-        costUsd: 0,
-        t3CostUsd: 0,
-        cacheSavingsUsd: 0,
-        pricedCachedInputTokens: 0,
-        categoryCostUsd: null,
-        fastCostUsd: 0,
-        ultrafastCostUsd: 0,
-        speedPremiumUsd: 0,
-        records: 0,
-        unpricedRecords: 0,
-        unpricedTokens: 0,
-        providerReportedRecords: 0,
-        sessions: new Set<string>(),
+      window === null ? "" : new Date(window.sinceTimeMs + hourIndex * this.#slotMs).toISOString();
+    const key = [day, hourStart, provider, model, source, project, sessionId].join("\u0000");
+    let entry = this.#buckets.get(key);
+    if (entry === undefined) {
+      entry = {
+        key: { day, hourStart, provider, model, source, origin, sessionId },
+        bucket: emptyBucket(),
       };
-      this.#buckets.set(key, bucket);
+      this.#buckets.set(key, entry);
     }
-    this.#lastBucket = { day, hourIndex, provider, model, source, bucket };
+    const { bucket } = entry;
+    this.#lastBucket = {
+      day,
+      hourIndex,
+      provider,
+      model,
+      source,
+      project,
+      sessionId,
+      bucket,
+    };
     return bucket;
+  }
+
+  /** The projects counted so far. */
+  projects(): readonly UsageProject[] {
+    const found = new Map<string, UsageProject>();
+    for (const { key } of this.#buckets.values()) {
+      if (key.origin.project !== undefined) found.set(key.origin.project.key, key.origin.project);
+    }
+    return [...found.values()];
   }
 
   finish(): AggregateResult {
@@ -697,63 +773,208 @@ export class UsageAggregator {
       if (bucket !== null) this.#accumulate(bucket, record, ranByT3);
     }
     this.#seen.clear();
-    const buckets: UsageBucket[] = [];
-    for (const [key, bucket] of this.#buckets) {
-      const [day = "", hourStart = "", provider = ""] = key.split("\u0000", 3);
-      const modelStart = day.length + hourStart.length + provider.length + 3;
-      const sourceSeparator = key.lastIndexOf("\u0000");
-      const model = key.slice(modelStart, sourceSeparator);
-      const sourcePath = key.slice(sourceSeparator + 1);
-      const category = bucket.categoryCostUsd;
-      const fastCostUsd = roundUsd(bucket.fastCostUsd);
-      const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
-      const speedPremiumUsd = roundUsd(bucket.speedPremiumUsd);
-      const t3CostUsd = roundUsd(bucket.t3CostUsd);
-      buckets.push({
-        day: day as UsageDay,
-        ...(hourStart === "" ? {} : { hourStart }),
-        provider: provider as UsageBucket["provider"],
-        model,
-        ...(sourcePath === "" ? {} : { sourcePath }),
-        totals: { ...bucket.totals },
-        costUsd: bucket.costUsd,
-        ...(t3CostUsd === 0 ? {} : { t3CostUsd }),
-        cacheSavingsUsd: bucket.cacheSavingsUsd,
-        ...(bucket.totals.cachedInputTokens === 0
-          ? {}
-          : { pricedCachedInputTokens: bucket.pricedCachedInputTokens }),
-        ...(category === null
-          ? {}
-          : {
-              categoryCostUsd: {
-                input: roundUsd(category.input),
-                cacheRead: roundUsd(category.cacheRead),
-                cacheWrite: roundUsd(category.cacheWrite),
-                output: roundUsd(category.output),
-              },
-            }),
-        ...(fastCostUsd === 0 ? {} : { fastCostUsd }),
-        ...(ultrafastCostUsd === 0 ? {} : { ultrafastCostUsd }),
-        ...(speedPremiumUsd === 0 ? {} : { speedPremiumUsd }),
-        costSource: resolveCostSource(bucket),
-        records: bucket.records,
-        unpricedRecords: bucket.unpricedRecords,
-        unpricedTokens: bucket.unpricedTokens,
-        sessions: bucket.sessions.size,
-      });
-    }
+    const includeSessions = this.#options.includeSessions === true;
+    const cells = [...this.#buckets.values()];
+    const buckets = (includeSessions ? sumOverSessions(cells) : cells).map(toUsageBucket);
     buckets.sort(
       (a, b) =>
         a.day.localeCompare(b.day) ||
         (a.hourStart ?? "").localeCompare(b.hourStart ?? "") ||
         a.provider.localeCompare(b.provider) ||
-        a.model.localeCompare(b.model),
+        a.model.localeCompare(b.model) ||
+        (a.project ?? "").localeCompare(b.project ?? ""),
     );
+    return includeSessions
+      ? { buckets, sessions: listSessions(cells, this.#options.nameSessions !== false) }
+      : { buckets };
+  }
+}
 
-    return {
-      buckets,
+interface BucketCell {
+  readonly key: BucketKey;
+  readonly bucket: MutableBucket;
+}
+
+function emptyBucket(): MutableBucket {
+  return {
+    totals: { ...EMPTY_TOTALS },
+    costUsd: 0,
+    t3CostUsd: 0,
+    cacheSavingsUsd: 0,
+    pricedCachedInputTokens: 0,
+    categoryCostUsd: null,
+    fastCostUsd: 0,
+    ultrafastCostUsd: 0,
+    speedPremiumUsd: 0,
+    records: 0,
+    unpricedRecords: 0,
+    unpricedTokens: 0,
+    providerReportedRecords: 0,
+    sessions: new Set<string>(),
+  };
+}
+
+function addBucket(sum: MutableBucket, add: MutableBucket): void {
+  sum.totals.uncachedInputTokens += add.totals.uncachedInputTokens;
+  sum.totals.cachedInputTokens += add.totals.cachedInputTokens;
+  sum.totals.cacheCreationTokens += add.totals.cacheCreationTokens;
+  sum.totals.outputTokens += add.totals.outputTokens;
+  sum.totals.reasoningTokens += add.totals.reasoningTokens;
+  if (add.categoryCostUsd !== null) {
+    const held = sum.categoryCostUsd ?? { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+    sum.categoryCostUsd = {
+      input: held.input + add.categoryCostUsd.input,
+      cacheRead: held.cacheRead + add.categoryCostUsd.cacheRead,
+      cacheWrite: held.cacheWrite + add.categoryCostUsd.cacheWrite,
+      output: held.output + add.categoryCostUsd.output,
     };
   }
+  sum.costUsd += add.costUsd;
+  sum.t3CostUsd += add.t3CostUsd;
+  sum.cacheSavingsUsd += add.cacheSavingsUsd;
+  sum.pricedCachedInputTokens += add.pricedCachedInputTokens;
+  sum.fastCostUsd += add.fastCostUsd;
+  sum.ultrafastCostUsd += add.ultrafastCostUsd;
+  sum.speedPremiumUsd += add.speedPremiumUsd;
+  sum.records += add.records;
+  sum.unpricedRecords += add.unpricedRecords;
+  sum.unpricedTokens += add.unpricedTokens;
+  sum.providerReportedRecords += add.providerReportedRecords;
+  for (const sessionId of add.sessions) sum.sessions.add(sessionId);
+}
+
+function sumOverSessions(cells: readonly BucketCell[]): readonly BucketCell[] {
+  const sums = new Map<string, BucketCell>();
+  for (const { key, bucket } of cells) {
+    const id = [
+      key.day,
+      key.hourStart,
+      key.provider,
+      key.model,
+      key.source,
+      key.origin.project?.key ?? "",
+    ].join("\u0000");
+    let sum = sums.get(id);
+    if (sum === undefined) {
+      sum = { key, bucket: emptyBucket() };
+      sums.set(id, sum);
+    }
+    addBucket(sum.bucket, bucket);
+  }
+  return [...sums.values()];
+}
+
+function toUsageBucket({ key, bucket }: BucketCell): UsageBucket {
+  const category = bucket.categoryCostUsd;
+  const fastCostUsd = roundUsd(bucket.fastCostUsd);
+  const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
+  const speedPremiumUsd = roundUsd(bucket.speedPremiumUsd);
+  const t3CostUsd = roundUsd(bucket.t3CostUsd);
+  const project = key.origin.project?.key;
+  return {
+    day: key.day as UsageDay,
+    ...(key.hourStart === "" ? {} : { hourStart: key.hourStart }),
+    provider: key.provider,
+    model: key.model,
+    ...(key.source === "" ? {} : { sourcePath: key.source }),
+    ...(project === undefined ? {} : { project }),
+    totals: { ...bucket.totals },
+    costUsd: bucket.costUsd,
+    ...(t3CostUsd === 0 ? {} : { t3CostUsd }),
+    cacheSavingsUsd: bucket.cacheSavingsUsd,
+    ...(bucket.totals.cachedInputTokens === 0
+      ? {}
+      : { pricedCachedInputTokens: bucket.pricedCachedInputTokens }),
+    ...(category === null
+      ? {}
+      : {
+          categoryCostUsd: {
+            input: roundUsd(category.input),
+            cacheRead: roundUsd(category.cacheRead),
+            cacheWrite: roundUsd(category.cacheWrite),
+            output: roundUsd(category.output),
+          },
+        }),
+    ...(fastCostUsd === 0 ? {} : { fastCostUsd }),
+    ...(ultrafastCostUsd === 0 ? {} : { ultrafastCostUsd }),
+    ...(speedPremiumUsd === 0 ? {} : { speedPremiumUsd }),
+    costSource: resolveCostSource(bucket),
+    records: bucket.records,
+    unpricedRecords: bucket.unpricedRecords,
+    unpricedTokens: bucket.unpricedTokens,
+    sessions: bucket.sessions.size,
+  };
+}
+
+/** The sessions that matter in the window or in one period, and one row per project for the rest. */
+function listSessions(cells: readonly BucketCell[], named: boolean): readonly UsageSession[] {
+  const idOf = ({ provider, sessionId }: BucketKey) => `${provider}\u0000${sessionId}`;
+  const overall = new Map<string, number>();
+  const byPeriod = new Map<string, Map<string, number>>();
+  for (const { key, bucket } of cells) {
+    if (!named || key.sessionId === "") continue;
+    const id = idOf(key);
+    const tokens = totalTokens(bucket.totals);
+    overall.set(id, (overall.get(id) ?? 0) + tokens);
+    const period = key.hourStart || key.day;
+    const held = byPeriod.get(period) ?? new Map<string, number>();
+    held.set(id, (held.get(id) ?? 0) + tokens);
+    byPeriod.set(period, held);
+  }
+  const largest = (totals: ReadonlyMap<string, number>, count: number) =>
+    [...totals].sort((left, right) => right[1] - left[1]).slice(0, count);
+  const listed = new Set(largest(overall, LISTED_SESSIONS).map(([id]) => id));
+  for (const totals of byPeriod.values()) {
+    for (const [id] of largest(totals, LISTED_SESSIONS_PER_PERIOD)) listed.add(id);
+  }
+
+  const rows = new Map<
+    string,
+    {
+      readonly key: BucketKey;
+      readonly named: boolean;
+      readonly ids: Set<string>;
+      readonly periods: Map<string, { tokens: number; costUsd: number }>;
+    }
+  >();
+  for (const { key, bucket } of cells) {
+    const id = idOf(key);
+    const isListed = listed.has(id);
+    const rowId = [
+      key.provider,
+      key.model,
+      key.source,
+      key.origin.project?.key ?? "",
+      isListed ? key.sessionId : "",
+    ].join("\u0000");
+    let row = rows.get(rowId);
+    if (row === undefined) {
+      row = { key, named: isListed, ids: new Set(), periods: new Map() };
+      rows.set(rowId, row);
+    }
+    for (const sessionId of bucket.sessions) row.ids.add(sessionId);
+    const period = key.hourStart || key.day;
+    const sum = row.periods.get(period) ?? { tokens: 0, costUsd: 0 };
+    sum.tokens += totalTokens(bucket.totals);
+    sum.costUsd += bucket.costUsd;
+    row.periods.set(period, sum);
+  }
+  return [...rows.values()].map(({ key, named, ids, periods }) => {
+    const { project, threadId, title } = key.origin;
+    return {
+      provider: key.provider,
+      model: key.model,
+      ...(key.source === "" ? {} : { sourcePath: key.source }),
+      ...(project === undefined ? {} : { project: project.key }),
+      ...(named ? { sessionId: key.sessionId } : {}),
+      ...(named && threadId !== undefined ? { threadId } : {}),
+      ...(named && title !== undefined && title.trim().length > 0 ? { title: title.trim() } : {}),
+      sessions: ids.size,
+      periods: [...periods].map(
+        ([period, sum]) => [period, sum.tokens, roundUsd(sum.costUsd)] as const,
+      ),
+    };
+  });
 }
 
 function roundUsd(value: number): number {

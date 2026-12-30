@@ -14,11 +14,15 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import { PressureHoldTime, underPressure } from "../../../scheduling/RunPlacement.ts";
+import * as ClusterScheduler from "../../../scheduling/ClusterSchedulerTag.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import { applySettingsChange } from "../../../serverSettingsChange.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
@@ -35,6 +39,8 @@ export function preferences(settings: ServerSettings) {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
+    modelChain,
+    continueLimitedThreadsDownModelChain,
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
@@ -44,6 +50,8 @@ export function preferences(settings: ServerSettings) {
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
+    modelChain,
+    continueLimitedThreadsDownModelChain,
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
@@ -311,32 +319,75 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      const scheduler = yield* Effect.serviceOption(ClusterScheduler.ClusterScheduler);
+      const [machineRead, node] = yield* Effect.all(
+        [
+          machine,
+          Option.isSome(scheduler)
+            ? scheduler.value.localSnapshot
+            : Effect.gen(function* () {
+                const hostResources = yield* HostResources.HostResources;
+                const providerRegistryOption = yield* Effect.serviceOption(
+                  ProviderRegistry.ProviderRegistry,
+                );
+                const [snapshot, providers] = yield* Effect.all(
+                  [
+                    hostResources.read,
+                    Option.match(providerRegistryOption, {
+                      onNone: () => Effect.undefined,
+                      onSome: (registry) =>
+                        registry.getProviders.pipe(Effect.orElseSucceed(() => undefined)),
+                    }),
+                  ],
+                  { concurrency: "unbounded" },
+                );
+                return ClusterScheduler.buildLocalHostNodeSnapshot({
+                  environmentId: descriptor.environmentId,
+                  label: descriptor.label,
+                  settings: current,
+                  resources: snapshot,
+                  activeRuns: yield* yield* ClusterScheduler.makeActiveRunsCount,
+                  loadAverage: (yield* HostResources.HostSystemProbes).loadavg()[0],
+                  draining: yield* underPressure(yield* PressureHoldTime),
+                  providers,
+                });
+              }),
+        ],
+        { concurrency: "unbounded" },
+      );
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
-        machine: yield* machine,
+        machine: machineRead,
+        node,
       };
     }),
   ),
-  t3_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const update = Effect.gen(function* () {
-        // The turn may have ended, or the thread's modes changed, while this waited for the lock.
-        yield* check;
-        const { settings } = yield* access;
-        return preferences(
-          yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
-        );
-      });
-      return yield* scope.thread === undefined
-        ? update
-        : executor.withLock(scope.thread.threadId, update);
-    }),
+  t3_environment_preferences_update: McpToolAccess.writesEnvironment(
+    ({ setting, ...patch }, check) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const update = Effect.gen(function* () {
+          // The turn may have ended, or the thread's modes changed, while this waited for the lock.
+          yield* check;
+          const { settings } = yield* access;
+          const patched = yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable));
+          if (setting === undefined) return preferences(patched);
+          const saved = yield* applySettingsChange(settings, setting.key, setting.value).pipe(
+            Effect.mapError((error) =>
+              error._tag === "ServerSettingsChangeError" ? invalid(error.detail) : unavailable(),
+            ),
+          );
+          return preferences(saved);
+        });
+        return yield* scope.thread === undefined
+          ? update
+          : executor.withLock(scope.thread.threadId, update);
+      }),
   ),
   t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {

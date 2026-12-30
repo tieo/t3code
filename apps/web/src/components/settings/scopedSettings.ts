@@ -30,6 +30,7 @@ import { type M, mSource, getMessages, msg } from "gt-react";
 
 import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 export type ScopedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
@@ -810,14 +811,14 @@ async function persistScopedSettingsPlan(
       result?.status === "rejected"
         ? result.reason
         : result?.status === "fulfilled" && result.value.result.cause
-          ? Cause.squash(result.value.result.cause)
+          ? squashCause(result.value.result.cause)
           : undefined;
     return [
       {
         ...environment,
         message:
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : m(msg("The save failed. Try reconnecting and saving again.")),
       },
     ];

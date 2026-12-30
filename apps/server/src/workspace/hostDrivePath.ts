@@ -7,10 +7,25 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // Git Bash, which runs Claude Code's Bash tool on Windows, prints `C:\x` as `/c/x`.
 const GIT_BASH_DRIVE_PATTERN = /^\/([a-zA-Z])(?:\/|$)/;
 
-// Maps a drive path written for the other side of a Windows host to this host's form.
-// WSL mounts Windows drives under a configurable automount root, so only wslpath knows where.
-// No WSL env check: servers started by systemd lack WSL_DISTRO_NAME, and off WSL the spawn just fails.
-// Untraced: it runs for every chip path, and only drive paths on Linux spawn anything.
+const WSL_SHARE = /^[\\/]{2}wsl(?:\.localhost|\$)[\\/]([^\\/]+)(?:[\\/](.*))?$/i;
+
+const translateWslPath = Effect.fnUntraced(function* (flag: "-u" | "-w", target: string) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  return yield* spawner
+    .string(
+      ChildProcess.make("wslpath", [flag, target], {
+        env: yield* HostProcess.Environment,
+        stdin: "ignore",
+        stderr: "ignore",
+      }),
+    )
+    .pipe(
+      Effect.timeout("1 second"),
+      Effect.map((output) => output.replace(/\r?\n$/, "")),
+      Effect.orElseSucceed(() => ""),
+    );
+});
+
 export const toHostDrivePath = Effect.fnUntraced(function* (requestedPath: string) {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") {
@@ -19,23 +34,18 @@ export const toHostDrivePath = Effect.fnUntraced(function* (requestedPath: strin
       (_, drive: string) => `${drive.toUpperCase()}:/`,
     );
   }
-  // spawn throws on a NUL byte instead of failing.
-  if (!isWindowsDrivePath(requestedPath) || requestedPath.includes("\0")) return requestedPath;
-  if (platform !== "linux") return requestedPath;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const output = yield* spawner
-    .string(
-      ChildProcess.make("wslpath", ["-u", requestedPath], {
-        env: yield* HostProcess.Environment,
-        stdin: "ignore",
-        stderr: "ignore",
-      }),
-    )
-    .pipe(
-      Effect.timeout("1 second"),
-      Effect.orElseSucceed(() => ""),
-    );
-  const linuxPath = output.endsWith("\n") ? output.slice(0, -1) : output;
+  if (platform !== "linux" || requestedPath.includes("\0")) return requestedPath;
+  const share = WSL_SHARE.exec(requestedPath);
+  if (share !== null) {
+    // A daemon launched by systemd may lack WSL_DISTRO_NAME. The mount identifies the actual distro.
+    const kernel = yield* HostProcess.KernelRelease;
+    if (!kernel.toLowerCase().includes("microsoft")) return requestedPath;
+    const distro = WSL_SHARE.exec(yield* translateWslPath("-w", "/"))?.[1];
+    if (distro?.toLowerCase() !== share[1]?.toLowerCase()) return requestedPath;
+    return `/${(share[2] ?? "").replaceAll("\\", "/").replace(/^\/+/, "")}`;
+  }
+  if (!isWindowsDrivePath(requestedPath)) return requestedPath;
+  const linuxPath = yield* translateWslPath("-u", requestedPath);
   return linuxPath.startsWith("/") ? linuxPath : requestedPath;
 });
 

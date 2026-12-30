@@ -57,6 +57,18 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
+  ANTIGRAVITY_INSTRUCTION_SOURCES,
+  claudeCodeInstructionSources,
+  copilotInstructionSources,
+  DEVIN_INSTRUCTION_SOURCES,
+  DROID_INSTRUCTION_SOURCES,
+  kimiInstructionSources,
+  OMP_INSTRUCTION_SOURCES,
+  OPENCODE_INSTRUCTION_SOURCES,
+  OPENCODE_V2_INSTRUCTION_SOURCES,
+  vibeInstructionSources,
+} from "@t3tools/provider-core/server/userInstructions";
+import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
@@ -137,9 +149,26 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
   );
 }
 
+/** ACP has no usage-limit error; an agent may mark one with T3's own `data` key and its reset. */
+const AcpUsageLimitErrorData = Schema.Struct({
+  "t3code/usageLimit": Schema.Struct({ resetAt: Schema.optionalKey(Schema.String) }),
+});
+const usageLimitErrorData = Schema.decodeUnknownOption(AcpUsageLimitErrorData);
+
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
 
+  const usageLimit = Option.getOrUndefined(usageLimitErrorData(cause.data));
+  if (usageLimit !== undefined) {
+    return makeProviderFailure({
+      cause,
+      message: cause.errorMessage,
+      code: String(cause.code),
+      class: "usage_limit",
+      retryable: true,
+      resetAt: usageLimit["t3code/usageLimit"].resetAt ?? null,
+    });
+  }
   const quotaExceeded = cause.code === ACP_QUOTA_EXCEEDED;
   return makeProviderFailure({
     cause,
@@ -319,6 +348,53 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     extractSubagentSessionEvent: extractAcpSubagentSessionEvent,
     ...(isClaude
       ? {
+          nativeInstructionSources: claudeCodeInstructionSources(
+            options.environment.CLAUDE_CONFIG_DIR ?? "~/.claude",
+          ),
+        }
+      : isOpenCode
+        ? {
+            nativeInstructionSources:
+              registryAgentId === "opencode-v2" ||
+              (options.settings.source === "local" &&
+                /^opencode-v2(\.exe|\.cmd)?$/i.test(
+                  options.settings.commandPath.split(/[\\/]/).pop() ?? "",
+                ))
+                ? OPENCODE_V2_INSTRUCTION_SOURCES
+                : OPENCODE_INSTRUCTION_SOURCES,
+          }
+        : isAntigravityCli
+          ? { nativeInstructionSources: ANTIGRAVITY_INSTRUCTION_SOURCES }
+          : isCopilot
+            ? {
+                nativeInstructionSources: copilotInstructionSources(
+                  options.environment.COPILOT_HOME ?? "~/.copilot",
+                ),
+              }
+            : isKimi
+              ? {
+                  nativeInstructionSources: kimiInstructionSources(
+                    options.environment.KIMI_CODE_HOME ?? "~/.kimi-code",
+                  ),
+                }
+              : isDroid
+                ? { nativeInstructionSources: DROID_INSTRUCTION_SOURCES }
+                : isVibe
+                  ? {
+                      nativeInstructionSources: vibeInstructionSources(
+                        options.environment.VIBE_HOME ?? "~/.vibe",
+                      ),
+                    }
+                  : isDevin
+                    ? { nativeInstructionSources: DEVIN_INSTRUCTION_SOURCES }
+                    : isOmp
+                      ? { nativeInstructionSources: OMP_INSTRUCTION_SOURCES }
+                      : // Unknown registry agents and Hermes (identified only from its
+                        // initialize reply, after these sources are read) deliver every
+                        // listed file; declaring files they may not load would drop them.
+                        {}),
+    ...(isClaude
+      ? {
           extractSubagentUpdate: extractClaudeSubagentUpdate,
           isProvisionalSubagentTool: isClaudeProvisionalSubagentTool,
         }
@@ -378,28 +454,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
                           rewriteDevinSkillMentions(
                             text,
                             new Set(skills.map((skill) => skill.name)),
-                          ),
-                      }),
-                    ),
-                  ),
-              }
-            : {}),
-          // A new Copilot session starts at its own effort, not the one the composer shows.
-          ...(isCopilot
-            ? {
-                unsetOptionDefaults: runtimeCoordinator
-                  .getLiveConfiguration(options.instanceId)
-                  .pipe(
-                    Effect.map(
-                      Option.match({
-                        onNone: () => [],
-                        onSome: ({ configOptions }) =>
-                          configOptions.flatMap((descriptor) =>
-                            descriptor.type === "select" &&
-                            descriptor.role === "reasoning" &&
-                            descriptor.currentValue !== undefined
-                              ? [{ id: descriptor.id, value: descriptor.currentValue }]
-                              : [],
                           ),
                       }),
                     ),

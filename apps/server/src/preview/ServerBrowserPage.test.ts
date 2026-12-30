@@ -17,8 +17,11 @@ import {
 } from "vite-plus/test";
 
 import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real HTTP parser enforces the header limit.
+import * as NodeHttp from "node:http";
 import * as NodeVM from "node:vm";
 
+import { installPdfDocumentNavigation } from "./PdfDocumentNavigation.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
 
@@ -75,6 +78,90 @@ describe("snapshot deadline diagnostics", () => {
     expect(await stalledSnapshot({ stalled: "metrics", advanceMs: 10_000 })).toMatchObject({
       tag: "PreviewAutomationTimeoutError",
       detail: { timeoutMs: 10_000, pendingStages: ["metrics"] },
+    });
+  });
+
+  // A page still navigating after open spoils successive captures; the snapshot
+  // should keep retrying page-changed captures until the page stabilises or the
+  // deadline passes, instead of failing after a single retry.
+  const navigatingSnapshot = async (options: {
+    readonly navigations: number;
+    readonly advanceMs: number;
+  }) => {
+    vi.useFakeTimers();
+    try {
+      const frame = {};
+      const navigated = new Set<(frame: unknown) => void>();
+      let ariaCalls = 0;
+      const page = {
+        viewportSize: () => ({ width: 1280, height: 800 }),
+        mainFrame: () => frame,
+        frames: () => [frame],
+        on: (event: string, handler: (frame: unknown) => void) => {
+          if (event === "framenavigated") navigated.add(handler);
+        },
+        evaluate: async () => ({
+          url: "http://127.0.0.1/",
+          title: "",
+          loading: false,
+          visibleText: "",
+        }),
+        ariaSnapshot: async () => {
+          ariaCalls++;
+          if (ariaCalls <= options.navigations) {
+            for (const handler of navigated) handler(frame);
+          }
+          return `- button "Go" [ref=e1]`;
+        },
+      } as unknown as Page;
+      const cdp = {
+        send: async (method: string) => {
+          // 1x1 transparent PNG, so the full-snapshot path can size it.
+          if (method === "Page.captureScreenshot")
+            return {
+              data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+            };
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method === "Runtime.evaluate") return { result: { value: [] } };
+          throw new Error(`Unexpected command: ${method}`);
+        },
+      } as unknown as CDPSession;
+      const captured = ServerBrowserPage.snapshot({
+        page,
+        cdp,
+        renderScale: 1,
+        consoleEntries: [],
+        networkEntries: [],
+        actionTimeline: [],
+      }).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(options.advanceMs);
+      return { result: await captured, ariaCalls };
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("captures once a navigating page stabilises within the deadline", async () => {
+    const { result, ariaCalls } = await navigatingSnapshot({
+      navigations: 2,
+      advanceMs: 10_000,
+    });
+    expect(ariaCalls).toBe(3);
+    expect(result).toMatchObject({
+      url: "http://127.0.0.1/",
+      accessibilityTree: expect.stringContaining(`button "Go"`),
+    });
+  });
+
+  it("still refuses a page that never stabilises, without hanging", async () => {
+    const { result, ariaCalls } = await navigatingSnapshot({
+      navigations: Number.POSITIVE_INFINITY,
+      advanceMs: 10_000,
+    });
+    expect(ariaCalls).toBeGreaterThan(3);
+    expect(result).toMatchObject({
+      tag: expect.stringMatching(/PreviewAutomation(Execution|Timeout)Error/),
     });
   });
 });
@@ -147,6 +234,50 @@ describe("server browser element refs", () => {
   });
   afterEach(async () => {
     await context.close();
+  });
+
+  it("opens a signed report and its styles without sending the browser profile's cookies", async () => {
+    await using server = NodeHttp.createServer({ maxHeaderSize: 8_192 }, (request, response) => {
+      if (request.url === "/api/assets/grant/report.css") {
+        response.setHeader("Content-Type", "text/css");
+        response.end("body { color: rgb(26, 42, 63); }");
+        return;
+      }
+      response.setHeader("Content-Type", "text/html");
+      response.end('<link rel="stylesheet" href="report.css"><h1>Quarterly report</h1>');
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("Missing test port");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const asset = `${origin}/api/assets/grant/report.html`;
+    const cookies = Array.from({ length: 3 }, (_, index) => ({
+      name: `profile${index}`,
+      value: "x".repeat(3_000),
+      url: origin,
+      httpOnly: true,
+    }));
+    await context.addCookies(cookies);
+
+    expect((await page.goto(asset))?.status()).toBe(431);
+
+    await installPdfDocumentNavigation(cdp, {
+      handleAuthRequests: true,
+      localAssetPrefix: `${origin}/api/assets/`,
+    });
+    expect((await page.goto(asset))?.status()).toBe(200);
+    expect(await page.locator("h1").textContent()).toBe("Quarterly report");
+    expect(await page.evaluate("getComputedStyle(document.body).color")).toBe("rgb(26, 42, 63)");
+    expect((await page.goto(`${origin}/regular`))?.status()).toBe(431);
+    expect((await context.cookies(origin)).map((cookie) => cookie.name).sort()).toEqual(
+      cookies.map((cookie) => cookie.name),
+    );
   });
 
   const takeSnapshot = () =>

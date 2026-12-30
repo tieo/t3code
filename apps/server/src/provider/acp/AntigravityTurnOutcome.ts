@@ -11,6 +11,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import {
+  findAntigravityVerification,
+  type AntigravityVerification,
+} from "../antigravityVerification.ts";
 import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
@@ -36,27 +40,6 @@ const API_ERROR =
 const STATUS_ERROR = /((?<![A-Z_])[A-Z_]+|\d{3}) \(code (\d{3})\): (\P{Cc}+)/u;
 // Newer Antigravity builds attach the HTTP JSON body (pretty-printed or compact) to the error step.
 const ERROR_JSON_START = /\{\s*"error"\s*:/g;
-const decodeVerificationError = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      error: Schema.Struct({
-        code: Schema.Literal(403),
-        status: Schema.Literal("PERMISSION_DENIED"),
-        details: Schema.Array(Schema.Unknown),
-      }),
-    }),
-  ),
-);
-const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
-  Schema.Struct({
-    "@type": Schema.Literal("type.googleapis.com/google.rpc.ErrorInfo"),
-    domain: Schema.Literal("cloudcode-pa.googleapis.com"),
-    reason: Schema.Literal("VALIDATION_REQUIRED"),
-    metadata: Schema.optionalKey(
-      Schema.NullOr(Schema.Struct({ validation_url: Schema.optionalKey(Schema.Unknown) })),
-    ),
-  }),
-);
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
@@ -279,18 +262,6 @@ function* errorJsonBodies(text: string) {
   }
 }
 
-function verificationErrorInfo(text: string) {
-  for (const json of errorJsonBodies(text)) {
-    const response = Option.getOrUndefined(decodeVerificationError(json));
-    if (response === undefined) continue;
-    for (const detail of response.error.details) {
-      const info = Option.getOrUndefined(decodeVerificationErrorInfo(detail));
-      if (info !== undefined) return info;
-    }
-  }
-  return undefined;
-}
-
 function isInvalidMedia(text: string, httpStatus: string, message: string, status: string) {
   if (httpStatus !== "400" || status !== "INVALID_ARGUMENT") return false;
   if (INVALID_MEDIA_MESSAGE.test(message.trim()) || INVALID_MEDIA_GO_DETAILS.test(text))
@@ -311,6 +282,7 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly verification?: AntigravityVerification;
     }
   | undefined {
   const errorText =
@@ -323,6 +295,20 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
+  if (
+    apiError?.[1] === "403" &&
+    apiError[3] === "PERMISSION_DENIED" &&
+    /^This service has been disabled in this account\b/i.test(apiError[2]?.trim() ?? "")
+  ) {
+    return reusable(
+      makeProviderFailure({
+        class: "seat_unavailable",
+        message: apiError[2]!.trim(),
+        code: "PERMISSION_DENIED",
+        retryable: false,
+      }),
+    );
+  }
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
       makeProviderFailure({
@@ -358,17 +344,20 @@ function turnFailure(
       threadDisposition: "broken",
     };
   }
-  const verification = verificationErrorInfo(text);
+  const verification = findAntigravityVerification(text);
   if (verification !== undefined) {
-    return reusable(
-      makeProviderFailure({
-        class: "permission_error",
+    // The seat cannot serve any thread until its account verifies, so threads move off it.
+    return {
+      failure: makeProviderFailure({
+        class: "seat_unavailable",
         message: "Verify your Google account, then retry this turn.",
         code: "VALIDATION_REQUIRED",
         retryable: false,
-        verificationUrl: verification.metadata?.validation_url,
+        verificationUrl: verification.url,
       }),
-    );
+      threadDisposition: "reusable",
+      verification,
+    };
   }
   if (apiError === null) {
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
@@ -452,6 +441,16 @@ interface PromptBaseline {
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 
+/** What a generation showed about the account's access. */
+export type AntigravityAccessObservation =
+  | { readonly _tag: "Served" }
+  | {
+      readonly _tag: "Denied";
+      readonly message: string;
+      /** Set when the account must verify itself with Google before it is served again. */
+      readonly verification?: AntigravityVerification;
+    };
+
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
  * session log ends that turn with an error step, so the check reads only steps the
@@ -462,6 +461,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
+  onAccess?: (observation: AntigravityAccessObservation) => Effect.Effect<void>,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
@@ -542,6 +542,21 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
+    if (!retired && onAccess) {
+      if (failure?.failure.class === "seat_unavailable") {
+        yield* onAccess(
+          failure.verification === undefined
+            ? { _tag: "Denied", message: failure.failure.message }
+            : {
+                _tag: "Denied",
+                message: failure.verification.message,
+                verification: failure.verification,
+              },
+        );
+      } else if (failure === undefined && step !== undefined && result.stopReason === "end_turn") {
+        yield* onAccess({ _tag: "Served" });
+      }
+    }
     if (failure !== undefined) return failure;
     // The reply finished but session/prompt never answered.
     if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;

@@ -137,6 +137,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
   { key: "mod+alt+n", command: "chat.newWithoutProject", when: "!terminalFocus" },
+  { key: "mod+alt+shift+e", command: "chat.editSession", when: "!terminalFocus && !previewFocus" },
   { key: "mod+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
@@ -144,12 +145,12 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "ctrl+shift+,",
     command: "composer.decreaseEffort",
-    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+    when: "!terminalFocus && !previewFocus && (composerFocus || (isMac && !editableFocus))",
   },
   {
     key: "ctrl+shift+.",
     command: "composer.increaseEffort",
-    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+    when: "!terminalFocus && !previewFocus && (composerFocus || (isMac && !editableFocus))",
   },
   { key: "mod+shift+a", command: "composer.mode", when: "!terminalFocus" },
   { key: "mod+shift+x", command: "composer.workspace", when: "!terminalFocus" },
@@ -180,8 +181,10 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     when: "modelPickerOpen && isDesktop",
   })),
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
+  { key: "p", command: "usage.paid", when: "usagePageOpen" },
   { key: "t", command: "usage.tokens", when: "usagePageOpen" },
   { key: "l", command: "usage.limits", when: "usagePageOpen" },
+  { key: "mod+shift+0", command: "usage.period.hours", when: "usagePageOpen" },
   { key: "mod+shift+1", command: "usage.period.day", when: "usagePageOpen" },
   { key: "mod+shift+2", command: "usage.period.week", when: "usagePageOpen" },
   // macOS reserves Cmd+Shift+3 and Cmd+Shift+4 for screenshots, so the app never sees them there.

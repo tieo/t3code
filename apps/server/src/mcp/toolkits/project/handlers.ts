@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import { placementSeatGroup } from "../../../scheduling/ClusterPlacement.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -28,7 +29,9 @@ import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import * as AgentSessionImporter from "../../../project/AgentSessionImporter.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as CheckoutRevision from "../../../project/CheckoutRevision.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -57,6 +60,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as ClusterScheduler from "../../../scheduling/ClusterSchedulerTag.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   launchCommandId,
@@ -241,6 +245,7 @@ const agentProjectRow = ({
   title,
   workspaceRoot,
   repositoryIdentity,
+  checkoutReady,
   trackedFolders,
   pinnedAt,
   archivedAt,
@@ -248,6 +253,7 @@ const agentProjectRow = ({
   id,
   title,
   workspaceRoot,
+  ...(checkoutReady === undefined ? {} : { checkoutReady }),
   ...(repositoryIdentity == null
     ? {}
     : { repositoryIdentity: { canonicalKey: repositoryIdentity.canonicalKey } }),
@@ -481,7 +487,22 @@ const launchesThread = McpToolAccess.startsThreads(
             ? requestedSelection
             : { ...requestedSelection, options };
         });
-        const checked = validateSelection(yield* registry.getProviders);
+        let providers: ReadonlyArray<ServerProvider>;
+        if (input.delegatedFrom !== undefined) {
+          const instance = yield* registry
+            .probeInstance(instanceId)
+            .pipe(Effect.timeoutOption("5 seconds"), Effect.map(Option.getOrUndefined));
+          if (!instance || !ClusterScheduler.isUsableProviderSeat(instance)) {
+            return yield* new OrchestratorMcpFailure({
+              code: "provider_unavailable",
+              message: `No authenticated provider instance ${instanceId} is ready for delegation.`,
+            });
+          }
+          providers = [instance];
+        } else {
+          providers = yield* registry.getProviders;
+        }
+        const checked = validateSelection(providers);
         validatedModelSelection = yield* cwd === undefined
           ? checked
           : checked.pipe(
@@ -555,11 +576,7 @@ const launchesThread = McpToolAccess.startsThreads(
                 projectId,
                 models.settings.defaultModelSelection,
               ),
-              fallbackSelection: replaceHiddenModel(
-                models,
-                projectId,
-                models.settings.fallbackModelSelection,
-              ),
+              modelChain: models.settings.modelChain,
               ...models,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
@@ -583,22 +600,121 @@ const launchesThread = McpToolAccess.startsThreads(
               cwd,
             )
           : resolvedSelection;
+      // Unified cluster placement for unpinned new threads: dispatch directly via PeerForwarding
+      // when another host wins chooseHost and holds the matching repository.
+      if (
+        !replaying &&
+        input.environmentId === undefined &&
+        linkOrigin === undefined &&
+        input.delegatedFrom === undefined &&
+        input.workflowRun === undefined &&
+        attachments.length === 0 &&
+        strategy?.type === "worktree" &&
+        strategy.startFromOrigin === true &&
+        !ClusterScheduler.referencesLocalPath(input.message ?? "")
+      ) {
+        const [schedulerOpt, forwardingOpt, rawSettings] = yield* Effect.all(
+          [
+            Effect.serviceOption(ClusterScheduler.ClusterScheduler),
+            Effect.serviceOption(PeerForwarding.PeerForwarding),
+            ServerSettings.ServerSettingsService.pipe(
+              Effect.flatMap((settings) => settings.getSettings),
+              Effect.orElseSucceed(() => null),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        if (
+          Option.isSome(schedulerOpt) &&
+          Option.isSome(forwardingOpt) &&
+          rawSettings?.handoffAutoAccept === true
+        ) {
+          const seatGroup = placementSeatGroup(
+            rawSettings.providerInstances[modelSelection.instanceId]?.seatGroup,
+            modelSelection.instanceId,
+          );
+          const decision =
+            seatGroup === undefined
+              ? null
+              : yield* schedulerOpt.value.chooseHost(scope, {
+                  kind: "new_thread",
+                  weight: "light",
+                  minMemGiB: 1.5,
+                  seatGroup,
+                  provider: modelSelection.instanceId,
+                  seatId: modelSelection.instanceId,
+                  currentHostId: scope.environmentId,
+                });
+          if (decision?.kind === "reject") {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Cluster placement rejected launch (${decision.reason}).`,
+            });
+          }
+          if (decision?.kind === "place" && decision.environmentId !== scope.environmentId) {
+            const remoteProjectId = yield* schedulerOpt.value.resolveRemoteProject(
+              scope,
+              decision.environmentId,
+              projectId,
+            );
+            if (remoteProjectId !== null) {
+              // A missing reply can mean the remote turn is already running.
+              return yield* forwardingOpt.value.call(
+                scope,
+                ProjectToolkit.tools.t3_thread_launch,
+                decision.environmentId,
+                {
+                  ...input,
+                  workspaceStrategy: strategy,
+                  environmentId: decision.environmentId,
+                  projectId: remoteProjectId,
+                },
+              );
+            }
+          }
+        }
+      }
+      const launchedFrom = McpInvocationContext.callerThread(scope);
+      // A local or linked agent's tool argument is not a user permission choice.
+      const inheritMode =
+        launchedFrom !== undefined && context.limits.runtimeMode === "full-access";
+      const requestedMode = inheritMode ? undefined : input.runtimeMode;
+      const ceiling = inheritMode ? context.limits.runtimeMode : runtimeMode;
       let startedRuntimeMode =
-        projectDefaults !== undefined && input.runtimeMode === undefined
-          ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
-              Effect.orElseSucceed(() => runtimeMode),
+        projectSettings !== undefined && requestedMode === undefined && (inheritMode || !caller)
+          ? yield* resolveRuntimeMode(ceiling, projectSettings.defaultRuntimeMode).pipe(
+              Effect.orElseSucceed(() => ceiling),
             )
-          : runtimeMode;
+          : ceiling;
       if (!replaying) {
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-        startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        yield* OrchestrationMcp.refuseSignedOut(registry, modelSelection.instanceId);
+        const providers = yield* registry.getProviders;
+        startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, requestedMode, {
           modelSelection,
           supportedRuntimeModes: providers.find(
             (provider) => provider.instanceId === modelSelection.instanceId,
           )?.supportedRuntimeModes,
         });
       }
-      const launchedFrom = McpInvocationContext.callerThread(scope);
+      if (
+        !replaying &&
+        input.requiredCheckoutRevision !== undefined &&
+        (project === undefined ||
+          !(
+            strategy?.type === "root" ||
+            (strategy?.type === "worktree" &&
+              strategy.baseRef === input.requiredCheckoutRevision &&
+              strategy.startFromOrigin === false)
+          ) ||
+          (project.trackedFolders?.length ?? 0) > 0 ||
+          !(yield* CheckoutRevision.ready(project.workspaceRoot, input.requiredCheckoutRevision)))
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message: "The project has no clean checkout containing the required revision.",
+        });
+      }
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -688,6 +804,9 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(input.environmentId === undefined || input.environmentId === scope.environmentId
+          ? {}
+          : { environmentId: scope.environmentId }),
       };
     }),
   // The launched thread carries the caller's link, if it has one.
@@ -744,6 +863,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
+          });
+        if (
+          input.completedCommandSummary !== undefined &&
+          (!input.source.handoffId.startsWith("place-") ||
+            input.continuationPrompt === undefined ||
+            (linkOrigin !== undefined && linkOriginIsFenced(linkOrigin)))
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A completed command requires a placement prompt over a full-access link.",
           });
         if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))))
           return yield* new OrchestratorMcpFailure({
@@ -827,7 +956,24 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,
-            ...(workspace === undefined ? {} : { workspace }),
+            ...(workspace === undefined
+              ? {}
+              : {
+                  workspace: (id) => {
+                    if (
+                      input.source.handoffId.startsWith("place-") &&
+                      (!provider || !ClusterScheduler.isUsableProviderSeat(provider))
+                    ) {
+                      return Effect.fail(
+                        new OrchestratorMcpFailure({
+                          code: "invalid_request",
+                          message: "The selected provider is no longer signed in here.",
+                        }),
+                      );
+                    }
+                    return workspace(id);
+                  },
+                }),
           })
           .pipe(
             Effect.mapError(
@@ -839,6 +985,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                       ? "thread_not_found"
                       : "orchestration_error",
                   message: error.message,
+                  ...(error._tag === "OrchestratorMcpFailure" && error.handoffBase
+                    ? { handoffBase: error.handoffBase }
+                    : {}),
                 }),
             ),
           );
@@ -855,9 +1004,25 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const page = yield* projects
           .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
           .pipe(Effect.mapError(unavailable));
-        if (scope.thread !== undefined)
-          return { ...page, projects: page.projects.map(agentProjectRow) };
-        return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+        const checkout = input.checkout;
+        const rows =
+          checkout === undefined
+            ? page.projects
+            : yield* Effect.forEach(
+                page.projects,
+                (project) =>
+                  project.repositoryIdentity?.canonicalKey === checkout.repositoryKey
+                    ? Effect.map(
+                        project.archivedAt == null && (project.trackedFolders?.length ?? 0) === 0
+                          ? CheckoutRevision.ready(project.workspaceRoot, checkout.revision)
+                          : Effect.succeed(false),
+                        (checkoutReady) => ({ ...project, checkoutReady }),
+                      )
+                    : Effect.succeed(project),
+                { concurrency: 2 },
+              );
+        if (scope.thread !== undefined) return { ...page, projects: rows.map(agentProjectRow) };
+        return { ...page, projects: rows.map(yield* withSavedProjectSettings) };
       }),
     ),
     (_input, _environmentId, listed) =>
@@ -965,6 +1130,54 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         type: "project.delete",
         commandId: yield* newCommandId(),
       }).pipe(Effect.mapError(projectFailure));
+    }),
+  ),
+  t3_project_import_sessions: McpToolAccess.writesEnvironment((input) =>
+    Effect.gen(function* () {
+      const importer = yield* AgentSessionImporter.AgentSessionImporter;
+      const includeOlder = input.includeOlder === true ? { includeOlder: true } : {};
+      const top = input.top === undefined ? {} : { top: input.top };
+      if (input.projectId === undefined) {
+        if (input.workspaceRoot === undefined || input.dryRun !== true) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Name `projectId`, or `workspaceRoot` with `dryRun`.",
+          });
+        }
+        return yield* importer
+          .countFolderSessions({ workspaceRoot: input.workspaceRoot, ...includeOlder, ...top })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+            ),
+          );
+      }
+      return yield* importer
+        .importRecentAgentThreads({
+          projectId: input.projectId,
+          ...includeOlder,
+          ...top,
+          ...(input.folders === undefined ? {} : { folders: input.folders }),
+          ...(input.dryRun === true ? { dryRun: true } : {}),
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+          ),
+        );
+    }),
+  ),
+  t3_project_scan_sessions: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const importer = yield* AgentSessionImporter.AgentSessionImporter;
+      return yield* importer.scan.pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+        ),
+      );
     }),
   ),
   t3_project_clone: McpToolAccess.writesEnvironment(

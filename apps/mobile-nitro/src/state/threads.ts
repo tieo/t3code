@@ -50,6 +50,19 @@ import { environmentCatalog, environmentPresentations, environmentShell } from "
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
+import { createSettledThreadPrefetcher } from "@t3tools/client-runtime/state/threads";
+import {
+  sentModelPickBasis,
+  threadModelSelection,
+  threadPickAppliesNow,
+} from "@t3tools/client-runtime/state/composer-model-pick";
+import { useEffect } from "react";
+import {
+  composerSettingsAtom,
+  releaseComposerModelPick,
+  subscribeComposerSettingsModelPicks,
+  updateComposerSettings,
+} from "./composerSettings.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const olderSettledThreads = createOlderSettledThreadAtoms(
@@ -296,25 +309,16 @@ export function projectAtomOrNone(
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-/** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
-export type ComposerSettings = {
-  readonly modelSelection?: ModelSelection;
-  readonly runtimeMode?: RuntimeMode;
-};
+export { composerSettingsAtom, type ComposerSettings } from "./composerSettings.ts";
 
-const composerSettingsFamily = Atom.family((_key: string) =>
-  Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
-);
-
-export const composerSettingsAtom = (ref: ThreadRef) =>
-  composerSettingsFamily(`${ref.environmentId}:${ref.threadId}`);
-
-function updateComposerSettings(
-  ref: ThreadRef,
-  patch: (current: ComposerSettings) => ComposerSettings,
-) {
-  const atom = composerSettingsAtom(ref);
-  appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
+/** Keeps every composer pick following its thread; see subscribeComposerSettingsModelPicks. */
+export function installComposerModelPickReconciliation() {
+  return subscribeComposerSettingsModelPicks({
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    shellStateAtom: environmentShell.stateAtom,
+    pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
+  });
 }
 
 /** Stores a composer pick without applying it to the live thread. */
@@ -323,24 +327,25 @@ export function setComposerModelSelection(ref: ThreadRef, modelSelection: ModelS
 }
 
 /**
- * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
- * provider instance is saved on the thread at once; one on another instance replaces the live
- * session, so it waits in the composer for the next message.
+ * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick that
+ * `threadPickAppliesNow` accepts is saved on the thread at once, any other waits in the composer
+ * for the next message.
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
-  updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
+  // The reconciliation records the thread's model under the pick from the live snapshot.
+  updateComposerSettings(ref, ({ modelPickBasis: _basis, ...current }) => ({
+    ...current,
+    modelSelection: pick,
+  }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  if (!thread || !threadPickAppliesNow(thread, pick)) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
-    if (result._tag !== "Success") return;
-    updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-      current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-    );
+    if (result._tag === "Success") releaseComposerModelPick(ref, pick);
   });
 }
 
@@ -405,6 +410,8 @@ export const threadSendsInFlightAtom = Atom.family((_key: string) =>
 export function sendMessage(
   input: ThreadRef & {
     readonly text: string;
+    /** The id the caller follows the message by, when it has to find the run it starts. */
+    readonly messageId?: MessageId;
     /** Uploaded attachment references, in composer order. */
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     /** Records the text's context chips name, such as review comments. */
@@ -420,14 +427,22 @@ export function sendMessage(
     readonly modelSelection?: ModelSelection | null;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
     readonly onSent?: () => void;
+    /** The stored seed under a displayed fallback for an unstarted thread. */
+    readonly unstartedModelBasis?: ModelSelection;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
-  const modelSelection =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+  const modelPick =
+    pick && !modelSelectionsEqual(pick, threadModelSelection(thread.projection.thread))
+      ? {
+          modelSelection: pick,
+          modelPickBasis:
+            input.unstartedModelBasis ?? sentModelPickBasis(pick, settings.modelPickBasis),
+        }
+      : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -454,7 +469,7 @@ export function sendMessage(
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...(modelSelection ? { modelSelection } : {}),
+          ...modelPick,
           runtimeMode,
           interactionMode,
           dispatchMode: "queue",
@@ -468,7 +483,7 @@ export function sendMessage(
       input: {
         threadId: input.threadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId: input.messageId ?? MessageId.make(randomUUID()),
           role: "user",
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,
@@ -477,7 +492,7 @@ export function sendMessage(
           attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
         },
-        ...(modelSelection ? { modelSelection } : {}),
+        ...modelPick,
         runtimeMode,
         interactionMode,
         dispatchMode,
@@ -493,11 +508,7 @@ export function sendMessage(
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   )
     .then((result) => {
-      if (result._tag === "Success" && pick !== undefined) {
-        updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-          current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-        );
-      }
+      if (result._tag === "Success" && pick !== undefined) releaseComposerModelPick(input, pick);
       return result;
     })
     .finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
@@ -528,6 +539,27 @@ export function warmThread(input: {
   readonly threadId: ThreadId;
 }): () => void {
   return appAtomRegistry.mount(threadStateAtom(input.environmentId, input.threadId));
+}
+
+const settledThreadPrefetcher = createSettledThreadPrefetcher({
+  registry: appAtomRegistry,
+  stateAtom: threadStateAtom,
+});
+
+/**
+ * While `enabled`, loads a settled thread's detail in the background so opening it
+ * renders loaded, live data instead of waiting on the host. List rows mount only
+ * near the viewport, so the mount follows the row's visibility.
+ */
+export function useSettledThreadPrefetch(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  enabled: boolean,
+) {
+  const { environmentId, threadId } = ref;
+  useEffect(() => {
+    if (!enabled) return;
+    return settledThreadPrefetcher.acquire({ environmentId, threadId });
+  }, [enabled, environmentId, threadId]);
 }
 
 /** Saves each listed thread's latest page as it stops working, whatever screen shows. */

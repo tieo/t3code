@@ -31,11 +31,13 @@ export interface IncomingShareDraft {
 export interface IncomingShareDestination {
   readonly environmentId: string;
   readonly projectId: string;
+  readonly threadId?: string | undefined;
 }
 
 const IncomingShareDestinationSchema = Schema.Struct({
   environmentId: Schema.String,
   projectId: Schema.String,
+  threadId: Schema.optional(Schema.String),
 });
 
 export const IncomingShareDraftSchema = Schema.Struct({
@@ -410,7 +412,7 @@ export async function buildIncomingShareDraft(input: {
       } catch (error) {
         warnings.push(
           error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
             : m(msg`Could not read '${{ name }}'.`),
         );
         if (persistedFileUri !== undefined) {

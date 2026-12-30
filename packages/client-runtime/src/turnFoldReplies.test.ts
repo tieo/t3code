@@ -108,6 +108,9 @@ describe("turnFoldReplies", () => {
 
     it("keeps the answer when only housekeeping separates them", () => {
       expect(retained(answer, watch)).toEqual(["answer"]);
+      expect(
+        retained(answer, { kind: "work", toolName: "mcp__t3_code__t3_thread_attention" }),
+      ).toEqual(["answer"]);
       expect(retained(answer, { kind: "reasoning" })).toEqual(["answer"]);
       expect(
         retained(answer, watch, { kind: "assistant", id: "note", text: "The watch is on." }),

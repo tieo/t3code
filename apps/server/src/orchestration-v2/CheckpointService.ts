@@ -46,6 +46,10 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
 // It bounds a copy and the snapshot each; waiting on the lock lets a capture finish the same ref.
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
+// The provider turn also waits on the workspace lock itself. A post-turn capture on the same
+// checkout can hold it without a bound, so the whole locked baseline gets one budget: past it,
+// the turn starts without a baseline instead of waiting behind another thread's capture.
+const BASELINE_LOCK_BUDGET = "10 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
 
@@ -427,8 +431,10 @@ export const layer: Layer.Layer<
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       workspaceLocks.withLock(cwd, effect);
 
+    // Busy hosts carry far more worktrees than this; a smaller cache evicts a cwd's streak
+    // before the skip-after-timeouts rule can engage.
     const captureTimeouts = yield* Cache.make<string, number>({
-      capacity: 128,
+      capacity: 1024,
       lookup: () => Effect.succeed(0),
     });
     // Unlike the streak, a success never rewinds the count, so a waiter can order outcomes. A
@@ -673,6 +679,16 @@ export const layer: Layer.Layer<
           );
         }),
       ).pipe(
+        Effect.timeoutOption(BASELINE_LOCK_BUDGET),
+        Effect.tap((result) =>
+          Option.isNone(result)
+            ? Effect.gen(function* () {
+                const previous = yield* Cache.get(captureTimeouts, input.scope.cwd);
+                yield* Cache.set(captureTimeouts, input.scope.cwd, previous + 1);
+              })
+            : Effect.void,
+        ),
+        Effect.asVoid,
         Effect.mapError(
           (cause) =>
             new CheckpointBaselineCaptureError({
@@ -1332,6 +1348,9 @@ export const layer: Layer.Layer<
         readonly ordinalWithinScope: number;
         readonly nested: NestedScopePaths;
       }) {
+        // A scope is finished once its own pipeline settles, failure warning included; the
+        // deadline interrupt keeps the scopes still running out of the set.
+        const finished = new Set<CheckpointScopeId>();
         const captured = yield* Effect.forEach(
           input.scopes,
           (scope) =>
@@ -1349,13 +1368,24 @@ export const layer: Layer.Layer<
                   cause,
                 }),
               ),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  finished.add(scope.id);
+                }),
+              ),
             ),
           { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
         ).pipe(Effect.timeoutOption(BASELINE_CAPTURE_BUDGET));
         if (Option.isNone(captured)) {
+          // Ids only, joined: the intake forwards primitive tag values and groups by the
+          // message, which stays unchanged; a cwd would not survive scrubbing anyway.
+          const unfinished = input.scopes.filter((scope) => !finished.has(scope.id));
           yield* Effect.logWarning(
             "orchestration V2 repository baselines ran out of time; the rest start without one",
-            { scopeCount: input.scopes.length },
+            {
+              scopeCount: input.scopes.length,
+              scopeIds: unfinished.map((scope) => scope.id).join(","),
+            },
           );
         }
       },

@@ -74,7 +74,7 @@ function eventThreadId(event: OrchestrationV2DomainEvent): ThreadId {
   return event.threadId;
 }
 
-function shouldPublishAgentAwarenessEvent(
+export function shouldPublishAgentAwarenessEvent(
   event: OrchestrationV2DomainEvent,
   foreground: boolean,
 ): boolean {
@@ -132,6 +132,7 @@ function shouldPublishAgentAwarenessEvent(
         (!foreground && turnItemUpdateCanEndBackgroundWork(event.payload))
       );
     case "message.updated":
+    case "transcript.edited":
     case "plan.updated":
     case "checkpoint-scope.created":
     case "checkpoint.captured":
@@ -341,16 +342,18 @@ const hasSideChatResult = (environmentId: EnvironmentId, thread: AgentAwarenessT
   thread.archivedAt === null &&
   projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread }) !== null;
 
-function resolveAgentAwarenessRelayPublishSnapshot(input: {
+export function resolveAgentAwarenessRelayPublishSnapshot<
+  T extends SubagentRequestAwareness = SubagentRequestAwareness,
+>(input: {
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
-  readonly pendingSubagentRequest: SubagentWait | null;
+  readonly pendingSubagentRequest: T | null;
 }): {
   readonly projectId: string | null;
   readonly state: RelayAgentActivityState | null;
   /** The child request behind the state's wait, when the parent isn't waiting itself. */
-  readonly subagentWait: SubagentWait | null;
+  readonly subagentWait: T | null;
   /** The request the state waits on, the thread's own or its child's. */
   readonly waitRequestId: string | null;
   readonly reason: "snapshot" | "thread-not-found" | "project-not-found";
@@ -389,7 +392,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
     projectId: input.thread.value.projectId,
-    state: snoozedCompletion(input.thread.value, state)
+    state: snoozedCompletion(input.thread.value, state, input.pendingSubagentRequest !== null)
       ? null
       : sanitizeRelayAgentActivityState(state),
     subagentWait,
@@ -404,13 +407,14 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
 function snoozedCompletion(
   thread: AgentAwarenessThread,
   state: { readonly phase: string } | null,
+  childAsks: boolean,
 ): boolean {
   if (state?.phase !== "completed" || thread.latestRunCompletedAt == null) return false;
   const completedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt);
   if (thread.snoozedAt != null && completedAt < DateTime.toEpochMillis(thread.snoozedAt)) {
     return false;
   }
-  return isSnoozed(thread, completedAt);
+  return isSnoozed(thread, completedAt, childAsks);
 }
 
 function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number): boolean {
@@ -1051,7 +1055,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const delayMs =
       RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS[attempts] ?? RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS;
     if (attempts === RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS.length) {
-      yield* Effect.logWarning(
+      yield* Effect.logError(
         "agent activity publish retry budget exhausted; retrying every minute",
         {
           threadId,

@@ -10,9 +10,10 @@ import * as Effect from "effect/Effect";
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
-  weekly: 1,
-  monthly: 2,
-  other: 3,
+  daily: 1,
+  weekly: 2,
+  monthly: 3,
+  other: 4,
 };
 
 export function clampPercent(value: number): number {
@@ -32,8 +33,13 @@ function sortWindows(
 export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
+  readonly credentialFingerprint?: string | undefined;
 }): ServerProviderUsageLimits {
-  return { checkedAt: input.checkedAt, windows: sortWindows(input.windows) };
+  return {
+    checkedAt: input.checkedAt,
+    windows: sortWindows(input.windows),
+    ...(input.credentialFingerprint ? { credentialFingerprint: input.credentialFingerprint } : {}),
+  };
 }
 
 export function makeUnavailableUsageLimits(input: {
@@ -96,7 +102,7 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
 
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
-  readonly update: ProviderUsageLimitsUpdate;
+  readonly update: ProviderUsageLimitsUpdate & { readonly credentialFingerprint?: string };
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
@@ -129,7 +135,11 @@ export function applyUsageLimitsUpdate(input: {
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
-  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
+  const limits = makeUsageLimits({
+    checkedAt: input.checkedAt,
+    windows: merged.values(),
+    credentialFingerprint: update.credentialFingerprint ?? previous?.credentialFingerprint,
+  });
   const probe = previous && probes.get(previous.windows);
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {

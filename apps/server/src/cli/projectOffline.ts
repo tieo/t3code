@@ -30,7 +30,7 @@ export const layerProjectOffline = layerProjectService.pipe(
     ),
   ),
   // Built after acquireServerOwnership; layerCliConfig would contend with this process's own lock.
-  Layer.provideMerge(SqlitePersistence.layerConfig),
+  Layer.provideMerge(SqlitePersistence.layerCliOwnerConfig),
 );
 
 export const projectService = Effect.service(ProjectService.ProjectService);

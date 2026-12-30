@@ -7,6 +7,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
@@ -14,6 +15,9 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"] as const;
+const decodeCatalog = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 
 export const checkCatalogs = Effect.fn("i18nCheck")(function* (apps: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
@@ -54,6 +58,16 @@ export const checkCatalogs = Effect.fn("i18nCheck")(function* (apps: ReadonlyArr
       failed = true;
       drifted = true;
       yield* Console.error(`${app}: catalog check failed\n${gt.success.output}`);
+    }
+    // Sorted keys keep two branches that add different keys from conflicting on rebase.
+    const dir = path.join(cwd, "src/i18n/translations");
+    for (const file of (yield* fs.readDirectory(dir)).filter((name) => name.endsWith(".json"))) {
+      const catalog = yield* decodeCatalog(yield* fs.readFileString(path.join(dir, file)));
+      const keys = Object.keys(catalog);
+      if (keys.some((key, index) => index > 0 && keys[index - 1]! > key)) {
+        failed = true;
+        yield* Console.error(`${app}/${file}: keys are not sorted`);
+      }
     }
   });
   yield* Effect.forEach(new Set(apps), check, { concurrency: "unbounded", discard: true });

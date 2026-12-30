@@ -459,7 +459,8 @@ function regenerateThreadTitlePrompt(
 ): string {
   return `Regenerate the title for an existing T3 Code thread so the user can recognize it weeks later.
 The previous title was ${JSON.stringify(previousTitle)}.
-Return JSON with keys title, needsRefinement, and declined. Set needsRefinement to false.
+Return JSON with keys verdict, title and needsRefinement. Set needsRefinement to false. Also return declined.
+Judge the previous title first: verdict "fit" when it still accurately names the durable subject of this thread. A different wording of the same subject is still fit, so return the previous title verbatim as title and do not reword it. Verdict "unfit" only when the subject has actually changed or the previous title is contradicted, generic, or only names an artifact; then title the durable subject below.
 Set declined to true only if you will not name the thread's subject, such as when the user asked to keep it out of the title. The thread then keeps its previous title. Never answer with a refusal or a stand-in such as "Private thread" as the title. Otherwise set declined to false.
 
 Determine the title in this order:
@@ -550,6 +551,10 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
   const titleFields = {
     title: Schema.String,
     needsRefinement: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+    // Required for strict structured output, with a default for previously recorded replies.
+    verdict: Schema.Literals(["fit", "unfit"]).pipe(
+      Schema.withDecodingDefault(Effect.succeed("unfit")),
+    ),
   };
   if (input.previousTitle === undefined) {
     return { prompt, outputSchema: Schema.Struct(titleFields) };

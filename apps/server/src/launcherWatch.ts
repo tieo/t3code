@@ -1,5 +1,6 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { markServerShutdownRequested } from "./serverShutdown.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const DEFAULT_POLL_INTERVAL = Duration.seconds(2);
@@ -54,6 +55,7 @@ export const stopOnLauncherLoss = <A, E, R>(
   Effect.raceFirst(
     run,
     awaitLauncherLoss(options).pipe(
+      Effect.andThen(Effect.sync(markServerShutdownRequested)),
       Effect.andThen(
         Effect.forkDetach(
           Effect.sleep(options?.shutdownGrace ?? DEFAULT_SHUTDOWN_GRACE).pipe(

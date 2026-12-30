@@ -35,7 +35,7 @@ import {
   sortMatrixRows,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
-import { errorDisplayMessage } from "./errors/index.ts";
+import { errorDisplayMessage, squashCause } from "./errors/index.ts";
 import { providerClients } from "./providerClients.ts";
 import { type ProvidersEnvironment, providerSettingLock } from "./providersMatrix.ts";
 import {
@@ -681,7 +681,7 @@ export function textGeneratorModelRows(
     if (result?._tag === "Failure") {
       const reason = Cause.hasInterruptsOnly(result.cause)
         ? resolve(msg("The connection dropped before this finished."))
-        : (errorDisplayMessage(Cause.squash(result.cause), resolve) ??
+        : (errorDisplayMessage(squashCause(result.cause), resolve) ??
           resolve(msg("The environment request failed.")));
       problems.push(cells.length === 1 ? reason : `${environment.label}: ${reason}`);
     } else if (!models) loading = true;

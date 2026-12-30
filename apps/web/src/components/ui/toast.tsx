@@ -38,6 +38,7 @@ import {
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { useWorkingThreadPopout } from "~/threadPopoutStore";
 import { PortalContainerContext } from "./portal-container";
+import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { SharedTooltipTrigger } from "./shared-tooltip";
 
 export type ThreadToastData = {
@@ -98,8 +99,34 @@ function createBufferedToastManager(): BaseToastManager {
     }
     for (const listener of listeners) listener(event);
   });
+  const report = (toast: { type?: string | undefined; title?: unknown; description?: unknown }) => {
+    if (toast.type === "error") reportShownFailure("toast", toast.title, toast.description);
+  };
   return {
     ...manager,
+    add(options) {
+      report(options);
+      return manager.add(options);
+    },
+    update(id, options) {
+      if (typeof options !== "function") report(options);
+      manager.update(id, options);
+    },
+    promise(value, options) {
+      const failed = options.error;
+      return manager.promise(value, {
+        ...options,
+        error: (cause: unknown) => {
+          const resolved = typeof failed === "function" ? failed(cause) : failed;
+          report(
+            typeof resolved === "string"
+              ? { type: "error", title: resolved }
+              : { ...resolved, type: "error" },
+          );
+          return resolved;
+        },
+      });
+    },
     " subscribe"(listener) {
       listeners.add(listener);
       for (const event of pending.splice(0)) listener(event);

@@ -1,3 +1,4 @@
+import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { AudioPreview } from "../files/AudioPreview";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { RegistryContext } from "@effect/atom-react";
@@ -113,6 +114,12 @@ vi.mock(import("~/state/query"), async (original) => ({
     isSuccess: false,
     refresh: () => {},
   })) as never,
+}));
+
+const resolvePreview = vi.hoisted(() => vi.fn(async () => null));
+vi.mock(import("./ExpandedImagePreview"), async (original) => ({
+  ...(await original()),
+  resolveMarkdownMediaPreview: resolvePreview,
 }));
 
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
@@ -870,12 +877,17 @@ describe("MessagesTimeline work rows", () => {
       );
     });
 
-    await vi.waitFor(() => expect(first?.querySelector("span")?.style.color).toBeTruthy());
+    // Highlighting comes from a worker, which takes seconds under a full suite's load.
+    await vi.waitFor(() => expect(first?.querySelector("span")?.style.color).toBeTruthy(), {
+      timeout: 10_000,
+    });
     expect(last.querySelector("span")).toBeNull();
     await act(async () => {
       output.scrollTop = output.scrollHeight;
     });
-    await vi.waitFor(() => expect(last.querySelector("span")?.style.color).toBeTruthy());
+    await vi.waitFor(() => expect(last.querySelector("span")?.style.color).toBeTruthy(), {
+      timeout: 10_000,
+    });
     expect(codeLines[37]?.querySelector("span")?.style.color).toBe(
       second?.querySelector("span")?.style.color,
     );
@@ -1903,6 +1915,72 @@ const SENDER_THREAD_ID = ThreadId.make("thread-sender");
 const AGENT_MESSAGE = "Review finished\n\nThe migration drops the index before backfilling it.";
 
 describe("MessagesTimeline agent messages", () => {
+  it("opens a relayed file link in the linked sender's workspace", async () => {
+    setup();
+    resolvePreview.mockClear();
+    const linkedSender = {
+      environmentId: EnvironmentId.make("environment-linked"),
+      threadId: SENDER_THREAD_ID,
+      title: "Release lead",
+    };
+    await using screen = await renderTimeline(
+      [message("Report\n\n[Proof](/tmp/proof.png)", { createdBy: "agent", linkedSender })],
+      { markdownCwd: "/receiver" },
+    );
+    await click(screen.button("Report"));
+    await click(screen.container.querySelector<HTMLAnchorElement>('a[href*="proof.png"]')!);
+    expect(resolvePreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadRef: expect.objectContaining({
+          environmentId: linkedSender.environmentId,
+          threadId: SENDER_THREAD_ID,
+        }),
+        cwd: undefined,
+      }),
+    );
+  });
+
+  it("opens a relayed text file on the sender and leaves the receiver's links local", async () => {
+    setup();
+    const linkedSender = {
+      environmentId: EnvironmentId.make("environment-linked"),
+      threadId: SENDER_THREAD_ID,
+      title: "Release lead",
+    };
+    const open = vi.fn();
+    const onOpenThread = vi.fn();
+    await using screen = await renderElement(
+      <FileLinkOpenerContext value={open}>
+        <MessagesTimeline
+          {...baseProps()}
+          onOpenThread={onOpenThread}
+          timelineEntries={[
+            message("Report\n\n[Log](/tmp/build.log)", { createdBy: "agent", linkedSender }),
+            message("[Local](/tmp/local.log)", {}, "local"),
+          ]}
+        />
+      </FileLinkOpenerContext>,
+    );
+    await click(screen.button("Report"));
+    await click(screen.container.querySelector<HTMLAnchorElement>('a[href*="build.log"]')!);
+    expect(open).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        environmentId: linkedSender.environmentId,
+        threadId: SENDER_THREAD_ID,
+      }),
+      "/tmp/build.log",
+      undefined,
+    );
+    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, linkedSender.environmentId);
+    await click(screen.container.querySelector<HTMLAnchorElement>('a[href*="local.log"]')!);
+    expect(open).toHaveBeenLastCalledWith(
+      expect.objectContaining({ environmentId: ENVIRONMENT_ID }),
+      "/tmp/local.log",
+      undefined,
+    );
+    expect(onOpenThread).toHaveBeenCalledTimes(1);
+  });
+
   it("folds a message from another agent into a one-line preview", async () => {
     setup();
     const onOpenThread = vi.fn();

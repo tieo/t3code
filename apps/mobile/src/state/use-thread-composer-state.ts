@@ -18,6 +18,11 @@ import {
 } from "@t3tools/contracts/providerPolicy";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
+import {
+  backupComposerMessage,
+  resolveDeclaredBackupInboxes,
+  threadNeedsBackup,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
@@ -136,6 +141,7 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
+import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
 import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
@@ -143,15 +149,17 @@ import {
   useQuietThreadStructure,
   useQuietVisibleTurnItems,
   useQuietVisibleTurnItemsValue,
-  useSelectedThreadOutline,
   useThreadStructureValue,
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import { queuedMessagePickBasis, type QueuedThreadMessage } from "./thread-outbox-model";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { readThreadShell } from "./entities";
+import { environmentPresentations } from "./presentation";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -278,6 +286,7 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  readonly threadRef?: ScopedThreadRef;
   readonly workspaceMissing?: boolean;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -291,9 +300,9 @@ export function useThreadComposerState(input: {
     selectedThreadCreation,
     selectedThreadDetailRef,
     selectedEnvironmentRuntime,
-  } = useThreadSelection();
+  } = useThreadSelection(input.threadRef);
   const resolve = useMessages();
-  const selectedThreadProjection = useSelectedThreadOutline();
+  const selectedThreadProjection = useQuietThreadStructure(selectedThreadDetailRef);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageIds = useAtomValue(dispatchingQueuedMessageIdsAtom);
@@ -305,6 +314,9 @@ export function useThreadComposerState(input: {
   });
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
     label: "edit queued message",
+    reportFailure: false,
+  });
+  const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
@@ -383,23 +395,34 @@ export function useThreadComposerState(input: {
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
+  const providers = serverConfig?.providers;
   const threadModelSelection = selectedThread
     ? resolveThreadModelSelection(serverConfig, selectedThread)
     : null;
   const modelSelection = selectedDraft.modelSelection ?? threadModelSelection;
-  const handoffSelection = isModelSelectionUnavailable(
-    serverConfig,
-    modelSelection,
-    selectedThread?.projectId ?? null,
-  )
-    ? null
-    : modelSelection;
-  const providers = serverConfig?.providers;
+  const draftModelSelection = selectedDraft.modelSelection;
+  const pendingModelSelection = selectedThread?.pendingModelSelection;
+  const projectId = selectedThread?.projectId ?? null;
   const freshContext = selectedDraft.freshContext === true;
   const selectPendingHandoff = useMemo(
-    () => (structure: ThreadStructure | null) =>
-      resolvePendingHandoff(structure, handoffSelection, providers ?? [], freshContext),
-    [handoffSelection, providers, freshContext],
+    () => (structure: ThreadStructure | null) => {
+      const selection =
+        draftModelSelection ??
+        structure?.thread.pendingModelSelection ??
+        pendingModelSelection ??
+        threadModelSelection;
+      return isModelSelectionUnavailable(serverConfig, selection, projectId)
+        ? null
+        : resolvePendingHandoff(structure, selection, serverConfig?.providers ?? [], freshContext);
+    },
+    [
+      draftModelSelection,
+      pendingModelSelection,
+      threadModelSelection,
+      serverConfig,
+      projectId,
+      freshContext,
+    ],
   );
   const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
@@ -968,14 +991,7 @@ export function useThreadComposerState(input: {
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
     });
-    const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
-      (status) => status === "preparing" || status === "starting",
-    );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction;
+    const followUpDispatchMode = followUpAction === "auto" ? null : followUpAction;
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
@@ -990,6 +1006,77 @@ export function useThreadComposerState(input: {
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
+    let heldBackup: QueuedThreadMessage["heldBackup"];
+    let heldDestination: string | null = null;
+    if (
+      (selectedEnvironmentRuntime?.connectionState !== "connected" ||
+        (!draft.modelSelection && threadNeedsBackup(selectedThreadShell))) &&
+      !selectedEnvironmentRuntime?.connectionAwaitingApproval &&
+      beforeDispatch === undefined &&
+      !freshContext &&
+      attachments.length === 0 &&
+      !draft.context?.records.length
+    ) {
+      const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+      const backup = backupComposerMessage({
+        source: {
+          environmentId: selectedThreadShell.environmentId,
+          threadId: selectedThreadShell.id,
+        },
+        text,
+        inboxes: resolveDeclaredBackupInboxes(
+          serverConfig?.settings.messageBackupInboxes,
+          Array.from(
+            presentations.values(),
+            (entry) => entry.serverConfig?.settings.messageBackupInboxes,
+          ),
+        ),
+        read: (ref) => {
+          const target = presentations.get(ref.environmentId);
+          if (
+            target?.connection.phase !== "connected" ||
+            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+          ) {
+            return null;
+          }
+          const shell = readThreadShell(ref);
+          if (!shell) return null;
+          return {
+            shell,
+            label: target.entry.target.label,
+            inboxes: target.serverConfig?.settings.messageBackupInboxes,
+          };
+        },
+      });
+      if (backup) {
+        const heldMetadata = makeQueuedMessageMetadata();
+        const heldMessageId = MessageId.make(heldMetadata.messageId);
+        const heldResult = await startThreadTurn({
+          environmentId: backup.ref.environmentId,
+          input: {
+            commandId: CommandId.make(heldMetadata.commandId),
+            threadId: backup.ref.threadId,
+            message: {
+              messageId: heldMessageId,
+              role: "user",
+              text: backup.text,
+              attachments: [],
+            },
+            runtimeMode: backup.shell.runtimeMode,
+            interactionMode: backup.shell.interactionMode,
+            dispatchMode: "hold_backup",
+          },
+        });
+        if (heldResult._tag !== "Failure") {
+          heldBackup = {
+            environmentId: backup.ref.environmentId,
+            threadId: backup.ref.threadId,
+            messageId: heldMessageId,
+          };
+          heldDestination = backup.destination;
+        }
+      }
+    }
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({
@@ -1000,7 +1087,19 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
+      // A missing unstarted seed uses the displayed fallback. Ordinary sends follow the thread.
+      ...(draft.modelSelection || modelSelection !== thread.modelSelection
+        ? {
+            modelSelection,
+            modelPickBasis: queuedMessagePickBasis(
+              selectedThreadQueuedMessages,
+              draft.modelSelection
+                ? sentModelPickBasis(draft.modelSelection, draft.modelPickBasis)
+                : thread.modelSelection,
+              serverConfig?.providers,
+            ),
+          }
+        : {}),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -1009,12 +1108,16 @@ export function useThreadComposerState(input: {
           ? {}
           : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
+      ...(heldBackup ? { heldBackup } : {}),
       createdAt: metadata.createdAt,
     });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
+        if (heldDestination) {
+          Dialog.notice(heldDestination, resolve(msg("Held at backup inbox")));
+        }
         // A toggle made while this send was in flight belongs to the next message.
         if (keptFullHistory) setKeepFullHistory(threadKey, false);
         // The outbox now holds the message; a kill before the debounced save would bring the draft back.
@@ -1109,7 +1212,6 @@ export function useThreadComposerState(input: {
       text,
       restoreToDraft: false,
       attachments: [],
-      modelSelection,
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
@@ -1184,6 +1286,12 @@ export function useThreadComposerState(input: {
     cancelQueuedRunEdit,
     onRemoveQueuedEditAttachment,
     modelSelection,
+    /** The composer's own pick; without one a resumed run keeps the thread's model. */
+    pickedModelSelection: selectedDraft.modelSelection ?? null,
+    pickedModelPickBasis:
+      selectedDraft.modelSelection && selectedThread
+        ? sentModelPickBasis(selectedDraft.modelSelection, selectedDraft.modelPickBasis)
+        : null,
     pendingHandoff,
     canSwitchThreadProvider,
     runtimeMode,

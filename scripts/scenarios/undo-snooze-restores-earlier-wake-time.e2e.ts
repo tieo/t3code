@@ -26,6 +26,7 @@ test(
           commandId: CommandId.make(`scenario:snooze:${snoozed.threadId}`),
           threadId: ThreadId.make(snoozed.threadId),
           snoozedUntil,
+          snoozeReason: "scenario: snooze",
         });
         return snoozedUntil;
       }),

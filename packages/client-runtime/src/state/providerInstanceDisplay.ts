@@ -1,7 +1,9 @@
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   defaultInstanceIdForDriver,
+  PROVIDER_INSTANCE_BADGE_ICONS,
   type ProviderDriverKind,
+  type ProviderInstanceBadgeIcon,
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
@@ -128,6 +130,14 @@ export function normalizeProviderAccentColor(value: string | undefined): string 
   return /^#[0-9a-fA-F]{6}$/u.test(trimmed) ? trimmed : undefined;
 }
 
+/** The badge icon when this client knows it; an unknown name falls back to initials. */
+export function normalizeProviderBadgeIcon(
+  value: string | undefined,
+): ProviderInstanceBadgeIcon | undefined {
+  const trimmed = value?.trim();
+  return PROVIDER_INSTANCE_BADGE_ICONS.find((icon) => icon === trimmed);
+}
+
 export function providerAccentForegroundColor(accentColor: string) {
   const linearChannel = (offset: number) => {
     const value = Number.parseInt(accentColor.slice(offset, offset + 2), 16) / 255;
@@ -179,10 +189,17 @@ function isBadgeSibling(entry: ProviderInstanceBadgeEntry, candidate: ProviderIn
 }
 
 export function shouldShowInstanceBadge(
-  entry: ProviderInstanceBadgeEntry & { readonly accentColor?: string | undefined },
+  entry: ProviderInstanceBadgeEntry & {
+    readonly accentColor?: string | undefined;
+    readonly badgeIcon?: string | undefined;
+  },
   entries: Iterable<ProviderInstanceBadgeEntry>,
 ): boolean {
-  if (normalizeProviderAccentColor(entry.accentColor)) return true;
+  if (
+    normalizeProviderAccentColor(entry.accentColor) ||
+    normalizeProviderBadgeIcon(entry.badgeIcon)
+  )
+    return true;
   let sharedProviderCount = 0;
   for (const candidate of entries) {
     if (isBadgeSibling(entry, candidate) && ++sharedProviderCount > 1) return true;
@@ -193,6 +210,7 @@ export function shouldShowInstanceBadge(
 export interface ProviderInstanceBadge {
   readonly displayName: string;
   readonly accentColor?: string;
+  readonly badgeIcon?: ProviderInstanceBadgeIcon;
   readonly showBadge: boolean;
   readonly initials: string;
 }
@@ -226,6 +244,7 @@ export function createProviderInstanceBadgeResolver(
     const accentColor = normalizeProviderAccentColor(
       snapshot?.accentColor ?? instance?.accentColor,
     );
+    const badgeIcon = normalizeProviderBadgeIcon(snapshot?.badgeIcon ?? instance?.badgeIcon);
     const entry = {
       instanceId,
       displayName: resolveProviderInstanceDisplayName({
@@ -240,7 +259,8 @@ export function createProviderInstanceBadgeResolver(
     return {
       displayName: entry.displayName,
       ...(accentColor ? { accentColor } : {}),
-      showBadge: shouldShowInstanceBadge({ ...entry, accentColor }, badgeEntries),
+      ...(badgeIcon ? { badgeIcon } : {}),
+      showBadge: shouldShowInstanceBadge({ ...entry, accentColor, badgeIcon }, badgeEntries),
       initials: resolveProviderInstanceInitials(entry, badgeEntries),
     };
   };

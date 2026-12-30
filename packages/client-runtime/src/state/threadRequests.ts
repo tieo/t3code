@@ -20,7 +20,10 @@ import {
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
+import {
+  formatUnsentPendingUserInputAnswer,
+  type PendingUserInputDraftAnswer,
+} from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
@@ -418,7 +421,7 @@ export function pruneResolvedUserInputDrafts<T>(
     : Object.fromEntries(retained);
 }
 
-/** Custom answers typed for `unansweredRequestIds`, which closed unsent. */
+/** Custom answers typed for `unansweredRequestIds`, each under its question, closed unsent. */
 export function unsentCustomAnswers(
   draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
   environmentId: string,
@@ -427,8 +430,8 @@ export function unsentCustomAnswers(
 ): string[] {
   return unansweredRequestIds.flatMap((requestId) =>
     Object.values(draftsByRequestKey[userInputDraftKey(environmentId, threadId, requestId)] ?? {})
-      .map((draft) => draft.customAnswer?.trim() ?? "")
-      .filter((answer) => answer.length > 0),
+      .map((draft) => formatUnsentPendingUserInputAnswer(draft))
+      .filter((answer): answer is string => answer !== null),
   );
 }
 
@@ -474,7 +477,7 @@ export interface ThreadRequestsResolved {
   readonly threadId: ThreadId;
   /** Every request the thread still waits on; drafts for any other request are stale. */
   readonly pendingRequestIds: ReadonlyArray<RuntimeRequestId>;
-  /** Requests that closed without an answer (stopped, expired or dismissed), so typed drafts were never sent. */
+  /** Requests that closed without an answer recorded, so typed drafts were never sent. */
   readonly unansweredRequestIds: ReadonlyArray<RuntimeRequestId>;
 }
 
@@ -513,8 +516,19 @@ function notifyThreadRequestsResolved(event: ThreadRequestsResolved): void {
 export function makeThreadRequestsResolvedAnnouncer(
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  cachedRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> = [],
 ) {
-  let announced: ReadonlySet<RuntimeRequestId> | null = null;
+  // A live question can time out before the first synchronized update. Keep only
+  // its id from the cache so the authoritative update still decides what closed.
+  let announced = new Set(
+    cachedRequests.flatMap((request) =>
+      request.kind === "user_input" &&
+      request.status === "pending" &&
+      request.responseCapability.type === "live"
+        ? [request.id]
+        : [],
+    ),
+  );
   let lastRuntimeRequests: ReadonlyArray<
     Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
   > | null = null;
@@ -523,18 +537,30 @@ export function makeThreadRequestsResolvedAnnouncer(
       Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status" | "answers">
     >,
   ) => {
-    if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
+    if (runtimeRequests === lastRuntimeRequests) return;
+    const first = lastRuntimeRequests === null;
     lastRuntimeRequests = runtimeRequests;
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
       request.status === "pending" ? [request.id] : [],
     );
     const pending = new Set(pendingRequestIds);
-    const resolvedSome = announced === null || [...announced].some((id) => !pending.has(id));
+    const previous = announced;
+    const resolvedSome = first || [...previous].some((id) => !pending.has(id));
     announced = pending;
     if (!resolvedSome) return;
-    const unansweredRequestIds = runtimeRequests.flatMap((request) =>
-      request.status !== "pending" && request.answers === undefined ? [request.id] : [],
+    // A request that left pending with no answers recorded sent nothing typed for it:
+    // a provider timeout can settle it resolved, a dismiss responds cancel, and one
+    // can leave the projection altogether. Its draft must be returned, not pruned.
+    const answered = new Set(
+      runtimeRequests.flatMap((request) => (request.answers === undefined ? [] : [request.id])),
     );
+    const unanswered = new Set<RuntimeRequestId>();
+    const consider = (requestId: RuntimeRequestId) => {
+      if (!pending.has(requestId) && !answered.has(requestId)) unanswered.add(requestId);
+    };
+    for (const requestId of previous ?? []) consider(requestId);
+    for (const request of runtimeRequests) consider(request.id);
+    const unansweredRequestIds = [...unanswered];
     notifyThreadRequestsResolved({
       environmentId,
       threadId,

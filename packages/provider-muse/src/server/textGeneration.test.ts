@@ -4,6 +4,7 @@ import type { NotificationHandler } from "@muse-code/sdk";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { MuseSettings } from "../settings.ts";
+import { TextGenerationSession } from "@t3tools/provider-core/server/textGenerationSession";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -117,6 +118,7 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
       const service = yield* test.make;
       expect(yield* service.generateThreadTitle(titleInput)).toEqual({
         title: "Fix login form",
+        verdict: "unfit",
       });
       expect(test.createHost).toHaveBeenCalledWith(
         expect.objectContaining({ readOnly: true, sessionLogging: true }),
@@ -143,16 +145,119 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  /** Items outside any turn carry a null turnId. state:svc.data=current,missing-field */
+  it.effect("ignores items carrying a null turnId", () =>
+    Effect.gen(function* () {
+      const test = fixture((emit) => {
+        emit("item/completed", {
+          item: { itemId: "outside-turn", kind: "agentMessage", turnId: null, text: "stray" },
+        });
+        finish('{"title":"Fix login form"}')(emit);
+      });
+      const service = yield* test.make;
+      expect(yield* service.generateThreadTitle(titleInput)).toMatchObject({
+        title: "Fix login form",
+      });
+      expect(test.host.close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("passes through thread title needsRefinement", () =>
+    Effect.gen(function* () {
+      const test = fixture(
+        finish('{"title":"Unexplained screenshot question","needsRefinement":true}'),
+      );
+      const service = yield* test.make;
+      expect(yield* service.generateThreadTitle(titleInput)).toEqual({
+        title: "Unexplained screenshot question",
+        needsRefinement: true,
+        verdict: "unfit",
+      });
+    }),
+  );
+
+  it.effect("passes through thread title verdict", () =>
+    Effect.gen(function* () {
+      const test = fixture(finish('{"title":"Fleet orchestration","verdict":"fit"}'));
+      const service = yield* test.make;
+      expect(
+        yield* service.generateThreadTitle({ ...titleInput, previousTitle: "Orchestrator" }),
+      ).toEqual({
+        title: "Fleet orchestration",
+        verdict: "fit",
+      });
+    }),
+  );
+
+  it.effect("resolves the default sentinel to the cheapest model, never the catalog default", () =>
+    Effect.gen(function* () {
+      const catalog: ReadonlyArray<ServerProviderModel> = [
+        {
+          slug: "muse-wonder-1.0",
+          name: "Wonder",
+          isCustom: false,
+          isDefault: true,
+          capabilities: null,
+        },
+        { slug: "muse-ember-1.1", name: "Ember", isCustom: false, capabilities: null },
+      ];
+      const test = fixture(finish('{"title":"Fix login form"}'), true, Effect.succeed(catalog));
+      const service = yield* test.make;
+      expect(
+        yield* service.generateThreadTitle({
+          ...titleInput,
+          modelSelection: createModelSelection(ProviderInstanceId.make("muse"), "default", []),
+        }),
+      ).toEqual({ title: "Fix login form", verdict: "unfit" });
+      expect(test.host.connection.command).toHaveBeenCalledWith(
+        "session/start",
+        expect.objectContaining({ modelId: "muse-ember-1.1" }),
+      );
+    }),
+  );
+
+  it.effect("refuses the catalog default when the cheapest model is absent", () =>
+    Effect.gen(function* () {
+      const catalog: ReadonlyArray<ServerProviderModel> = [
+        {
+          slug: "muse-wonder-1.0",
+          name: "Wonder",
+          isCustom: false,
+          isDefault: true,
+          capabilities: null,
+        },
+      ];
+      const test = fixture(finish('{"title":"Fix login form"}'), true, Effect.succeed(catalog));
+      const service = yield* test.make;
+      const failure = yield* Effect.flip(
+        service.generateThreadTitle({
+          ...titleInput,
+          modelSelection: createModelSelection(ProviderInstanceId.make("muse"), "default", []),
+        }),
+      );
+      expect(failure.detail).toContain("refusing the catalog default");
+      expect(test.createHost).not.toHaveBeenCalled();
+    }),
+  );
+
   it.effect("settles when the transport closes before completion", () =>
     Effect.gen(function* () {
       const test = fixture();
       const service = yield* test.make;
-      const pending = yield* service
-        .generateThreadTitle(titleInput)
-        .pipe(Effect.flip, Effect.forkChild);
+      const sessions: string[] = [];
+      const pending = yield* service.generateThreadTitle(titleInput).pipe(
+        Effect.provideService(TextGenerationSession, (nativeId) =>
+          Effect.sync(() => {
+            sessions.push(nativeId);
+          }),
+        ),
+        Effect.flip,
+        Effect.forkChild,
+      );
       yield* Effect.promise(() => test.started);
       test.closeConnection();
       expect(yield* Fiber.join(pending)).toMatchObject({ _tag: "TextGenerationError" });
+      expect(sessions).toEqual(["session-1"]);
       expect(test.host.close).toHaveBeenCalledOnce();
     }),
   );

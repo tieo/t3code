@@ -244,6 +244,21 @@ describe("resolveThreadListStatus", () => {
     expect(resolveThreadListRowStatus({ ...failed, lastVisitedAt: null })).toBe("failed");
   });
 
+  it("keeps an unanswered failure visible after opening a later successful turn", () => {
+    const thread = presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        status: "completed",
+        latestRunId: RunId.make("unrelated"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
+        lastVisitedAt: DateTime.makeUnsafe(NOW),
+        unansweredMessageIds: [MessageId.make("unanswered")],
+      }),
+    );
+    expect(resolveThreadListRowStatus(thread)).toBe("failed");
+    expect(resolveThreadListRowStatus({ ...thread, hasPendingApprovals: true })).toBe("approval");
+  });
+
   it("shows a waiting guest message as Request, after the agent's own requests", () => {
     const thread = presentThreadShell(
       environmentId,
@@ -479,6 +494,41 @@ describe("buildThreadListItems", () => {
     expect(layout.items.map((item) => item.isLast)).toEqual([false, false, true]);
     expect(layout.settledCount).toBe(2);
     expect(layout.settledShelfHeaderIndex).toBe(1);
+  });
+
+  it("shows a linked title before message hits until its continuation is listed", () => {
+    const remote = EnvironmentId.make("remote");
+    const moved = makeThread({
+      id: ThreadId.make("old"),
+      title: "PowerPrompt",
+      handoff: {
+        handoffId: "move",
+        state: "departed",
+        environmentId: remote,
+        label: "Other",
+        threadId: ThreadId.make("current"),
+      },
+    });
+    const hits = Array.from({ length: 5 }, (_, i) =>
+      makeThread({ id: ThreadId.make("mention-" + i), title: "Discussion " + i }),
+    );
+    const search = (extra: EnvironmentThreadShell[]) =>
+      buildThreadListItems({
+        threads: [moved, ...hits, ...extra],
+        environmentId: null,
+        searchQuery: "powerp",
+        messageMatches: new Map(
+          hits.map(({ id }) => [threadSearchMatchKey({ environmentId, threadId: id }), {}]),
+        ),
+        now: NOW,
+      }).items.map(({ thread }) => thread.id);
+    expect(search([])).toEqual(["old", ...hits.map((hit) => hit.id)]);
+    const current = makeThread({
+      id: ThreadId.make("current"),
+      environmentId: remote,
+      title: "PowerPrompt",
+    });
+    expect(search([current])).toEqual(["current", ...hits.map((hit) => hit.id)]);
   });
 
   it("keeps settled threads in the tail and filters by search query", () => {
@@ -1261,13 +1311,14 @@ describe("Working section beta", () => {
     lastError: null,
     updatedAt: NOW,
   };
-  const finishedAt = (id: string, completedAt: string) =>
-    makeThread({
+  const finishedAt = (id: string, completedAt: string) => {
+    const runId = RunId.make(`run-${id}`);
+    const thread = makeThread({
       id: ThreadId.make(id),
       title: id,
       createdAt: "2026-06-01T00:00:00.000Z",
       latestRun: {
-        runId: RunId.make(`run-${id}`),
+        runId,
         status: "completed",
         requestedAt: "2026-06-01T00:00:00.000Z",
         startedAt: "2026-06-01T00:00:00.000Z",
@@ -1275,6 +1326,14 @@ describe("Working section beta", () => {
         assistantMessageId: null,
       },
     });
+    return {
+      ...thread,
+      source: {
+        ...thread.source,
+        attention: { kind: "result" as const, runId, sourceRunId: runId },
+      },
+    };
+  };
   const threads = [
     finishedAt("finished-early", "2026-06-01T01:00:00.000Z"),
     finishedAt("finished-late", "2026-06-01T03:00:00.000Z"),

@@ -1,0 +1,163 @@
+import { RegistryContext } from "@effect/atom-react";
+import { attentionDeck } from "@t3tools/client-runtime/state/attention-deck";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import "~/index.css";
+import { render } from "../../../test/render";
+import { environmentSession } from "~/state/session";
+import { makeThreadFixture } from "~/test-fixtures";
+import { AttentionDeckView } from "./AttentionDeck";
+
+it("keeps the fourth answer while finding missing questions within its own request", async () => {
+  const base = makeThreadFixture();
+  const thread = {
+    ...base,
+    hasPendingUserInput: true,
+    source: {
+      ...base.source,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("sizes"),
+        kind: "user_input" as const,
+        createdAt: base.source.createdAt,
+      },
+    },
+  };
+  const request = (id: string, count: number) => ({
+    requestId: RuntimeRequestId.make(id),
+    createdAt: thread.createdAt,
+    dismissible: true,
+    responseCapability: "message" as const,
+    questions: Array.from({ length: count }, (_, i) => ({
+      id: String(i),
+      header: "Width",
+      question: "Width " + i,
+      options: [],
+      multiSelect: false,
+    })),
+  });
+  const deck = attentionDeck(
+    [thread],
+    () => ({
+      userInputs: [request("sizes", 4), request("extra", 1)],
+      approvals: [],
+    }),
+    thread.createdAt,
+  );
+  const registry = AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(
+        environmentSession.sessionStateAtom(thread.environmentId),
+        AsyncResult.success({
+          authenticated: true,
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "test",
+          },
+          scopes: [AuthOrchestrationOperateScope],
+        }),
+      ),
+    ],
+  });
+  try {
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <AttentionDeckView deck={deck} onClose={() => {}} />
+      </RegistryContext>,
+    );
+    const next = page.getByRole("button", { name: "Next", exact: true });
+    await expect.element(page.getByText("1 / 5")).toBeVisible();
+    for (let i = 0; i < 3; i++) {
+      await expect.element(next).toBeEnabled();
+      await next.click();
+      await expect.element(page.getByText(`${i + 2} / 5`)).toBeVisible();
+    }
+    const answer = page.getByRole("textbox", { name: "Your answer" });
+    await answer.fill("33");
+    await page.getByRole("button", { name: "Next question" }).click();
+    await expect.element(page.getByText("1 / 5")).toBeVisible();
+    for (let i = 0; i < 3; i++) {
+      await answer.fill(String(i + 1));
+      await next.click();
+    }
+    await expect.element(answer).toHaveValue("33");
+    await expect.element(page.getByRole("button", { name: "Submit answers" })).toBeEnabled();
+    await next.click();
+    await expect.element(answer).toHaveValue("");
+  } finally {
+    registry.dispose();
+  }
+});
+
+// state:ui.content=ready,empty
+it("renders Markdown and composer icon controls for result cards", async () => {
+  const base = makeThreadFixture();
+  const runId = RunId.make("result-1");
+  const thread = {
+    ...base,
+    title: "Real Markdown result card",
+    latestRun: {
+      runId,
+      status: "completed" as const,
+      requestedAt: base.createdAt,
+      startedAt: base.createdAt,
+      completedAt: base.createdAt,
+      assistantMessageId: null,
+      errorMessage: null,
+    },
+    source: {
+      ...base.source,
+      latestRunId: runId,
+      latestRunCompletedAt: base.source.createdAt,
+      attention: {
+        kind: "result" as const,
+        runId,
+        sourceRunId: runId,
+        summary: "**Cards** verified on `b4162f86b0a`",
+      },
+      settledAt: null,
+      settledOverride: null,
+    },
+  };
+  const deck = attentionDeck([thread], () => null, thread.createdAt);
+  const registry = AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(
+        environmentSession.sessionStateAtom(thread.environmentId),
+        AsyncResult.success({
+          authenticated: true,
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "test",
+          },
+          scopes: [AuthOrchestrationOperateScope],
+        }),
+      ),
+    ],
+  });
+  try {
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <AttentionDeckView deck={deck} onClose={() => {}} />
+      </RegistryContext>,
+    );
+    await expect.element(page.getByRole("button", { name: "Settle" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Close" })).toBeEnabled();
+    expect(document.querySelector("[data-slot='composer-shell']")).not.toBeNull();
+    expect(document.querySelector("[data-chat-composer-main-surface='true']")).not.toBeNull();
+    expect(document.querySelector("nav")?.textContent).not.toContain("**");
+    expect(document.querySelector("nav")?.textContent).not.toContain("`");
+    expect(document.querySelector("strong")?.textContent).toBe("Cards");
+    expect(document.querySelector("code")?.textContent).toBe("b4162f86b0a");
+  } finally {
+    registry.dispose();
+  }
+});

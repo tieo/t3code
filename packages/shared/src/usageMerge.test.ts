@@ -395,3 +395,98 @@ describe("mergeUsage", () => {
     });
   });
 });
+
+describe("projects", () => {
+  const source = (hostId: string) => ({
+    provider: "claude" as const,
+    hostId,
+    homePath: "/transcripts",
+    distinctSessions: 9,
+  });
+  const host = (
+    id: string,
+    buckets: readonly UsageBucket[],
+    projects?: UsageSummary["projects"],
+  ) => ({
+    environmentId: id as EnvironmentId,
+    label: id,
+    summary: {
+      ...summary(
+        buckets.map((entry) => ({ ...entry, sourcePath: "/transcripts" })),
+        [source(id)],
+      ),
+      ...(projects === undefined ? {} : { projects }),
+      sessions: buckets.map((entry, index) => ({
+        provider: entry.provider,
+        model: entry.model,
+        sourcePath: "/transcripts",
+        ...(entry.project === undefined ? {} : { project: entry.project }),
+        sessionId: `${id}-${index}`,
+        sessions: 1,
+        periods: [[entry.day, 1160, entry.costUsd] as const],
+      })),
+    },
+  });
+  const environments = [
+    host(
+      "one",
+      [bucket({ project: "a" }), bucket({ project: "b", costUsd: 30 }), bucket({ costUsd: 5 })],
+      [
+        { key: "a", title: "Market" },
+        { key: "b", title: "Harbor" },
+      ],
+    ),
+    host("two", [bucket({ project: "x", costUsd: 7 })], [{ key: "x", title: "market" }]),
+    host("old", [bucket({ costUsd: 3 })]),
+  ];
+
+  it("adds a project up over hosts and keeps the rest under no project", () => {
+    const merged = mergeUsage(environments, USAGE_CONTRACT_VERSION);
+    const costs = merged.projects.map(({ key, title, costUsd }) => [key, title, costUsd]);
+    // Equal tokens fall back to cost.
+    expect(costs).toEqual([
+      ["market", "Market", 17],
+      ["", "", 8],
+      ["harbor", "Harbor", 30],
+    ]);
+    expect(merged.projects.reduce((sum, project) => sum + project.costUsd, 0)).toBe(merged.costUsd);
+    expect(merged.withoutProjects).toEqual(["old"]);
+  });
+
+  it("counts only the selected projects and still lists the others", () => {
+    const merged = mergeUsage(environments, USAGE_CONTRACT_VERSION, {
+      projects: new Set(["market"]),
+    });
+    expect(merged.costUsd).toBe(17);
+    expect(merged.sessions).toBe(2);
+    expect(merged.sessionRows.map((row) => row.sessionId)).toEqual(["one-0", "two-0"]);
+    expect(merged.projects).toHaveLength(3);
+    expect(merged.unselected.costUsd).toBe(55);
+    expect([...merged.daily[0]!.byProject.keys()]).toEqual(["market"]);
+  });
+
+  it("keeps every project of a cell only a later partial scan has", () => {
+    const [complete] = environments;
+    const later = {
+      ...complete!,
+      environmentId: "later" as EnvironmentId,
+      summary: {
+        ...complete!.summary,
+        readAt: "2026-08-08T00:00:00.000Z",
+        sources: complete!.summary.sources.map((entry) => ({
+          ...entry,
+          status: "partial" as const,
+        })),
+        buckets: ["a", "b"].map((project) =>
+          bucket({
+            day: "2026-08-08" as UsageDay,
+            project,
+            sourcePath: "/transcripts",
+            costUsd: 100,
+          }),
+        ),
+      },
+    };
+    expect(mergeUsage([complete!, later], USAGE_CONTRACT_VERSION).costUsd).toBe(245);
+  });
+});

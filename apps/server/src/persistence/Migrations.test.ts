@@ -41,6 +41,27 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("retires Agenda writers on upgrade while preserving history and other triggers", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 193 });
+      yield* sql`CREATE TABLE agenda_history (id INTEGER)`;
+      yield* sql`CREATE TABLE incoming (id INTEGER)`;
+      yield* sql`CREATE TRIGGER agenda_job_started AFTER INSERT ON incoming
+        BEGIN INSERT INTO agenda_history VALUES (NEW.id); END`;
+      yield* sql`CREATE TRIGGER keep_writer AFTER INSERT ON incoming
+        BEGIN INSERT INTO agenda_history VALUES (-NEW.id); END`;
+      yield* sql`INSERT INTO incoming VALUES (1)`;
+      yield* runMigrations();
+      yield* sql`INSERT INTO incoming VALUES (2)`;
+      const rows = yield* sql<{ readonly id: number }>`SELECT id FROM agenda_history ORDER BY id`;
+      assert.deepStrictEqual(
+        rows.map((row) => row.id),
+        [-2, -1, 1],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -179,7 +200,7 @@ describe("runMigrations", () => {
   it.effect("seeks the provider thread that owns a native id, past malformed payloads", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 163 });
+      yield* runMigrations({ toMigrationInclusive: 173 });
       yield* sql`
         INSERT INTO orchestration_v2_projection_provider_threads
           (provider_thread_id, thread_id, provider, status, updated_at, payload_json, driver, provider_instance_id)
@@ -210,14 +231,14 @@ describe("runMigrations", () => {
   it.effect("builds the authored and resuming message indexes past a malformed user message", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 183 });
+      yield* runMigrations({ toMigrationInclusive: 196 });
       yield* sql`
         INSERT INTO orchestration_v2_projection_messages
           (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
         VALUES ('broken', 'thread-a', 'user', 0, '2026-01-01', '2026-01-01', 'not json')
       `;
 
-      yield* runMigrations({ toMigrationInclusive: 186 });
+      yield* runMigrations({ toMigrationInclusive: 199 });
 
       const indexes = yield* sql`PRAGMA index_list(orchestration_v2_projection_messages)`;
       assert.includeMembers(
@@ -233,7 +254,7 @@ describe("runMigrations", () => {
   it.effect("refreshes the search text of settled messages with multiline or quoted code", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 187 });
+      yield* runMigrations({ toMigrationInclusive: 200 });
       const code = "Find `before\nold\\_東京\nafter`.";
       const stale = "Find `before\nold_東京\nafter`.";
       const quote = serializeAssistantCitation({
@@ -264,7 +285,7 @@ describe("runMigrations", () => {
       yield* insert("quote", 0, `See \`${quote}\`.`, null);
       yield* insert("streaming", 1, code, stale);
 
-      yield* runMigrations({ toMigrationInclusive: 188 });
+      yield* runMigrations({ toMigrationInclusive: 201 });
 
       const rows = yield* sql`
         SELECT message_id, search_text, cjk_bigrams
@@ -275,6 +296,175 @@ describe("runMigrations", () => {
         { message_id: "quote", search_text: "See `東京`.", cjk_bigrams: "東京" },
         { message_id: "streaming", search_text: stale, cjk_bigrams: null },
       ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  // state:shell-read=targeted,global
+  it.effect(
+    "seeks recent shell background commands in the sparse index, past malformed output",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+        VALUES
+          ('bg-object', 'thread-a', 1, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            '{"output":{"execution_state":"background_running"}}'),
+          ('bg-string', 'thread-a', 2, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            '{"output":"{\\"execution_state\\":\\"background_running\\"}"}'),
+          ('bg-other-thread', 'thread-b', 3, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+            '{"output":{"execution_state":"background_running"}}'),
+          ('bg-old', 'thread-a', 4, 'command_execution', 'completed',
+            '2020-01-01T00:00:00.000Z', '{"output":{"execution_state":"background_running"}}'),
+          ('bg-malformed', 'thread-a', 5, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{"output":"{not json"}'),
+          ('bg-terminal', 'thread-a', 6, 'command_execution', 'completed',
+            strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{"output":{"execution_state":"completed"}}')
+      `;
+        // Spelled as in ProjectionStore's completed-command branch so the partial index serves it.
+        const backgroundRunning = `
+        CASE WHEN json_valid(json_extract(payload_json, '$.output'))
+          THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+        END = 'background_running'`;
+        // The 2026-12-28T22:12:00Z cutoff is a real-data sample: no sampled poll fell inside it,
+        // while the early cutoff returns the 2020 poll, so historical wakes are preserved.
+        const fiveHoursAgo = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours')";
+        for (const [label, threadFilter, cutoff, expected] of [
+          ["targeted", "AND i.thread_id IN ('thread-a')", fiveHoursAgo, ["bg-object", "bg-string"]],
+          ["full", "", fiveHoursAgo, ["bg-object", "bg-other-thread", "bg-string"]],
+          [
+            "sample cutoff",
+            "AND i.thread_id IN ('thread-a')",
+            "'2026-12-28T22:12:00.000Z'",
+            ["bg-object", "bg-string"],
+          ],
+          [
+            "early cutoff",
+            "AND i.thread_id IN ('thread-a')",
+            "'2019-01-01T00:00:00.000Z'",
+            ["bg-object", "bg-old", "bg-string"],
+          ],
+        ] as const) {
+          const predicate = backgroundRunning.replaceAll("payload_json", "i.payload_json");
+          const select = `
+          SELECT i.turn_item_id FROM orchestration_v2_projection_turn_items i
+            INDEXED BY orchestration_v2_projection_turn_items_background_command_idx
+          WHERE i.type = 'command_execution' AND i.status = 'completed'
+            AND i.updated_at >= ${cutoff}
+            AND ${predicate}
+            ${threadFilter}`;
+          const rows = yield* sql.unsafe<{ readonly turn_item_id: string }>(
+            `SELECT turn_item_id FROM (${select}) ORDER BY turn_item_id`,
+          );
+          assert.deepStrictEqual(
+            rows.map((row) => row.turn_item_id),
+            [...expected],
+            label,
+          );
+          const plan = yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${select}`,
+          );
+          const details = plan.map((row) => row.detail).join("\n");
+          assert.include(
+            details,
+            "orchestration_v2_projection_turn_items_background_command_idx (updated_at>?)",
+            label,
+          );
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("indexes provider turns by thread and start or completion time", () =>
+    Effect.gen(function* () {
+      // state:svc.scale=one,typical
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 202 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_turns (
+          provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id,
+          ordinal, status, started_at, completed_at, payload_json
+        )
+        VALUES
+          ('pt-old', 'thread-a', 'pth-a', 'node-1', NULL, 1, 'completed',
+            '2026-12-29T00:00:00.000Z', '2026-12-29T00:01:00.000Z', '{}'),
+          ('pt-win-2', 'thread-a', 'pth-a', 'node-1', NULL, 3, 'completed',
+            '2026-12-29T10:00:00.000Z', '2026-12-29T10:02:00.000Z', '{}'),
+          ('pt-win-1', 'thread-a', 'pth-a', 'node-1', NULL, 2, 'completed',
+            '2026-12-29T10:00:00.000Z', '2026-12-29T10:01:00.000Z', '{}'),
+          ('pt-incomplete', 'thread-a', 'pth-a', 'node-1', NULL, 4, 'running',
+            '2026-12-29T11:00:00.000Z', NULL, '{}'),
+          ('pt-other', 'thread-b', 'pth-b', 'node-2', NULL, 1, 'completed',
+            '2026-12-29T10:00:00.000Z', '2026-12-29T10:01:00.000Z', '{}')
+      `;
+
+      yield* runMigrations({ toMigrationInclusive: 203 });
+
+      const startedRange = `
+        SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id = 'thread-a' AND started_at >= '2026-12-29T06:00:00.000Z'
+        ORDER BY started_at, ordinal`;
+      const startedRows = yield* sql.unsafe<{ readonly provider_turn_id: string }>(startedRange);
+      assert.deepStrictEqual(
+        startedRows.map((row) => row.provider_turn_id),
+        ["pt-win-1", "pt-win-2", "pt-incomplete"],
+      );
+      const startedPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${startedRange}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        startedPlan,
+        "orchestration_v2_projection_provider_turns_thread_started_idx (thread_id=? AND started_at>?)",
+      );
+      assert.notInclude(startedPlan, "USE TEMP B-TREE");
+
+      const startedPrev = `
+        SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id = 'thread-a' AND started_at < '2026-12-29T06:00:00.000Z'
+        ORDER BY started_at DESC, ordinal DESC LIMIT 1`;
+      const prevRows = yield* sql.unsafe<{ readonly provider_turn_id: string }>(startedPrev);
+      assert.deepStrictEqual(
+        prevRows.map((row) => row.provider_turn_id),
+        ["pt-old"],
+      );
+      const prevPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${startedPrev}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        prevPlan,
+        "orchestration_v2_projection_provider_turns_thread_started_idx (thread_id=? AND started_at<?)",
+      );
+      assert.notInclude(prevPlan, "USE TEMP B-TREE");
+
+      const completedRange = `
+        SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id = 'thread-a'
+          AND completed_at >= '2026-12-29T06:00:00.000Z'
+          AND completed_at < '2026-12-29T12:00:00.000Z'`;
+      const completedRows = yield* sql.unsafe<{ readonly provider_turn_id: string }>(
+        completedRange,
+      );
+      assert.deepStrictEqual(completedRows.map((row) => row.provider_turn_id).toSorted(), [
+        "pt-win-1",
+        "pt-win-2",
+      ]);
+      const completedPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${completedRange}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        completedPlan,
+        "orchestration_v2_projection_provider_turns_thread_completed_idx (thread_id=? AND completed_at>? AND completed_at<?)",
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

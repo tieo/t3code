@@ -11,16 +11,24 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -265,3 +273,96 @@ it.effect.each([
     );
   }),
 );
+
+it.effect("retries a turn-end status read while another Git process holds the index lock", () => {
+  let attempts = 0;
+  let locked = true;
+  let recovered = 0;
+  const reports: Array<unknown> = [];
+  const logger = Logger.make(({ logLevel, message }) => {
+    if (logLevel === "Error") reports.push(message);
+  });
+  const lockedFor = (cwd: string) =>
+    new GitCommandError({
+      operation: "GitVcsDriver.statusDetails.indexPath",
+      command: "git",
+      cwd,
+      detail: "Git index is locked. Status will resume when the index lock is removed.",
+    });
+  const layer = RunFinalization.layerObserver.pipe(
+    Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(WorkspaceEntries.WorkspaceEntries, {
+          refresh: () => Effect.void,
+        } as unknown as WorkspaceEntries.WorkspaceEntries["Service"]),
+        Layer.succeed(VcsStatusBroadcaster.VcsStatusBroadcaster, {
+          refreshLocalStatus: (cwd: string) =>
+            Effect.suspend(() =>
+              (cwd === "/home/user/stale" ? locked : ++attempts < 3)
+                ? Effect.fail(lockedFor(cwd))
+                : Effect.sync(() => {
+                    if (cwd === "/home/user/stale") recovered++;
+                    return {
+                      isRepo: true,
+                      hasPrimaryRemote: false,
+                      isDefaultRef: true,
+                      refName: "main",
+                      hasWorkingTreeChanges: false,
+                      workingTree: { files: [], insertions: 0, deletions: 0 },
+                    };
+                  }),
+            ),
+        } as unknown as VcsStatusBroadcaster.VcsStatusBroadcaster["Service"]),
+        Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+          getThreadShell: () => Effect.succeed(null),
+        } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+        Layer.succeed(
+          PullRequestService.PullRequestService,
+          {} as unknown as PullRequestService.PullRequestService["Service"],
+        ),
+        Layer.succeed(
+          ProjectService.ProjectService,
+          {} as unknown as ProjectService.ProjectService["Service"],
+        ),
+        Layer.succeed(
+          ProjectEnrichment.ProjectEnrichmentService,
+          {} as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"],
+        ),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const observer = yield* RunFinalization.RunFinalizationObserver;
+    const refreshed = yield* observer
+      .refresh({ cwd: "/home/user/repo", threadId, runId })
+      .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+    // Each retry sleeps from when the previous attempt failed, so time moves in steps.
+    const passRetries = Effect.repeat(TestClock.adjust("5 seconds"), { times: 15 });
+    yield* passRetries;
+    assert.isTrue(Exit.isSuccess(yield* Fiber.join(refreshed)));
+    assert.equal(attempts, 3);
+    assert.deepEqual(reports, []);
+
+    const stale = yield* observer
+      .refresh({ cwd: "/home/user/stale", threadId, runId })
+      .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+    yield* passRetries;
+    assert.include(
+      (yield* Fiber.join(stale)).message,
+      "Failed to refresh workspace 'stale': GitCommandError: Git command failed",
+    );
+    // A second checkpoint in the same workspace shares the pending read and alert.
+    yield* observer.refreshRepositories({ threadId, cwds: ["/home/user/stale"] });
+    yield* passRetries;
+    assert.lengthOf(reports, 1);
+    assert.include(JSON.stringify(reports[0]), "Git index still locked");
+    assert.equal(recovered, 0);
+    locked = false;
+    yield* TestClock.adjust("30 seconds");
+    assert.equal(recovered, 1);
+    yield* TestClock.adjust("1 minute");
+    assert.equal(recovered, 1);
+    assert.lengthOf(reports, 1);
+  }).pipe(Effect.provide(layer));
+});

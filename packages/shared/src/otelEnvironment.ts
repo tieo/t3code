@@ -305,11 +305,11 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
       resource.warning,
       ...Array.from(used, (setting) => setting.warning),
     ].filter((warning) => warning !== undefined);
-    if (disabled) {
+    // T3CODE_OTEL_SDK_DISABLED is the operator's own opt-out, so it needs no warning; only the
+    // generic switch, which other tools set too, can silently turn the export off.
+    if (disabled && !t3.value) {
       warnings.push(
-        t3.value
-          ? "T3CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it"
-          : "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set T3CODE_OTEL_SDK_DISABLED=false to export anyway",
+        "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set T3CODE_OTEL_SDK_DISABLED=false to export anyway",
       );
     }
     return {
@@ -342,7 +342,7 @@ const CI_VARIABLES = [
 ] as const;
 
 /** CI runs are not installs, so telemetry is off there unless a T3 Code variable says otherwise. */
-const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
+export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
   CI_VARIABLES.some((name) => {
     const value = env[name]?.trim().toLowerCase();
     return value !== undefined && value !== "" && value !== "false" && value !== "0";

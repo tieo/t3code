@@ -1,3 +1,4 @@
+import { providerClients } from "./providerClients.ts";
 import {
   type AgentMcpServer,
   type AgentMcpServers,
@@ -18,7 +19,7 @@ import type { McpGatewayServer, McpGatewayServers } from "@t3tools/contracts/pro
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import * as Cause from "effect/Cause";
+import { squashCause } from "./errors/interrupts.ts";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -97,7 +98,7 @@ function readOf<A>(result: AsyncResult.AsyncResult<A, unknown>): ToolsRead<A> {
   return {
     data,
     failure:
-      data === null && result._tag === "Failure" ? { error: Cause.squash(result.cause) } : null,
+      data === null && result._tag === "Failure" ? { error: squashCause(result.cause) } : null,
     pending: result.waiting,
   };
 }
@@ -739,19 +740,16 @@ const agentLock = (environment: ToolsEnvironment, projectSelected: boolean): Too
   scopeLock(projectSelected) ??
   managedLock(environment, "disabledAgentMcpServers");
 
-/**
- * Whether T3 can keep agents from loading their own copy. Only Claude, Codex and Copilot sessions
- * apply the switch, and Codex splits config keys on every dot, so it can't name a server with one.
- */
 const canTurnCopyOff = ({ settings }: ToolsEnvironment, copy: AgentMcpServer) =>
   settings !== null &&
   !isT3McpServer(settings, copy.name) &&
-  copy.sources.some(
-    ({ driver }) =>
-      driver === "claudeAgent" ||
-      driver === "githubCopilot" ||
-      (driver === "codex" && !copy.name.includes(".")),
-  );
+  copy.sources.some(({ driver, canDisable }) => {
+    const legacy = providerClients.get(driver)?.legacyNativeMcpDisable;
+    return (
+      canDisable ??
+      (legacy === "any-name" || (legacy === "dotless-name" && !copy.name.includes(".")))
+    );
+  });
 
 export type ToolAction =
   | "sign-in"

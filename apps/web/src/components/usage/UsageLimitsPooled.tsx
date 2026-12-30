@@ -114,6 +114,7 @@ function AccountAvatar({
           String(account.driver)
         }
         accentColor={account.accentColor}
+        badgeIcon={account.badgeIcon}
         showBadge={Boolean(account.displayName)}
         badgeText={badgeText}
         indicatorBackground="var(--popover)"

@@ -5,18 +5,44 @@ import type * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
+import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { isStatusIndexLockedError } from "../vcs/GitVcsDriverCore.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
+// A turn often ends while its own `git commit` or another session's Git still holds index.lock.
+// Releasing the lock without rewriting the index moves nothing the status watcher sees.
+const INDEX_LOCKED_RETRY = Schedule.exponential(Duration.millis(250)).pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(5))),
+  ),
+);
+const INDEX_LOCKED_RETRY_TIMES = 12;
+
+const retryWhileIndexLocked = <A, E>(effect: Effect.Effect<A, E>) =>
+  effect.pipe(
+    Effect.retry({
+      while: isStatusIndexLockedError,
+      times: INDEX_LOCKED_RETRY_TIMES,
+      schedule: INDEX_LOCKED_RETRY,
+    }),
+  );
+
+function describeCause(cause: unknown): string {
+  if (!(cause instanceof Error)) return String(cause);
+  const tag = (cause as { readonly _tag?: unknown })._tag;
+  return `${typeof tag === "string" ? tag : cause.name}: ${cause.message}`;
+}
 
 export class RunFinalizationError extends Schema.TaggedError<RunFinalizationError>()(
   "RunFinalizationError",
@@ -32,7 +58,13 @@ export class RunFinalizationError extends Schema.TaggedError<RunFinalizationErro
 export class RunFinalizationRefreshError extends Schema.TaggedError<RunFinalizationRefreshError>()(
   "RunFinalizationRefreshError",
   { cwd: Schema.String, cause: Schema.Defect() },
-) {}
+) {
+  // Error reports redact absolute paths, so the folder name is all that tells repositories apart.
+  override get message(): string {
+    const folder = this.cwd.split(/[\\/]/u).findLast((part) => part !== "") ?? this.cwd;
+    return `Failed to refresh workspace '${folder}': ${describeCause(this.cause)}`;
+  }
+}
 
 export class RunFinalizationObserver extends Context.Reference<{
   readonly refreshAfterTurn: (projectId: ProjectId) => Effect.Effect<void>;
@@ -135,6 +167,31 @@ export const layerObserver = Layer.effect(
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
     const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
+    const lockedWorkspaces = yield* FiberMap.make<string>();
+    const refreshStatus = (cwd: string) =>
+      retryWhileIndexLocked(vcsStatus.refreshLocalStatus(cwd)).pipe(
+        Effect.tapError((cause) => {
+          if (!isStatusIndexLockedError(cause)) return Effect.void;
+          // Unlocking the index may change neither HEAD nor the index. Keep one read
+          // pending per workspace even after the caller has reported the lock.
+          return Effect.logError("Git index still locked after checkpoint refresh retries", {
+            cwd,
+            cause,
+          }).pipe(
+            Effect.andThen(
+              vcsStatus.refreshLocalStatus(cwd).pipe(
+                Effect.delay("30 seconds"),
+                Effect.retry({ while: isStatusIndexLockedError }),
+                Effect.catch((error) =>
+                  Effect.logError("Checkpoint status recovery failed", { cwd, error }),
+                ),
+              ),
+            ),
+            FiberMap.run(lockedWorkspaces, cwd, { onlyIfMissing: true }),
+            Effect.asVoid,
+          );
+        }),
+      );
     const repositoryBatches = new WeakMap<
       Fiber.Fiber<unknown, unknown>,
       { readonly cwds: ReadonlyArray<string>; readonly finished: Set<string> }
@@ -182,7 +239,7 @@ export const layerObserver = Layer.effect(
         const fiber = yield* Effect.forEach(
           batch.cwds,
           (cwd) =>
-            vcsStatus.refreshLocalStatus(cwd).pipe(
+            refreshStatus(cwd).pipe(
               Effect.catch((error) =>
                 Effect.logWarning("failed to refresh repository status after run completion", {
                   threadId,
@@ -199,7 +256,7 @@ export const layerObserver = Layer.effect(
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {
           const [, local] = yield* Effect.all(
-            [workspaceEntries.refresh(cwd, "passive"), vcsStatus.refreshLocalStatus(cwd)],
+            [workspaceEntries.refresh(cwd, "passive"), refreshStatus(cwd)],
             { concurrency: "unbounded" },
           );
           const thread = yield* projections.getThreadShell(threadId);

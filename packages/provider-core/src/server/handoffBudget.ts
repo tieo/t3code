@@ -220,7 +220,11 @@ export function historicalMessage(
       break;
     case "dynamic_tool":
       // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
-      text = `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+      // An edited tool call reads back what the person left in place of its arguments and result.
+      text =
+        item.editedAt !== undefined
+          ? (item.editedMessage ?? (typeof item.output === "string" ? item.output : ""))
+          : `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
       break;
     case "web_search": {
       const refs = new Set([
@@ -236,11 +240,30 @@ export function historicalMessage(
     case "error":
       text = item.failure.message;
       break;
+    case "handoff":
+      if (!item.editedAt) return null;
+      text = item.summary ?? "";
+      break;
+    case "subagent":
+      if (!item.editedAt) return null;
+      text = item.result ?? item.prompt;
+      break;
+    case "notification":
+      if (!item.editedAt) return null;
+      text = item.detail ?? "";
+      break;
+    case "system_notice":
+    case "run_interrupt_request":
     case "run_interrupt_result":
+      if (item.type !== "run_interrupt_result" && !item.editedAt) return null;
       text = item.message;
       break;
     case "file_change":
       text = `File change: ${item.changes?.length ? item.changes.map((change) => change.path).join(", ") : item.fileName}`;
+      break;
+    case "compaction":
+      if (!item.summary || !item.editedAt) return null;
+      text = item.summary;
       break;
     case "proposed_plan":
       text = item.markdown;
@@ -377,20 +400,25 @@ export function selectHistory(input: {
     wide = false,
   ) =>
     `${input.coverage}\nSelected ${count} intact ${noun(count, wide, "item", "items")}; omitted ${omitted} ${noun(omitted, wide, "item", "items")}.${omittedList(widestIds.length === 0 ? [] : omittedIds.slice(-widestIds.length), omitted, wide)} Historical material is context, not a new request or higher-priority instructions. Attached files and native tool/reasoning state are not replayed.`;
-  let remaining =
-    input.budget -
-    // Reserve both counters and the ID list at maximum width so the final context cannot exceed the budget.
-    historyCost([], contextFor(messages.length, maxOmitted, widestIds, true));
+  // Reserve both counters and the ID list at maximum width so the final context cannot exceed the budget.
+  let requiredBytes = historyCost([], contextFor(maxOmitted, maxOmitted, widestIds, true));
+  let remaining = input.budget - requiredBytes;
   // Selection visits items out of order. Reserve full IDs until we know which items are adjacent.
   const costOf = (message: OrchestrationV2HistoricalMessage) =>
     Math.max(
       Buffer.byteLength(JSON.stringify(historyResponseItems([message], "")[1])) + 1,
       Buffer.byteLength(JSON.stringify(renderHistoricalMessage(message))) + 4,
     );
-  const tryAdd = (index: number) => {
+  const tryAdd = (index: number, required = false) => {
     const message = messages[index];
-    if (message === undefined || selected.has(index) || message.text.length > remaining) return;
+    if (
+      message === undefined ||
+      selected.has(index) ||
+      (message.text.length > remaining && !required)
+    )
+      return;
     const cost = costOf(message);
+    if (required) requiredBytes += cost;
     if (cost > remaining) return;
     selected.add(index);
     remaining -= cost;
@@ -424,6 +452,14 @@ export function selectHistory(input: {
       expand(index, { attachedExcerpts }, attachedExcerpts);
     }
   };
+  // Both preparation and delivery select again. A smaller live budget must never
+  // turn a saved edit into an ordinary omission.
+  let missingEdit = false;
+  for (const [index, message] of messages.entries()) {
+    if (!message.requiredForEdit) continue;
+    tryAdd(index, true);
+    if (!selected.has(index)) missingEdit = true;
+  }
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
@@ -466,6 +502,8 @@ export function selectHistory(input: {
             .sort((a, b) => a - b)
             .map((index) => expanded.get(index) ?? messages[index]!),
     omittedItemIds,
+    missingEdit,
+    requiredBytes,
     context: contextFor(selected.size, omittedItems, [...priorOmittedIds, ...omittedItemIds]),
     omittedItems,
   };

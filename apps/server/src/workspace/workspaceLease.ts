@@ -98,6 +98,7 @@ const makeKeyedLease = () => {
 };
 
 const workspaceLease = makeKeyedLease();
+const jobLease = makeKeyedLease();
 const checkoutLease = makeKeyedLease();
 const terminalLease = makeKeyedLease();
 const turnStartLease = makeKeyedLease();
@@ -113,6 +114,32 @@ const withSharedWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
+
+// Cleanup locks the checkout, which may be any ancestor of a job's cwd.
+// Hold shared permits only until the durable job row is visible.
+export const withJobRegistration = <A, E, R>(
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  withCanonicalKey(cwd, (key) => {
+    let registration = effect;
+    for (let dir = key; ; dir = NodePath.dirname(dir)) {
+      registration = jobLease(dir, 1, registration);
+      if (NodePath.dirname(dir) === dir) return registration;
+    }
+  });
+
+// A task folder can contain several checkouts. Preserve the project's existing
+// lease and exclude new jobs across the whole folder during the final check.
+export const withCleanupLease = <A, E, R>(
+  checkout: string,
+  root: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  withWorkspaceLease(
+    checkout,
+    withCanonicalKey(root, (key) => jobLease(key, EXCLUSIVE, effect)),
+  );
 
 // Aliases can name the same non-reentrant lease, and projects can list checkouts in opposite orders.
 export const withTurnStartLeases = <A, E, R>(

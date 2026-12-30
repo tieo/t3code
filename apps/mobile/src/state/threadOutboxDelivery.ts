@@ -2,7 +2,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashCause, errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
 import * as Dialog from "../components/ui/Dialog";
 import {
@@ -73,6 +73,8 @@ import {
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
+  queuedMessageDraftPick,
+  queuedTurnModelPick,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
@@ -84,7 +86,8 @@ import {
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
-import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import { threadNeedsBackup } from "@t3tools/client-runtime/state/composer-dispatch";
+import { threadEnvironment, environmentThreadShells, threadFamilies } from "./threads";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
@@ -437,7 +440,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         { restore: true },
       );
       updateComposerDraftSettings(draftKey, {
-        ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
+        ...queuedMessageDraftPick(kept),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -554,7 +557,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
-        ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
+        ...queuedMessageDraftPick(queuedMessage),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }
@@ -763,7 +766,7 @@ function reportCommandFailure(
   if (!AsyncResult.isFailure(commandResult)) {
     return null;
   }
-  const error = Cause.squash(commandResult.cause);
+  const error = squashCause(commandResult.cause);
   const action = logThreadOutboxDeliveryFailure({
     stage,
     error,
@@ -992,7 +995,7 @@ export function createThreadOutboxDelivery(): {
       return yield* Effect.interrupt;
     const m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
-      const error = Cause.squash(preparedExit.cause);
+      const error = squashCause(preparedExit.cause);
       if (!hasAccess()) return;
       logThreadOutboxUploadFailure(queuedMessage, error);
       if (!shouldRetryThreadOutboxDelivery(error)) {
@@ -1030,6 +1033,9 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    // Without a pick the turn carries no model, so it runs on whatever the thread is on when it
+    // starts, also after a seat move; the server decides whether a pick still applies.
+    const turnModelPick = queuedTurnModelPick(queuedMessage, currentConfig.providers);
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1046,7 +1052,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: sendSettings.modelSelection,
+          ...turnModelPick,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1091,7 +1097,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        ...turnModelPick,
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
@@ -1178,7 +1184,7 @@ export function createThreadOutboxDelivery(): {
       return yield* Effect.interrupt;
     let m = yield* Effect.promise(() => getMessages());
     if (Exit.isFailure(preparedExit)) {
-      const error = Cause.squash(preparedExit.cause);
+      const error = squashCause(preparedExit.cause);
       if (!hasAccess()) return;
       logThreadOutboxUploadFailure(queuedMessage, error);
       if (!shouldRetryThreadOutboxDelivery(error)) {
@@ -1465,6 +1471,14 @@ export function createThreadOutboxDelivery(): {
       return { _tag: "Backoff", messageId };
     }
     if (deliveryAction === "send" && !operableEnvironments.has(nextQueuedMessage.environmentId)) {
+      return { _tag: "Wait" };
+    }
+    if (
+      deliveryAction === "send" &&
+      nextQueuedMessage.heldBackup !== undefined &&
+      thread !== undefined &&
+      threadNeedsBackup(thread)
+    ) {
       return { _tag: "Wait" };
     }
     const dispatchStep = resolveThreadOutboxDispatchStep({

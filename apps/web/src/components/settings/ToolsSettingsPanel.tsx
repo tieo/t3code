@@ -1,3 +1,5 @@
+// provider-specific: remembered MCP tool approvals in settings exist only for codex (codexMcpToolApprovals); MCP server rows above are generic over all agents
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   mcpServerTransportSummary,
   suggestMcpServerName,
@@ -1101,17 +1103,7 @@ function AgentMcpServerRows({
     agentFilter,
   );
   if (servers.length === 0 && unlisted.length === 0) {
-    return section(
-      <SettingsRow
-        title={<T>No MCP servers found</T>}
-        description={
-          <T>
-            None of Claude, Codex, Grok Build, GitHub Copilot, Kiro, Antigravity or fx names one in
-            its config.
-          </T>
-        }
-      />,
-    );
+    return section(<SettingsRow title={<T>No MCP servers found</T>} />);
   }
   const filter =
     agents.length < 2 ? undefined : (
@@ -1342,7 +1334,7 @@ function AgentIcons({
         <ProviderInstanceIcon
           key={source.driver}
           driverKind={source.driver}
-          displayName={source.agent}
+          displayName={PROVIDER_DISPLAY_NAMES[source.driver] ?? source.agent}
           badgeContent="none"
           iconClassName="size-3.5"
         />
@@ -1358,11 +1350,11 @@ function AgentOption({ source }: { readonly source: AgentMcpServerSource | undef
     <span className="inline-flex items-center gap-2">
       <ProviderInstanceIcon
         driverKind={source.driver}
-        displayName={source.agent}
+        displayName={PROVIDER_DISPLAY_NAMES[source.driver] ?? source.agent}
         badgeContent="none"
         iconClassName="size-3.5"
       />
-      {source.agent}
+      {PROVIDER_DISPLAY_NAMES[source.driver] ?? source.agent}
     </span>
   );
 }

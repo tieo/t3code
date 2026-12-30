@@ -1,3 +1,4 @@
+import { suppressesCompletionAnnouncement } from "@t3tools/shared/agentAwareness";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -52,6 +53,8 @@ export function resolveBackgroundThreadRunStatus(thread: {
   readonly source: Pick<
     SidebarThreadSummary["source"],
     | "latestRunBackgroundWake"
+    | "latestRunId"
+    | "attention"
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
@@ -62,6 +65,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
+      suppressesCompletionAnnouncement(thread.source) ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
       monitorHoldsWakeCompletion(thread.source))
   ) {

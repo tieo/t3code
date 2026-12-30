@@ -1,5 +1,6 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
+import { DEFAULT_REASONING_CHOICES } from "@t3tools/client-runtime/contract-labels";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
@@ -161,6 +162,7 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleAfterDays",
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
+  "moveLimitedThreads",
 ]);
 
 function planServerSettingsWrites(
@@ -370,6 +372,28 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {!projectSelected ? (
+                  <SettingsSection
+                    title={gt`Default reasoning level`}
+                    footer={managed("defaultReasoningLevel")}
+                    trailing={
+                      pendingWrites === 0 && isMixed("defaultReasoningLevel") ? (
+                        <MixedValuesLabel projectSelected={projectSelected} />
+                      ) : null
+                    }
+                  >
+                    {DEFAULT_REASONING_CHOICES.map(({ value, title }, index) => (
+                      <SettingsChoiceRow
+                        key={value}
+                        label={m(title)}
+                        selected={uniform("defaultReasoningLevel") === value}
+                        separated={index > 0}
+                        disabled={disabledFor("defaultReasoningLevel")}
+                        onPress={() => write({ defaultReasoningLevel: value })}
+                      />
+                    ))}
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection
                   title={gt`Default permissions`}
                   footer={managed("defaultRuntimeMode")}

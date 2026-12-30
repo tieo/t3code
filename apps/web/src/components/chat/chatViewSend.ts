@@ -1,3 +1,4 @@
+import { getProviderSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -5,6 +6,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
+  thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, getMessages, msg, plural, part } from "gt-react";
@@ -36,7 +38,6 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
 import {
   formatOutgoingPrompt,
-  getAntigravitySendBlockReason,
   cloneComposerImageForRetry,
   type ComposerSendSnapshot,
   readFileAsDataUrl,
@@ -132,7 +133,7 @@ export async function startFanoutThread(input: {
       stackedThreadToast({
         type: "error",
         title: m(msg`Could not start ${{ model: input.model }}`),
-        description: error instanceof Error ? error.message : m(msg("Failed to send message.")),
+        description: thrownErrorMessage(error) ?? m(msg("Failed to send message.")),
         ...(retainedThreadId
           ? {
               timeout: 0,
@@ -413,7 +414,7 @@ export async function rewindToMessage(input: {
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
+      error: thrownErrorMessage(error) ?? m(msg("Failed to revert thread state.")),
     };
   }
 }
@@ -494,15 +495,15 @@ export function resolveMultipleModelTargets(
     const provider = input.providerInstanceEntries.find(
       (entry) => entry.instanceId === selection.instanceId,
     );
-    if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
+    if (!provider?.enabled) {
       return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
-    const providerBlockReason = getAntigravitySendBlockReason(
-      provider.snapshot,
-      selection.model,
-      m,
-    );
+    const providerBlockReason = getProviderSendBlockReason(provider.snapshot, selection.model, m);
     if (providerBlockReason) return { error: providerBlockReason };
+    if (!provider.isAvailable && provider.snapshot.auth.status !== "unknown") {
+      return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
+    }
+
     const providerState = getComposerProviderState({
       provider: provider.driverKind,
       model: selection.model,

@@ -1,4 +1,5 @@
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -555,7 +556,8 @@ export function startThreadOutbox(): Promise<boolean> {
       appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
       return true;
     },
-    () => {
+    (error) => {
+      reportClientError({ kind: "thread-outbox-load-failed", error });
       started = undefined;
       return false;
     },

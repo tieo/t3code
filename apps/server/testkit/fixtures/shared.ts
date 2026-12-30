@@ -495,7 +495,7 @@ export function materializeFixtureInput(input: {
     pushDispatch(
       createThreadCommand({
         commandId: yield* idAllocator.allocate.command({
-          fixtureName: input.scenario,
+          family: input.scenario,
           commandName: "thread-create",
         }),
         ids,
@@ -539,7 +539,7 @@ export function materializeFixtureInput(input: {
             pushDispatch(
               dispatchMessageCommand({
                 commandId: yield* idAllocator.allocate.command({
-                  fixtureName: input.scenario,
+                  family: input.scenario,
                   commandName: `message-${messageIndex}`,
                 }),
                 ids,
@@ -571,7 +571,7 @@ export function materializeFixtureInput(input: {
           pushDispatch(
             dispatchMessageCommand({
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: `queue-message-${messageIndex}`,
               }),
               ids,
@@ -603,7 +603,7 @@ export function materializeFixtureInput(input: {
           pushDispatch({
             type: "queued-run.cancel",
             commandId: yield* idAllocator.allocate.command({
-              fixtureName: input.scenario,
+              family: input.scenario,
               commandName: `cancel-queued-run-${step.targetRunIndex}`,
             }),
             threadId: ids.threadId,
@@ -645,7 +645,7 @@ export function materializeFixtureInput(input: {
             {
               type: "runtime-request.respond",
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: `answer-user-input-request-${messageIndex}`,
               }),
               threadId: ids.threadId,
@@ -673,7 +673,7 @@ export function materializeFixtureInput(input: {
             {
               type: "runtime-request.respond",
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: `approve-runtime-request-${messageIndex}`,
               }),
               threadId: ids.threadId,
@@ -709,7 +709,7 @@ export function materializeFixtureInput(input: {
           pushDispatch(
             dispatchMessageCommand({
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: `steer-${messageIndex}`,
               }),
               ids,
@@ -749,7 +749,7 @@ export function materializeFixtureInput(input: {
           pushDispatch(
             dispatchMessageCommand({
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: `restart-${messageIndex}`,
               }),
               ids,
@@ -801,7 +801,7 @@ export function materializeFixtureInput(input: {
             {
               type: "run.interrupt",
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: `interrupt-${step.targetRunIndex}`,
               }),
               threadId: ids.threadId,
@@ -822,7 +822,7 @@ export function materializeFixtureInput(input: {
             {
               type: "run.interrupt",
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: `stop-background-work-${step.targetRunIndex}`,
               }),
               threadId: ids.threadId,
@@ -855,7 +855,7 @@ export function materializeFixtureInput(input: {
           pushDispatch({
             type: "thread.model-selection.set",
             commandId: yield* idAllocator.allocate.command({
-              fixtureName: input.scenario,
+              family: input.scenario,
               commandName: `set-model-${step.model}`,
             }),
             threadId: ids.threadId,
@@ -874,7 +874,7 @@ export function materializeFixtureInput(input: {
               createdBy: "user",
               creationSource: "web",
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: "thread-fork",
               }),
               sourceThreadId: ids.threadId,
@@ -885,7 +885,7 @@ export function materializeFixtureInput(input: {
             pushDispatch(
               dispatchMessageCommand({
                 commandId: yield* idAllocator.allocate.command({
-                  fixtureName: input.scenario,
+                  family: input.scenario,
                   commandName: "fork-message",
                 }),
                 ids: { ...ids, threadId: targetThreadId },
@@ -910,7 +910,7 @@ export function materializeFixtureInput(input: {
               type: "checkpoint.rollback",
               restoreFiles: false,
               commandId: yield* idAllocator.allocate.command({
-                fixtureName: input.scenario,
+                family: input.scenario,
                 commandName: `rollback-${step.checkpointSuffix}`,
               }),
               threadId: ids.threadId,

@@ -4,23 +4,6 @@ import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { providerColors } from "./providerColors";
 
-export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
-  "codex",
-  "claude",
-  "grok",
-  "cursor",
-  "opencode",
-  "antigravity",
-  "pi",
-  "githubCopilot",
-  "muse",
-];
-
-export function usageProviderKind(driver: string): UsageProviderKind | null {
-  if (driver === "claudeAgent") return "claude";
-  return PROVIDER_ORDER.find((kind) => kind === driver) ?? null;
-}
-
 export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -31,6 +14,8 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   pi: "Pi",
   githubCopilot: "GitHub Copilot",
   muse: "Muse Code",
+  fx: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("fx")] ?? "FX",
+  kiro: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("kiro")] ?? "Kiro",
 };
 
 export function useProviderColors(): Record<UsageProviderKind, string> {

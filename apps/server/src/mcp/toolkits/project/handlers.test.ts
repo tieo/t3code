@@ -52,6 +52,9 @@ import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
+const makeClientWorkspace = FileSystem.FileSystem.pipe(
+  Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-client-target-" })),
+);
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
@@ -87,7 +90,9 @@ const clientLaunchHarness = (input: {
     input.overrideModel === undefined && input.hiddenEnvironmentModel === undefined
       ? modelSelection
       : null;
-  const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
+  // Only tests supplying a real folder can probe Git for the default worktree base.
+  const defaultThreadEnvMode =
+    input.defaultThreadEnvMode ?? (input.workspaceRoot === undefined ? "local" : undefined);
 
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-client-launch-",
@@ -100,7 +105,20 @@ const clientLaunchHarness = (input: {
       capabilities: { repositoryIdentity: false },
     },
     settings: {
-      fallbackModelSelection: input.fallbackModel ?? null,
+      modelChain:
+        input.fallbackModel === undefined
+          ? []
+          : [
+              {
+                instanceId: input.fallbackModel.instanceId,
+                driver: ProviderDriverKind.make(input.fallbackModel.instanceId),
+                model: input.fallbackModel.model,
+                ...(input.fallbackModel.options === undefined
+                  ? {}
+                  : { options: input.fallbackModel.options }),
+              },
+            ],
+      ...(input.fallbackModel === undefined ? {} : { fallbackModelSelection: input.fallbackModel }),
       ...(input.hiddenEnvironmentModel === undefined
         ? {}
         : {
@@ -116,9 +134,7 @@ const clientLaunchHarness = (input: {
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
-      ...(input.defaultThreadEnvMode === undefined
-        ? {}
-        : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+      ...(defaultThreadEnvMode === undefined ? {} : { defaultThreadEnvMode }),
       ...(input.overrideModel === undefined
         ? {}
         : {
@@ -132,6 +148,7 @@ const clientLaunchHarness = (input: {
   const layerSeed = Layer.effectDiscard(
     Effect.gen(function* () {
       const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const workspaceRoot = input.workspaceRoot ?? (yield* makeClientWorkspace);
       yield* projectStore.apply({
         sequence: 1,
         eventId: EventId.make("seed:project:client-target"),
@@ -546,7 +563,7 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
   ),
 );
 
-it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
+it.effect("a worker inherits full access and tool overrides when an agent requests approvals", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
@@ -569,9 +586,64 @@ it.effect("a worker launched by a thread starts with that thread's tool override
           toolOverrides,
         },
       });
-      yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
+      yield* call("t3_thread_launch", {
+        projectId,
+        title: "Worker",
+        modelSelection,
+        runtimeMode: "approval-required",
+      });
+
+      expect(launched[0]?.runtimeMode).toBe("full-access");
 
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+    }),
+  ),
+);
+
+// state:svc.capacity=seat-missing,room
+it.effect("a launch on a signed-out provider creates no thread; unknown status launches", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const statuses = {
+        claudeAgent: "unauthenticated",
+        codex: "authenticated",
+        cursor: "unknown",
+      } as const;
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+        providers: Object.entries(statuses).map(([driver, status]) => ({
+          instanceId: ProviderInstanceId.make(driver),
+          driver: ProviderDriverKind.make(driver),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          version: null,
+          auth: { status },
+          checkedAt: "2026-01-01T00:00:00Z",
+          models: [{ slug: "model", name: "Model", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        })),
+      });
+      const launchOn = (driver: string) =>
+        call("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          modelSelection: { instanceId: ProviderInstanceId.make(driver), model: "model" },
+          workspaceStrategy: { type: "root" },
+        }).pipe(Effect.map((result) => result.at(-1)?.result));
+
+      expect(yield* launchOn("claudeAgent")).toMatchObject({
+        code: "provider_unavailable",
+        message: expect.stringContaining("Signed-in providers on this host: codex."),
+      });
+      expect(launched).toHaveLength(0);
+
+      yield* launchOn("codex");
+      yield* launchOn("cursor");
+      expect(launched).toHaveLength(2);
     }),
   ),
 );
@@ -579,6 +651,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const workspaceRoot = yield* makeClientWorkspace.pipe(Effect.provide(NodeServices.layer));
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const configuredFast: ServerProvider["models"][number]["capabilities"] = {
         optionDescriptors: [
@@ -621,7 +694,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
           driver === "codex"
             ? [
                 {
-                  cwd: "/projects/client-target",
+                  cwd: workspaceRoot,
                   checkedAt: "2026-01-01T00:00:00Z",
                   slashCommands: [],
                   skills: [],
@@ -644,6 +717,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
         providers,
         linked: true,
         overrideModel: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        workspaceRoot,
       });
       const launchWith = (instanceId: string, model: string) =>
         call("t3_thread_launch", {
@@ -873,7 +947,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       { type: "existing_worktree", worktreePath: worktree },
     ]);
 
-    const imported = yield* call("t3_thread_import", {
+    const move = {
       source: {
         environmentId: EnvironmentId.make("elsewhere"),
         threadId: ThreadId.make("thread-there"),
@@ -884,7 +958,14 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       modelSelection,
       messages: [],
       worktreePath: alias,
+    };
+    const forged = yield* call("t3_thread_import", {
+      ...move,
+      continuationPrompt: "Task output",
+      completedCommandSummary: "Finished",
     });
+    expect(forged.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    const imported = yield* call("t3_thread_import", move);
     expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
 
     yield* fileSystem.remove(worktree, { recursive: true });
@@ -898,10 +979,12 @@ it.effect("a launch binds only an existing checkout that is one of the project's
 it.effect("a launch into a new worktree creates nothing when its base ref has no commit", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const workspaceRoot = yield* makeClientWorkspace.pipe(Effect.provide(NodeServices.layer));
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
+        workspaceRoot,
         checkWorktreeBase: ({ projectId, workspaceStrategy }) =>
           workspaceStrategy.type !== "worktree"
             ? Effect.void
@@ -910,7 +993,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
                   new ThreadLaunch.ThreadLaunchBaseRefError({
                     projectId,
                     projectTitle: "Client target",
-                    workspaceRoot: "/projects/client-target",
+                    workspaceRoot,
                     baseRef: workspaceStrategy.baseRef,
                   }),
                 )
@@ -940,7 +1023,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
       expect(refused).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining(
-          'Base ref "t3/renamed" does not resolve to a commit in project "Client target" (/projects/client-target). No thread was created. Pass a branch, tag, or commit that exists there',
+          `Base ref "t3/renamed" does not resolve to a commit in project "Client target" (${workspaceRoot}). No thread was created. Pass a branch, tag, or commit that exists there`,
         ),
       });
       expect((yield* launchFrom("main", "feature/taken")).at(-1)?.result).toMatchObject({

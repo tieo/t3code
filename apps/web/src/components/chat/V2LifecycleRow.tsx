@@ -85,6 +85,9 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { T3Wordmark } from "../T3Wordmark";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2FullPick } from "@t3tools/contracts/orchestrationV2";
+import { GaugeIcon } from "lucide-react";
 
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
@@ -269,6 +272,7 @@ function SubagentAvatar({
   displayName,
   iconUrl,
   accentColor,
+  badgeIcon,
   showBadge,
   anyInstanceBadge,
   status,
@@ -278,6 +282,7 @@ function SubagentAvatar({
   displayName?: string | undefined;
   iconUrl?: string | undefined;
   accentColor?: string | undefined;
+  badgeIcon?: string | undefined;
   showBadge: boolean;
   anyInstanceBadge: boolean;
   status?: OrchestrationV2TurnItem["status"] | undefined;
@@ -300,6 +305,7 @@ function SubagentAvatar({
           driverKind={driver}
           displayName={displayName ?? driver}
           accentColor={accentColor}
+          badgeIcon={badgeIcon}
           acpRegistryIconUrl={iconUrl}
           showBadge={showBadge}
           badgePlacement={plain ? "inline" : "corner"}
@@ -361,6 +367,11 @@ export function EnvironmentSubagentAvatar({
     (providers) =>
       entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.accentColor,
   );
+  const badgeIcon = useAtomValue(
+    providersAtom,
+    (providers) =>
+      entries(providers).find((entry) => entry.instanceId === providerInstanceId)?.badgeIcon,
+  );
   const showBadge = useAtomValue(providersAtom, (providers) => {
     const all = entries(providers);
     const entry = all.find((candidate) => candidate.instanceId === providerInstanceId);
@@ -381,6 +392,7 @@ export function EnvironmentSubagentAvatar({
       displayName={displayName}
       iconUrl={iconUrl}
       accentColor={accentColor}
+      badgeIcon={badgeIcon}
       showBadge={showBadge}
       anyInstanceBadge={anyInstanceBadge}
     />
@@ -850,6 +862,37 @@ export function PendingMergeBackRow() {
   );
 }
 
+/**
+ * A turn that went to a model of the list with room because the picked one was out of usage, or
+ * an imported session's first turn that started on the list instead of its recorded model.
+ */
+export function FullPickRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly fullPick: OrchestrationV2FullPick;
+}) {
+  const gt = useGT();
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ??
+    EMPTY_SERVER_PROVIDERS;
+  const name = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return model ? getTriggerDisplayModelName(model, provider?.driver) : selection.model;
+  };
+  return (
+    <TimelineSystemDivider
+      icon={GaugeIcon}
+      label={
+        props.fullPick.reason === "model_list"
+          ? gt`Started on ${{ ranOn: name(props.fullPick.to) }} from the model list · recorded on ${{ picked: name(props.fullPick.from) }}`
+          : props.fullPick.reason === "stale_pick"
+            ? gt`${{ picked: name(props.fullPick.from) }} no longer applies · ran on ${{ ranOn: name(props.fullPick.to) }}`
+            : gt`${{ picked: name(props.fullPick.from) }} was out of usage · ran on ${{ ranOn: name(props.fullPick.to) }}`
+      }
+    />
+  );
+}
+
 export function HandoffRow(props: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
@@ -931,6 +974,7 @@ function HandoffEndpoint(props: {
             driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
             displayName={entry?.displayName ?? props.instanceId}
             accentColor={entry?.accentColor}
+            badgeIcon={entry?.badgeIcon}
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
             showBadge={showBadge}

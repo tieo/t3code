@@ -1,3 +1,4 @@
+import { CardsScreen } from "./features/threads/CardsScreen";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
@@ -168,6 +169,7 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { LinkedViewRouteScreen } from "./features/views/LinkedViewRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
@@ -540,6 +542,11 @@ const SETTINGS_SCREENS = {
     linking: "settings/usage",
     options: settingsPage(),
   }),
+  SettingsLinkedView: createNativeStackScreen({
+    screen: LinkedViewRouteScreen,
+    linking: "settings/views/:environmentId/:viewId",
+    options: settingsPage(),
+  }),
   SettingsAuth: createNativeStackScreen({
     screen: AccountRouteScreen,
     linking: "settings/auth",
@@ -879,6 +886,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ThreadFileScreen,
       linking: `${THREAD_LINKING_PREFIX}/files/${FILE_PATH_LINK_PARAM}`,
       options: pageRoute(),
+    }),
+    Cards: createNativeStackScreen({
+      screen: CardsScreen,
+      options: modalRoute({ header: "solid" }),
     }),
     ThreadMcpApp: createNativeStackScreen({
       screen: McpAppFullscreenScreen,

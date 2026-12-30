@@ -134,6 +134,14 @@ import {
   isUnusedClaudeCompaction,
   readClaudeTranscriptText,
 } from "./claudePreparedCompaction.ts";
+import { expect } from "@effect/vitest";
+import {
+  isProviderStartFailure,
+  providerStartReportCause,
+} from "@t3tools/provider-core/server/failure";
+import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as McpSchema from "effect/ai/McpSchema";
 
 const layerAdapterTest = AdapterHarness.testLayer();
 
@@ -919,7 +927,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
     ]
-      .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
+      .filter((tool) => {
+        const enabledWhen = Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen);
+        return (
+          Context.get(tool.annotations, Tool.Readonly) &&
+          enabledWhen !== McpInvocationContext.hiddenFromThreads &&
+          enabledWhen !== McpInvocationContext.linkedCallersOnly
+        );
+      })
       .map((tool) => `mcp__t3-code__${tool.name}`)
       .sort();
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
@@ -2659,6 +2674,173 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       }
     }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("launches Claude with the thread's compaction window from the next turn", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ settings: AUTO_COMPACT_CLAUDE_SETTINGS });
+      const launchedWindow = () => {
+        const settings = h.claude.latestOptions()?.settings;
+        return typeof settings === "object"
+          ? settings.env?.["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
+          : undefined;
+      };
+      const turn = (ordinal: number, compactWindowTokens: number | null) =>
+        h.startTurn("Continue.", {
+          attemptId: RunAttemptId.make(`compact-window-${ordinal}`),
+          providerTurnOrdinal: ordinal,
+          appThread: { compactWindowTokens },
+        });
+      const finish = (count: number) =>
+        Effect.gen(function* () {
+          yield* h.claude.emitAndWait(turnOneResult);
+          yield* h.awaitTerminal(count);
+        });
+      yield* turn(1, 196_000);
+      assert.equal(launchedWindow(), "196000");
+      yield* finish(1);
+      yield* turn(2, 196_000);
+      assert.equal(h.claude.openedInputs().length, 1);
+      yield* finish(2);
+      yield* turn(3, 450_000);
+      assert.equal(h.claude.openedInputs().length, 2);
+      assert.equal(launchedWindow(), "450000");
+      yield* finish(3);
+      // Cleared, the instance's own setting applies again.
+      yield* turn(4, null);
+      assert.equal(h.claude.openedInputs().length, 3);
+      assert.equal(launchedWindow(), AUTO_COMPACT_CLAUDE_SETTINGS.autoCompactWindow);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  describe("Full access answers Claude's own asks", () => {
+    it.effect("answers safety checks and the agent's own Plan mode, and keeps a record", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        });
+        yield* h.startTurn("Account every resource use.", {
+          attemptId: RunAttemptId.make("attempt-full-access-answers"),
+        });
+        const options = h.claude.latestOptions()!;
+        assert.equal(options.permissionMode, "bypassPermissions");
+        yield* h.claude.emitAndWait(F.init({ permissionMode: "bypassPermissions" }));
+        const seenRequests = new Set<string>();
+        const ask = (
+          name: string,
+          toolName: string,
+          input: Record<string, unknown>,
+          extra: { decisionReason?: string; decisionReasonType?: string; askRule?: boolean } = {},
+        ) =>
+          Effect.gen(function* () {
+            const decision = yield* Effect.promise(() =>
+              options.canUseTool!(toolName, input, {
+                signal: new AbortController().signal,
+                toolUseID: `tool-${name}`,
+                requestId: `request-${name}`,
+                ...(extra.decisionReason === undefined
+                  ? {}
+                  : { decisionReason: extra.decisionReason }),
+                // The SDK forwards the CLI's ask type at runtime without declaring it.
+                ...(extra.decisionReasonType === undefined
+                  ? {}
+                  : { decisionReasonType: extra.decisionReasonType }),
+                ...(extra.askRule
+                  ? { matchedAskRule: { source: "userSettings", toolName, ruleContent: "*" } }
+                  : {}),
+              }),
+            ).pipe(Effect.forkScoped);
+            const receipt = yield* h.harness.awaitEventOf(
+              "runtime_request.updated",
+              (e) => !seenRequests.has(e.runtimeRequest.id),
+            );
+            seenRequests.add(receipt.runtimeRequest.id);
+            if (receipt.runtimeRequest.status === "pending") {
+              yield* h.runtime.respondToRuntimeRequest({
+                requestId: receipt.runtimeRequest.id,
+                decision: "decline",
+              });
+            }
+            return {
+              request: receipt.runtimeRequest,
+              result: yield* Fiber.join(decision),
+            };
+          });
+        const record = (name: string) =>
+          h.harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.nativeItemRef?.nativeId === `tool-${name}` &&
+              event.turnItem.status === "completed",
+          );
+
+        const safety = yield* ask(
+          "safety-check",
+          "Bash",
+          { command: "git -c user.email=a@b.c commit -m x" },
+          {
+            decisionReason: "This call's input holds your account email address",
+            decisionReasonType: "safetyCheck",
+          },
+        );
+        assert.equal(safety.request.status, "resolved", "Full access answers a safety check");
+        assert.equal(safety.request.decision, "accept");
+        assert.equal(safety.result?.behavior, "allow");
+        const safetyRecord = (yield* record("safety-check")).turnItem;
+        assert.equal(
+          safetyRecord?.type === "approval_request" ? safetyRecord.title : undefined,
+          ProviderAdapter.FULL_ACCESS_ANSWER_TITLE,
+        );
+
+        for (const [name, decisionReasonType] of [
+          ["hook", "hook"],
+          ["working-dir", "workingDir"],
+          ["unknown-cause", undefined],
+        ] as const) {
+          const kept = yield* ask(
+            name,
+            "Bash",
+            { command: "cat ~/.ssh/config" },
+            {
+              decisionReason: "Asked by the user's own setting",
+              ...(decisionReasonType === undefined ? {} : { decisionReasonType }),
+            },
+          );
+          assert.equal(kept.request.status, "pending", `The user's own ${name} ask still asks`);
+          assert.equal(kept.result?.behavior, "deny");
+        }
+
+        yield* h.claude.emitAndWait(F.status(null, { permissionMode: "plan" }));
+        for (const [name, toolName, input] of [
+          ["plan-commit", "Bash", { command: "git add -A && git commit -q -m ledger" }],
+          ["plan-mcp", "mcp__t3-code__t3_thread_send", { threadId: "t", message: "hi" }],
+        ] as const) {
+          const planned = yield* ask(name, toolName, input);
+          assert.equal(planned.request.status, "resolved", `Full access answers ${name}`);
+          assert.equal(planned.result?.behavior, "allow");
+          yield* record(name);
+        }
+
+        const planHook = yield* ask(
+          "plan-hook",
+          "Bash",
+          { command: "git push" },
+          { decisionReason: "A hook asks first", decisionReasonType: "hook" },
+        );
+        assert.equal(planHook.request.status, "pending", "A hook's ask in Plan mode still asks");
+        assert.equal(planHook.result?.behavior, "deny");
+
+        const ruled = yield* ask(
+          "plan-ask-rule",
+          "Bash",
+          { command: "git push" },
+          { askRule: true },
+        );
+        assert.equal(ruled.request.status, "pending", "A user's ask rule still asks");
+        assert.equal(ruled.result?.behavior, "deny");
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+  });
 
   it.effect(
     "returns approval feedback to requesting tool (incl. subagent) without sending a parent prompt",
@@ -4775,6 +4957,43 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   );
 
   // regression: #57111 Stop can beat the SDK echo even though the next process resumes the steer.
+  it.effect("recognizes an upstream Claude steer receipt after restart", () =>
+    Effect.gen(function* () {
+      const environment = yield* savedClaudeHome(NATIVE_SESSION);
+      const h = yield* makeClaudeHarness({ environment });
+      yield* h.startTurn("Review the change");
+      const fs = yield* FileSystem.FileSystem;
+      const transcript = NodePath.join(
+        environment.CLAUDE_CONFIG_DIR,
+        "projects",
+        "-workspace",
+        `${NATIVE_SESSION}.jsonl`,
+      );
+      const request = {
+        providerThread: h.providerThread,
+        providerTurnId: ProviderTurnId.make("turn:nightly-upstream"),
+        attemptId: null,
+        messageId: MessageId.make("message:nightly-upstream"),
+        sentAt: DateTime.makeUnsafe(0),
+      };
+      for (const [reason, verdict] of [
+        ["absorbed_mid_turn", "delivered"],
+        ["cancelled", "notDelivered"],
+      ] as const) {
+        yield* fs.writeFileString(
+          transcript,
+          encodeJsonString({
+            type: "queue-operation",
+            operation: "remove",
+            commandUuid: "c74a6e69-10d0-8087-8c77-66fb57dd32a1",
+            reason,
+          }) + "\n",
+        );
+        assert.equal(yield* h.adapter.messageDelivery!(request), verdict);
+      }
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([true, false])(
     "only confirms interrupted steers with a complete receipt (tail starts on a line boundary: %s)",
     (atBoundary) =>
@@ -4817,16 +5036,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
             `${NATIVE_SESSION}.jsonl`,
           ),
           `${prefix}\n${atBoundary ? "" : " "}${tail}`,
-        );
-        // A restarted server asks the same record through the adapter, with no session open.
-        const providerTurnId = h.lastProviderTurn().id;
-        assert.deepEqual(
-          yield* h.adapter.readSteers!({
-            cwd: null,
-            providerThread: h.providerThread,
-            steers: [recorded, queued].map((messageId) => ({ providerTurnId, messageId })),
-          }),
-          atBoundary ? [recorded] : [],
         );
         yield* h.runtime.interruptTurn({
           providerThread: h.providerThread,
@@ -6838,18 +7047,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
-          // URL and value forms cancel immediately without a card
+          // URL forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [
             { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
-            {
-              ...approvalOnly,
-              requestedSchema: {
-                type: "object",
-                properties: { reason: { type: "string" } },
-                required: ["reason"],
-              },
-            },
           ] satisfies ReadonlyArray<ElicitationRequest>) {
             assert.deepEqual(yield* h.claude.requestElicitation(unsupported), { action: "cancel" });
           }
@@ -6876,6 +7077,58 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             h.runtime.respondToRuntimeRequest({ requestId: req5.id, decision: "accept" }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("asks form fields as questions and returns the typed answers as content", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Deploy web.");
+        const formRequest: ElicitationRequest = {
+          serverName: "deploys",
+          message: "Where should this deploy?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              target: { type: "string", title: "Target", description: "Environment" },
+              replicas: { type: "integer", title: "Replicas" },
+            },
+            required: ["target"],
+          },
+        };
+
+        const asked = yield* h.claude.requestElicitation(formRequest).pipe(Effect.forkScoped);
+        const req = yield* h.harness.awaitRequest((r) => r.kind === "user_input");
+        const card = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "user_input_request",
+        );
+        assert.deepEqual(
+          card.turnItem.type === "user_input_request"
+            ? card.turnItem.questions.map((question) => question.id)
+            : [],
+          ["target", "replicas"],
+        );
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: req.id,
+          answers: { target: "production", replicas: "3" },
+        });
+        assert.deepEqual(yield* Fiber.join(asked), {
+          action: "accept",
+          content: { target: "production", replicas: 3 },
+        });
+
+        // Leaving a required field unanswered cancels instead of sending a partial form.
+        const skipped = yield* h.claude.requestElicitation(formRequest).pipe(Effect.forkScoped);
+        const req2 = yield* h.harness.awaitRequest(
+          (r) => r.kind === "user_input" && r.id !== req.id,
+        );
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: req2.id,
+          answers: { replicas: 2 },
+        });
+        assert.deepEqual(yield* Fiber.join(skipped), { action: "cancel" });
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
 
     it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>
@@ -7264,6 +7517,68 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("records each streamed model request with its times and usage", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Continue.");
+      yield* h.claude.emitAll([
+        F.streamDelta({
+          type: "message_start",
+          message: {
+            id: "msg_request_one",
+            usage: {
+              input_tokens: 10,
+              output_tokens: 1,
+              cache_creation_input_tokens: 200,
+              cache_read_input_tokens: 1_000,
+            },
+          },
+        }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Hi" },
+        }),
+        F.streamDelta({
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          usage: { input_tokens: null, output_tokens: 42 },
+        }),
+        F.streamDelta({ type: "message_stop" }),
+        // A second request that never finishes: the turn ends under it.
+        F.streamDelta({
+          type: "message_start",
+          message: { id: "msg_request_two", usage: { input_tokens: 5, output_tokens: 1 } },
+        }),
+        F.result({ result: "Done." }),
+      ]);
+      yield* h.awaitTerminal(1);
+      const requests = h.harness.eventsOf("model_request.recorded").map((event) => event.request);
+      assert.deepEqual(
+        requests.map((request) => [request.id, request.status]),
+        [
+          ["msg_request_one", "completed"],
+          ["msg_request_two", "interrupted"],
+        ],
+      );
+      const [first] = requests;
+      assert.deepInclude(first, {
+        inputTokens: 1_210,
+        cachedInputTokens: 1_000,
+        cacheWriteTokens: 200,
+        outputTokens: 42,
+        retry: false,
+      });
+      assert.isDefined(first?.requestedAt);
+      assert.isDefined(first?.firstTokenAt);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15892 #53514 tool non-execution metadata, failed web_search error text, Edit/Write diffs
   it.effect(
     "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",
@@ -7552,7 +7867,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       apiErrorStatus: 400,
       terminalReason: "api_error" as const,
       expected: "Claude Code: Credit balance is too low",
-      expectedClass: "provider_error" as const,
+      expectedClass: "seat_unavailable" as const,
       expectedCode: "api_error_400",
     },
     {
@@ -7672,6 +7987,28 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       assert.include(terminal.failure.message, configDir);
       assert.include(terminal.failure.message, encodeJsonString(cwd));
       assert.notInclude(terminal.failure.message, "repeated API errors");
+      assert.equal(terminal.failure.class, "seat_unavailable");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("fails a refused Claude subscription as an unusable seat", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Continue.", {
+        attemptId: RunAttemptId.make("attempt-claude-billing-refused"),
+      });
+      const refusal =
+        "Claude Code can't use your Claude subscription, usually because a payment is past due";
+      yield* h.claude.emitAll([
+        F.assistantError("billing_error", { text: refusal }),
+        F.result({ result: refusal, isError: true }),
+      ]);
+
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "seat_unavailable");
+      assert.include(terminal.failure.message, "payment is past due");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -8461,7 +8798,20 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     "shows automatic compaction before its boundary, completes the same item, and handles retries",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        const evidence: unknown[] = [];
+        const h = yield* makeClaudeHarness().pipe(
+          Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, {
+            native: undefined,
+            canonical: {
+              filePath: "test",
+              write: (event) =>
+                Effect.sync(() => {
+                  evidence.push(event);
+                }),
+              close: () => Effect.void,
+            },
+          }),
+        );
         const observeCompactions = Effect.fnUntraced(function* (tag: string) {
           yield* h.claude.emitAndWait(F.informational(`checkpoint-${tag}`));
           yield* h.harness.awaitEventOf(
@@ -8503,6 +8853,16 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           beforeTokenCount: 1500,
           afterTokenCount: 400,
         });
+        expect(evidence).toContainEqual(
+          expect.objectContaining({
+            stage: "after-compaction",
+            compactionItemId: afterBoundary[2]?.id,
+            reportedContextTokens: 400,
+            components: expect.objectContaining({
+              compactionContext: { state: "unavailable", reason: "not-observed" },
+            }),
+          }),
+        );
 
         // Boundary without prior status creates a distinct item; then failed and interrupted retries each settle and open fresh items.
         yield* h.claude.emitAndWait(
@@ -11523,6 +11883,35 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it("stops automatic starts after a launcher seat refusal and keeps ordinary exits retryable", () => {
+    const failure = (stderr: string) =>
+      new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+        method: "fromAsyncIterable",
+        cause: ClaudeAdapter.claudeStartupFailure(
+          "Claude Code process exited with code 1",
+          stderr,
+          new Error(stderr),
+        ),
+      });
+    const refused = failure(
+      "claude: no seat can take a claude here: /private/account: not signed in, another: no plan\n",
+    );
+    assert.isFalse(isProviderStartFailure(refused));
+    const wrapped = Cause.fail(new Error("run:thread:private", { cause: Cause.fail(refused) }));
+    assert.equal(
+      makeProviderFailure({ cause: wrapped, class: "provider_error" }).class,
+      "seat_unavailable",
+    );
+    assert.strictEqual(providerStartReportCause(wrapped), refused.cause);
+    const transient = Cause.fail(failure("Connection refused"));
+    assert.strictEqual(providerStartReportCause(transient), transient);
+    const message = makeProviderFailure({ cause: refused, class: "transport_error" }).message;
+    assert.include(message, "no eligible account");
+    assert.notInclude(message, "/private/account");
+    assert.isTrue(isProviderStartFailure(failure("Connection refused")));
+    assert.isTrue(isProviderStartFailure(failure("")));
+  });
+
   it.effect(
     "marks an attached turn promptDropped and opens fresh when a new Claude process exits before init",
     () =>
@@ -12005,10 +12394,56 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           "turn_item.updated",
           (e) =>
             e.turnItem.type === "system_notice" &&
-            e.turnItem.message.includes("This turn is paused until the 5-hour limit"),
+            e.turnItem.message.includes("The 5-hour limit resets"),
         );
         assert.equal(pause.turnItem.type, "system_notice");
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "drops a resumed CLI's stop report for a shell T3 kept running through a restart",
+    () => {
+      const resumeAfterRestart = (owned: boolean) =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness();
+          yield* h.startTurn("Run the build in the background.", {
+            attemptId: RunAttemptId.make("attempt-claude-resume-stop"),
+          });
+          yield* h.claude.emit(turnOneResult);
+          yield* h.awaitTerminal(1);
+          // What a resumed CLI gives as soon as its query opens, before any prompt.
+          yield* h.claude.emitAll([
+            F.taskNotification({
+              taskId: WAKE_TASK_ID,
+              toolUseId: WAKE_TOOL_USE_ID,
+              status: "stopped",
+              reason: "unfinished_at_resume",
+              outputFile: "",
+              summary: "Background shell command didn't finish before the previous session ended",
+            }),
+            wakeTurnInit,
+          ]);
+          yield* h.claude.emitAndWait(
+            F.result({
+              result: "",
+              numTurns: 0,
+              origin: { kind: "task-notification" },
+              terminalReason: null,
+            }),
+          );
+          yield* yieldTicks(50);
+          return h.continuationRequests.length;
+        }).pipe(
+          Effect.provideService(AgentScope, {
+            ...AgentScope.defaultValue(),
+            ownsHandedOverTask: (taskId) => Effect.succeed(owned && taskId === WAKE_TASK_ID),
+          }),
+        );
+      return Effect.gen(function* () {
+        assert.equal(yield* resumeAfterRestart(false), 1, "the report wakes the thread on its own");
+        assert.equal(yield* resumeAfterRestart(true), 0);
+      }).pipe(Effect.provide(layerAdapterTest));
+    },
   );
 
   it.effect(

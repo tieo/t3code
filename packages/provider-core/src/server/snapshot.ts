@@ -9,6 +9,8 @@ import type { ProviderMaintenanceCapabilities } from "./maintenance.ts";
 export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
   readonly checkedAt: string;
   readonly authLabel?: string;
+  /** Stable account identity hashed from the credential, so instances sharing one login merge. */
+  readonly credentialFingerprint?: string;
   /** A full reading replaces sparse windows and clears a previous probe failure. */
   readonly complete?: boolean;
   /** The user withdrew usage access: drop every window and ask for access again. */
@@ -27,6 +29,8 @@ export interface ManagedServerProvider {
   /** `fresh` marks a user's refresh, which skips a provider's own limit on how often it reads. */
   readonly refreshUsage?: (options?: {
     readonly fresh?: boolean;
+    /** The refresh follows a change of usage access, not a request to read limits now. */
+    readonly accessChanged?: boolean;
   }) => Effect.Effect<void, ServerSettingsError>;
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /**

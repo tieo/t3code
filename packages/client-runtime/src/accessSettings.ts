@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts/managedPolicy";
 import type { RelayManagedEndpointProviderKind } from "@t3tools/contracts/relay";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import * as Cause from "effect/Cause";
+import { squashCause } from "./errors/index.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -202,7 +202,7 @@ export function createAccessSettingsAtom(input: {
             linkPending: result?._tag === "Initial",
             linkFailure:
               result?._tag === "Failure"
-                ? { error: Cause.squash(result.cause), retrying: result.waiting }
+                ? { error: squashCause(result.cause), retrying: result.waiting }
                 : null,
             relayProviderKind: discovery.get(environmentId)?.environment.endpoint.providerKind,
             connection: tunnelUse(

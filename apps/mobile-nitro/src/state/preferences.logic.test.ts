@@ -10,6 +10,22 @@ import {
 } from "./preferences.logic.ts";
 
 describe("decodePreferences", () => {
+  it("keeps a filter saved as one host, so the list can turn it into hidden hosts", () => {
+    const decoded = decodePreferences(
+      JSON.stringify({ threadListFilters: { environmentId: "env-1", projectKey: null } }),
+    );
+    expect(decoded.threadListFilters).toEqual({ environmentId: "env-1", projectKey: null });
+  });
+
+  it("keeps the hidden projects a filter saved", () => {
+    const decoded = decodePreferences(
+      JSON.stringify({
+        threadListFilters: { environmentId: null, projectKey: null, hiddenProjectKeys: ["p1"] },
+      }),
+    );
+    expect(decoded.threadListFilters.hiddenProjectKeys).toEqual(["p1"]);
+  });
+
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
@@ -62,7 +78,11 @@ describe("decodePreferences", () => {
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
       sidebarThreadGroupTint: true,
-      threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
+      threadListFilters: {
+        environmentId: null,
+        projectKey: "repo:github.com/t3/code",
+        hiddenEnvironmentIds: ["env-2"],
+      },
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
         environmentId: null,
@@ -128,6 +148,7 @@ describe("decodePreferences", () => {
       threadRowLayoutSetAt: "2026-11-30T10:00:00.000Z",
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,
+      threadListMaybeShelfExpanded: true,
       threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],
       threadListToggledGroups: ["group-1", "settled:group-2"],
       threadListSnoozedShelfExpanded: true,

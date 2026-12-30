@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/themePalettes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -221,6 +222,15 @@ export interface HtmlPreview {
   readonly missingImages?: ReadonlyArray<string>;
 }
 
+type PublishInput = HtmlRenderSource & {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly height: number;
+  readonly localImages: boolean;
+  /** A question owns its assets only after dispatch commits the request. */
+  readonly decision?: { readonly scope: Scope.Scope; readonly committed: () => boolean };
+};
+
 export class HtmlRender extends Context.Service<
   HtmlRender,
   {
@@ -230,12 +240,7 @@ export class HtmlRender extends Context.Service<
       localImages: boolean,
     ) => Effect.Effect<string, HtmlRenderPrepareError>;
     readonly publish: (
-      input: HtmlRenderSource & {
-        readonly threadId: ThreadId;
-        readonly title: string;
-        readonly height: number;
-        readonly localImages: boolean;
-      },
+      input: PublishInput,
     ) => Effect.Effect<
       HtmlRenderReference,
       | HtmlRenderFileError
@@ -558,85 +563,11 @@ const MEASURE_FRAGMENT = htmlRenderThemeFragment(
   htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
 );
 
-const make = Effect.gen(function* () {
+/** Reads a page from this host's disk under the folder and content rules every page source follows. */
+const makePageReader = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const config = yield* ServerConfig.ServerConfig;
   const isServerInternalPath = yield* makeIsServerInternalPath;
-  const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
-  const threadViewers = yield* ThreadViewers.ThreadViewers;
-  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const services = yield* Effect.context<
-    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-  >();
-  const browsers = yield* Semaphore.make(MAX_CONCURRENT_BROWSERS);
-  // Keep Chrome sandboxed unless explicitly disabled; root must opt out to run.
-  const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
-  // sudo resets the environment, so the command has to name this server's home.
-  const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
-    "--base-dir",
-    config.baseDir,
-  ]);
-
-  const launching = <A>(
-    executable: string,
-    run: (noSandbox: boolean) => Effect.Effect<A, HeadlessChrome.HtmlRenderBrowserError>,
-  ) =>
-    browsers.withPermits(1)(
-      run(noSandbox).pipe(
-        Effect.catchTags({
-          HtmlRenderBrowserError: (error) =>
-            error.output === undefined
-              ? Effect.fail(error)
-              : PreviewBrowserHost.diagnoseLaunchFailure({
-                  executable,
-                  setupCommand,
-                  output: error.output,
-                }).pipe(
-                  Effect.provideContext(services),
-                  Effect.flatMap((hostError) => Effect.fail(hostError ?? error)),
-                ),
-        }),
-      ),
-    );
-
-  const measure = Effect.fn("HtmlRender.measure")(
-    function* (html: string) {
-      const executable = yield* previewBrowser.installed;
-      if (Option.isNone(executable)) return undefined;
-      const heights: Array<readonly [number, number]> = [];
-      const text = yield* launching(executable.value, (noSandbox) =>
-        HeadlessChrome.measureHtmlRender({
-          executable: executable.value,
-          noSandbox,
-          html,
-          widths: MEASURE_WIDTHS,
-          onHeight: (width, height) => heights.push([width, height]),
-          urlFragment: MEASURE_FRAGMENT,
-        }).pipe(Effect.provideContext(services)),
-      ).pipe(
-        Effect.timeoutOrElse({
-          duration: MEASURE_TIMEOUT,
-          orElse: () => {
-            // All widths can be ready while the optional text reply is still in flight.
-            if (heights.length === MEASURE_WIDTHS.length) return Effect.succeed("");
-            return Effect.fail(
-              new HeadlessChrome.HtmlRenderBrowserError({
-                reason: `measuring took longer than ${MEASURE_TIMEOUT}`,
-              }),
-            );
-          },
-        }),
-      );
-      return { heights: heights.toSorted(([left], [right]) => left - right), text };
-    },
-    Effect.catch((cause) =>
-      Effect.logWarning("Could not measure an HTML render; publishing it without heights.", {
-        cause,
-      }).pipe(Effect.as(undefined)),
-    ),
-  );
-
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
     const [primary, fallback] = filePathCandidatesFor(filePath).filter((candidate) =>
@@ -696,33 +627,142 @@ const make = Effect.gen(function* () {
     );
     return HTML_DOCUMENT_START.test(html) ? html : yield* unreadable;
   });
+  return readPageFile;
+});
+
+/** `localImages`: whether the caller may have local image files read for it. */
+const preparePage = Effect.fn("HtmlRender.preparePage")(function* (
+  html: string,
+  localImages: boolean,
+) {
+  yield* rejectViewportHeight(html);
+  // The bootstrap goes in first so its head scan never runs over inlined image data.
+  const inlined = yield* inlineLocalImages(injectHtmlRenderBootstrap(html), localImages);
+  if (inlined.missing.length > 0) {
+    return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
+  }
+  return inlined.html;
+});
+
+/** Runs one headless Chrome job at a time per permit, naming the setup command when it cannot launch. */
+const makeBrowserLauncher = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const services = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+  >();
+  const browsers = yield* Semaphore.make(MAX_CONCURRENT_BROWSERS);
+  // Keep Chrome sandboxed unless explicitly disabled; root must opt out to run.
+  const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
+  // sudo resets the environment, so the command has to name this server's home.
+  const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
+    "--base-dir",
+    config.baseDir,
+  ]);
+  return <A>(
+    executable: string,
+    run: (noSandbox: boolean) => Effect.Effect<A, HeadlessChrome.HtmlRenderBrowserError>,
+  ) =>
+    browsers.withPermits(1)(
+      run(noSandbox).pipe(
+        Effect.catchTags({
+          HtmlRenderBrowserError: (error) =>
+            error.output === undefined
+              ? Effect.fail(error)
+              : PreviewBrowserHost.diagnoseLaunchFailure({
+                  executable,
+                  setupCommand,
+                  output: error.output,
+                }).pipe(
+                  Effect.provideContext(services),
+                  Effect.flatMap((hostError) => Effect.fail(hostError ?? error)),
+                ),
+        }),
+      ),
+    );
+});
+
+const make = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const config = yield* ServerConfig.ServerConfig;
+  const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
+  const threadViewers = yield* ThreadViewers.ThreadViewers;
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const services = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+  >();
+  const launching = yield* makeBrowserLauncher;
+
+  const measure = Effect.fn("HtmlRender.measure")(
+    function* (html: string) {
+      const executable = yield* previewBrowser.installed;
+      if (Option.isNone(executable)) return undefined;
+      const heights: Array<readonly [number, number]> = [];
+      let phase = "waiting for a browser slot";
+      let timedOut = false;
+      const text = yield* launching(executable.value, (noSandbox) =>
+        Effect.sync(() => {
+          phase = "starting browser";
+        }).pipe(
+          Effect.andThen(
+            HeadlessChrome.measureHtmlRender({
+              executable: executable.value,
+              noSandbox,
+              html,
+              widths: MEASURE_WIDTHS,
+              onHeight: (width, height) => heights.push([width, height]),
+              onPhase: (next) => {
+                phase = next;
+              },
+              urlFragment: MEASURE_FRAGMENT,
+            }).pipe(Effect.provideContext(services)),
+          ),
+        ),
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: MEASURE_TIMEOUT,
+          orElse: () =>
+            Effect.sync(() => {
+              timedOut = true;
+            }).pipe(Effect.as("")),
+        }),
+      );
+      if (timedOut && heights.length === 0) {
+        return yield* new HeadlessChrome.HtmlRenderBrowserError({
+          reason: `measuring took longer than ${MEASURE_TIMEOUT} while ${phase}`,
+        });
+      }
+      // Widths measured before the timeout still fit the frame; dropping them lost the
+      // whole sample set. All widths done means only the optional text read ran out.
+      if (timedOut && heights.length < MEASURE_WIDTHS.length) {
+        yield* Effect.logWarning("HTML render measurement timed out; keeping partial heights.", {
+          phase,
+          measuredWidths: heights.length,
+          requestedWidths: MEASURE_WIDTHS.length,
+        });
+      }
+      return { heights: heights.toSorted(([left], [right]) => left - right), text };
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not measure an HTML render; publishing it without heights.", {
+        cause,
+      }).pipe(Effect.as(undefined)),
+    ),
+  );
+
+  const readPageFile = yield* makePageReader;
 
   const readSource = (input: HtmlRenderSource) =>
     "path" in input ? readPageFile(input.path) : Effect.succeed(input.html);
 
-  // The bootstrap goes in first so its head scan never runs over inlined image data.
   const inline = (html: string, localImages: boolean) =>
     inlineLocalImages(injectHtmlRenderBootstrap(html), localImages).pipe(
       Effect.provideContext(services),
     );
 
-  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string, localImages: boolean) {
-    yield* rejectViewportHeight(html);
-    const inlined = yield* inline(html, localImages);
-    if (inlined.missing.length > 0) {
-      return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
-    }
-    return inlined.html;
-  });
+  const prepare = (html: string, localImages: boolean) =>
+    preparePage(html, localImages).pipe(Effect.provideContext(services));
 
-  const publish = Effect.fn("HtmlRender.publish")(function* (
-    input: HtmlRenderSource & {
-      readonly threadId: ThreadId;
-      readonly title: string;
-      readonly height: number;
-      readonly localImages: boolean;
-    },
-  ) {
+  const publish = Effect.fn("HtmlRender.publish")(function* (input: PublishInput) {
     const source = yield* readSource(input);
     const html = yield* prepare(source, input.localImages);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
@@ -763,6 +803,23 @@ const make = Effect.gen(function* () {
           ...baseReference,
           ...(measured === undefined ? {} : { heights: measured.heights }),
         };
+        const decision = input.decision;
+        if (decision) {
+          return Scope.addFinalizer(
+            decision.scope,
+            Effect.suspend(() =>
+              decision.committed()
+                ? Effect.void
+                : fileSystem
+                    .remove(filePath, { force: true })
+                    .pipe(
+                      Effect.catch((cause) =>
+                        Effect.logWarning("Could not remove unpublished decision visual", cause),
+                      ),
+                    ),
+            ),
+          ).pipe(Effect.as(reference));
+        }
         return mcpSessions
           .recordHtmlRender(
             input.threadId,
@@ -781,7 +838,11 @@ const make = Effect.gen(function* () {
         Effect.all(
           [
             removeAttachmentFiles(fileSystem, filePath).pipe(Effect.ignore),
-            mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
+            input.decision
+              ? Effect.void
+              : mcpSessions
+                  .takeHtmlRender(input.threadId, input, baseReference)
+                  .pipe(Effect.ignore),
           ],
           { discard: true },
         ),

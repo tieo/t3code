@@ -152,6 +152,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadHasUnseenCompletion,
   threadListMinute,
+  threadAttentionMove,
   type ThreadListStatus,
   type ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -182,6 +183,14 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
+import { useSettledThreadPrefetch } from "../../state/threads";
+import { minuteTick } from "@t3tools/client-runtime/clock";
+import {
+  limitedThreadContinuesAt,
+  limitedThreadStatusLabel,
+  limitResetAhead,
+} from "@t3tools/client-runtime/state/thread-status";
+import { useSyncExternalStore } from "react";
 
 interface StatusLabel {
   // Null when the icon and timer carry the status on their own.
@@ -326,6 +335,8 @@ export type ThreadRowStatusValue =
   | {
       readonly kind: "run";
       readonly label: StatusLabel;
+      /** The label already resolved with its values, such as a limited thread's time. */
+      readonly text?: string | null;
       /** When the timer after the label started, or null for no timer. */
       readonly timerStartedAt: string | null;
     };
@@ -387,7 +398,7 @@ export function ThreadRowStatus(props: {
           selected ? selectedThreadRowColors.foregroundClassName : label.className,
         )}
       >
-        {label.label === null ? null : m(label.label)}
+        {value.text ?? (label.label === null ? null : m(label.label))}
         {value.timerStartedAt === null ? null : (
           <ThreadListDuration
             environmentId={props.environmentId}
@@ -504,6 +515,19 @@ const SHELF_COPY = {
     collapse: msg("Collapses the working threads."),
     expand: msg("Expands the working threads."),
   },
+  maybe: {
+    label: msg({ context: "thread list section" })`Maybe`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} thread in Maybe`,
+          other: part`${{ count }} threads in Maybe`,
+        },
+      )}`,
+    collapse: msg("Collapses the threads in Maybe."),
+    expand: msg("Expands the threads in Maybe."),
+  },
   snoozed: {
     label: msg({ context: "thread list section" })`Snoozed`,
     count: ({ count }: { count: number }) =>
@@ -577,6 +601,12 @@ export const ThreadListWorkingShelfHeader = memo(function ThreadListWorkingShelf
   props: ThreadListShelfHeaderProps,
 ) {
   return <ThreadListShelfHeader {...props} kind="working" />;
+});
+
+export const ThreadListMaybeShelfHeader = memo(function ThreadListMaybeShelfHeader(
+  props: ThreadListShelfHeaderProps,
+) {
+  return <ThreadListShelfHeader {...props} kind="maybe" />;
 });
 
 export const ThreadListSnoozedShelfHeader = memo(function ThreadListSnoozedShelfHeader(
@@ -1630,6 +1660,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const rawStatus = resolveThreadListStatus(thread);
   const status = resolveThreadListRowStatus(thread);
+  // A finished thread's row loads its detail in the background, so opening it does
+  // not wait on the host. Running threads are left to subscription on open.
+  useSettledThreadPrefetch(
+    { environmentId: thread.environmentId, threadId: thread.id },
+    !props.preview &&
+      !selected &&
+      !selectionMode &&
+      (status === "ready" || status === "failed" || status === "limited"),
+  );
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
@@ -1641,9 +1680,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
+  const limitResetAt = status === "limited" ? limitedThreadContinuesAt(thread) : null;
+  // Subscribing to the boolean re-renders a row once when its reset passes, not every minute.
+  const showsLimitReset = useSyncExternalStore(minuteTick.subscribe, () =>
+    limitResetAhead(limitResetAt, Date.parse(`${minuteTick.getSnapshot()}:00.000Z`)),
+  );
   const statusLabel = statusEntry && {
     ...statusEntry,
-    label: statusEntry.label === null ? null : m(statusEntry.label),
+    label:
+      status === "limited"
+        ? limitedThreadStatusLabel({
+            resetAheadAt: showsLimitReset ? limitResetAt : null,
+            resolve: m,
+          })
+        : statusEntry.label === null
+          ? null
+          : m(statusEntry.label),
   };
   const recede = shouldRecedeThreadListRow({
     status,
@@ -1700,6 +1752,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const moveAttention = useAtomCommand(threadEnvironment.updateMetadata);
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const handleAcknowledgeWoke = useCallback(() => {
     if (selectionMode) {
@@ -1825,7 +1878,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       snoozeSecondary === "snooze" && sharedSnoozePresets
         ? sharedSnoozePresets
         : resolveThreadListSnoozePresets(
-            { secondary: snoozeSecondary, now: snoozeMinute, presets: snoozePresetSettings },
+            {
+              secondary: snoozeSecondary === "snooze" ? "snooze" : null,
+              now: snoozeMinute,
+              presets: snoozePresetSettings,
+            },
             m,
           ),
     [m, sharedSnoozePresets, snoozeMinute, snoozePresetSettings, snoozeSecondary],
@@ -1952,8 +2009,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ];
   }, [gt, props.canGroupThreads, props.threadGroups, thread.group]);
   const canMarkUnread = canMarkThreadUnread(thread);
+  const attentionTarget = threadAttentionMove(thread)?.to;
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
+      ...(attentionTarget
+        ? [
+            {
+              id: "move-attention",
+              title: attentionTarget === "maybe" ? gt`Move to Maybe` : gt`Move to main list`,
+              image: "list.bullet",
+            },
+          ]
+        : []),
       ...(canMarkUnread
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
@@ -1965,7 +2032,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         m,
       ),
     ],
-    [canMarkUnread, gt, m, props.titleRegenerationSupported, isRegeneratingTitle],
+    [attentionTarget, canMarkUnread, gt, m, props.titleRegenerationSupported, isRegeneratingTitle],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
@@ -2053,7 +2120,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       return layoutThreadListRowMenuActions(
         {
           ...shared,
-          direct: [localized(SNOOZED_MENU_ACTIONS[0]!), ...quickTail],
+          direct: [
+            localized(SNOOZED_MENU_ACTIONS[0]!),
+            ...(props.settlementSupported ? [localized(CARD_MENU_ACTIONS[0]!)] : []),
+            ...quickTail,
+          ],
           organize: organizeBase,
           trailing: trailingWithArchive,
           destructive: [localized(SNOOZED_MENU_ACTIONS[1]!)],
@@ -2165,6 +2236,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
+      if (nativeEvent.event === "move-attention") {
+        const attentionMove = threadAttentionMove(thread);
+        if (attentionMove)
+          void moveAttention({
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, attentionMove },
+          });
+      }
       if (nativeEvent.event === "mark-unread") {
         void markThreadUnread({
           environmentId: thread.environmentId,
@@ -2254,6 +2333,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnsettle,
       handleUnsnooze,
       markThreadUnread,
+      moveAttention,
       setCustomSnoozeOpen,
       snoozePresets,
       props.snoozePresets,
@@ -2319,7 +2399,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           // A screen reader gets here without the touch that brings the row's snooze times up to date.
           const presets = resolveThreadListSnoozePresets(
             {
-              secondary: snoozeSecondary,
+              secondary: snoozeSecondary === "snooze" ? "snooze" : null,
               now: threadListMinute(new Date().toISOString()),
               presets: snoozePresetSettings,
             },
@@ -2333,6 +2413,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             })),
           );
         },
+      };
+    }
+    if (id === "settle") {
+      return {
+        label: gt({ context: "verb, thread action" })`Settle`,
+        icon: "checkmark" as const,
+        accessibilityLabel: gt`Settle ${{ title: thread.title }}`,
+        onPress: handleSettle,
       };
     }
     const [label, icon] =
@@ -2442,6 +2530,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       value={{
         kind: "run",
         label: statusEntry,
+        text: statusLabel?.label ?? null,
         timerStartedAt:
           status === "preparing" || status === "working"
             ? resolveThreadWorkingStartedAt(thread)
@@ -3197,6 +3286,7 @@ export function threadRowItemNode(
             size={14}
             displayName={agents.instance.displayName}
             accentColor={agents.instance.accentColor}
+            badgeIcon={agents.instance.badgeIcon}
             showBadge={agents.instance.showBadge}
             surfaceColor={tone.providerSurfaceColor}
           />

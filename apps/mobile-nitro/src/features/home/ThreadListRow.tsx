@@ -30,6 +30,7 @@ import {
   type ThreadSwipePreferences,
   threadHasUnseenCompletion,
   threadListMinute,
+  threadAttentionMove,
   threadListRowsAreEqual,
   type ThreadListMenuAction,
   type ThreadListMenuGroup,
@@ -48,7 +49,12 @@ import {
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import {
+  limitedThreadContinuesAt,
+  limitedThreadStatusLabel,
+  limitResetAhead,
+  shouldRecedeThreadListRow,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
@@ -80,7 +86,11 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
-import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import {
+  environmentThreadShells,
+  useSettledThreadPrefetch,
+  warmThread,
+} from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -568,7 +578,10 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
 }
 
 type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
-  Pick<EnvironmentThreadShell, "goal" | "runtime" | "titleRegeneration">;
+  Pick<
+    EnvironmentThreadShell,
+    "goal" | "runtime" | "titleRegeneration" | "latestRun" | "limitContinuation"
+  >;
 
 /** What a card shows of its thread's state; the list row and the Thread rows preview share it. */
 function threadCardStatus(
@@ -595,6 +608,8 @@ function threadCardStatus(
         ? GOAL_STATUS
         : // A completion read from rows that are still checking in can be old news.
           (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
+    /** When a limited thread can continue next; the row reads the clock when it draws. */
+    limitedAt: status === "limited" ? limitedThreadContinuesAt(thread) : null,
     /** When the timer after the label started, or null for no timer. */
     timerStartedAt: !busy
       ? null
@@ -614,6 +629,18 @@ function threadCardStatus(
     // Busy rows already fade, and rows that ask for something stay clear.
     syncDimmed: syncing && status === "ready",
   };
+}
+
+function cardStatusLabel(
+  card: Pick<ReturnType<typeof threadCardStatus>, "entry" | "limitedAt">,
+  m: MessageResolver,
+) {
+  if (card.limitedAt !== null)
+    return limitedThreadStatusLabel({
+      resetAheadAt: limitResetAhead(card.limitedAt, Date.now()) ? card.limitedAt : null,
+      resolve: m,
+    });
+  return card.entry === undefined ? "" : m(card.entry.label);
 }
 
 function Duration(props: {
@@ -911,7 +938,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             >
               {card.showsWoke
                 ? m(msg({ context: "thread came back from snooze" })`Woke`)
-                : m(card.entry!.label)}
+                : cardStatusLabel(card, m)}
             </Text>
             {card.showsTimer ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
@@ -1003,7 +1030,7 @@ function renderStatusControl(input: {
           ? m(msg({ context: "thread came back from snooze" })`Woke`)
           : card.entry === undefined
             ? input.timeLabel
-            : m(card.entry.label)}
+            : cardStatusLabel(card, m)}
       </Text>
       {card.showsTimer ? (
         <View layout={MARGIN_LEFT_4_LAYOUT}>
@@ -1197,6 +1224,7 @@ function defaultThreadCard(
               iconUrl={provider.iconUrl}
               displayName={provider.instance.displayName}
               accentColor={provider.instance.accentColor}
+              badgeIcon={provider.instance.badgeIcon}
               showBadge={provider.instance.showBadge}
               opacity={fadeOpacity}
             />
@@ -1389,6 +1417,9 @@ function ThreadListRowView(props: ThreadRowData) {
         return;
       case "regenerate-title":
         void Actions.regenerateThreadTitle(thread);
+        return;
+      case "move-attention":
+        Actions.moveThreadAttention(thread);
         return;
       case "mark-unread":
         Actions.markThreadUnread(thread);
@@ -1585,6 +1616,14 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
+  // A finished thread's row loads its detail in the background, so opening it does
+  // not wait on the host. Running threads are left to subscription on open.
+  const rowStatus = resolveThreadListRowStatus(thread);
+  useSettledThreadPrefetch(
+    { environmentId: thread.environmentId, threadId: thread.id },
+    !context.selectionMode &&
+      (rowStatus === "ready" || rowStatus === "failed" || rowStatus === "limited"),
+  );
   const projectTitle = project?.title ?? "";
   const openThread = () => {
     rememberActiveThreadSearch();
@@ -2081,7 +2120,18 @@ function threadRowMenu(input: {
         },
       ]
     : [];
+  const attentionTarget = threadAttentionMove(thread)?.to;
   const secondaryMeta: RowMenuAction[] = [
+    ...(attentionTarget
+      ? [
+          {
+            id: "move-attention",
+            title:
+              attentionTarget === "maybe" ? m(msg("Move to Maybe")) : m(msg("Move to main list")),
+            image: "list.bullet",
+          },
+        ]
+      : []),
     ...(canMarkThreadUnread(thread)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
       : []),
@@ -2197,7 +2247,19 @@ function threadRowMenu(input: {
   if (input.snoozed) {
     return layout({
       ...shared,
-      direct: [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }, ...quickTail],
+      direct: [
+        { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" },
+        ...(context.settlementSupported
+          ? [
+              {
+                id: "settle",
+                title: m(msg({ context: "verb, thread action" })`Settle`),
+                image: "checkmark",
+              } satisfies RowMenuAction,
+            ]
+          : []),
+        ...quickTail,
+      ],
       organize: organizeBase,
       trailing: trailingWithArchive,
     });

@@ -205,6 +205,23 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
+  it.effect("discards thread cache records written before card-body retention", () =>
+    Effect.gen(function* () {
+      const projection = projectionWith(3);
+      for (const [format, staleVersion] of [
+        ["compact", 8],
+        ["full", 7],
+      ] as const) {
+        const encode = makeStoredThreadSnapshotEncoder({ format });
+        const raw = Option.getOrThrow(yield* encode(stored(projection)));
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        parsed.schemaVersion = staleVersion;
+        const decoded = yield* decodeStoredThreadSnapshot(JSON.stringify(parsed)).pipe(Effect.exit);
+        expect(decoded._tag).toBe("Failure");
+      }
+    }),
+  );
+
   it.effect("a cleared save no longer writes and does not drop the save that replaced it", () =>
     Effect.gen(function* () {
       const order = makeThreadCacheWriteOrder();
@@ -319,12 +336,14 @@ describe("cooperative thread cache encoding", () => {
         );
         const record = JSON.parse(payload) as { schemaVersion: number };
         expect(preDeferredTurnVersions).not.toContain(record.schemaVersion);
-        // Their records hold no deferred-turn folds, so this client still reads them.
+        // Records from before card-body retention are discarded, not read: their bounded
+        // snapshots can omit unanswered prompts that replay never resends.
         const legacy = JSON.stringify({
           ...record,
           schemaVersion: format === "full" ? 5 : 6,
         });
-        expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
+        const decoded = yield* decodeStoredThreadSnapshot(legacy).pipe(Effect.exit);
+        expect(decoded._tag).toBe("Failure");
       }
     }),
   );

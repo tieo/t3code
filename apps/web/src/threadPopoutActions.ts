@@ -6,6 +6,7 @@ import { toastManager } from "./components/ui/toast";
 import { useOwnerWindow } from "./lib/ownerWindow";
 import { closeThreadPopout, openThreadPopout, useThreadPopoutStore } from "./threadPopoutStore";
 import { buildThreadRouteParams } from "./threadRoutes";
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 
 /** Opens the thread in its own window. A failure leaves the thread where it is and says so. */
 export function popOutThread(threadRef: ScopedThreadRef, m: M): void {
@@ -13,7 +14,9 @@ export function popOutThread(threadRef: ScopedThreadRef, m: M): void {
     toastManager.add({
       type: "error",
       title: m(msg("Could not open the thread window")),
-      ...(error instanceof Error ? { description: error.message } : {}),
+      ...(error instanceof Error && !isEffectInterruptError(error)
+        ? { description: error.message }
+        : {}),
     });
   };
   void openThreadPopout(threadRef, () => import("./components/threadPopoutChat")).then((opened) => {

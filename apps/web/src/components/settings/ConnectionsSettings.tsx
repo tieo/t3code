@@ -35,7 +35,6 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import * as Cause from "effect/Cause";
 
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -157,6 +156,7 @@ import {
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -540,7 +540,7 @@ function ConnectionsSettingsContent({
     } catch (error) {
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Failed to update network exposure.`;
       setPendingDesktopServerExposureMode(null);
       setDesktopServerExposureMutationError(message);
@@ -580,10 +580,10 @@ function ConnectionsSettingsContent({
       setPendingTailscaleServeSetup(null);
     });
     if (settled._tag === "Failure") {
-      const error = Cause.squash(settled.cause);
+      const error = squashCause(settled.cause);
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Failed to configure Tailscale HTTPS.`;
       setDesktopServerExposureMutationError(message);
       toastManager.add(
@@ -622,10 +622,10 @@ function ConnectionsSettingsContent({
       setDisableTailscaleServeDialogOpen(false);
     });
     if (settled._tag === "Failure") {
-      const error = Cause.squash(settled.cause);
+      const error = squashCause(settled.cause);
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Failed to disable Tailscale HTTPS.`;
       setDesktopServerExposureMutationError(message);
       toastManager.add(
@@ -650,7 +650,7 @@ function ConnectionsSettingsContent({
       const error = squashAtomCommandFailure(result);
       const message =
         error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : enabled
             ? gt`Failed to switch the backend on.`
             : gt`Failed to switch the backend off.`;
@@ -675,7 +675,7 @@ function ConnectionsSettingsContent({
       const error = squashAtomCommandFailure(result);
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Failed to remove backend.`;
       setSavedBackendError(message);
       toastManager.add(
@@ -789,10 +789,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     if (settled._tag === "Success") {
       setDesktopWslState(settled.value);
     } else {
-      const error = Cause.squash(settled.cause);
+      const error = squashCause(settled.cause);
       const message =
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`Failed to update WSL backend.`;
       setDesktopWslMutationError(message);
       toastManager.add(

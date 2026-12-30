@@ -19,6 +19,7 @@
     "./server/instanceEnvironment": "./src/server/instanceEnvironment.ts",
     "./server/instanceIdentity": "./src/server/instanceIdentity.ts",
     "./server/lazyAdapter": "./src/server/lazyAdapter.ts",
+    "./server/localStorage": "./src/server/localStorage.ts",
     "./server/maintenance": "./src/server/maintenance.ts",
     "./server/maintenanceResolver": "./src/server/maintenanceResolver.ts",
     "./server/managedProvider": "./src/server/managedProvider.ts",
@@ -40,6 +41,8 @@
     "./server/randomUuid": "./src/server/randomUuid.ts",
     "./server/runtimeInstructions": "./src/server/runtimeInstructions.ts",
     "./server/selectionTransition": "./src/server/selectionTransition.ts",
+    "./server/sessionImport": "./src/server/sessionImport.ts",
+    "./server/sharedSkills": "./src/server/sharedSkills.ts",
     "./server/snapshot": "./src/server/snapshot.ts",
     "./server/snapshotProbe": "./src/server/snapshotProbe.ts",
     "./server/snapshotSettings": "./src/server/snapshotSettings.ts",
@@ -48,10 +51,39 @@
     "./server/textGenerationOperations": "./src/server/textGenerationOperations.ts",
     "./server/textGenerationPolicy": "./src/server/textGenerationPolicy.ts",
     "./server/textGenerationPrompts": "./src/server/textGenerationPrompts.ts",
+    "./server/textGenerationSession": "./src/server/textGenerationSession.ts",
     "./server/textGenerationUtils": "./src/server/textGenerationUtils.ts",
     "./server/threadTitleContext": "./src/server/threadTitleContext.ts",
     "./server/usage": "./src/server/usage.ts",
-    "./server/usageLimits": "./src/server/usageLimits.ts"
+    "./server/usageLimits": "./src/server/usageLimits.ts",
+    "./server/defaultReasoningLevel": {
+      "types": "./src/server/defaultReasoningLevel.ts",
+      "import": "./src/server/defaultReasoningLevel.ts"
+    },
+    "./server/ToolCallPolicy": {
+      "types": "./src/server/ToolCallPolicy.ts",
+      "import": "./src/server/ToolCallPolicy.ts"
+    },
+    "./server/historyTail": {
+      "types": "./src/server/historyTail.ts",
+      "import": "./src/server/historyTail.ts"
+    },
+    "./server/contextPrefixEvidence": {
+      "types": "./src/server/contextPrefixEvidence.ts",
+      "import": "./src/server/contextPrefixEvidence.ts"
+    },
+    "./server/hookText": {
+      "types": "./src/server/hookText.ts",
+      "import": "./src/server/hookText.ts"
+    },
+    "./server/reasoningDispatch": {
+      "types": "./src/server/reasoningDispatch.ts",
+      "import": "./src/server/reasoningDispatch.ts"
+    },
+    "./server/userInstructions": {
+      "types": "./src/server/userInstructions.ts",
+      "import": "./src/server/userInstructions.ts"
+    }
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",

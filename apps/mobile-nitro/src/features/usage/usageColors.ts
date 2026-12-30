@@ -15,6 +15,8 @@ export function useProviderColors(): Record<UsageProviderKind, string> {
     pi: "#4d9f8a",
     githubCopilot: "#be62bb",
     muse: "#0866ff",
+    fx: dark ? "#a1a1aa" : "#52525b",
+    kiro: "#b45309",
   };
 }
 

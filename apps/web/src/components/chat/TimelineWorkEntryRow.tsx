@@ -1,3 +1,4 @@
+import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
@@ -834,6 +835,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             ) : null}
             {mcpSignIn}
           </p>
+          {item?.type === "system_notice" &&
+          workEntry.detail &&
+          workEntry.detail !== previewText ? (
+            <p className="min-w-0 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+              {workEntry.detail}
+            </p>
+          ) : null}
         </div>
       }
       beside={
@@ -995,7 +1003,7 @@ function QuestionAnswerHistory({
   hidden: boolean;
   revealRef: ReturnType<typeof findRevealRef>;
 }) {
-  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { activeThreadEnvironmentId, threadRef, markdownCwd } = use(TimelineRowCtx);
   const { entries } = getQuestionAnswerHistory(answer, questions, useMessages());
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
@@ -1019,6 +1027,23 @@ function QuestionAnswerHistory({
               <p className="whitespace-pre-wrap text-sm text-muted-foreground">
                 {answer.questionTextById[entry.id]}
               </p>
+            ) : null}
+            {entry.decision ? (
+              <ChatMarkdown
+                text={entry.decision.context}
+                cwd={markdownCwd}
+                threadRef={threadRef ?? undefined}
+                lineBreaks
+                className="wrap-anywhere text-sm text-muted-foreground"
+              />
+            ) : null}
+            {!hidden && entry.decision?.htmlRender ? (
+              <HtmlRenderFrame
+                key={entry.decision.htmlRender.attachmentId}
+                environmentId={activeThreadEnvironmentId}
+                threadRef={threadRef ?? undefined}
+                htmlRender={entry.decision.htmlRender}
+              />
             ) : null}
             {entry.text ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>

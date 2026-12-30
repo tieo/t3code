@@ -356,7 +356,7 @@ describe("resolveSubagentStopTarget", () => {
     expect(resolveSubagentStopTarget({ ...native, runId: null })).toBeNull();
     expect(resolveSubagentStopTarget({ ...native, status: "completed" })).toBeNull();
     expect(
-      resolveSubagentStopTarget({ ...native, driver: ProviderDriverKind.make("codex") }),
+      resolveSubagentStopTarget({ ...native, driver: ProviderDriverKind.make("antigravity") }),
     ).toBeNull();
   });
 

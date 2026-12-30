@@ -1,3 +1,7 @@
+// provider-specific: claudeHomes supplies only Claude's transcript layout; all other drivers resolve rules through the generic BUILT_IN_DRIVERS globalRules lookup
+import { BUILT_IN_DRIVERS } from "./provider/builtInDrivers.ts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import * as ThreadPull from "./peer/handoff/ThreadPull.ts";
 import {
   AcpRegistryOperationError,
   type AcpRegistryDisableProviderInput,
@@ -6,11 +10,15 @@ import {
 } from "@t3tools/contracts/acpRegistry";
 import { AgentToolsListError } from "@t3tools/contracts/agentTools";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import { clientPersonalSettingsOf } from "@t3tools/contracts/personalSettings";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts/assets";
+import * as LinkerInbound from "./peer/LinkerInbound.ts";
+import * as PeerEnvironmentForward from "./peer/PeerEnvironmentForward.ts";
 import {
   authScopeResponse,
   AuthAccessStreamError,
@@ -18,9 +26,11 @@ import {
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  AuthDiagnosticsReadScope,
   EnvironmentAuthorizationError,
   type AuthAccessStreamEvent,
   type AuthEnvironmentScope,
+  sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -32,7 +42,7 @@ import {
   ClientWebDeployment,
   RpcClientId,
   ThreadId,
-  type MessageId,
+  MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
@@ -92,7 +102,7 @@ import {
   ProjectMutationError,
 } from "@t3tools/contracts/project";
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
@@ -216,6 +226,7 @@ import {
   planShellResume,
   resumeIdentityRoots,
   shellStreamItemsFromResumeSnapshot,
+  makeShellRowFingerprints,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
@@ -234,6 +245,7 @@ import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
   isThreadReplayRawPayloadSafe,
+  withThreadRequestAck,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
   withLiveTextDeltas,
@@ -278,6 +290,8 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { PersonalSettingsSync } from "./personalSettings/PersonalSettingsSync.ts";
+import * as PersonalSettings from "./personalSettings/PersonalSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
@@ -290,6 +304,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
+import { issueLinkedViewUrl } from "./views/LinkedViews.ts";
 import {
   attachmentRelativePath,
   chatAttachmentStableKey,
@@ -340,6 +355,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import { readRequestTiming } from "./usage/RequestTiming.ts";
 import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -354,6 +370,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
+import * as WebPush from "./webPush/WebPush.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
@@ -381,7 +398,10 @@ import {
   withUsageLimitsCommands,
 } from "@t3tools/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
+import { makeSessionEditorTabs } from "./sessionEditor/SessionEditorTabs.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
+import * as SessionEditor from "./sessionEditor/SessionEditor.ts";
+import * as SessionEditorPending from "./sessionEditor/SessionEditorPending.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
@@ -1744,8 +1764,19 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
         ),
       );
+      const redactedThrough = yield* applicationEvents.redactedThroughSequence.pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestrationV2GetThreadProjectionError({
+              threadId: input.threadId,
+              message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
+              cause,
+            }),
+        ),
+      );
       // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
       if (
+        (redactedThrough > 0 && input.afterSequence <= redactedThrough) ||
         input.afterSequence > highWater ||
         (input.afterSequence < highWater && input.afterSequence < prunedThrough)
       ) {
@@ -1853,8 +1884,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
-    const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
-      shouldPublishShellApplicationEvent(stored, subagentThreadIds);
+    const shellRowFingerprints = makeShellRowFingerprints();
+    const filterShellEvents = (stored: ApplicationStoredEvent) =>
+      shouldPublishShellApplicationEvent(stored, subagentThreadIds, shellRowFingerprints);
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1889,6 +1921,8 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
+      // Records updated between earlier events and this snapshot were never seen.
+      shellRowFingerprints.clear();
       const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
       return {
         snapshot: {
@@ -1991,7 +2025,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           applicationEvents.streamProjectedApplicationEvents({
             afterSequence,
             project: projectLiveShellEvent,
-            filter: filterSubagentTranscript,
+            filter: filterShellEvents,
           }),
         ),
       );
@@ -2103,6 +2137,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                 enrichment: enrichmentRefreshes,
               });
             });
+      const redactedThrough = yield* applicationEvents.redactedThroughSequence;
+      if (redactedThrough > 0 && input.afterSequence <= redactedThrough) {
+        return yield* fromSnapshot;
+      }
       const resume = yield* planShellResume(
         applicationEvents,
         input.afterSequence,
@@ -2140,7 +2178,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               // resubscribe. The live tail resumes from highWater regardless.
               skipUnknownEventTypes: true,
             })
-            .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
+            .pipe(Stream.filter(filterShellEvents), Stream.runCollect);
           if (input.afterSequence < (yield* applicationEvents.prunedThroughSequence)) {
             yield* Fiber.interrupt(projectMetadata);
             return yield* fromSnapshot;
@@ -2477,6 +2515,21 @@ export const layerServerConfigWsRpc = (options: {
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
             ...telemetryObservability(yield* analytics.status),
+            ...(config.errorReporting !== undefined &&
+            config.errorReporting.clientDsn !== "" &&
+            // Legacy sessions hold the orchestration-read parent the diagnostics scope legacy-grants from.
+            sessionGrantsScope(
+              { authenticated: true, scopes: currentSession.scopes },
+              AuthDiagnosticsReadScope,
+            )
+              ? {
+                  errorReporting: {
+                    dsn: config.errorReporting.clientDsn,
+                    sampleRate: config.errorReporting.sampleRate,
+                    environment: config.errorReporting.environment,
+                  },
+                }
+              : {}),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -3238,13 +3291,15 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
       },
       [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
         Stream.unwrap(subscribeOrchestrationV2Shell(input)),
-      [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
-        Stream.unwrap(
+      [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) => {
+        const answer = Stream.unwrap(
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadViewers.view(input.threadId)),
             Effect.andThen(subscribeOrchestrationV2Thread(input, providers.preloadAdapter)),
           ),
-        ),
+        );
+        return input.acceptRequestAck === true ? withThreadRequestAck(answer) : answer;
+      },
       [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
         Stream.unwrap(
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -3529,6 +3584,8 @@ const layerWsRpc = (
           yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
         const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
+        const sessionEditor = yield* SessionEditor.SessionEditor;
+        const sessionEditorPending = yield* SessionEditorPending.SessionEditorPending;
         const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
@@ -3554,10 +3611,62 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const personalSettings = yield* PersonalSettings.PersonalSettings;
+        const sync = yield* PersonalSettingsSync;
+        const hostEnvironment = yield* HostProcess.Environment;
+        const hostHome = yield* HostProcess.HomeDirectory;
+        const sessionEditorTabs = yield* makeSessionEditorTabs({
+          stateDir: config.stateDir,
+          userHome: hostHome,
+          workspaceRoot: (threadId) =>
+            threadWorkspaceRoot(threadId).pipe(
+              Effect.provideService(
+                ThreadManagementService.ThreadManagementService,
+                threadManagement,
+              ),
+              Effect.provideService(ProjectService.ProjectService, projectService),
+            ),
+          globalRules: Effect.fn("SessionEditorTabs.globalRules")(
+            function* (driver: string, instanceId: string) {
+              const definition = BUILT_IN_DRIVERS.find(({ driverKind }) => driverKind === driver);
+              if (!definition?.globalRules) return [];
+              const settings = yield* serverSettings.getSettings;
+              const instance = settings.providerInstances[ProviderInstanceId.make(instanceId)];
+              const environment = yield* mergeProviderInstanceEnvironment(
+                instance?.environment,
+                hostEnvironment,
+              );
+              return definition.globalRules(instance?.config, environment);
+            },
+            Effect.orElseSucceed(() => []),
+          ),
+          claudeHomes: (instanceId) =>
+            serverSettings.getSettings.pipe(
+              Effect.map((settings) => {
+                const instance = settings.providerInstances[ProviderInstanceId.make(instanceId)];
+                const environment = instance?.environment?.findLast(
+                  (variable) => variable.name === "CLAUDE_CONFIG_DIR",
+                )?.value;
+                const configured = (instance?.config as { homePath?: unknown } | undefined)
+                  ?.homePath;
+                const homes = [
+                  typeof configured === "string" ? configured : "",
+                  typeof environment === "string" ? environment : "",
+                  hostEnvironment.CLAUDE_CONFIG_DIR ?? "",
+                  `${hostHome}/.claude`,
+                ];
+                return homes.filter((home) => home.trim() !== "");
+              }),
+              Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+            ),
+        });
         const peerLinks = yield* PeerLinks.PeerLinks;
+        const linkerInbound = yield* LinkerInbound.LinkerInbound;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
         const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
+        const peerEnvironmentForward = yield* PeerEnvironmentForward.PeerEnvironmentForward;
+        const threadPull = yield* ThreadPull.ThreadPull;
         const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -3571,6 +3680,7 @@ const layerWsRpc = (
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
         const secretCheck = yield* SecretCheck.SecretCheck;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
+        const webPush = yield* WebPush.WebPush;
         const textGenerators = yield* TextGenerators.TextGenerators;
         const sourceControlRepositories =
           yield* SourceControlRepositoryService.SourceControlRepositoryService;
@@ -4394,6 +4504,12 @@ const layerWsRpc = (
           [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
           [WS_METHODS.peerLinksList]: (_input) =>
             peerLinks.list.pipe(Effect.map((links) => ({ links }))),
+          [WS_METHODS.peerLinksInbound]: (_input) =>
+            linkerInbound.states.pipe(Effect.map((links) => ({ links }))),
+          [WS_METHODS.peerLinksSetInbound]: (input) =>
+            linkerInbound
+              .set(input)
+              .pipe(Effect.flatMap(() => linkerInbound.stateOf(input.environmentId))),
           [WS_METHODS.peerLinksNames]: (_input) =>
             peerLinks.names.pipe(Effect.map((links) => ({ links }))),
           [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),
@@ -4411,11 +4527,29 @@ const layerWsRpc = (
             peerClientPairing.request(input, currentSession),
           [WS_METHODS.peerLinksPairLink]: (input) =>
             peerClientPairing.requestForLink(input, currentSession),
+          [WS_METHODS.peerLinksPairForward]: (input) =>
+            peerEnvironmentForward.pairClient(input, currentSession),
+          [WS_METHODS.peerLinksSubscribeForwards]: (_input) =>
+            peerEnvironmentForward
+              .forwards(currentSession.scopes)
+              .pipe(Stream.map((forwards) => ({ forwards }))),
           [WS_METHODS.peerLinksAnswerRequest]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(peerLinkRequests.answer(input)),
             ),
-          [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+          [WS_METHODS.toolsAgentMcpServers]: () =>
+            projectService.listShells().pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Could not read projects for agent MCP discovery.", {
+                  error,
+                }).pipe(Effect.as([])),
+              ),
+              Effect.flatMap((projects) =>
+                agentMcpServers.list([
+                  ...new Set(projects.map((project) => project.workspaceRoot)),
+                ]),
+              ),
+            ),
           [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
             const thread =
               input.threadId === undefined
@@ -4468,6 +4602,7 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
               Effect.andThen(threadHandoff.options(threadId)),
             ),
+          [WS_METHODS.threadHandoffPull]: (input) => threadPull.pull(input),
           [WS_METHODS.threadHandoffStart]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadHandoff.start(input)),
@@ -4482,21 +4617,51 @@ const layerWsRpc = (
               Effect.andThen(threadHandoff.cancel(input)),
               Effect.as({}),
             ),
+          [WS_METHODS.serverGetPersonalSettings]: Effect.fn("Ws.getPersonalSettings")(function* () {
+            const document = clientPersonalSettingsOf(yield* personalSettings.document);
+            const links = (yield* sync.status).map(
+              ({ environmentId, label, lastSyncedAt, problem }) => ({
+                environmentId,
+                label,
+                lastSyncedAt: lastSyncedAt === null ? null : DateTime.formatIso(lastSyncedAt),
+                problem,
+              }),
+            );
+            return { ...document, links };
+          }),
+          [WS_METHODS.serverRecordPersonalSettings]: ({ values }) =>
+            personalSettings.recordClientEdits(values).pipe(
+              Effect.map(clientPersonalSettingsOf),
+              Effect.mapError(
+                (cause) =>
+                  new ServerSettingsError({
+                    settingsPath: "personal-settings.json",
+                    operation: "write-file",
+                    cause,
+                  }),
+              ),
+            ),
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({
               traceFilePath: config.serverTracePath,
-              maxFiles: config.traceMaxFiles,
+              maxFiles: Math.min(config.traceMaxFiles, TraceDiagnostics.RECENT_TRACE_FILES),
             }),
           [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
+          [WS_METHODS.serverGetRequestTiming]: (_input) =>
+            readRequestTiming().pipe(Effect.provideService(SqlClient.SqlClient, sql)),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
           [WS_METHODS.serverGetWrappedHistory]: () => wrapped.read(),
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
+          [WS_METHODS.webPushGetPublicKey]: (_input) => webPush.getPublicKey,
+          [WS_METHODS.webPushSubscribe]: (input) => webPush.subscribe(input),
+          [WS_METHODS.webPushUnsubscribe]: (input) => webPush.unsubscribe(input),
+          [WS_METHODS.webPushList]: (_input) => webPush.list,
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
           [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
@@ -4842,12 +5007,43 @@ const layerWsRpc = (
           [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
           [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
           [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
+          [WS_METHODS.sessionEditorMemoryList]: (input) => sessionEditorTabs.memoryList(input),
+          [WS_METHODS.sessionEditorMemoryRead]: (input) =>
+            sessionEditorTabs.memoryRead(input.threadId, input.fileId),
+          [WS_METHODS.sessionEditorMemorySave]: (input) =>
+            sessionEditorTabs.memorySave(input.threadId, input.fileId, input.text, input.revision),
+          [WS_METHODS.sessionEditorMemoryDelete]: (input) =>
+            sessionEditorTabs.memoryDelete(input.threadId, input.fileId, input.revision),
+          [WS_METHODS.sessionEditorMemoryRestore]: (input) =>
+            sessionEditorTabs.memoryRestore(
+              input.threadId,
+              input.fileId,
+              input.copyId,
+              input.revision,
+            ),
+          [WS_METHODS.sessionEditorMessagesList]: (input) => sessionEditorTabs.messagesList(input),
           [WS_METHODS.agentSessionsImport]: (input) =>
             agentSessionImporter.importRecentAgentThreads(input),
+          [WS_METHODS.sessionEditorRead]: (input) => sessionEditor.read(input),
+          [WS_METHODS.sessionEditorReadEntry]: (input) =>
+            sessionEditor.readEntry(input, sessionEditorTabs.fileRoots),
+          [WS_METHODS.sessionEditorApply]: (input) =>
+            sessionEditor.apply(input, sessionEditorTabs.fileRoots),
+          [WS_METHODS.sessionEditorPutBack]: (input) => sessionEditor.putBack(input),
+          [WS_METHODS.sessionEditorArmApply]: (input) => sessionEditorPending.arm(input),
+          [WS_METHODS.sessionEditorDisarmApply]: (input) =>
+            sessionEditorPending
+              .disarm(input.threadId, input.armId)
+              .pipe(Effect.map((disarmed) => ({ disarmed }))),
+          [WS_METHODS.sessionEditorGetPendingApply]: (input) =>
+            sessionEditorPending.get(input.threadId, input.includeChanges),
           [WS_METHODS.assetsCreateUrl]:
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (input) {
               const path = yield* Path.Path;
+              if (input.resource._tag === "linked-view") {
+                return yield* issueLinkedViewUrl(input.resource.viewId);
+              }
               if (
                 input.resource._tag === "attachment" ||
                 input.resource._tag === "native-app-icon" ||
@@ -5323,11 +5519,15 @@ export const layer = Layer.unwrap(
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
+    const sync = yield* PersonalSettingsSync;
     const peerLinks = yield* PeerLinks.PeerLinks;
+    const linkerInbound = yield* LinkerInbound.LinkerInbound;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
+    const peerEnvironmentForward = yield* PeerEnvironmentForward.PeerEnvironmentForward;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const threadPull = yield* ThreadPull.ThreadPull;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5374,11 +5574,28 @@ export const layer = Layer.unwrap(
                   reviewGuides,
                 ),
               ),
-              Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(PeerLinks.PeerLinks, peerLinks),
+                  Layer.succeed(PersonalSettingsSync, sync),
+                  Layer.succeed(LinkerInbound.LinkerInbound, linkerInbound),
+                ),
+              ),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.succeed(
+                  PeerEnvironmentForward.PeerEnvironmentForward,
+                  peerEnvironmentForward,
+                ),
+              ),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(ThreadPull.ThreadPull, threadPull),
+                  Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

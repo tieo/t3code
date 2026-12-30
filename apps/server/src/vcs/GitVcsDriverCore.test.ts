@@ -10,6 +10,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AGENT_OOM_SCORE_ADJ } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { scrubReportText } from "@t3tools/shared/errorReporting";
 import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
@@ -563,16 +564,27 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       const statusCwd = location === "nested" ? path.join(cwd, "nested") : cwd;
       yield* fs.makeDirectory(statusCwd, { recursive: true });
 
-      for (let poll = 0; poll < 3; poll++) {
-        const result = yield* driver.statusDetailsLocal(statusCwd).pipe(Effect.result);
-        assert.isTrue(Result.isFailure(result));
-        if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
-      }
+      const result = yield* TestClock.withLive(
+        driver.statusDetailsLocal(statusCwd).pipe(Effect.result),
+      );
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
       assert.isFalse(yield* fs.exists(runsPath));
       assert.isTrue(yield* fs.exists(lockPath));
 
-      yield* fs.remove(lockPath);
-      const status = yield* driver.statusDetailsLocal(statusCwd);
+      // Release the writer's lock after the first positive probe, before the next status read.
+      const reader = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (file) =>
+            fs
+              .stat(file)
+              .pipe(
+                Effect.tap(() => (file.endsWith("index.lock") ? fs.remove(lockPath) : Effect.void)),
+              ),
+        }),
+      );
+      const status = yield* TestClock.withLive(reader.statusDetailsLocal(statusCwd));
       assert.isFalse(status.hasWorkingTreeChanges);
       assert.include(yield* fs.readFileString(runsPath), "clean");
     }).pipe(Effect.provide(layerTest)),
@@ -717,6 +729,34 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WSL stat check
       }).pipe(Effect.provide(layerMountInfoTest(wslMountInfo(wslDriveDir)))),
   );
 });
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "keeps an open stale index lock and resumes status after its owner exits",
+  () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
+      const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
+      yield* fs.writeFileString(lockPath, "");
+      NodeFS.utimesSync(lockPath, 0, 0);
+
+      const handle = NodeFS.openSync(lockPath, "r+");
+      try {
+        const held = yield* TestClock.withLive(driver.statusDetailsLocal(cwd).pipe(Effect.result));
+        assert.isTrue(Result.isFailure(held));
+        assert.isTrue(yield* fs.exists(lockPath));
+      } finally {
+        NodeFS.closeSync(handle);
+      }
+
+      const status = yield* TestClock.withLive(driver.statusDetailsLocal(cwd));
+      assert.isFalse(status.hasWorkingTreeChanges);
+      assert.isFalse(yield* fs.exists(lockPath));
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect.each(["origin"] as const)(
   "recognizes %s as the primary remote after a driver mutation",
@@ -2668,6 +2708,62 @@ it.effect.each([
   ),
 );
 
+it.effect("names the signal when Git is killed instead of failing to read its exit code", () =>
+  Effect.gen(function* () {
+    const secret = "secret-token-value";
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (!ChildProcess.isStandardCommand(command)) return Effect.die("expected Git command");
+      if (!command.args.includes("signaled-probe")) return Effect.succeed(makeSuccessfulHandle(""));
+      // A signaled process has no exit code, so the spawner's exitCode fails
+      // while exitStatus still reports how the process ended.
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.fail(
+            PlatformError.systemError({
+              _tag: "Unknown",
+              module: "ChildProcess",
+              method: "exitCode",
+            }),
+          ),
+          exitStatus: Effect.succeed({ _tag: "Signaled", signal: "SIGKILL" }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.encodeText(Stream.make(`fatal: ${secret}`)),
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    });
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const cwd = yield* makeTmpDir();
+    const error = yield* driver
+      .execute({
+        operation: "GitVcsDriver.test.signaled",
+        cwd,
+        args: ["signaled-probe"],
+      })
+      .pipe(Effect.flip);
+
+    assert.equal(error.operation, "GitVcsDriver.test.signaled");
+    assert.include(error.detail, "SIGKILL");
+    assert.notInclude(error.detail, "Failed to read Git process exit code");
+    assert.notInclude(error.message, secret);
+  }).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect("retries a fetch that lost a ref update to another Git process", () =>
   Effect.gen(function* () {
     const attempts = yield* Ref.make(0);
@@ -3038,6 +3134,25 @@ it.effect.each(["healthy"] as const)("bounds a %s remote fetch at five minutes",
     ),
   ),
 );
+
+it("keeps the background Git fetch detail and reason after redacting the checkout path", () => {
+  const checkout = "/workspace/projects/private checkout";
+  const detail = "Background Git fetch failed while updating remote-tracking refs.";
+  const error = new GitCommandError({
+    operation: "GitVcsDriver.fetchRemoteForStatus",
+    command: "git",
+    cwd: checkout,
+    detail,
+    reason: "authentication_failed",
+    exitCode: 128,
+  });
+
+  const report = scrubReportText(error.message);
+
+  assert.include(report, detail);
+  assert.include(report, "authentication_failed");
+  assert.notInclude(report, checkout);
+});
 
 describe("rejected git refs", () => {
   const remoteUrl = "https://user:token-123@git.example.invalid/org/secret-repo.git";
@@ -8613,6 +8728,56 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect(
+      "counts ahead of the default branch, not of the recorded merge base, after a rebase",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+          yield* git(cwd, ["branch", "source"]);
+          yield* git(cwd, ["checkout", "-b", "feature"]);
+          yield* writeTextFile(cwd, "feature.txt", "feature\n");
+          yield* git(cwd, ["add", "feature.txt"]);
+          yield* git(cwd, ["commit", "-m", "feature commit"]);
+          // The thread's recorded merge base stays the branch it started from, while the
+          // default branch moves on and the feature branch is rebased onto it.
+          yield* git(cwd, ["config", "branch.feature.t3-merge-base", "source"]);
+          yield* git(cwd, ["checkout", initialBranch]);
+          yield* writeTextFile(cwd, "default.txt", "default\n");
+          yield* git(cwd, ["add", "default.txt"]);
+          yield* git(cwd, ["commit", "-m", "default commit"]);
+          yield* git(cwd, ["push", "origin", initialBranch]);
+          yield* git(cwd, ["checkout", "feature"]);
+          yield* git(cwd, ["rebase", `origin/${initialBranch}`]);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const rebased = yield* driver.statusDetails(cwd);
+          // Against the recorded merge base this is 2 (the default commit plus the feature
+          // commit); against the default branch it is 1 (the feature commit alone).
+          assert.equal(rebased.aheadOfDefaultCount, 1);
+          const rebasedRemote = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+          assert.equal(rebasedRemote.aheadOfDefaultCount, 1);
+          const poll = yield* driver.readStatusPoll(cwd, "feature", false);
+          assert.equal(poll?.details.aheadOfDefaultCount, 1);
+
+          // Once the feature commit itself lands on the default, nothing is ahead of it,
+          // however far the recorded merge base sits behind.
+          yield* git(cwd, ["checkout", initialBranch]);
+          yield* git(cwd, ["merge", "--ff-only", "feature"]);
+          yield* git(cwd, ["push", "origin", initialBranch]);
+          yield* git(cwd, ["checkout", "feature"]);
+          yield* git(cwd, ["fetch", "origin"]);
+          const landed = yield* driver.statusDetails(cwd);
+          assert.equal(landed.aheadOfDefaultCount, 0);
+          const landedPoll = yield* driver.readStatusPoll(cwd, "feature", false);
+          assert.equal(landedPoll?.details.aheadOfDefaultCount, 0);
+        }),
+    );
+
     it.effect("reports combined staged and unstaged edits to the same file", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -8776,6 +8941,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           exactName: true,
         });
         assert.equal(renamed.branch, "Julius/ABC-124.v2");
+      }),
+    );
+
+    it.effect("refuses an invalid exact branch name without touching the branch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const error = yield* driver
+          .renameBranch({
+            cwd,
+            oldBranch: initialBranch,
+            newBranch: "fix: login thing",
+            exactName: true,
+          })
+          .pipe(Effect.flip);
+
+        assert.include(error.detail, "Invalid branch name 'fix: login thing'");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+      }),
+    );
+
+    it.effect("retries a rename while another process holds the refs lock", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["checkout", "-b", "t3/abcd1234"]);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const lockPath = path.join(cwd, ".git", "packed-refs.lock");
+        yield* fileSystem.writeFileString(lockPath, "");
+        const { driver, failures } = yield* makeDriverReleasingLock(
+          (args) => args[1] === "-m",
+          lockPath,
+        );
+
+        const renamed = yield* TestClock.withLive(
+          driver.renameBranch({
+            cwd,
+            oldBranch: "t3/abcd1234",
+            newBranch: "t3/fix-login",
+            exactName: true,
+          }),
+        );
+
+        assert.isAbove(yield* Ref.get(failures), 0);
+        assert.equal(renamed.branch, "t3/fix-login");
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "t3/fix-login");
       }),
     );
 
@@ -10998,7 +11212,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), mainHead);
           assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
 
-          const resolvedText = `Heading\n=======\n\nresolved${large ? "x".repeat(17 * 1024 * 1024) : ""}\n`;
+          // Past git's 1 MB default output cap, so the marker check must read the file in full;
+          // git re-encodes a UTF-16 file on every step, so a larger one only adds time.
+          const resolvedText = `Heading\n=======\n\nresolved${large ? "x".repeat(2 * 1024 * 1024) : ""}\n`;
           if (conflict) {
             const unresolved = yield* driver
               .commit(commitCwd, "Unresolved merge", "", { stage: {} })
@@ -11369,12 +11585,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* git(cwd, ["init"]);
+          const path = yield* Path.Path;
           yield* git(cwd, ["config", "user.email", "test@test.com"]);
           yield* git(cwd, ["config", "user.name", "Test"]);
           yield* writeTextFile(cwd, "initial.txt", "hello\n");
           yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
           const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
           yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
           const driver = yield* GitVcsDriver.GitVcsDriver;
 

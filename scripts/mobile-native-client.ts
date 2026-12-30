@@ -205,10 +205,38 @@ export const androidSdk = Effect.gen(function* () {
   ];
   for (const sdk of candidates) {
     if (!sdk) continue;
-    const platformTools = path.join(sdk, "platform-tools");
-    if (yield* fs.exists(platformTools).pipe(Effect.orElseSucceed(() => false))) return sdk;
+    // platform-tools alone also matches stub SDK dirs; Gradle needs the full layout.
+    const complete = yield* Effect.forEach(
+      ["platform-tools", "platforms", "build-tools"],
+      (child) => fs.exists(path.join(sdk, child)).pipe(Effect.orElseSucceed(() => false)),
+      { concurrency: "unbounded" },
+    );
+    if (complete.every(Boolean)) return sdk;
   }
   return undefined;
+});
+
+/** Fail before Gradle starts when the SDK or JDK is missing/incomplete, instead of minutes in. */
+const assertAndroidBuildEnvironment = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const environment = yield* HostProcess.Environment;
+  const sdk = yield* androidSdk;
+  if (!sdk)
+    return yield* new NativeClientError({
+      message:
+        "No complete Android SDK found (needs platform-tools, platforms, and build-tools). Set ANDROID_HOME to a complete SDK installation.",
+    });
+  const javaHome = environment.JAVA_HOME?.trim();
+  const java = javaHome
+    ? yield* fs.exists(path.join(javaHome, "bin", "java")).pipe(Effect.orElseSucceed(() => false))
+    : yield* isCommandAvailable("java");
+  if (!java)
+    return yield* new NativeClientError({
+      message: javaHome
+        ? `JAVA_HOME=${javaHome} has no bin/java. Point JAVA_HOME at a JDK 17 installation.`
+        : "No java found. Set JAVA_HOME to a JDK 17 installation (Gradle cannot use a JRE).",
+    });
 });
 
 export const resolveAdb = Effect.gen(function* () {
@@ -787,11 +815,13 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
   ).pipe(Effect.asVoid);
   if (platform === "ios" && !(yield* hasXcode)) return yield* buildIosOnEas(staging);
   if (platform === "android") {
+    yield* assertAndroidBuildEnvironment;
     yield* prebuildAndroid(app, prebuild);
     const android = path.join(app, "android");
     yield* command(
       path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      ["app:assembleDebug", `-PreactNativeArchitectures=${abi}`],
+      // A reused daemon keeps the SDK/JDK of whatever environment started it.
+      ["--no-daemon", "app:assembleDebug", `-PreactNativeArchitectures=${abi}`],
       true,
       android,
     );
@@ -843,10 +873,11 @@ const buildNitro = Effect.fn("nativeClient.buildNitro")(function* (
     });
   yield* command("vp", ["run", "prepare:native"], true);
   if (platform === "android") {
+    yield* assertAndroidBuildEnvironment;
     const android = path.join(app, "android");
     yield* command(
       path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      [":app:assembleDebug", `-PnitroUIAbis=${abi}`],
+      ["--no-daemon", ":app:assembleDebug", `-PnitroUIAbis=${abi}`],
       true,
       android,
     );
@@ -1257,8 +1288,128 @@ const install = Effect.fn("nativeClient.install")(function* (
     }),
   );
   // Emulators reach Metro through 10.0.2.2; a phone on USB needs the port forwarded.
-  if ((yield* command("adb", ["-s", device, "shell", "getprop", "ro.kernel.qemu"])) !== "1")
+  if ((yield* command("adb", ["-s", device, "shell", "getprop", "ro.kernel.qemu"])) !== "1") {
     yield* command("adb", ["-s", device, "reverse", "tcp:8081", "tcp:8081"]).pipe(Effect.ignore);
+    yield* verifySavedServersConnect(device, bundleId);
+  }
+});
+
+/** Origins of the servers saved in the client database, from its raw bytes. */
+export const extractSavedServerOrigins = (dbText: string): Array<string> => {
+  const origins = new Set<string>();
+  for (const match of dbText.matchAll(/https?:\/\/[^\s"'\\<>]+/gu)) {
+    try {
+      const url = new URL(match[0]);
+      if (url.protocol === "http:" || url.protocol === "https:") origins.add(url.origin);
+    } catch {
+      // A regex hit that is not a URL (truncated at a page boundary) proves nothing.
+    }
+  }
+  return [...origins].sort();
+};
+
+export const isLoopbackServerOrigin = (origin: string): boolean => {
+  const host = new URL(origin).hostname.replace(/^\[|\]$/gu, "").toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+};
+
+/** LAN, tailnet and mDNS hosts a saved server plausibly lives on. */
+export const isPrivateServerHost = (origin: string): boolean => {
+  const url = new URL(origin);
+  const host = url.hostname.replace(/^\[|\]$/gu, "").toLowerCase();
+  if (host.endsWith(".ts.net") || host.endsWith(".local")) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return false;
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  return (
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+};
+
+const decodeEnvironment = Schema.decodeUnknownEffect(
+  Schema.Struct({ environmentId: Schema.String }),
+);
+
+/** Whether an origin answers as a T3 server, something else, or not at all within 3 s. */
+const probeServerOrigin = Effect.fn("nativeClient.probeServerOrigin")(
+  function* (origin: string) {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.get(`${origin}/.well-known/t3/environment`);
+    if (response.status < 200 || response.status >= 300) return "not-a-server" as const;
+    return yield* response.json.pipe(
+      Effect.flatMap(decodeEnvironment),
+      Effect.as("t3-server" as const),
+      Effect.orElseSucceed(() => "not-a-server" as const),
+    );
+  },
+  Effect.timeout("3 seconds"),
+  Effect.orElseSucceed(() => "unreachable" as const),
+);
+
+/**
+ * A phone install succeeds only if every server the app saved still answers.
+ * Loopback origins need an adb reverse, so they are dead on the phone; others
+ * are probed from this host, which shares the phone's LAN and Tailscale reach.
+ */
+const verifySavedServersConnect = Effect.fn("nativeClient.verifySavedServersConnect")(function* (
+  device: string,
+  bundleId: string,
+) {
+  const dbText = yield* command("adb", [
+    "-s",
+    device,
+    "shell",
+    `run-as ${bundleId} cat databases/t3code-client.db databases/t3code-client.db-wal 2>/dev/null`,
+  ]).pipe(
+    Effect.mapError(
+      (cause) =>
+        new NativeClientError({
+          message:
+            "Installed, but could not verify the saved servers: the client database is unreadable " +
+            `(run-as ${bundleId} failed; the dev client must be debuggable). Not reporting success unverified.`,
+          cause,
+        }),
+    ),
+  );
+  const origins = extractSavedServerOrigins(dbText);
+  if (origins.length === 0) {
+    yield* Console.log("No saved servers in the client database; nothing to verify.");
+    return;
+  }
+  // The database also caches https links (pull requests, docs): only T3 servers count,
+  // and an unreachable private or loopback T3 port address is a dead saved server.
+  const dead: Array<string> = [];
+  let confirmed = 0;
+  for (const origin of origins) {
+    const url = new URL(origin);
+    const probe = yield* probeServerOrigin(origin);
+    if (probe === "t3-server") {
+      confirmed++;
+      if (isLoopbackServerOrigin(origin)) {
+        dead.push(`${origin} (loopback: unreachable from the phone without an adb reverse)`);
+      }
+      continue;
+    }
+    if (probe === "unreachable") {
+      if (isLoopbackServerOrigin(origin) && url.port === "16644") {
+        dead.push(`${origin} (loopback: unreachable from the phone without an adb reverse)`);
+      } else if (isPrivateServerHost(origin)) {
+        dead.push(origin);
+      }
+    }
+  }
+  if (dead.length > 0) {
+    return yield* new NativeClientError({
+      message:
+        `Installed, but saved servers do not connect from the phone: ${dead.join(", ")}. ` +
+        "Re-pair through the public pairing origin (t3 pair prints it when T3_PAIR_BASE_URL is set). " +
+        "Not reporting success while servers are dead.",
+    });
+  }
+  yield* Console.log(`Verified ${confirmed} saved server(s) connect.`);
 });
 
 const reportTelemetry = Effect.fn("nativeClient.reportTelemetry")(

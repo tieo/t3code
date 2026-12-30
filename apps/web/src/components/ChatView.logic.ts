@@ -1,4 +1,5 @@
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+// provider-specific: all selection logic is generic over provider entries, with antigravity exact-instance locking and codex artifact templates as the only driver-specific features
+import { reportShownFailure } from "@t3tools/client-runtime/errorReporting";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -27,7 +28,6 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   findProviderHandoffAtRewindBoundary,
@@ -620,40 +620,6 @@ export function resolveComposerProviderSelection(input: {
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
   };
-}
-
-export function getAntigravitySendBlockReason(
-  provider:
-    | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">
-    | null
-    | undefined,
-  model: string,
-  resolve: MessageResolver = mSource,
-): string | null {
-  if (provider?.driver !== "antigravity") return null;
-  if (isProviderCheckPending(provider)) {
-    return resolve(msg`Checking ${{ name: "Antigravity" }}.`);
-  }
-  if (!provider.installed) {
-    return resolve(msg("Install Antigravity in provider settings before sending."));
-  }
-  if (provider.auth.status === "unauthenticated") {
-    return resolve(msg("Sign in to Antigravity in provider settings before sending."));
-  }
-  const slug = model.trim();
-  if (slug.length === 0) return resolve(msg("Choose an Antigravity model before sending."));
-  if (provider.auth.status === "unknown") return null;
-  if (provider.models.length === 0) {
-    return resolve(msg("Refresh Antigravity models in provider settings before sending."));
-  }
-  if (
-    provider.status === "ready" &&
-    slug !== ANTIGRAVITY_DEFAULT_MODEL &&
-    !provider.models.some((entry) => entry.slug === slug || entry.aliases?.includes(slug))
-  ) {
-    return resolve(msg("That Antigravity model is no longer available. Choose another model."));
-  }
-  return null;
 }
 
 export function reconcileMountedTerminalThreadIds(input: {
@@ -1426,6 +1392,9 @@ export function makeThreadErrorSetter(input: {
   return (targetThreadId: ThreadId | null, error: string | null) => {
     if (!targetThreadId) return;
     const nextError = sanitizeThreadErrorMessage(error);
+    if (nextError !== null) {
+      reportShownFailure("banner", nextError, undefined, input.routeThreadRef.environmentId);
+    }
     const nextEntry: LocalThreadErrorEntry = { message: nextError, at: Date.now() };
     const { routeThreadRef, serverThreadRef } = input;
     if (
@@ -1567,7 +1536,10 @@ export function planComposerTurn(input: {
   const isFirstMessage =
     !input.sendQueuesBehindSetup && (!input.isServerThread || input.activeMessageCount === 0);
   const shouldCreateWorktree =
-    isFirstMessage && input.sendEnvMode === "worktree" && !input.worktreePath;
+    isFirstMessage &&
+    input.sendEnvMode === "worktree" &&
+    !input.worktreePath &&
+    !input.isScratchProject;
   // A stale Claude session compacts before this message so the turn does not re-read the
   // old history. The message queues behind the /compact run, since steering into it is
   // rejected.

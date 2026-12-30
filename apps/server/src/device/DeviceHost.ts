@@ -12,6 +12,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
+import type {
+  EmulatorOwnershipListing,
+  OwnedEmulatorStopResult,
+  OwnedEmulatorUnit,
+} from "./emulatorUnits.ts";
 
 export class DeviceHostError extends Schema.TaggedError<DeviceHostError>()("DeviceHostError", {
   hostId: Schema.String,
@@ -82,6 +87,8 @@ export type HostDevice = Omit<DeviceSummary, "hostId">;
 /** Where a device is being opened from, for hosts whose devices depend on the project. */
 export interface DeviceOpenContext {
   readonly workspaceRoot?: string | undefined;
+  /** The thread a boot is for, so the host can name it on the emulator's unit. */
+  readonly threadId?: string | undefined;
 }
 
 export type AgentDaemonEndpoint = Pick<AgentDeviceEndpoint, "baseUrl" | "token">;
@@ -150,6 +157,12 @@ export interface DeviceOperations {
    * whatever the last listing said, so opening a listed device needs no new listing.
    */
   readonly fixedIdPlatforms?: ReadonlyArray<DevicePlatform>;
+  /** Lists T3-owned Android emulator scopes on this host, fenced by invocation id. */
+  readonly listOwnedEmulators?: () => Effect.Effect<EmulatorOwnershipListing>;
+  /** Stops one observed T3-owned Android emulator scope only while its fence still matches. */
+  readonly stopOwnedEmulator?: (
+    observed: OwnedEmulatorUnit,
+  ) => Effect.Effect<OwnedEmulatorStopResult>;
 }
 
 export interface DeviceHostReady {

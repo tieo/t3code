@@ -45,6 +45,18 @@ describe("thread link chips", () => {
     ]);
   });
 
+  it("keeps the written link name while the live title loads", () => {
+    const link = "[Thread attention states](t3-thread://v1/t1)";
+    expect(
+      liveThreadLinkMarkdown(
+        link,
+        environmentId,
+        titles({ t1: { fallback: true } }),
+        resolve as never,
+      ),
+    ).toBe(link);
+  });
+
   it("leaves a thread nobody can name as plain text, with no chip", () => {
     const live = liveThreadLinkMarkdown(
       "Gone: <t3-thread://v1/t9> and [docs](https://example.com).",
@@ -100,6 +112,18 @@ describe("mention links", () => {
     expect(pattern.test("$reviewer and $$review and xmodel:codex/gpt-6")).toBe(false);
     expect(mentionedSkills("echo $HOME", skills)).toEqual([]);
     expect(mentionLinksJson([], [], mentionLook)).toBe("");
+  });
+
+  it("shows each supported model mention's provider logo", () => {
+    const antigravity = {
+      source: "model:antigravity/gemini-pro",
+      label: "Gemini Pro",
+      providerLabel: "Antigravity",
+      driver: "antigravity",
+    };
+    const links = mentionLinksJson([], [...models, antigravity], mentionLook);
+    expect(links).toContain("context-chip-icons/provider-antigravity.png");
+    expect(links).toContain("context-chip-icons/provider-codex.png");
   });
 
   it("names what a mention's URL opens", () => {

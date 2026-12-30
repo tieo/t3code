@@ -8,6 +8,7 @@ import {
   RuntimeRequestId,
   MessageId,
   RunId,
+  ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ProjectedTurnItem,
@@ -139,6 +140,19 @@ describe("deriveMessagesTimelineRows", () => {
           .flatMap((row) => row.groupedEntries)
           .some((entry) => entry.itemType === "approval_request"),
       ).toBe(false);
+      const quietRows = deriveMessagesTimelineRows({
+        timelineEntries: entries,
+        toolCallVisibility: "zen",
+        pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
+        isWorking: true,
+        runningRunId: fixture.runId,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      expect(quietRows.filter((row) => row.kind === "work").map((row) => row.id)).toEqual([
+        "approval",
+        "input",
+      ]);
       const approvalOnlyRows = deriveMessagesTimelineRows({
         timelineEntries: entries.slice(1, 2),
         pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
@@ -151,6 +165,42 @@ describe("deriveMessagesTimelineRows", () => {
       expect(approvalOnlyRows.some((row) => row.kind === "thinking")).toBe(false);
     },
   );
+
+  it("labels a titled notice with its title and keeps its message as the line beneath", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source: OrchestrationV2ProjectedTurnItem = {
+      ...fixture.visibleTurnItems[0]!,
+      sourceItemId: TurnItemId.make("retry-notice"),
+      item: {
+        id: TurnItemId.make("retry-notice"),
+        threadId: fixture.threadId,
+        runId: fixture.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        startedAt: DateTime.makeUnsafe(fixture.time(1)),
+        completedAt: DateTime.makeUnsafe(fixture.time(1)),
+        updatedAt: DateTime.makeUnsafe(fixture.time(1)),
+        type: "system_notice",
+        level: "info",
+        title: "Retrying automatically",
+        message: "T3 sends the waiting messages again in 1 minute (retry 1 of 3).",
+        status: "completed",
+      },
+    };
+    const [notice] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [source],
+      optimisticMessages: [],
+    });
+    if (notice?.kind !== "work") throw new Error("Expected a notice work entry");
+    expect(workEntryDisplayLabel(notice.entry, undefined)).toBe("Retrying automatically");
+    expect(notice.entry.detail).toBe(
+      "T3 sends the waiting messages again in 1 minute (retry 1 of 3).",
+    );
+  });
 
   it.each(["running", "completed", "superseded"] as const)(
     "keeps system notices visible as non-failing warnings through %s work",
@@ -1603,8 +1653,9 @@ describe("v2 run and attempt history", () => {
     });
     const command = (
       id: string,
-      status: "completed" | "failed",
+      status: "completed" | "failed" | "idle",
       second: number,
+      commandRunId: RunId | null = runId,
     ): TimelineEntry => ({
       id,
       kind: "work",
@@ -1612,7 +1663,7 @@ describe("v2 run and attempt history", () => {
       entry: {
         id,
         createdAt: at(second),
-        runId,
+        runId: commandRunId,
         label: "Ran command",
         tone: "tool",
         itemType: "command_execution",
@@ -1630,7 +1681,7 @@ describe("v2 run and attempt history", () => {
     const ended = { ...running, turnEnded: true };
     const rows = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
     ) =>
       deriveMessagesTimelineRows({
@@ -1671,7 +1722,37 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "live-activity-row",
     ]);
-    expect(liveAnswerPreview([user, step, passed])).toBe("step");
+    expect(liveAnswerPreview([user, step, passed], [])).toBe("step");
+    // A reply shown as its own row, while the turn moves and once it is ready.
+    // state:ui.content=moving,ready
+    const sent = message("sent", "assistant", 7);
+    if (sent.kind !== "message") throw new Error("expected a message");
+    const shownEntry: TimelineEntry = {
+      ...sent,
+      projectedItem: {
+        item: { type: "assistant_message", delivery: "async" },
+      } as OrchestrationV2ProjectedTurnItem,
+    };
+    const steered = [user, shownEntry, passed];
+    const steeredRows = deriveMessagesTimelineRows({
+      timelineEntries: steered,
+      isWorking: true,
+      latestRun: running,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(liveAnswerPreview(steered, [])).toBe("sent");
+    expect(liveAnswerPreview(steered, steeredRows)).toBeNull();
+    const endedRows = deriveMessagesTimelineRows({
+      timelineEntries: steered,
+      isWorking: false,
+      latestRun: ended,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(liveAnswerPreview(steered, endedRows)).toBeNull();
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
     expect(rows([...turn, followUp], "zen", ended)).toEqual([
@@ -1695,11 +1776,158 @@ describe("v2 run and attempt history", () => {
     };
     expect(rows([user, final, wake], "zen", { ...running, runId: RunId.make("wake") })).toEqual([
       "user",
-      "final",
-      "wake",
       "working-indicator-row",
+      "final",
       "live-activity-row",
     ]);
+    const failedWake: TimelineEntry = {
+      ...wake,
+      id: "wake-failed",
+      entry: {
+        ...wake.entry,
+        id: "wake-failed",
+        structuredPayload: {
+          type: "notification",
+          outcome: "failed",
+        } as unknown as OrchestrationV2TurnItem,
+      },
+    };
+    expect(rows([user, final, failedWake], "zen")).toEqual(["user", "final", "wake-failed"]);
+    const hook = message("hook", "user", 6) as Extract<TimelineEntry, { kind: "message" }>;
+    const machineAuthored: TimelineEntry = {
+      ...hook,
+      message: { ...hook.message, createdBy: "system" },
+    };
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
+    const scheduled = message("scheduled", "user", 7) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const scheduledPrompt: TimelineEntry = {
+      ...scheduled,
+      message: { ...scheduled.message, scheduledTaskId: ScheduledTaskId.make("task-1") },
+    };
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
+    const otherSession = message("other-session", "user", 8) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const otherSessionPrompt: TimelineEntry = {
+      ...otherSession,
+      message: {
+        ...otherSession.message,
+        createdBy: "agent",
+        senderThreadId: ThreadId.make("thread-other"),
+      },
+    };
+    const otherAnswerEntry = message("other-answer", "assistant", 9) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const otherAnswer: TimelineEntry = {
+      ...otherAnswerEntry,
+      message: { ...otherAnswerEntry.message, runId: RunId.make("other-run") },
+    };
+    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual([
+      "user",
+      "final",
+      "other-answer",
+    ]);
+    expect(rows([otherSessionPrompt, step, passed, final], "zen")).toEqual(["final"]);
+    expect(rows([otherSessionPrompt], "zen")).toEqual(["other-session"]);
+    const unassigned = command("idle", "idle", 8, null);
+    for (const mode of ["showAll", "hideAll", "hideSuccessful", "zen"] as const) {
+      expect(rows([unassigned], mode)).toEqual(["idle"]);
+      expect(rows([], mode)).toEqual([]);
+      expect(rows([passed], mode).length).toBeGreaterThan(0);
+    }
+    const mcpRunId = RunId.make("mcp-run");
+    const mcpPrompt: TimelineEntry = {
+      ...otherSessionPrompt,
+      id: "mcp-prompt",
+      message: { ...otherSessionPrompt.message, id: MessageId.make("mcp-prompt"), runId: mcpRunId },
+    };
+    const questionAnswerWork: TimelineEntry = {
+      kind: "work",
+      id: "question-answer",
+      createdAt: at(10),
+      entry: {
+        id: "question-answer",
+        createdAt: at(10),
+        runId: mcpRunId,
+        label: "Answered questions",
+        tone: "info",
+        itemType: "user_input_request",
+        questionAnswer: {
+          requestId: RuntimeRequestId.make("req-drone"),
+          answers: { budget: "500 EUR" },
+          attachmentsByQuestionId: {},
+        },
+      },
+    };
+    const mcpReply: TimelineEntry = {
+      ...otherAnswerEntry,
+      id: "mcp-reply",
+      message: { ...otherAnswerEntry.message, id: MessageId.make("mcp-reply"), runId: mcpRunId },
+    };
+    expect(rows([mcpPrompt, questionAnswerWork, mcpReply], "zen")).toEqual([
+      "question-answer",
+      "mcp-reply",
+    ]);
+    const scheduledRunId = RunId.make("scheduled-steer-run");
+    const scheduledSteerPrompt: TimelineEntry = {
+      ...scheduledPrompt,
+      id: "scheduled-steer-prompt",
+      message: {
+        ...scheduledPrompt.message,
+        id: MessageId.make("scheduled-steer-prompt"),
+        runId: scheduledRunId,
+      },
+    };
+    const userSteerEntry = message("user-steer", "user", 11) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const userSteer: TimelineEntry = {
+      ...userSteerEntry,
+      message: {
+        ...userSteerEntry.message,
+        runId: scheduledRunId,
+        inputIntent: "steer",
+      },
+    };
+    const steeredReply: TimelineEntry = {
+      ...otherAnswerEntry,
+      id: "steered-reply",
+      message: {
+        ...otherAnswerEntry.message,
+        id: MessageId.make("steered-reply"),
+        runId: scheduledRunId,
+      },
+    };
+    expect(rows([scheduledSteerPrompt, userSteer, steeredReply], "zen")).toEqual([
+      "user-steer",
+      "steered-reply",
+    ]);
+    // While that machine-started run is still working after the user steered it, the working
+    // indicator stays directly below the steer instead of jumping above the previous turn's reply.
+    expect(
+      rows([user, final, scheduledSteerPrompt, userSteer], "zen", {
+        ...running,
+        runId: scheduledRunId,
+      }),
+    ).toEqual(["user", "final", "user-steer", "working-indicator-row", "live-activity-row"]);
+    const turnCheck = message("message:turn-end-check:1", "user", 10) as Extract<
+      TimelineEntry,
+      { kind: "message" }
+    >;
+    const turnCheckPrompt: TimelineEntry = {
+      ...turnCheck,
+      message: { ...turnCheck.message, createdBy: "agent", creationSource: "server" },
+    };
+    expect(rows([user, turnCheckPrompt, final], "zen")).toEqual(["user", "final"]);
+    const legacy = message("legacy", "user", 8);
+    expect(rows([user, legacy, final], "zen")).toEqual(["user", "legacy", "final"]);
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;

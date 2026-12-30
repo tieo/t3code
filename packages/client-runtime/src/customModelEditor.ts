@@ -1,4 +1,8 @@
-import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import {
+  MUSE_CHEAPEST_MODEL,
+  type ModelCapabilities,
+  type ProviderOptionDescriptor,
+} from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
@@ -53,6 +57,17 @@ const EFFORT_CHOICES = [
 const DESCRIPTOR_PRESETS_BY_KIND: Partial<
   Record<ProviderDriverKind, ReadonlyArray<DescriptorPreset<string | Msg>>>
 > = {
+  [ProviderDriverKind.make("muse")]: [
+    {
+      id: "reasoningEffort",
+      label: msg({ context: "model option name" })`Reasoning`,
+      type: "select",
+      choices: [
+        ...EFFORT_CHOICES.map((choice) => ({ ...choice, isDefault: choice.id === "high" })),
+        { id: "max", label: msg({ context: "reasoning level" })`Max` },
+      ],
+    },
+  ],
   [ProviderDriverKind.make("codex")]: [
     {
       id: "reasoningEffort",
@@ -310,6 +325,7 @@ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, strin
   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
   [ProviderDriverKind.make("githubCopilot")]: "claude-sonnet-5.6",
   [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",
+  [ProviderDriverKind.make("muse")]: MUSE_CHEAPEST_MODEL,
 };
 
 export const customModelPlaceholder = (driver: ProviderDriverKind | null): string =>

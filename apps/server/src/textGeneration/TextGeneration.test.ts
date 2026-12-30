@@ -2,12 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
+import { TextGenerationSession } from "@t3tools/provider-core/server/textGenerationSession";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -32,6 +34,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import { TextGenerationSessions } from "./TextGenerationSessions.ts";
 
 const makeStaticSnapshot = (snapshot: ServerProvider): ManagedServerProvider => ({
   resolveMaintenance: () =>
@@ -58,7 +61,11 @@ const makeRecordingTextGeneration = (
   const runner: TextGenerationOperations.Runner = (request) =>
     Effect.sync(() => {
       calls.push(request.modelSelection);
-    }).pipe(Effect.andThen(TextGenerationOperations.decodeJsonReply(request, "Test", replyJson)));
+    }).pipe(
+      Effect.andThen(TextGenerationSession),
+      Effect.flatMap((report) => report(`native-${request.modelSelection.instanceId}`)),
+      Effect.andThen(TextGenerationOperations.decodeJsonReply(request, "Test", replyJson)),
+    );
   return TextGenerationOperations.fromRunner(
     "Test",
     options.investigatesCheckout === false
@@ -120,6 +127,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
+    const recorded: unknown[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
@@ -197,6 +205,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         : {}),
     });
     const service = yield* TextGeneration.make.pipe(
+      Effect.provideService(TextGenerationSessions, {
+        record: (session) =>
+          Effect.sync(() => {
+            recorded.push(session);
+          }),
+      }),
       Effect.provide(
         Layer.mergeAll(
           layerProviderInstanceRegistry(instances),
@@ -232,7 +246,15 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       expect(calls).toEqual([]);
       return;
     }
-    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    expect(generated).toEqual(Exit.succeed({ title: "Generated title", verdict: "unfit" }));
+    const answered = calls[0]?.instanceId;
+    expect(recorded).toEqual([
+      {
+        driver: ProviderDriverKind.make(answered === primary ? "codex" : "claudeAgent"),
+        nativeId: `native-${answered}`,
+        projectId,
+      },
+    ]);
     expect(calls).toEqual([
       primaryState === "ready" || primaryState === "pending"
         ? selection
@@ -244,6 +266,131 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
             }
           : threadDefault,
     ]);
+  }),
+);
+
+it.effect.each([
+  { detail: "claude: no seat can take a claude here: someone: not signed in", retries: true },
+  { detail: "claude: claude-seats pick: no room from Stay Seated", retries: true },
+  { detail: "Claude could not start because this host has no eligible account.", retries: true },
+  { detail: "The output did not match the schema.", retries: false },
+])("text generation retries a seat refusal: $detail", ({ detail, retries }) =>
+  Effect.gen(function* () {
+    const primary = ProviderInstanceId.make("claude");
+    const fallback = ProviderInstanceId.make("codex");
+    const projectId = ProjectId.make("project-a");
+    const calls: ModelSelection[] = [];
+    const seat = (instanceId: ProviderInstanceId, driver: ProviderDriverKind): ServerProvider => ({
+      instanceId,
+      driver,
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+      version: null,
+      checkedAt: "1970-01-01T00:00:00Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    });
+    const failingRunner: TextGenerationOperations.Runner = (request) =>
+      Effect.sync(() => {
+        calls.push(request.modelSelection);
+      }).pipe(
+        Effect.andThen(
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail,
+            }),
+          ),
+        ),
+      );
+    const instances: ProviderInstance[] = [
+      {
+        instanceId: primary,
+        driverKind: ProviderDriverKind.make("claudeAgent"),
+        continuationIdentity: {
+          driverKind: ProviderDriverKind.make("claudeAgent"),
+          continuationKey: primary,
+        },
+        displayName: undefined,
+        enabled: true,
+        snapshot: makeStaticSnapshot(seat(primary, ProviderDriverKind.make("claudeAgent"))),
+        orchestrationAdapter: makeTestOrchestrationAdapter(
+          primary,
+          ProviderDriverKind.make("claudeAgent"),
+        ),
+        textGeneration: TextGenerationOperations.fromRunner("Test", failingRunner),
+      },
+      {
+        instanceId: fallback,
+        driverKind: ProviderDriverKind.make("codex"),
+        continuationIdentity: {
+          driverKind: ProviderDriverKind.make("codex"),
+          continuationKey: fallback,
+        },
+        displayName: undefined,
+        enabled: true,
+        snapshot: makeStaticSnapshot(seat(fallback, ProviderDriverKind.make("codex"))),
+        orchestrationAdapter: makeTestOrchestrationAdapter(
+          fallback,
+          ProviderDriverKind.make("codex"),
+        ),
+        textGeneration: makeRecordingTextGeneration(
+          calls,
+          JSON.stringify({ title: "Generated title" }),
+        ),
+      },
+    ];
+    const settingsLayer = ServerSettings.layerTest({
+      providerInstances: {
+        [primary]: { driver: ProviderDriverKind.make("claudeAgent"), seatGroup: "home" },
+        [fallback]: { driver: ProviderDriverKind.make("codex"), seatGroup: "home" },
+      },
+      defaultModelSelection: {
+        instanceId: fallback,
+        model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("codex")]!,
+      },
+    });
+    const service = yield* TextGeneration.make.pipe(
+      Effect.provideService(TextGenerationSessions, { record: () => Effect.void }),
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry(instances),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          ProviderInstallationGate.layer,
+        ).pipe(Layer.provideMerge(settingsLayer)),
+      ),
+    );
+    const generated = yield* service
+      .generateThreadTitle({
+        cwd: "/tmp",
+        message: "hello",
+        linkedContext: "",
+        modelSelection: {
+          instanceId: primary,
+          model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")]!,
+        },
+        projectId,
+      })
+      .pipe(Effect.exit);
+    if (retries) {
+      expect(generated).toEqual(Exit.succeed({ title: "Generated title", verdict: "unfit" }));
+    } else {
+      expect(Exit.isFailure(generated)).toBe(true);
+    }
+    expect(calls.map((call) => call.instanceId)).toEqual(retries ? [primary, fallback] : [primary]);
   }),
 );
 

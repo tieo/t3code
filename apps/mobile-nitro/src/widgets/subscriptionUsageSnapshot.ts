@@ -9,8 +9,11 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { msg, part, plural } from "gt-i18n";
 
+import { PROVIDER_ORDER, usageProviderKind } from "../features/usage/usageProviders.ts";
 import { m, type MessageResolver } from "../i18n/messages.ts";
 import type { WidgetTheme } from "./widgetTheme.ts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 
 export interface SubscriptionUsageText {
   readonly refresh: string;
@@ -67,6 +70,12 @@ export const WIDGET_REFRESH_INTERVAL = 5 * 60_000;
 const PROVIDER_WIDGET_COLORS = {
   claude: { light: "#d97757", dark: "#d97757" },
   codex: { light: "#3c3c43", dark: "#e6e6e6" },
+  grok: { light: "#52525b", dark: "#a1a1aa" },
+  cursor: { light: "#8b8b8b", dark: "#8b8b8b" },
+  opencode: { light: "#5b9bbd", dark: "#5b9bbd" },
+  antigravity: { light: "#8c7bd1", dark: "#8c7bd1" },
+  pi: { light: "#4d9f8a", dark: "#4d9f8a" },
+  muse: { light: "#0866ff", dark: "#0866ff" },
 } as const;
 
 export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
@@ -237,20 +246,26 @@ function subscriptionUsageProps(
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
+    .filter((account) => usageProviderKind(account.driver) !== null)
     .map((account) => Date.parse(account.limits.checkedAt));
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
-    providers: (["codex", "claudeAgent"] as const)
+    providers: PROVIDER_ORDER.map((kind) => (kind === "claude" ? "claudeAgent" : kind))
       .filter(
         (driver) =>
           configuredDrivers.has(driver) || accounts.some((account) => account.driver === driver),
       )
       .map((driver) => {
         const pool = pools.find((candidate) => candidate.driver === driver);
-        const name = driver === "codex" ? "Codex" : "Claude";
+        const name = PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(driver)] ?? driver;
+        const kind = usageProviderKind(driver);
+        const accent = normalizeProviderAccentColor(pool?.accounts[0]?.accentColor);
         const colors =
-          driver === "codex" ? PROVIDER_WIDGET_COLORS.codex : PROVIDER_WIDGET_COLORS.claude;
+          kind !== null && kind in PROVIDER_WIDGET_COLORS
+            ? PROVIDER_WIDGET_COLORS[kind as keyof typeof PROVIDER_WIDGET_COLORS]
+            : accent !== undefined
+              ? { light: accent, dark: accent }
+              : undefined;
         if (!pool) {
           return {
             name,

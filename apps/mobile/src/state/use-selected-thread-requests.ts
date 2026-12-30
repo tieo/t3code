@@ -147,7 +147,13 @@ function pruneResolvedRequestDrafts(
 }
 
 /**
- * A question closed by Stop, a provider timeout or a dismissal never sent
+ * A deliberate dismiss declines the question: its typed draft is discarded with it,
+ * unlike a timeout or Stop, which rescue the text into the thread draft.
+ */
+const intentionallyDismissedRequests = new Set<string>();
+
+/**
+ * Stop or a provider timeout closes an open question without sending
  * its typed answers or attachments, so they move to the thread's own draft before pruning.
  */
 function returnUnsentAnswersToThreadDraft(
@@ -155,13 +161,17 @@ function returnUnsentAnswersToThreadDraft(
   threadId: ThreadId,
   unansweredRequestIds: ReadonlyArray<RuntimeRequestId>,
 ): void {
-  if (unansweredRequestIds.length === 0) return;
+  const rescuedRequestIds = unansweredRequestIds.filter((requestId) => {
+    const key = userInputDraftKey(environmentId, threadId, requestId);
+    return !intentionallyDismissedRequests.delete(key);
+  });
+  if (rescuedRequestIds.length === 0) return;
   const threadKey = scopedThreadKey(environmentId, threadId);
   const unsentAnswers = unsentCustomAnswers(
     appAtomRegistry.get(userInputDraftsByRequestKeyAtom),
     environmentId,
     threadId,
-    unansweredRequestIds,
+    rescuedRequestIds,
   );
   if (unsentAnswers.length > 0) {
     setComposerDraftText(
@@ -173,7 +183,7 @@ function returnUnsentAnswersToThreadDraft(
   const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
   const drafts = appAtomRegistry.get(questionAttachmentDraftsAtom(prefix));
   const otherRequestKeys = new Set(
-    resolvedQuestionDraftKeys(Object.keys(drafts), prefix, unansweredRequestIds),
+    resolvedQuestionDraftKeys(Object.keys(drafts), prefix, rescuedRequestIds),
   );
   const attachments = Object.entries(drafts).flatMap(([key, draft]) =>
     otherRequestKeys.has(key) ? [] : draft.attachments,
@@ -213,6 +223,15 @@ function collectAnsweredRequestDrafts(
 }
 
 export function useSelectedThreadRequests() {
+  const { selectedThread } = useThreadSelection();
+  return useThreadRequests(selectedThread, useSelectedThreadPendingRequests());
+}
+
+export function useThreadRequests(
+  selectedThreadShell: ReturnType<typeof useThreadSelection>["selectedThread"],
+  pendingRequests: PendingThreadRequests | null,
+  requestId?: RuntimeRequestId | null,
+) {
   const m = useMessages();
   const respondToApproval = useAtomCommand(
     threadEnvironment.respondToApproval,
@@ -226,8 +245,6 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const { selectedThread: selectedThreadShell } = useThreadSelection();
-  const pendingRequests = useSelectedThreadPendingRequests();
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
@@ -236,7 +253,10 @@ export function useSelectedThreadRequests() {
   const activePendingApprovals = pendingRequests?.approvals ?? EMPTY_PENDING_REQUESTS.approvals;
   const activePendingApproval = activePendingApprovals[0] ?? null;
   const activePendingUserInputs = pendingRequests?.userInputs ?? EMPTY_PENDING_REQUESTS.userInputs;
-  const activePendingUserInput = activePendingUserInputs[0] ?? null;
+  const activePendingUserInput =
+    (requestId
+      ? activePendingUserInputs.find((input) => input.requestId === requestId)
+      : activePendingUserInputs[0]) ?? null;
   const questionServerConfig = useEnvironmentServerConfig(
     activePendingUserInput ? (selectedThreadShell?.environmentId ?? null) : null,
   );
@@ -322,7 +342,7 @@ export function useSelectedThreadRequests() {
     // The option replaces the custom answer, which can be attachments alone. Left on the
     // question they would be sent with the option, so they move to the thread's own draft,
     // and the option is not taken while they cannot: still being prepared, or no room.
-    if (question.allowCustomAnswer !== false) {
+    if (!question.decision && question.allowCustomAnswer !== false) {
       const key = questionAttachmentDraftKey(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,
@@ -501,6 +521,13 @@ export function useSelectedThreadRequests() {
       return;
     }
 
+    intentionallyDismissedRequests.add(
+      userInputDraftKey(
+        selectedThreadShell.environmentId,
+        selectedThreadShell.id,
+        activePendingUserInput.requestId,
+      ),
+    );
     setRespondingUserInputId(activePendingUserInput.requestId);
     const result = await dismissUserInput({
       environmentId: selectedThreadShell.environmentId,

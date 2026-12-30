@@ -42,9 +42,21 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  using shelf = new DisposableStack();
+  const shelfKey = "t3code:sidebar:maybe-expanded";
+  const shelfPreference = localStorage.getItem(shelfKey);
+  shelf.defer(() =>
+    shelfPreference === null
+      ? localStorage.removeItem(shelfKey)
+      : localStorage.setItem(shelfKey, shelfPreference),
+  );
+  localStorage.removeItem(shelfKey);
   await page.viewport(1400, 900);
   const path = (id: string) => `/${ENVIRONMENT_ID}/${id}`;
   await using app = await openApp(path(first.id));
+  const maybeShelf = page.getByRole("button", { name: /^Maybe\s*3$/ });
+  await expect.element(maybeShelf).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(maybeShelf);
   const composer = page.getByTestId("composer-editor");
   await userEvent.click(composer);
   await userEvent.keyboard("{Control>}e{/Control}");

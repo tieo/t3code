@@ -2,10 +2,14 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   GitRefName,
   MessageId,
   NodeId,
   ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -15,17 +19,25 @@ import { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Run,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpQueueEntry,
+  OrchestratorMcpQueueList,
+  OrchestratorMcpThreadReadResult,
+} from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -46,6 +58,11 @@ import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as PeerForwarding from "../../peer/PeerForwarding.ts";
+import * as PeerLinks from "../../peer/PeerLinks.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
 import {
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
@@ -79,6 +96,8 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
+const decodeQueueList = Schema.decodeUnknownEffect(OrchestratorMcpQueueList);
+const decodeQueueEntry = Schema.decodeUnknownEffect(OrchestratorMcpQueueEntry);
 
 const scope: McpInvocationContext.McpInvocationScope = {
   environmentId,
@@ -292,6 +311,270 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
   });
 });
 
+it.effect("links each ask_decision visual to a durable question and routes its answer", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+    const providerThreadId = ProviderThreadId.make("provider-thread:asking");
+    const runId = RunId.make("run:asking");
+    yield* store.apply({
+      id: EventId.make("event:asking-provider"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: shell.providerInstanceId,
+        providerSessionId: ProviderSessionId.make("provider-session:runtime"),
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* store.apply({
+      id: EventId.make("event:asking-run"),
+      type: "run.created",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: shell.providerInstanceId,
+        modelSelection: shell.modelSelection,
+        providerThreadId,
+        userMessageId: MessageId.make("message:asking"),
+        rootNodeId: NodeId.make("node:asking"),
+        activeAttemptId: RunAttemptId.make("attempt:asking"),
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    const ask = (questions: readonly unknown[], clientRequestId: string | null = "layout") =>
+      server
+        .callTool({
+          name: "ask_decision",
+          arguments: {
+            ...(clientRequestId ? { clientRequestId } : {}),
+            subject: "Inbox",
+            questions,
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const choice = {
+      question: "Which layout?",
+      context: "The inbox must fit on a phone.",
+      options: [
+        { label: "List", description: "Show more names." },
+        { label: "Grid", description: "Show larger images." },
+      ],
+      recommendation: { choice: 1, confidence: 85, reason: "Names are easier to scan." },
+      visual: { html: "<p>Preview of both layouts</p>", height: 160 },
+    };
+    const fact = { question: "How many names?", context: "This determines the sample size." };
+    expect(String(yield* Effect.flip(ask([{ question: "Which?" }])))).toContain("context");
+    expect(
+      (yield* ask([{ ...choice, recommendation: { ...choice.recommendation, choice: 3 } }]))
+        .isError,
+    ).toBe(true);
+    expect((yield* ask([{ ...choice, visual: { path: "/tmp/denied.html" } }])).isError).toBe(true);
+    expect(
+      (yield* threads.getThreadRecords(threadId, ["runtimeRequests"])).runtimeRequests,
+    ).toHaveLength(0);
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const before = yield* fs.readDirectory(config.attachmentsDir);
+    expect((yield* ask([choice, fact])).isError).toBe(true);
+    expect(yield* fs.readDirectory(config.attachmentsDir)).toEqual(before);
+    yield* sessions.set({
+      environmentId,
+      threadId,
+      providerSessionId: "mcp-core-session",
+      providerInstanceId: shell.providerInstanceId,
+      endpoint: "http://localhost/mcp",
+      authorizationHeader: "test",
+      browserToolsAvailable: false,
+    });
+    const destination = {
+      handoffId: "move:decision",
+      environmentId: EnvironmentId.make("environment:other"),
+      label: "Other",
+    };
+    yield* threads.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("move:before-question"),
+      threadId,
+      expected: null,
+      handoff: { ...destination, state: "pending" },
+    });
+    expect((yield* ask([choice], "moving")).isError).toBe(true);
+    expect(yield* fs.readDirectory(config.attachmentsDir)).toEqual(before);
+    yield* threads.dispatch({
+      type: "thread.handoff.update",
+      commandId: CommandId.make("move:cancel"),
+      threadId,
+      expected: "pending",
+      handoff: null,
+    });
+    const result = yield* ask([choice, fact]);
+    expect(result.isError).not.toBe(true);
+    expect((yield* ask([choice, fact])).structuredContent).toEqual(result.structuredContent);
+    const records = yield* threads.getThreadRecords(threadId, [
+      "turnItems",
+      "runtimeRequests",
+      "runs",
+    ]);
+    expect((yield* ask([fact], null)).isError).not.toBe(true);
+    const sample = (yield* threads.getThreadRecords(threadId, [
+      "runtimeRequests",
+    ])).runtimeRequests.find((candidate) => candidate.id !== records.runtimeRequests[0]?.id)!;
+    const spoof = yield* Effect.flip(
+      threads.dispatch({
+        type: "runtime-request.respond",
+        threadId,
+        requestId: sample.id,
+        commandId: CommandId.make("respond:cancel-with-answer"),
+        createdBy: "agent",
+        decision: "cancel",
+        answers: { "1": "Ten" },
+      }),
+    );
+    expect(spoof).toMatchObject({ cause: "Only the user can answer this decision." });
+    yield* threads.dispatch({
+      type: "thread.user-input.dismiss",
+      commandId: CommandId.make("dismiss:sample"),
+      threadId,
+      requestId: sample.id,
+    });
+    const dismissed = yield* store.getRuntimeResponseContext(threadId, sample.id);
+    expect(dismissed.item?.status).toBe("cancelled");
+    expect(dismissed.request?.answers).toBeUndefined();
+    const run = records.runs[0]!;
+    yield* store.apply({
+      id: EventId.make("event:asking-finished"),
+      type: "run.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
+    });
+    const moved = yield* Effect.flip(
+      threads.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("move:pending-decision"),
+        threadId,
+        expected: null,
+        handoff: { ...destination, state: "departing" },
+      }),
+    );
+    expect(moved).toMatchObject({
+      cause: "Answer or dismiss the decision before moving this thread.",
+    });
+    expect(records.runtimeRequests).toHaveLength(1);
+    const request = records.runtimeRequests[0]!;
+    expect(request).toMatchObject({
+      kind: "user_input",
+      status: "pending",
+      responseCapability: { type: "message" },
+    });
+    expect(records.turnItems).toHaveLength(1);
+    const item = records.turnItems[0]!;
+    if (item.type !== "user_input_request") throw new Error("Missing native input");
+    const attachmentId = item.questions[0]?.decision?.htmlRender?.attachmentId;
+    expect(attachmentId).toBeTruthy();
+    expect(yield* store.getThreadAttachmentIds(threadId)).toContain(attachmentId);
+    expect(
+      yield* fs.readFileString(path.join(config.attachmentsDir, `${attachmentId}.html`)),
+    ).toContain("Preview of both layouts");
+    expect(item.questions[1]?.decision?.htmlRender).toBeUndefined();
+    expect(item.questions[0]?.decision?.recommendation).toEqual(choice.recommendation);
+    const forged = yield* Effect.flip(
+      threads.dispatch({
+        type: "runtime-request.respond",
+        threadId,
+        requestId: request.id,
+        commandId: CommandId.make("respond:agent"),
+        createdBy: "agent",
+        creationSource: "mcp",
+        answers: { "1": "Grid", "2": "Ten" },
+      }),
+    );
+    expect(forged).toMatchObject({ cause: "Only the user can answer this decision." });
+    yield* threads.dispatch({
+      type: "runtime-request.respond",
+      threadId,
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("respond:decision"),
+      requestId: request.id,
+      answers: { "1": "List", "2": "Eight" },
+    });
+    const after = yield* threads.getThreadRecords(threadId, [
+      "runtimeRequests",
+      "messages",
+      "turnItems",
+    ]);
+    expect(after.runtimeRequests.find((r) => r.id === request.id)?.status).toBe("resolved");
+    expect(after.messages.some((m) => m.text.includes("List") && m.text.includes("Eight"))).toBe(
+      true,
+    );
+    expect(after.turnItems.find((i) => i.id === item.id)).toMatchObject({
+      questions: item.questions,
+    });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerHtmlToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provide(ThreadViewers.layer),
+        Layer.provide(PreviewBrowser.layer),
+        Layer.provideMerge(
+          layerCoreSupport({
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId, {
+                runtimeMode: "approval-required",
+                activeRunId: null,
+              }),
+            ],
+            adapterRegistry: ProviderAdapterRegistry.layerSingle(
+              McpToolkitSupport.makeScriptedProviderAdapter({
+                instanceId: ProviderInstanceId.make("codex"),
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5",
+                cwd: process.cwd(),
+                capabilities: CodexProviderCapabilities,
+                turns: [],
+              }),
+            ),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect("returns an HTML render reference that Codex and Claude tool rows both carry", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -456,10 +739,18 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
         Effect.result,
       );
     expect(dispatched).toEqual([]);
-    expect(outcome).toMatchObject({
-      _tag: "Failure",
-      failure: { message: expect.stringContaining('Unknown argument "threadIds"') },
-    });
+    expect(outcome._tag).toBe("Success");
+    if (outcome._tag === "Success") {
+      expect(outcome.success.structuredContent).toMatchObject({
+        results: [
+          {
+            threadId: "other-thread",
+            ok: false,
+            error: expect.stringContaining("was not found"),
+          },
+        ],
+      });
+    }
   }).pipe(
     Effect.provide(
       layerThreadServer({
@@ -475,22 +766,204 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
   );
 });
 
-it.effect("snoozes a thread indefinitely when an agent gives no wake time", () => {
+it.effect(
+  "refuses a snooze without a reason and snoozes with one when no wake time is given",
+  () => {
+    const dispatched: Array<unknown> = [];
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const refused = yield* server
+        .callTool({
+          name: "t3_thread_organize",
+          arguments: { action: "snooze", threadId },
+        })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(refused.isError).toBe(true);
+      expect(refused.content).toEqual([
+        { type: "text", text: expect.stringContaining("Snooze requires snoozeReason") },
+      ]);
+      expect(dispatched).toEqual([]);
+      const result = yield* server
+        .callTool({
+          name: "t3_thread_organize",
+          arguments: {
+            action: "snooze",
+            snoozeReason: "signal:usage-limit-reset",
+            threadId,
+          },
+        })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.content).toEqual([
+        { type: "text", text: expect.not.stringContaining("snooze requires snoozedUntil") },
+      ]);
+      expect(dispatched).toMatchObject([
+        {
+          type: "thread.snooze",
+          snoozedUntil: "9999-12-31T23:59:59.000Z",
+          snoozeReason: "signal:usage-limit-reset",
+        },
+      ]);
+      const bulkRefused = yield* server
+        .callTool({
+          name: "t3_thread_organize",
+          arguments: {
+            action: "snooze",
+            threadIds: [threadId, ThreadId.make("mcp-core-snooze-second")],
+            snoozeReason: "waiting on external job",
+            snoozedUntil: "2099-01-01T00:00:00.000Z",
+          },
+        })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            clientScope("full-access"),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(bulkRefused.isError).toBe(true);
+      expect(bulkRefused.content).toEqual([
+        {
+          type: "text",
+          text: expect.stringContaining("Bulk snooze with one shared snoozedUntil is refused"),
+        },
+      ]);
+      expect(dispatched).toHaveLength(1);
+    }).pipe(
+      Effect.provide(
+        layerThreadServer({
+          // No active run: the agent-solvable gate would refuse before the
+          // snoozeReason check this test exercises.
+          seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null })],
+          wrapThreads: (real) => ({
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+              }).pipe(Effect.andThen(real.dispatch(command))),
+          }),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("deletes another thread through organize", () => {
   const dispatched: Array<unknown> = [];
+  const otherThreadId = ThreadId.make("mcp-core-other-thread");
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    // A client caller (the CLI) deletes other threads; a thread-scoped caller
+    // without an active run of its own is refused writes to other threads.
+    const deleted = yield* server
+      .callTool({
+        name: "t3_thread_organize",
+        arguments: { action: "delete", threadId: otherThreadId },
+      })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(deleted.isError).not.toBe(true);
+    expect(dispatched).toMatchObject([{ type: "thread.delete", threadId: otherThreadId }]);
+    expect(dispatched).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [
+          McpToolAccessTestkit.liveThreadShell(threadId),
+          McpToolAccessTestkit.liveThreadShell(otherThreadId),
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
+    ),
+  );
+});
+
+it.effect("bulk-deletes many threads through organize with per-thread results", () => {
+  const dispatched: Array<unknown> = [];
+  const firstId = ThreadId.make("mcp-core-bulk-first");
+  const secondId = ThreadId.make("mcp-core-bulk-second");
+  const missingId = ThreadId.make("mcp-core-bulk-missing");
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const result = yield* server
-      .callTool({ name: "t3_thread_organize", arguments: { action: "snooze" } })
+      .callTool({
+        name: "t3_thread_organize",
+        arguments: { action: "delete", threadIds: [firstId, missingId, secondId] },
+      })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
-    expect(result.content).toEqual([
-      { type: "text", text: expect.not.stringContaining("snooze requires snoozedUntil") },
-    ]);
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      results: [
+        { threadId: firstId, ok: true },
+        { threadId: missingId, ok: false },
+        { threadId: secondId, ok: true },
+      ],
+    });
     expect(dispatched).toMatchObject([
-      { type: "thread.snooze", snoozedUntil: "9999-12-31T23:59:59.000Z" },
+      { type: "thread.delete", threadId: firstId },
+      { type: "thread.delete", threadId: secondId },
     ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [
+          McpToolAccessTestkit.liveThreadShell(threadId),
+          McpToolAccessTestkit.liveThreadShell(firstId),
+          McpToolAccessTestkit.liveThreadShell(secondId),
+        ],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
+    ),
+  );
+});
+
+it.effect("resumes a held queue through t3_queue", () => {
+  const dispatched: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const resumed = yield* server
+      .callTool({ name: "t3_queue", arguments: { action: "resume", threadId } })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(resumed.isError, JSON.stringify(resumed.content)).not.toBe(true);
+    expect(dispatched).toMatchObject([{ type: "queue.resume", threadId }]);
+    expect(dispatched).toHaveLength(1);
   }).pipe(
     Effect.provide(
       layerThreadServer({
@@ -525,6 +998,116 @@ it.effect("keeps unexpected handler defects private through the production regis
       layerThreadServer({
         wrapThreads: () => ({
           getThreadShell: () => Effect.die(new Error("private-storage-path")),
+        }),
+      }),
+    ),
+  ),
+);
+
+const queueBoundShell = McpToolAccessTestkit.liveThreadShell(threadId);
+const queueBoundTexts = Array.from({ length: 30 }, (_, index) =>
+  index === 0 ? "標".repeat(9_000) : `${index}:`.padEnd(2_000, "y"),
+);
+const queueBoundMessages = queueBoundTexts.map((text, index) => ({
+  id: MessageId.make(`message-queue-${index}`),
+  text,
+  createdBy: "user" as const,
+  creationSource: "web" as const,
+}));
+const queueBoundRuns = queueBoundTexts.map((_, index) => ({
+  id: RunId.make(`run-queue-${index}`),
+  userMessageId: queueBoundMessages[index]!.id,
+  status: "queued" as const,
+  ordinal: index + 1,
+  queuePosition: index + 1,
+  requestedAt: queueBoundShell.createdAt,
+}));
+const queueBoundProjection = {
+  ...McpToolAccessTestkit.idleThreadProjection(queueBoundShell),
+  runs: queueBoundRuns,
+  messages: queueBoundMessages,
+} as unknown as ReturnType<typeof McpToolAccessTestkit.idleThreadProjection>;
+
+it.effect("t3_queue list and read stay within maxBytes and page without gaps", () =>
+  Effect.gen(function* () {
+    const texts = queueBoundTexts;
+    const runs = queueBoundRuns;
+    const server = yield* McpServer.McpServer;
+    const call = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_queue", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+
+    const first = yield* call({ action: "list", limit: 100 }).pipe(
+      Effect.flatMap((result) => {
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+        return decodeQueueList(result.structuredContent);
+      }),
+    );
+    expect(bytes(first)).toBeLessThanOrEqual(20_000);
+    expect(first.nextCursor).not.toBeNull();
+    expect(first.note).toContain("maxBytes");
+    const positions = first.items.map((item) => item.position);
+    let cursor = first.nextCursor;
+    while (cursor !== null) {
+      const page = yield* call({ action: "list", limit: 100, cursor }).pipe(
+        Effect.flatMap((result) => {
+          expect(result.isError).toBe(false);
+          return decodeQueueList(result.structuredContent);
+        }),
+      );
+      expect(bytes(page)).toBeLessThanOrEqual(20_000);
+      positions.push(...page.items.map((item) => item.position));
+      cursor = page.nextCursor;
+    }
+    expect(positions).toEqual(Array.from({ length: 30 }, (_, index) => index + 1));
+
+    const wide = yield* call({ action: "list", limit: 100, maxBytes: 100_000 }).pipe(
+      Effect.flatMap((result) => {
+        expect(result.isError).toBe(false);
+        return decodeQueueList(result.structuredContent);
+      }),
+    );
+    expect(wide.items).toHaveLength(30);
+    expect(wide.nextCursor).toBeNull();
+    expect(bytes(wide)).toBeGreaterThan(20_000);
+
+    const readPages: Array<string> = [];
+    let textOffset: number | null | undefined = 0;
+    while (textOffset !== null && textOffset !== undefined) {
+      const entry: OrchestratorMcpQueueEntry = yield* call({
+        action: "read",
+        queuedRunId: runs[0]!.id,
+        ...(textOffset === 0 ? {} : { textOffset }),
+      }).pipe(
+        Effect.flatMap((result) => {
+          expect(result.isError).toBe(false);
+          expect(bytes(result.structuredContent)).toBeLessThanOrEqual(20_000);
+          return decodeQueueEntry(result.structuredContent);
+        }),
+      );
+      readPages.push(entry.text);
+      textOffset = entry.nextTextOffset;
+    }
+    expect(readPages.join("")).toBe(texts[0]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        wrapThreads: () => ({
+          getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+          getProjectThreadRecords: () => Effect.succeed(queueBoundProjection),
+          getMessagesById: (_threadId, ids) =>
+            Effect.succeed(
+              new Map(
+                queueBoundMessages
+                  .filter((message) => ids.includes(message.id))
+                  .map((message) => [message.id, message]),
+              ) as never,
+            ),
         }),
       }),
     ),
@@ -1110,7 +1693,7 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
       { attachmentId },
       { ...scope, requestNamespace: "mcp-core-session-2" },
     );
-    expect(discarded.isError).toBe(false);
+    expect(discarded).toMatchObject({ isError: false });
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
@@ -1278,3 +1861,529 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     ),
   );
 });
+
+it.effect("attachment tools route to a linked environment and rewrite upload URLs", () => {
+  const remoteEnv = EnvironmentId.make("env-remote");
+  const forwardedCalls: Array<{
+    readonly name: string;
+    readonly environmentId: EnvironmentId;
+    readonly params: unknown;
+  }> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const directLinks = PeerLinks.PeerLinks.of({
+      resolve: () =>
+        Effect.succeed({
+          url: "http://direct.example",
+          link: {},
+          token: "tok",
+          capabilities: {},
+        } as never),
+    } as never);
+    const call = (
+      name: string,
+      args: Record<string, unknown>,
+      invocation: McpInvocationContext.McpInvocationScope,
+    ) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.provideService(PeerLinks.PeerLinks, directLinks),
+        );
+
+    const preparedWithOrigin = yield* call(
+      "t3_attachment_prepare_upload",
+      {
+        environmentId: remoteEnv,
+        upload: { name: "shot.png", mimeType: "image/png", sizeBytes: 4 },
+      },
+      { ...scope, origin: "https://hub.example" },
+    );
+    expect(preparedWithOrigin).toMatchObject({ isError: false });
+    // No forward HTTP session exists for this link (needs_code), so the
+    // upload URL is the direct signed route handoff uses, not the origin's.
+    expect(preparedWithOrigin.structuredContent).toEqual({
+      attachmentId: "pending-remote-1",
+      relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
+      uploadUrl: "http://direct.example/api/attachments/upload/tok.sig",
+      expiresAt: 1797595200000,
+    });
+
+    const preparedWithoutOrigin = yield* call(
+      "t3_attachment_prepare_upload",
+      {
+        environmentId: remoteEnv,
+        upload: { name: "shot.png", mimeType: "image/png", sizeBytes: 4 },
+      },
+      { ...scope, origin: undefined },
+    );
+    expect(preparedWithoutOrigin).toMatchObject({ isError: false });
+    expect(preparedWithoutOrigin.structuredContent).toEqual({
+      attachmentId: "pending-remote-1",
+      relativeUrl: "/peers/env-remote/api/attachments/upload/tok.sig",
+      uploadUrl: "http://direct.example/api/attachments/upload/tok.sig",
+      expiresAt: 1797595200000,
+    });
+
+    const sent = yield* call(
+      "t3_thread_send_attachments",
+      {
+        environmentId: remoteEnv,
+        threadId: ThreadId.make("remote-thread"),
+        clientRequestId: "retry-key-1",
+        attachments: [
+          {
+            type: "image",
+            id: "pending-remote-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 4,
+          },
+        ],
+      },
+      scope,
+    );
+    expect(sent).toMatchObject({ isError: false });
+
+    const discarded = yield* call(
+      "t3_attachment_discard",
+      { environmentId: remoteEnv, attachmentId: "pending-remote-1" },
+      scope,
+    );
+    expect(discarded).toMatchObject({ isError: false });
+
+    expect(forwardedCalls.map((entry) => [entry.name, entry.environmentId])).toEqual([
+      ["t3_attachment_prepare_upload", remoteEnv],
+      ["t3_attachment_prepare_upload", remoteEnv],
+      ["t3_thread_send_attachments", remoteEnv],
+      ["t3_attachment_discard", remoteEnv],
+    ]);
+    expect(forwardedCalls[2]?.params).toMatchObject({ clientRequestId: "retry-key-1" });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.effect(
+            PeerForwarding.PeerForwarding,
+            Effect.map(PeerForwarding.PeerForwarding, (real) =>
+              PeerForwarding.PeerForwarding.of({
+                ...real,
+                call: (_scope, tool, environmentId, params) => {
+                  forwardedCalls.push({ name: tool.name, environmentId, params });
+                  if (tool.name === "t3_attachment_prepare_upload") {
+                    return Effect.succeed({
+                      attachmentId: "pending-remote-1",
+                      relativeUrl: "/api/attachments/upload/tok.sig",
+                      uploadUrl: "http://127.0.0.1:9999/api/attachments/upload/tok.sig",
+                      expiresAt: 1797595200000,
+                    } as never);
+                  }
+                  if (tool.name === "t3_thread_send_attachments") {
+                    return Effect.succeed({
+                      threadId: ThreadId.make("remote-thread"),
+                      messageId: MessageId.make("msg-1"),
+                      runId: RunId.make("run-1"),
+                      status: "queued",
+                    } as never);
+                  }
+                  return Effect.succeed({} as never);
+                },
+              }),
+            ),
+          ),
+        ),
+        Layer.provide(AssetSigner.layer),
+        Layer.provideMerge(
+          layerCoreSupport({
+            seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+            prefix: "t3-mcp-attachment-",
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "t3_thread_configure queues pending modelSelection on busy threads including itself and applies before the next run",
+  () => {
+    const codexId = ProviderInstanceId.make("codex");
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    const grokId = ProviderInstanceId.make("grok");
+    const codexPick = { instanceId: codexId, model: "gpt-5.4" };
+    const claudePick = { instanceId: claudeId, model: "claude-opus-5-5" };
+    const grokPick = { instanceId: grokId, model: "grok-4.7" };
+    const makeStubAdapter = (instanceId: ProviderInstanceId, driver: string) =>
+      ({
+        instanceId,
+        driver: ProviderDriverKind.make(driver),
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+        openSession: () => Effect.die("No provider process needed"),
+      }) as ProviderAdapter.ProviderAdapter["Service"];
+    const adapterRegistryLayer = ProviderAdapterRegistry.layerFromAdapters([
+      makeStubAdapter(codexId, "codex"),
+      makeStubAdapter(claudeId, "claudeAgent"),
+      makeStubAdapter(grokId, "grok"),
+    ]);
+    const providerRegistryLayer = ProviderRegistryMock.layer([
+      {
+        instanceId: codexId,
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        availability: "available",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      },
+      {
+        instanceId: claudeId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        availability: "available",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [
+          { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+      {
+        instanceId: grokId,
+        driver: ProviderDriverKind.make("grok"),
+        displayName: "Grok",
+        enabled: true,
+        installed: true,
+        version: "test",
+        status: "ready",
+        availability: "available",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      },
+    ]);
+    const threadProjectId = ProjectId.make("project:mcp-pending-configure");
+    const coreDeps = Layer.merge(
+      providerRegistryLayer,
+      McpToolkitSupport.makeMcpTestBaseLayer({
+        adapterRegistry: adapterRegistryLayer,
+        providerRegistry: providerRegistryLayer,
+        prefix: "t3-mcp-pending-configure-",
+        name: "mcp-pending-configure",
+        environmentDescriptor: {
+          environmentId,
+          label: "Test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        },
+      }),
+    );
+    const fullLayer = Layer.mergeAll(
+      McpHttpServer.layerThreadToolkit,
+      McpHttpServer.layerOrchestratorToolkit,
+    ).pipe(Layer.provideMerge(McpHttpServer.layerInProcessMcpServer), Layer.provideMerge(coreDeps));
+
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+
+      const seedActive = (id: ThreadId) =>
+        Effect.gen(function* () {
+          const sessionId = ProviderSessionId.make(`session:${id}`);
+          const providerThreadId = ProviderThreadId.make(`provider-thread:${id}`);
+          const runId = RunId.make(`run:${id}:1`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${id}`),
+            threadId: id,
+            projectId: threadProjectId,
+            title: `Thread ${id}`,
+            modelSelection: codexPick,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* projections.apply({
+            id: EventId.make(`${id}:session`),
+            type: "provider-session.attached",
+            threadId: id,
+            occurredAt: now,
+            payload: {
+              id: sessionId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: codexId,
+              status: "ready",
+              cwd: "/repo",
+              model: codexPick.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          });
+          yield* projections.apply({
+            id: EventId.make(`${id}:provider-thread`),
+            type: "provider-thread.updated",
+            threadId: id,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: codexId,
+              providerSessionId: sessionId,
+              appThreadId: id,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver: ProviderDriverKind.make("codex"),
+                nativeId: `native:${id}`,
+                strength: "strong",
+              },
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+          const run: OrchestrationV2Run = {
+            id: runId,
+            threadId: id,
+            ordinal: 1,
+            providerInstanceId: codexId,
+            modelSelection: codexPick,
+            providerThreadId,
+            userMessageId: MessageId.make(`msg:${id}:1`),
+            rootNodeId: NodeId.make(`node:${id}:1`),
+            activeAttemptId: RunAttemptId.make(`attempt:${id}:1`),
+            status: "running",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          };
+          yield* projections.apply({
+            id: EventId.make(`${id}:run`),
+            type: "run.created",
+            threadId: id,
+            occurredAt: now,
+            payload: run,
+          });
+          return run;
+        });
+
+      const callAs = (
+        invocation: McpInvocationContext.McpInvocationScope,
+        name: string,
+        args: Record<string, unknown>,
+      ) =>
+        server
+          .callTool({ name, arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+
+      const busyThreadId = ThreadId.make("thread:mcp-busy-target");
+      const selfThreadId = ThreadId.make("thread:mcp-busy-self");
+      const busyRun = yield* seedActive(busyThreadId);
+      const selfRun = yield* seedActive(selfThreadId);
+
+      // 1) Configure another thread with an active run -> returns pending, read shows pending,
+      //    second configure replaces pending, completing run applies it before the next run starts.
+      const first = yield* callAs(clientScope("full-access"), "t3_thread_configure", {
+        threadId: busyThreadId,
+        modelSelection: claudePick,
+      });
+      expect(first.isError).toBe(false);
+      expect(first.structuredContent).toMatchObject({
+        status: "pending",
+        modelSelection: codexPick,
+        pendingModelSelection: claudePick,
+        message:
+          "Model selection is pending while the thread is busy and will apply before the next turn.",
+      });
+
+      const cfgRead = yield* callAs(clientScope("full-access"), "t3_thread_configure", {
+        threadId: busyThreadId,
+      });
+      expect(cfgRead.isError).toBe(false);
+      expect(cfgRead.structuredContent).toMatchObject({
+        threadId: busyThreadId,
+        modelSelection: codexPick,
+        pendingModelSelection: claudePick,
+      });
+
+      const threadRead = yield* callAs(clientScope("full-access"), "t3_thread_read", {
+        threadId: busyThreadId,
+      });
+      expect(threadRead.isError).toBe(false);
+      const decodedRead = yield* decodeThreadReadResult(threadRead.structuredContent);
+      expect(decodedRead.thread.pendingModelSelection).toEqual(claudePick);
+
+      // Second configure replaces pending selection.
+      const replaced = yield* callAs(clientScope("full-access"), "t3_thread_configure", {
+        threadId: busyThreadId,
+        modelSelection: grokPick,
+      });
+      expect(replaced.isError).toBe(false);
+      expect(replaced.structuredContent).toMatchObject({
+        status: "pending",
+        modelSelection: codexPick,
+        pendingModelSelection: grokPick,
+      });
+
+      // Completing run 1 switches the thread to grokPick before the next run starts.
+      const beforeBusyComplete = yield* eventSink.latestSequence({ threadId: busyThreadId });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("mcp-busy-target:complete"),
+            type: "run.updated",
+            threadId: busyThreadId,
+            runId: busyRun.id,
+            providerInstanceId: codexId,
+            occurredAt: now,
+            payload: { ...busyRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({
+          threadId: busyThreadId,
+          afterSequence: beforeBusyComplete,
+          eventType: "thread.provider-switched",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "thread.provider-switched" &&
+              event.payload.providerInstanceId === grokId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      const nextMsgId = MessageId.make("msg:mcp-busy-target:2");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("mcp-busy-target:next"),
+        threadId: busyThreadId,
+        messageId: nextMsgId,
+        text: "Next turn",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const nextRun = (yield* projections.getThreadProjection(busyThreadId)).runs.find(
+        (candidate) => candidate.userMessageId === nextMsgId,
+      );
+      expect(nextRun?.modelSelection).toEqual(grokPick);
+
+      // 2) Thread calling t3_thread_configure on itself (omitting threadId) during its own turn.
+      const selfScope: McpInvocationContext.McpInvocationScope = {
+        ...scope,
+        thread: {
+          threadId: selfThreadId,
+          providerSessionId: ProviderSessionId.make(`session:${selfThreadId}`),
+          providerInstanceId: codexId,
+        },
+      };
+      const selfCfg = yield* callAs(selfScope, "t3_thread_configure", {
+        modelSelection: claudePick,
+      });
+      expect(selfCfg.isError).toBe(false);
+      expect(selfCfg.structuredContent).toMatchObject({
+        status: "pending",
+        modelSelection: codexPick,
+        pendingModelSelection: claudePick,
+      });
+
+      // Configure equal to current clears pending.
+      const cleared = yield* callAs(selfScope, "t3_thread_configure", {
+        modelSelection: codexPick,
+      });
+      expect(cleared.isError).toBe(false);
+      expect(cleared.structuredContent).toMatchObject({
+        status: "applied",
+        modelSelection: codexPick,
+        pendingModelSelection: null,
+        message: "Pending model selection cleared; keeping current selection.",
+      });
+
+      // Set pending again on self, then end turn and verify next run uses claudePick.
+      yield* callAs(selfScope, "t3_thread_configure", { modelSelection: claudePick });
+      const beforeSelfComplete = yield* eventSink.latestSequence({ threadId: selfThreadId });
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("mcp-busy-self:complete"),
+            type: "run.updated",
+            threadId: selfThreadId,
+            runId: selfRun.id,
+            providerInstanceId: codexId,
+            occurredAt: now,
+            payload: { ...selfRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* eventSink
+        .stream({
+          threadId: selfThreadId,
+          afterSequence: beforeSelfComplete,
+          eventType: "thread.provider-switched",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "thread.provider-switched" &&
+              event.payload.providerInstanceId === claudeId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      const selfNextMsgId = MessageId.make("msg:mcp-busy-self:2");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("mcp-busy-self:next"),
+        threadId: selfThreadId,
+        messageId: selfNextMsgId,
+        text: "Continue on Claude",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const selfNextRun = (yield* projections.getThreadProjection(selfThreadId)).runs.find(
+        (candidate) => candidate.userMessageId === selfNextMsgId,
+      );
+      expect(selfNextRun?.modelSelection).toEqual(claudePick);
+    }).pipe(Effect.provide(fullLayer));
+  },
+);

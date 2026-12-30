@@ -39,6 +39,18 @@ describe("reloadOnceForChunkLoadError", () => {
     expect(reloadOnceForChunkLoadError(() => storage, reload, "1.0.0")).toBe(false);
     expect(reload).toHaveBeenCalledTimes(1);
   });
+  it("reloads again after a rebuild that keeps the version", () => {
+    const storage = createStorageStub();
+    const reload = vi.fn();
+
+    expect(reloadOnceForChunkLoadError(() => storage, reload, "1.0.0:/assets/index-a.js")).toBe(
+      true,
+    );
+    expect(reloadOnceForChunkLoadError(() => storage, reload, "1.0.0:/assets/index-b.js")).toBe(
+      true,
+    );
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("isChunkLoadError", () => {
@@ -111,7 +123,7 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
         new TypeError("Failed to fetch dynamically imported module: real.js"),
       );
       expect(reload).toHaveBeenCalledTimes(1);
-      expect(realEvent.defaultPrevented).toBe(true);
+      expect(realEvent.defaultPrevented).toBe(false);
     } finally {
       vi.useRealTimers();
       chunkLoadState.reloadScheduled = false;

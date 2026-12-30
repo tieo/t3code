@@ -49,8 +49,12 @@ export type VisibleThreadListThread = Pick<
 
 export interface FilterVisibleThreadListOptions {
   readonly environmentId?: EnvironmentId | null | undefined;
+  /** The hosts a host filter shows; null or empty shows every host. */
+  readonly environmentIds?: ReadonlyArray<EnvironmentId> | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
+  /** A thread (by `scopedThreadKey`) the host and project filters leave listed: the open one. */
+  readonly keepThreadKey?: string | null | undefined;
 }
 
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
@@ -129,6 +133,12 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
 ): T[] {
   const delegatedUnderParent = options.delegatedUnderParent ?? EMPTY_KEYS;
   const environmentId = options.environmentId ?? null;
+  // null lists every host; an empty list is a filter that hides every host.
+  const environmentIds = options.environmentIds == null ? null : new Set(options.environmentIds);
+  const keepThreadKey = options.keepThreadKey ?? null;
+  const kept = (thread: T) =>
+    keepThreadKey !== null &&
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === keepThreadKey;
   const scopedProjectKeys = options.scopedProjectKeys ?? null;
   const listed = threads.filter(
     (thread) =>
@@ -139,8 +149,10 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
         delegatedUnderParent,
       ) &&
       (environmentId === null || thread.environmentId === environmentId) &&
-      (scopedProjectKeys === null ||
-        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+      (((environmentIds === null || environmentIds.has(thread.environmentId)) &&
+        (scopedProjectKeys === null ||
+          scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`))) ||
+        kept(thread)),
   );
   // Only a continuation the list shows hides its source; otherwise both would vanish.
   const movedCopies = movedThreadCopyKeys(listed);
@@ -194,20 +206,57 @@ export type PartitionableThread = Pick<
   | "settledAt"
   | "settledOverride"
   | "snoozedAt"
+  | "snoozeWakesOnRequest"
   | "snoozedUntil"
   | "unsettledAt"
   | "updatedAt"
   | "activeOrderKey"
 > & {
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+  readonly source?: Pick<
+    EnvironmentThreadShell["source"],
+    "pendingRuntimeRequest" | "attention"
+  > & {
+    readonly createdBy?: EnvironmentThreadShell["source"]["createdBy"];
+  };
 };
+
+export function threadAttentionMove(
+  thread: PartitionableThread,
+): import("@t3tools/contracts/orchestrationV2").ThreadAttentionMove | null {
+  const attention = thread.source?.attention;
+  if (
+    !attention ||
+    attention.kind === "input" ||
+    attention.runId !== thread.latestRun?.runId ||
+    thread.latestRun.status !== "completed" ||
+    thread.pinnedAt != null ||
+    thread.group ||
+    thread.settledOverride != null ||
+    thread.snoozedUntil != null ||
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest ||
+    thread.pendingGuestMessageCount ||
+    thread.hasActionableProposedPlan ||
+    thread.source?.pendingRuntimeRequest ||
+    isThreadWorking(thread)
+  )
+    return null;
+  return {
+    runId: attention.runId,
+    from: attention.kind,
+    to: attention.kind === "result" || attention.kind === "unclassified" ? "maybe" : "result",
+  };
+}
 
 export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly threads: readonly T[];
   readonly now: string;
   readonly environmentId?: EnvironmentId | null | undefined;
+  readonly environmentIds?: ReadonlyArray<EnvironmentId> | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
+  readonly keepThreadKey?: string | null | undefined;
   /** Settled threads with queued offline outbox messages stay out of Settled. */
   readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
   readonly workingShelfEnabled?: boolean | undefined;
@@ -237,6 +286,8 @@ export interface ThreadListPartition<T> {
   readonly workingThreads: readonly T[];
   readonly snoozedThreads: readonly T[];
   readonly settledThreads: readonly T[];
+  readonly maybeThreads: readonly T[];
+  readonly routineThreads: readonly T[];
   readonly searchableThreads: readonly T[];
   readonly nextSnoozeWakeAt: string | null;
 }
@@ -246,7 +297,9 @@ export function partitionThreadList<T extends PartitionableThread>(
 ): ThreadListPartition<T> {
   const visibleThreads = filterVisibleThreadListThreads(input.threads, {
     environmentId: input.environmentId,
+    environmentIds: input.environmentIds,
     scopedProjectKeys: input.scopedProjectKeys,
+    keepThreadKey: input.keepThreadKey,
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const workingShelfEnabled = input.workingShelfEnabled === true;
@@ -254,6 +307,8 @@ export function partitionThreadList<T extends PartitionableThread>(
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const pinned: T[] = [];
   const active: T[] = [];
+  const maybeThreads: T[] = [];
+  const routineThreads: T[] = [];
   const working: T[] = [];
   const snoozed: T[] = [];
   const settled: T[] = [];
@@ -274,6 +329,13 @@ export function partitionThreadList<T extends PartitionableThread>(
       );
       continue;
     }
+    const needsAction = Boolean(
+      thread.hasPendingApprovals ||
+      thread.hasPendingUserInput ||
+      thread.pendingSubagentRequest ||
+      thread.pendingGuestMessageCount ||
+      thread.hasActionableProposedPlan,
+    );
     const isSnoozed = effectiveSnoozed(thread, { now: input.now });
     const isSettled = thread.settledOverride === "settled" && queuedThreadKeys?.has(key) !== true;
     const isPinned = thread.pinnedAt != null;
@@ -287,9 +349,49 @@ export function partitionThreadList<T extends PartitionableThread>(
         !isSettled &&
         !isPinned &&
         workingShelfEnabled &&
+        !needsAction &&
         !thread.group &&
         checkWorking(thread),
     });
+    const attention = thread.source?.attention;
+    const isIdleEmptyAgentThread =
+      thread.latestRun == null &&
+      thread.latestUserMessageAt == null &&
+      thread.latestUserAuthoredMessageAt == null &&
+      (thread.source?.createdBy === "agent" || thread.source?.createdBy === "system");
+    const currentCompletedAttention =
+      attention &&
+      thread.latestRun?.status === "completed" &&
+      thread.latestRun.runId === attention.runId
+        ? attention.kind
+        : null;
+    // Collapse rows that ask nothing of the user: maybe/unclassified completions,
+    // self-recovering limit/seat failures, cancelled runs, and idle empty agent/system threads.
+    // A later classification, request, or run moves the row back out on its own.
+    const collapsesToMaybe =
+      isIdleEmptyAgentThread ||
+      currentCompletedAttention === "maybe" ||
+      (thread.latestRun?.status === "completed" &&
+        (attention == null ||
+          (attention.kind === "unclassified" && thread.latestRun.runId === attention.runId))) ||
+      (thread.latestRun?.status === "failed" &&
+        (thread.runtime?.lastErrorClass === "usage_limit" ||
+          thread.runtime?.lastErrorClass === "seat_unavailable")) ||
+      thread.latestRun?.status === "cancelled";
+    if (
+      ownSection === "active" &&
+      !thread.group &&
+      thread.settledOverride == null &&
+      (collapsesToMaybe || currentCompletedAttention === "routine") &&
+      !thread.source?.pendingRuntimeRequest &&
+      !needsAction &&
+      !queuedThreadKeys?.has(key) &&
+      !checkWorking(thread)
+    ) {
+      if (currentCompletedAttention === "routine") routineThreads.push(thread);
+      else maybeThreads.push(thread);
+      continue;
+    }
     pushToSection(ownSection, thread, pinned, active, working, snoozed, settled);
   }
 
@@ -323,12 +425,16 @@ export function partitionThreadList<T extends PartitionableThread>(
     workingThreads,
     snoozedThreads,
     settledThreads,
+    maybeThreads,
+    routineThreads,
     searchableThreads: [
       ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
+      ...maybeThreads,
       ...snoozedThreads,
       ...settledThreads,
+      ...routineThreads,
     ],
     nextSnoozeWakeAt,
   };

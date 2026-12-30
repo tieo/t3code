@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadStateAtom } from "~/state/threads";
+import { createSettledThreadPrefetcher } from "@t3tools/client-runtime/state/threads";
 
 const INTENT_DELAY_MS = 150;
 // A tap leaves the row before its click opens the thread, so the hold outlives the pointer.
@@ -49,4 +50,23 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
     },
     onPointerDown: start,
   };
+}
+
+const settledThreadPrefetcher = createSettledThreadPrefetcher({
+  registry: appAtomRegistry,
+  stateAtom: environmentThreadStateAtom,
+});
+
+/**
+ * While `enabled`, loads a settled thread's detail in the background so opening it
+ * renders loaded, live data instead of waiting on the host. The mount is held
+ * while the row stays enabled; loads are bounded by the shared prefetcher.
+ */
+export function useThreadSettledPrefetch(threadRef: ScopedThreadRef, enabled: boolean) {
+  const { environmentId, threadId } = threadRef;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the thread subscription while the settled row is near the viewport
+  useEffect(() => {
+    if (!enabled) return;
+    return settledThreadPrefetcher.acquire({ environmentId, threadId });
+  }, [enabled, environmentId, threadId]);
 }

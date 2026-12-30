@@ -14,7 +14,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDiffStat, PullRequestListInput } from "@t3tools/contracts/pullRequest";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -41,6 +40,7 @@ import {
   type EnvironmentPullRequestListEntry,
   type PullRequestListPages,
 } from "./pullRequestList";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 type ListTarget = { readonly environmentId: EnvironmentId; readonly input: PullRequestListInput };
 type Read = <A>(atom: Atom.Atom<A>) => A;
@@ -348,14 +348,14 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
     () =>
       sources.flatMap(({ target, result }) => {
         if (result._tag !== "Failure") return [];
-        const cause = Cause.squash(result.cause);
+        const cause = squashCause(result.cause);
         return [
           {
             environmentId: target.environmentId,
             projectTitle: "",
             message:
               cause instanceof Error
-                ? (errorDisplayMessage(cause, messages) ?? cause.message)
+                ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
                 : messages(msg("Couldn't load pull requests.")),
           },
         ];

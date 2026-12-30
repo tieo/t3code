@@ -13,13 +13,17 @@ import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttac
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Notification,
+  OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
@@ -108,6 +112,27 @@ const makeGuard = Effect.fnUntraced(function* () {
   return { capture };
 });
 
+/** The runs a reader would have seen before `runId`'s delivery moved past `generation`. */
+const withDeliveryGeneration = <R extends object>(
+  records: R,
+  runId: RunId,
+  generation: number,
+): R => {
+  const runs = (records as { readonly runs?: ReadonlyArray<OrchestrationV2Run> }).runs;
+  if (runs === undefined) return records;
+  return {
+    ...records,
+    runs: runs.map((run) => {
+      const delivery = run.delegatedCompletion?.delivery;
+      if (run.id !== runId || run.delegatedCompletion == null || delivery == null) return run;
+      return {
+        ...run,
+        delegatedCompletion: { ...run.delegatedCompletion, delivery: { ...delivery, generation } },
+      };
+    }),
+  };
+};
+
 describe("ProviderContinuationService", () => {
   it.effect("delivers a message_text wake as a real prompt, not a buffered wake", () =>
     Effect.gen(function* () {
@@ -177,6 +202,56 @@ describe("ProviderContinuationService", () => {
       assert.isTrue(message.text.startsWith("report report "));
       assert.include(message.text, "Shortened from 140,000 characters");
     }).pipe(Effect.provide(harnessLayer("continuation-over-limit")), Effect.scoped),
+  );
+
+  it.effect("an empty message_text wake releases the latch without starting a turn", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const cleared = yield* Deferred.make<void>();
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: null,
+        delivery: "message_text",
+        clearIfCurrent: () => Deferred.succeed(cleared, undefined),
+      });
+      yield* Deferred.await(cleared);
+
+      const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      assert.equal(projection.messages.length, 0);
+      assert.equal(projection.runs.length, 0);
+    }).pipe(Effect.provide(harnessLayer("continuation-empty-wake")), Effect.scoped),
+  );
+
+  it.effect("a wake with a report but no detail names the finished work in its text", () =>
+    Effect.gen(function* () {
+      yield* createThread(threadId);
+      const notification: OrchestrationV2Notification = {
+        source: { kind: "background_task" },
+        outcome: "completed",
+        summary: 'Background task "build" finished',
+      };
+      const messageCommitted = yield* awaitEvent(
+        (event) => event.type === "message.updated" && event.threadId === threadId,
+      );
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId,
+        providerThreadId,
+        driver,
+        detail: null,
+        notification,
+      });
+      yield* Fiber.join(messageCommitted);
+
+      const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(threadId);
+      const message = projection.messages[0];
+      assert.isDefined(message);
+      assert.equal(message.text, 'Background task "build" finished');
+      assert.deepEqual(message.notification, notification);
+    }).pipe(Effect.provide(harnessLayer("continuation-named-wake")), Effect.scoped),
   );
 
   it.effect(
@@ -536,6 +611,103 @@ describe("ProviderContinuationService", () => {
     }),
   );
 
+  it.effect(
+    "a delegated completion another path already replaced is dropped without a warning",
+    () => {
+      const parentRunId = RunId.make("run:superseded-parent");
+      const delegatedMessageId = MessageId.make("message:superseded-delegated");
+      const settled = Deferred.makeUnsafe<string>();
+      const logged: Array<string> = [];
+      const logger = Logger.layer(
+        [
+          Logger.make(({ message }) => {
+            const text = String(Array.isArray(message) ? message[0] : message);
+            logged.push(text);
+            if (
+              text.endsWith("dispatch-failed") ||
+              text.endsWith("delegated-completion-superseded")
+            ) {
+              Deferred.doneUnsafe(settled, Exit.succeed(text));
+            }
+          }),
+        ],
+        { mergeWithExisting: true },
+      );
+      let armed = false;
+      return Effect.gen(function* () {
+        yield* createThread(threadId);
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        // Stored: generation 2 already replaced generation 1, which the continuation still reads.
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("evt:superseded-run"),
+              type: "run.created",
+              threadId,
+              runId: parentRunId,
+              occurredAt: now,
+              payload: {
+                id: parentRunId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: instanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make("message:superseded-user"),
+                rootNodeId: NodeId.make("node:superseded-root"),
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+                delegatedCompletion: {
+                  disposition: "open",
+                  nextGeneration: 3,
+                  delivery: { generation: 2, messageId: delegatedMessageId, taskIds: [] },
+                },
+              },
+            },
+          ],
+        });
+        armed = true;
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: null,
+          delivery: "message_text",
+          delegatedCompletion: { parentRunId, generation: 1, messageId: delegatedMessageId },
+        });
+        assert.equal(
+          yield* Deferred.await(settled),
+          "orchestration-v2.provider-continuation.delegated-completion-superseded",
+        );
+        assert.notInclude(logged, "orchestration-v2.provider-continuation.dispatch-failed");
+      }).pipe(
+        Effect.provide(
+          harnessLayer("continuation-superseded-delivery", {
+            wrapProjectionStore: (store) => ({
+              ...store,
+              getThreadRecords: (tid, sections, filter) =>
+                store.getThreadRecords(tid, sections, filter).pipe(
+                  Effect.map((records) => {
+                    if (!armed || tid !== threadId) return records;
+                    armed = false;
+                    return withDeliveryGeneration(records, parentRunId, 1);
+                  }),
+                ),
+            }),
+          }).pipe(Layer.provide(logger)),
+        ),
+        Effect.scoped,
+      );
+    },
+  );
+
   it.effect("a wake held by another thread's lock does not delay other threads' wakes", () =>
     Effect.gen(function* () {
       const blockedThreadId = ThreadId.make("thread:continuation-blocked");
@@ -605,9 +777,9 @@ describe("ProviderContinuationService", () => {
     }),
   );
 
-  it.effect(
-    "holds a waking agent's tools until a run starts, also one queued before its wake",
-    () =>
+  it.effect.each(["adapter_buffered", "message_text"] as const)(
+    "holds tools until the first eligible run starts for a %s wake",
+    (delivery) =>
       Effect.gen(function* () {
         yield* createThread(threadId);
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -632,7 +804,14 @@ describe("ProviderContinuationService", () => {
         const wakeQueued = yield* awaitEvent(
           (event) => event.type === "run.created" && event.payload.ordinal === 3,
         );
-        yield* requests.offer({ threadId, providerThreadId, driver, detail: null });
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          delivery,
+          detail: delivery === "adapter_buffered" ? null : "Task finished",
+          clearIfCurrent: () => Effect.void,
+        });
         yield* Fiber.join(wakeQueued);
 
         const now = yield* DateTime.now;
@@ -652,11 +831,17 @@ describe("ProviderContinuationService", () => {
           .getThreadProjection(threadId)
           .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
         while (true) {
-          const nextRun = requests.settled!(threadId)!;
-          if ((yield* statuses)[1] !== "queued") break;
+          const nextRun = requests.settled!(threadId);
+          if ((yield* statuses).includes("starting")) break;
+          assert.isDefined(nextRun, "tools were released before a run started");
           yield* nextRun;
         }
-        assert.deepEqual(yield* statuses, ["completed", "starting", "queued"]);
-      }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
+        assert.deepEqual(
+          yield* statuses,
+          delivery === "adapter_buffered"
+            ? ["completed", "queued", "starting"]
+            : ["completed", "starting", "queued"],
+        );
+      }).pipe(Effect.provide(harnessLayer(`continuation-queued-wake-${delivery}`)), Effect.scoped),
   );
 });

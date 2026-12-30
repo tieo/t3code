@@ -17,7 +17,7 @@ import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, msg } from "gt-react";
 import { Fragment, type ReactNode, useRef, useState } from "react";
 
 import { useFinishedToast } from "../../hooks/useFinishedToast";
@@ -328,7 +328,7 @@ function ProviderInstallationRow(
         const failure = squashAtomCommandFailure(result);
         setError(
           failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
+            ? (thrownErrorMessage(failure, m) ?? m(msg("Try again.")))
             : gt`Provider setup failed.`,
         );
       }

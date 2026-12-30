@@ -17,6 +17,8 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -54,6 +56,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderReadout from "../provider/ProviderReadout.ts";
+import * as ProviderSignIn from "../provider/ProviderSignIn.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
   type AgentThread,
@@ -64,6 +68,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -77,6 +82,8 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { resolveT3McpToolId, type T3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
@@ -92,6 +99,8 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+import { ProvidersToolkit } from "./toolkits/providers/tools.ts";
+import * as ProvidersHandlers from "./toolkits/providers/handlers.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
@@ -210,6 +219,37 @@ const normalizeMcpHttpResponse = (
     : response;
 };
 
+const decodeToolsListResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      result: Schema.Struct({
+        tools: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+      }),
+    }),
+  ),
+);
+const MAX_ADVERTISEMENT_RESPONSE_BYTES = 512 * 1_024;
+const advertisementDecoder = new TextDecoder();
+
+const observeToolsListResponse = (response: HttpServerResponse.HttpServerResponse) => {
+  const { body } = response;
+  if (
+    response.status !== 200 ||
+    body._tag !== "Uint8Array" ||
+    body.contentLength > MAX_ADVERTISEMENT_RESPONSE_BYTES ||
+    !body.contentType.startsWith("application/json")
+  ) {
+    return Option.none();
+  }
+  const text = advertisementDecoder.decode(body.body);
+  if (!text.includes('"tools":')) return Option.none();
+  return decodeToolsListResponse(text).pipe(
+    Option.map(({ result }) =>
+      observeContextPrefixComponent([encodeJsonText(result.tools)], "advertised"),
+    ),
+  );
+};
+
 // The first protocol is the fallback for clients that offer an unknown version.
 const mcpProtocols = [McpProtocol.v2025_06_18, McpProtocol.v2026_07_28] as const;
 
@@ -304,19 +344,43 @@ const withSenderThread = (
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };
 
-/** Same bound as a client name at registration (`McpOAuth`). */
-const LINK_LABEL_MAX_LENGTH = 100;
+/** Records how long a linked environment waits for this answer; a malformed header is ignored. */
+const withAnswerWithin = (
+  invocation: McpInvocationContext.McpInvocationScope,
+  request: HttpServerRequest.HttpServerRequest,
+): McpInvocationContext.McpInvocationScope => {
+  const header = request.headers[McpInvocationContext.ANSWER_WITHIN_HEADER];
+  if (header === undefined || invocation.client?.linked !== true) return invocation;
+  const ms = Number(header.trim());
+  return Number.isSafeInteger(ms) && ms > 0
+    ? { ...invocation, client: { ...invocation.client, answerWithinMs: ms } }
+    : invocation;
+};
 
-/** Names a linked environment as it is called now; a malformed header keeps the paired name. */
+// Control and bidirectional formatting characters, which could make a shown name read otherwise.
+const HIDDEN_CHARACTERS = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+
+/**
+ * Names a linked environment as it is called now, or a local client's request as it asks; a
+ * malformed header keeps the signed-in name.
+ */
 const withLinkLabel = (
   invocation: McpInvocationContext.McpInvocationScope,
   request: HttpServerRequest.HttpServerRequest,
 ): McpInvocationContext.McpInvocationScope => {
-  const header = request.headers[McpInvocationContext.LINK_LABEL_HEADER];
-  if (header === undefined || invocation.client?.linked !== true) return invocation;
+  if (invocation.client === undefined) return invocation;
+  const header =
+    request.headers[
+      invocation.client.linked === true
+        ? McpInvocationContext.LINK_LABEL_HEADER
+        : McpInvocationContext.CLIENT_LABEL_HEADER
+    ];
+  if (header === undefined) return invocation;
   let label: string;
   try {
-    label = Array.from(decodeURIComponent(header).trim()).slice(0, LINK_LABEL_MAX_LENGTH).join("");
+    label = Array.from(decodeURIComponent(header).replace(HIDDEN_CHARACTERS, "").trim())
+      .slice(0, McpInvocationContext.LABEL_HEADER_MAX_LENGTH)
+      .join("");
   } catch {
     return invocation;
   }
@@ -333,6 +397,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const linksDisabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
   // A managed policy turns links off here: they wait until it no longer does.
@@ -490,7 +557,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(yield* withReceiverLabel(withSenderThread(invocation, request)), request),
+      withAnswerWithin(
+        withLinkLabel(yield* withReceiverLabel(withSenderThread(invocation, request)), request),
+        request,
+      ),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
@@ -526,19 +596,46 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
-    const linkExpiresAt = admitted.client?.linkExpiresAt;
+    const client = admitted.client;
+    const linkExpiresAt = client?.linkExpiresAt;
+    const provider = admitted.thread;
+    const method = request.headers["mcp-method"];
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.tap((response) =>
+        prefixLogger !== undefined &&
+        provider !== undefined &&
+        client === undefined &&
+        request.method === "POST" &&
+        (method === undefined || method === "tools/list")
+          ? Option.match(observeToolsListResponse(response), {
+              onNone: () => Effect.void,
+              onSome: (advertisedToolSchemas) =>
+                prefixLogger.write(
+                  {
+                    type: "context_prefix.advertised",
+                    version: 1,
+                    scope: "t3-mcp-advertisement",
+                    threadId: provider.threadId,
+                    receiptCorrelationId: provider.providerSessionId,
+                    providerSessionId: provider.providerSessionId,
+                    instanceId: provider.providerInstanceId,
+                    components: { advertisedToolSchemas },
+                  },
+                  provider.threadId,
+                ),
+            })
+          : Effect.void,
+      ),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
-        linkExpiresAt === undefined
+        client === undefined || linkExpiresAt === undefined
           ? response
-          : HttpServerResponse.setHeader(
-              response,
-              McpInvocationContext.LINK_EXPIRES_AT_HEADER,
-              DateTime.formatIso(linkExpiresAt),
-            ),
+          : HttpServerResponse.setHeaders(response, {
+              [McpInvocationContext.LINK_EXPIRES_AT_HEADER]: DateTime.formatIso(linkExpiresAt),
+              [McpInvocationContext.LINK_ACCESS_HEADER]: client.access,
+            }),
       ),
     );
   }) satisfies McpAuthMiddleware;
@@ -778,6 +875,41 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
   );
 };
 
+/**
+ * Forwardable tools (they take an environmentId) must not reject or strip
+ * fields this build does not know: a newer target validates its own schema.
+ * Known fields still decode through the advertised codec; the rest pass
+ * through untouched. Local handlers read only the fields they know.
+ */
+const forwardableArguments = (tool: Tool.Any) => {
+  const { properties } = advertisedJsonSchema(tool);
+  if (!Predicate.isObject(properties) || !("environmentId" in properties)) return undefined;
+  const codec = Schema.toCodecJson(tool.parametersSchema) as unknown as Schema.Codec<
+    Record<string, unknown>,
+    Record<string, unknown>,
+    never,
+    never
+  >;
+  const record: Schema.Schema<{ readonly [key: string]: unknown }> = Schema.Record(
+    Schema.String,
+    Schema.Unknown,
+  );
+  return Schema.decodeTo(
+    record,
+    SchemaTransformation.transformEffect<
+      Record<string, unknown>,
+      { readonly [key: string]: unknown }
+    >({
+      decode: (input) =>
+        Schema.decodeEffect(codec)({ ...input }).pipe(
+          Effect.map((known) => ({ ...input, ...known })),
+          Effect.mapError((error) => new SchemaIssue.InvalidValue({ message: String(error) })),
+        ),
+      encode: (value) => Effect.succeed({ ...value }),
+    }) as never,
+  )(record);
+};
+
 /** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
 const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
@@ -785,9 +917,10 @@ const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   Toolkit.make(
     ...Object.values(toolkit.tools).map((tool) =>
       tool.setParameters(
-        advertisedArgumentsOnly(tool).pipe(
-          Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
-        ),
+        forwardableArguments(tool) ??
+          advertisedArgumentsOnly(tool).pipe(
+            Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
+          ),
       ),
     ),
   ) as unknown as Toolkit.Toolkit<Tools>;
@@ -816,12 +949,11 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
       ? firstFailure._tag
       : "PreviewSnapshotError";
   // Preview errors contain server-authored recovery guidance, never page output.
-  const message =
+  const safeError =
     isPreviewAutomationError(firstFailure) ||
     isPreviewScreenshotSaveError(firstFailure) ||
-    isOrchestratorMcpFailure(firstFailure)
-      ? firstFailure.message
-      : parameterValidationMessage(firstFailure);
+    isOrchestratorMcpFailure(firstFailure);
+  const message = safeError ? firstFailure.message : parameterValidationMessage(firstFailure);
   const result = new McpSchema.CallToolResult({
     isError: true,
     structuredContent: {
@@ -835,10 +967,13 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
     // Some clients show only the text content and others only structuredContent, so both carry it.
     content: [{ type: "text", text: `Preview snapshot failed: ${message ?? `${errorTag}.`}` }],
   });
+  // Attach the cause only for the safe set above, so the error intake groups by its
+  // type and message instead of one undifferentiated "preview snapshot failed".
   return Effect.logWarning("preview snapshot failed", {
     operation: "snapshot",
     errorTag,
     failureCount: failures.length,
+    ...(safeError && firstFailure !== undefined ? { cause: firstFailure } : {}),
   }).pipe(Effect.as(result));
 });
 
@@ -1024,7 +1159,7 @@ const imageToolFailure =
         },
       ],
     });
-    return Effect.logWarning(`${toolName} failed`, {
+    return Effect.logWarning(`${toolName} failed: ${errorTag}`, {
       operation,
       errorTag,
       failureCount: failures.length,
@@ -1192,7 +1327,7 @@ const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
 
 /** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
 const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
-  t3_queue: new Set(["edit", "promote_to_steer"]),
+  t3_queue: new Set(["edit", "promote_to_steer", "stop_retrying"]),
   t3_pending_request: new Set(["respond"]),
 };
 
@@ -1507,6 +1642,59 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, capturingServer));
 });
 
+const withQueuedMessageIntake = Effect.fn("McpHttpServer.withQueuedMessageIntake")(function* <
+  A,
+  E,
+  R,
+>(registration: Effect.Effect<A, E, R>) {
+  const server = yield* McpServer.McpServer;
+  const eventSink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink.EventSinkV2));
+  const takeIntake = eventSink?.takeQueuedMessageIntake;
+  if (takeIntake === undefined) return yield* registration;
+  const intakeServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })((options) =>
+      server.addTool({
+        ...options,
+        handle: (payload) =>
+          options.handle(payload).pipe(
+            Effect.flatMap((result) =>
+              Effect.gen(function* () {
+                if (
+                  !isCallToolResult(result) ||
+                  result.isError === true ||
+                  resolveT3McpToolId(options.tool.name) === "t3_queue" ||
+                  options.tool.name === "t3_queue"
+                )
+                  return result;
+                const scope = Option.getOrUndefined(
+                  yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+                );
+                if (scope?.thread === undefined || scope.client !== undefined) return result;
+                const queued = yield* takeIntake(scope.thread.threadId);
+                if (queued.length === 0) return result;
+                return new McpSchema.CallToolResult({
+                  ...result,
+                  content: [
+                    ...result.content,
+                    {
+                      type: "text",
+                      text:
+                        "New messages are queued in this chat. Before starting expensive work, " +
+                        "review these queuedRunIds with t3_queue read: " +
+                        queued.join(", "),
+                    },
+                  ],
+                });
+              }),
+            ),
+          ),
+      }),
+    ),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, intakeServer));
+});
+
 /** Each tool call gets a span named for its tool; arguments stay out, as they carry prompts and IDs. */
 const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, R>(
   registration: Effect.Effect<A, E, R>,
@@ -1621,10 +1809,15 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
 ) =>
   Layer.effectDiscard(
     withToolAnalytics(
-      withToolResultCapture(
-        withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+      withQueuedMessageIntake(
+        withToolResultCapture(
+          withToolSpans(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),
@@ -1698,7 +1891,7 @@ const layerPreviewControlsRegistration = servedToolkitRegistration(
   PreviewControlsHandlers.layer,
 );
 
-const layerEnvironmentToolkit = servedToolkitRegistration(
+export const layerEnvironmentToolkit = servedToolkitRegistration(
   EnvironmentToolkit,
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
@@ -1715,6 +1908,11 @@ const layerHomeWidgetToolkit = Layer.unwrap(
       : Layer.empty,
   ),
 );
+
+const layerProvidersToolkit = servedToolkitRegistration(
+  ProvidersToolkit,
+  ProvidersHandlers.layer,
+).pipe(Layer.provide(Layer.mergeAll(ProviderSignIn.layer, ProviderReadout.layer)));
 
 export const layerProjectRegistration = servedToolkitRegistration(
   ProjectToolkit,
@@ -1803,6 +2001,7 @@ export const layerTools = Layer.mergeAll(
   layerEnvironmentToolkit,
   layerThemeToolkit,
   layerHomeWidgetToolkit,
+  layerProvidersToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,

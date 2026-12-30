@@ -8,8 +8,10 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
   withoutRemovedScreenshots,
+  queuedRunEditModelPick,
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import { threadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -96,6 +98,8 @@ interface EditingQueuedRun {
   readonly messageId: MessageId;
   readonly originalText: string;
   readonly originalModelSelection?: ModelSelection;
+  /** The thread model shown when the edit opened, which a model picked in it is checked against. */
+  readonly modelPickBasis?: ModelSelection;
   readonly followsThreadSelection: boolean;
   readonly originalAttachments: ReadonlyArray<ChatAttachment>;
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
@@ -151,6 +155,7 @@ async function submitQueuedRunEdit(input: {
   readonly editing: EditingQueuedRun;
   readonly content: QueuedRunEditContent;
   readonly modelSelection?: ModelSelection;
+  readonly modelPickBasis?: ModelSelection;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
@@ -231,6 +236,9 @@ async function submitQueuedRunEdit(input: {
         runId: editing.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        ...(input.modelSelection && input.modelPickBasis
+          ? { modelPickBasis: input.modelPickBasis }
+          : {}),
         edit: {
           messageId: editing.messageId,
           attachments: uploads,
@@ -429,6 +437,9 @@ export function useQueuedRunEdit(input: {
         originalText,
         followsThreadSelection,
         ...(originalModelSelection ? { originalModelSelection } : {}),
+        ...(serverProjection
+          ? { modelPickBasis: threadModelSelection(serverProjection.thread) }
+          : {}),
         originalAttachments: request.attachments,
         existingAttachments,
         context,
@@ -688,7 +699,11 @@ export function useQueuedRunEdit(input: {
       editing,
       content,
       ...(!editing.followsThreadSelection || draftBeforeSave?.modelSelectionExplicit
-        ? { modelSelection: content.modelSelection }
+        ? queuedRunEditModelPick({
+            edited: content.modelSelection,
+            original: editing.originalModelSelection,
+            basis: editing.modelPickBasis,
+          })
         : {}),
       editQueuedRun: editQueuedRunCommand,
       draftChanged,

@@ -1,3 +1,9 @@
+import { antigravitySessionScanner } from "./antigravitySessionImport.ts";
+import {
+  relocateGlobalRules,
+  ANTIGRAVITY_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
+import { isT3McpServer } from "@t3tools/shared/agentTools";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -25,6 +31,7 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -35,6 +42,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -72,6 +80,7 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  readAntigravityAccountEmail,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
@@ -87,6 +96,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
+  type AntigravityAccessProbeResult,
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
@@ -391,7 +401,23 @@ export const AntigravityDriver: ProviderDriver<
   AntigravityUsage.AntigravityUsage
 > = {
   driverKind: DRIVER,
-  metadata: { displayName: "Antigravity", supportsMultipleInstances: true },
+  globalRules: (_, environment) =>
+    relocateGlobalRules(ANTIGRAVITY_INSTRUCTION_SOURCES, "~/.gemini", environment.GEMINI_HOME),
+  sessionScanner: antigravitySessionScanner,
+  localStorage: {
+    defaults: [".gemini", ".config/antigravity"],
+    locations: [
+      { variable: "GEMINI_HOME" },
+      { variable: "ANTIGRAVITY_DATA_DIR", list: true },
+      { variable: "XDG_CONFIG_HOME", child: "antigravity" },
+    ],
+  },
+  metadata: {
+    displayName: "Antigravity",
+    supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-instance",
+  },
   configSchema: AntigravitySettings,
   defaultConfig: () => decodeSettings({}),
   usage: AntigravityUsage.antigravityUsageReader,
@@ -451,6 +477,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const profileDirectory = directories.profile;
+    const profileConfigLock = yield* Semaphore.make(1);
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -653,34 +680,54 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
-        baseEnv: processEnvironment,
-        auth,
-        userHome,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError((cause) =>
-          isNodeRuntimeUnavailableError(cause.cause)
-            ? new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
-                cause,
-              })
-            : isAntigravityHelperResourceError(cause.cause)
+      const profile = yield* profileConfigLock
+        .withPermit(
+          Effect.gen(function* () {
+            const currentSettings = yield* host.settings.get.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "configure",
+                    detail: "Could not read agent MCP settings.",
+                    cause,
+                  }),
+              ),
+            );
+            return yield* prepareAntigravityProfile({
+              profileDirectory,
+              baseEnv: processEnvironment,
+              auth,
+              userHome,
+              disabledMcpServers: currentSettings.disabledAgentMcpServers.filter(
+                (name) => !isT3McpServer(currentSettings, name),
+              ),
+            });
+          }),
+        )
+        .pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.mapError((cause) =>
+            isNodeRuntimeUnavailableError(cause.cause)
               ? new ProviderSetupError({
                   instanceId,
                   operation: "start",
-                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                  detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
                   cause,
                 })
-              : cause,
-        ),
-      );
-      // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
+              : isAntigravityHelperResourceError(cause.cause)
+                ? new ProviderSetupError({
+                    instanceId,
+                    operation: "start",
+                    detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                    cause,
+                  })
+                : cause,
+          ),
+        );
+      // Read the harness profile after applying its MCP settings.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -1161,7 +1208,20 @@ export const AntigravityDriver: ProviderDriver<
       probeUsage: usage.probe,
       usageAccess,
       clearUsage: usage.clear,
-      readAccountEmail: usage.accountEmail,
+      // The usage probe names the account; a personal sign-in's profile names it before any probe.
+      readAccountEmail:
+        auth.authMethod === "oauth-personal"
+          ? usage.accountEmail.pipe(
+              Effect.filterOrElse(
+                (email) => Boolean(email),
+                () =>
+                  readAntigravityAccountEmail(profileDirectory).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  ),
+              ),
+            )
+          : usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -1174,6 +1234,39 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
+      ...(rememberedMetadata &&
+      cachedStatus?.accessRecovery &&
+      cachedStatus.auth.email &&
+      cachedStatus.message
+        ? {
+            deniedAccount: {
+              email: cachedStatus.auth.email,
+              message: cachedStatus.message,
+              ...(cachedStatus.accessRecovery.deniedAt
+                ? { deniedAt: cachedStatus.accessRecovery.deniedAt }
+                : {}),
+              ...(cachedStatus.accessRecovery.kind === "verification"
+                ? {
+                    verification: {
+                      message: cachedStatus.message,
+                      url: cachedStatus.accessRecovery.url,
+                      linkText: cachedStatus.accessRecovery.label,
+                    },
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      probeAccess: Effect.suspend((): Effect.Effect<AntigravityAccessProbeResult> =>
+        Effect.flatMap(loadTextGeneration, (service) => service.probeAccess).pipe(
+          Effect.catchCause((cause) =>
+            Effect.succeed({
+              _tag: "Unknown" as const,
+              reason: `Could not load Antigravity text generation: ${Cause.pretty(cause)}`,
+            }),
+          ),
+        ),
+      ),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -1230,6 +1323,7 @@ export const AntigravityDriver: ProviderDriver<
       ]) {
         const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
         return yield* makeAntigravityAdapter({
+          captureAccess: provider.captureAccess,
           instanceId,
           selfInvocation,
           environment: processEnvironment,
@@ -1261,22 +1355,27 @@ export const AntigravityDriver: ProviderDriver<
         });
       }),
     });
+    const loadTextGeneration = Effect.promise(
+      () => import("../../textGeneration/AntigravityTextGeneration.ts"),
+    ).pipe(
+      Effect.flatMap(({ makeAntigravityTextGeneration }) =>
+        makeAntigravityTextGeneration({
+          profileDirectory,
+          defaultModel,
+          withProcess: authFlow.withProcess,
+          makeRuntime: (cwd) =>
+            makeRuntime({
+              cwd,
+              mcpServers: [],
+            }),
+        }),
+      ),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER,
-      load: Effect.promise(() => import("../../textGeneration/AntigravityTextGeneration.ts")).pipe(
-        Effect.flatMap(({ makeAntigravityTextGeneration }) =>
-          makeAntigravityTextGeneration({
-            profileDirectory,
-            defaultModel,
-            withProcess: authFlow.withProcess,
-            makeRuntime: (cwd) =>
-              makeRuntime({
-                cwd,
-                mcpServers: [],
-              }),
-          }),
-        ),
-      ),
+      load: loadTextGeneration,
     });
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(

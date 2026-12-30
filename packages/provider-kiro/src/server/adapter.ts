@@ -47,6 +47,11 @@ import {
   kiroPermissionDisposition,
   makeKiroAcpRuntime,
 } from "./acpSupport.ts";
+import { isLowReasoning, nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
+import { KIRO_INSTRUCTION_SOURCES } from "@t3tools/provider-core/server/userInstructions";
+import { kiroModelOffersEffort } from "./status.ts";
+import { isKiroUsageLimitMessage } from "./usageLimits.ts";
+import type { DefaultReasoningLevel } from "@t3tools/contracts/model";
 
 export const KIRO_PROVIDER = ProviderDriverKind.make("kiro");
 /** T3's slug for "Kiro default", and Kiro's documented default model id. */
@@ -233,9 +238,12 @@ const applyKiroEffort = Effect.fn("KiroAdapter.applyKiroEffort")(function* (
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   modelSelection: ModelSelection,
   appliedModel: string | undefined,
+  defaultLevel: DefaultReasoningLevel,
 ) {
-  const requested = getModelSelectionStringOptionValue(modelSelection, "reasoningEffort");
-  if (requested === undefined) return;
+  const explicit = getModelSelectionStringOptionValue(modelSelection, "reasoningEffort");
+  // A model without advertised effort levels has nothing to wait for or to write.
+  if (explicit === undefined && !kiroModelOffersEffort(appliedModel ?? modelSelection.model))
+    return;
   const advertised = yield* runtime.configOptionChanges.pipe(
     Stream.filter((configOptions) => {
       const modelOption = findKiroModelOption(configOptions);
@@ -254,9 +262,15 @@ const applyKiroEffort = Effect.fn("KiroAdapter.applyKiroEffort")(function* (
     });
   }
   const effortOption = advertised.value.find((option) => option.id === KIRO_EFFORT_CONFIG_ID);
-  if (effortOption?.type !== "select" || !selectValues(effortOption).includes(requested)) {
-    return;
-  }
+  if (effortOption?.type !== "select") return;
+  const requested =
+    explicit !== undefined && !isLowReasoning(explicit)
+      ? explicit
+      : nearestReasoningOption(
+          selectValues(effortOption).map((id) => ({ id, label: id })),
+          defaultLevel,
+        )?.id;
+  if (requested === undefined || !selectValues(effortOption).includes(requested)) return;
   yield* runtime.setConfigOption(KIRO_EFFORT_CONFIG_ID, requested).pipe(
     Effect.catchTags({
       // `requested` is one of the levels Kiro just advertised, so it is safe to log.
@@ -296,12 +310,14 @@ const applyKiroAgent = Effect.fn("KiroAdapter.applyKiroAgent")(function* (
 
 const applyKiroModelSelection =
   (defaultModel: Effect.Effect<string>): NonNullable<AcpAdapterFlavor["applyModelSelection"]> =>
-  ({ runtime, modelSelection }) =>
+  ({ runtime, modelSelection, defaultReasoningLevel }) =>
     applyKiroAgent(runtime, modelSelection).pipe(
       Effect.flatMap((agentSwitched) =>
         applyKiroModel(runtime, modelSelection, defaultModel, agentSwitched),
       ),
-      Effect.tap((appliedModel) => applyKiroEffort(runtime, modelSelection, appliedModel)),
+      Effect.tap((appliedModel) =>
+        applyKiroEffort(runtime, modelSelection, appliedModel, defaultReasoningLevel),
+      ),
     );
 
 function selectValues(
@@ -497,7 +513,10 @@ function kiroPromptFailure(cause: unknown) {
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause) ? { message: cause.errorMessage, code: String(cause.code) } : {}),
-    class: "provider_error",
+    class:
+      isAcpRequestError(cause) && isKiroUsageLimitMessage(cause.errorMessage)
+        ? "usage_limit"
+        : "provider_error",
   });
 }
 
@@ -516,6 +535,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
   return {
     driver: KIRO_PROVIDER,
     runtimeHarness: "Kiro",
+    nativeInstructionSources: KIRO_INSTRUCTION_SOURCES,
     capabilities: KiroProviderCapabilities,
     deferMcpTools: "proxy",
     // Kiro V3 loads the user's hooks only when the client opts in. `v2` makes

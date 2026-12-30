@@ -23,7 +23,8 @@ async function fixture(commands: ReadonlyArray<string>) {
   const script = NodePath.join(root, "agent.cjs");
   await NodeFSP.writeFile(
     script,
-    `require("node:fs").writeFileSync(process.env.TRIAGE_TEST_RECORD, JSON.stringify({ command: process.argv[2], args: process.argv.slice(3), cwd: process.cwd() }));`,
+    `if (process.argv[2] === "opencode" && process.argv[3] === "--version") { console.log("opencode v2.4.4"); process.exit(0); }
+require("node:fs").writeFileSync(process.env.TRIAGE_TEST_RECORD, JSON.stringify({ command: process.argv[2], args: process.argv.slice(3), cwd: process.cwd() }));`,
   );
   for (const command of commands) {
     const windows = HostProcess.Platform.defaultValue() === "win32";
@@ -49,6 +50,10 @@ async function fixture(commands: ReadonlyArray<string>) {
             env: {
               ...process.env,
               PATH: bin,
+              HOME: root,
+              USERPROFILE: root,
+              LOCALAPPDATA: root,
+              MUSE_INSTALL_DIR: root,
               TRIAGE_TEST_RECORD: record,
             },
             stdio: ["ignore", "pipe", "pipe"],
@@ -68,6 +73,8 @@ async function fixture(commands: ReadonlyArray<string>) {
 }
 
 it.live.each([
+  { commands: ["muse"], agent: "muse", command: "muse", model: "test-model" },
+  { commands: ["opencode"], agent: "opencode", command: "opencode", model: "test-model" },
   { commands: ["agy"], agent: undefined, command: "agy", model: undefined },
   { commands: ["agy", "codex"], agent: "codex", command: "codex", model: "test-model" },
 ])(
@@ -87,8 +94,10 @@ it.live.each([
       };
       expect(launch.command).toBe(command);
       expect(launch.args.slice(0, -1)).toEqual([
+        ...(command === "opencode" && model !== undefined ? ["mini"] : []),
         ...(model === undefined ? [] : ["--model", model]),
         ...(command === "agy" ? ["--prompt-interactive"] : []),
+        ...(command === "opencode" ? ["--prompt"] : []),
       ]);
       expect(launch.args.at(-1)).toContain(NodePath.join(launch.cwd, "triage-playbook.md"));
       expect(

@@ -20,7 +20,7 @@ import {
   usageLimitBlockedRun,
   usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
@@ -31,6 +31,8 @@ import {
   deriveThreadRuntime,
   formatSelectedEffort,
   isBackgroundWorkStopPending,
+  limitRecoveryTone,
+  pendingProviderStartup,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
@@ -274,6 +276,61 @@ describe("thread execution presentation", () => {
     );
   });
 
+  it("does not keep one provider's limit presented once the queue moves to another", () => {
+    const failed = {
+      ...run("limited", 1, "failed"),
+      rootNodeId: NodeId.make("root"),
+      completedAt: now,
+    };
+    const item = {
+      id: TurnItemId.make("limit-error"),
+      threadId: v2Projection.thread.id,
+      runId: failed.id,
+      nodeId: failed.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      type: "error" as const,
+      status: "failed" as const,
+      title: "Usage limit reached",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      failure: {
+        class: "usage_limit" as const,
+        message: "Plan limit reached",
+        code: "usageLimitExceeded",
+        retryable: null,
+      },
+    };
+    const movedQueue = {
+      ...run("moved-queued", 2, "queued"),
+      providerInstanceId: ProviderInstanceId.make("other-seat"),
+    };
+    const projection = { ...v2Projection, runs: [failed, movedQueue], turnItems: [item] };
+    expect(deriveLatestThreadRun(projection)?.runId).toBe(movedQueue.id);
+    expect(deriveThreadRuntime(projection)).toMatchObject({
+      status: "queued",
+      lastErrorClass: null,
+    });
+    // A later run on the other seat that was cancelled before it started never
+    // executed there, so the limit still presents.
+    const cancelledMoved = {
+      ...movedQueue,
+      id: RunId.make("moved-cancelled"),
+      ordinal: 2,
+      status: "cancelled" as const,
+      startedAt: null,
+      completedAt: now,
+    };
+    expect(deriveThreadRuntime({ ...projection, runs: [failed, cancelledMoved] })).toMatchObject({
+      status: "failed",
+      lastErrorClass: "usage_limit",
+    });
+  });
+
   it("keeps live activity attached to an executing run when a newer run is queued", () => {
     const runningRun = run("run-running", 1, "running");
     const queuedRun = run("run-queued", 2, "queued");
@@ -397,7 +454,92 @@ describe("thread execution presentation", () => {
   });
 
   it("names a starting provider by its instance display name, falling back to the driver label", () => {
-    const startingRun = run("run-starting", 1, "starting");
+    const attemptId = RunAttemptId.make("attempt-starting");
+    const startingRun = { ...run("run-starting", 1, "starting"), activeAttemptId: attemptId };
+    const projection = {
+      ...v2Projection,
+      runs: [startingRun],
+      providerTurns: [
+        {
+          id: ProviderTurnId.make("provider-turn-starting"),
+          providerThreadId: ProviderThreadId.make("provider-thread-starting"),
+          nodeId: NodeId.make("node-starting"),
+          runAttemptId: attemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "pending" as const,
+          startedAt: now,
+          completedAt: null,
+        },
+      ],
+      providerSessions: [
+        {
+          id: ProviderSessionId.make("session-starting"),
+          driver: ProviderDriverKind.make("acpRegistry"),
+          providerInstanceId: startingRun.providerInstanceId,
+          status: "starting" as const,
+          cwd: "/repo",
+          model: null,
+          capabilities: {} as never,
+          startupPhase: "plugins",
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      ],
+      updatedAt: now,
+    };
+    const instanceId = startingRun.providerInstanceId;
+    const driver = ProviderDriverKind.make("acpRegistry");
+
+    expect(
+      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }])
+        ?.providerStartingLabel,
+    ).toBe("Loading OMP plugins");
+    expect(
+      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: undefined }])
+        ?.providerStartingLabel,
+    ).toBe("Loading ACP Registry plugins");
+  });
+
+  it("marks a pending startup waiting only while its starting run has no provider turn", () => {
+    const attemptId = RunAttemptId.make("attempt-pending-startup");
+    const startingRun = {
+      ...run("run-pending-startup", 1, "starting"),
+      activeAttemptId: attemptId,
+    };
+    const instanceId = startingRun.providerInstanceId;
+    const base = { ...v2Projection, runs: [startingRun], updatedAt: now };
+
+    expect(pendingProviderStartup(base, instanceId)).toEqual({
+      phase: undefined,
+      waitingToStart: true,
+    });
+    expect(
+      pendingProviderStartup(
+        {
+          ...base,
+          providerTurns: [
+            {
+              id: ProviderTurnId.make("provider-turn-pending-startup"),
+              providerThreadId: ProviderThreadId.make("provider-thread-pending-startup"),
+              nodeId: NodeId.make("node-pending-startup"),
+              runAttemptId: attemptId,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "pending" as const,
+              startedAt: now,
+              completedAt: null,
+            },
+          ],
+        },
+        instanceId,
+      ),
+    ).toEqual({ phase: undefined });
+  });
+
+  it("shows a pre-turn starting run as waiting to start, not as a provider launch", () => {
+    const startingRun = run("run-deferred", 1, "starting");
     const projection = { ...v2Projection, runs: [startingRun], updatedAt: now };
     const instanceId = startingRun.providerInstanceId;
     const driver = ProviderDriverKind.make("acpRegistry");
@@ -405,11 +547,31 @@ describe("thread execution presentation", () => {
     expect(
       deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }])
         ?.providerStartingLabel,
-    ).toBe("Starting OMP");
-    expect(
-      deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: undefined }])
-        ?.providerStartingLabel,
-    ).toBe("Starting ACP Registry");
+    ).toBe("Waiting to start");
+  });
+
+  it("names the deferral reason and retry wait for a held start", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(DateTime.toEpochMillis(now));
+    try {
+      const startingRun = {
+        ...run("run-deferred-reason", 1, "starting"),
+        startDeferral: {
+          reason: "pressure_hold" as const,
+          retryAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 180_000),
+        },
+      };
+      const projection = { ...v2Projection, runs: [startingRun], updatedAt: now };
+      const instanceId = startingRun.providerInstanceId;
+      const driver = ProviderDriverKind.make("acpRegistry");
+
+      expect(
+        deriveThreadActivityRun(projection, [{ instanceId, driver, displayName: "OMP" }])
+          ?.providerStartingLabel,
+      ).toBe("Waiting to start: host pressure · retry in 3m");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -710,5 +872,12 @@ describe("usageLimitNoticeResetAt", () => {
         nowMs: Date.parse(now),
       }),
     ).toBe(expected);
+  });
+});
+
+describe("limitRecoveryTone", () => {
+  it("draws a limit that resumes by itself quiet and one that needs the user as a warning", () => {
+    expect(limitRecoveryTone(true)).toBe("quiet");
+    expect(limitRecoveryTone(false)).toBe("warning");
   });
 });

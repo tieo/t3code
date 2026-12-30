@@ -10,6 +10,10 @@ export type ThreadActionMenuId =
   | "find"
   | "popout"
   | "new-thread-on-branch"
+  | "filter-by-project"
+  | "hide-project"
+  | "filter-by-host"
+  | "hide-host"
   | "turn-into-project"
   | "project-settings"
   | "pin"
@@ -26,6 +30,7 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
+  | "move-attention"
   | "organize"
   | "hand-off"
   | "share-guest"
@@ -117,6 +122,16 @@ export interface ThreadActionMenuState {
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
+  readonly projectFilter?: {
+    readonly label: string;
+    /** The filter shows only this project. */
+    readonly isActive: boolean;
+  } | null;
+  /** Offered when threads come from more than one host. */
+  readonly hostFilter?: {
+    readonly label: string;
+    readonly isActive: boolean;
+  } | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
@@ -127,6 +142,7 @@ export interface ThreadActionMenuState {
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
+  readonly attentionTarget?: "maybe" | "result" | undefined;
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
@@ -179,22 +195,6 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-thread",
     "copy-thread-id",
   ].includes(action);
-}
-
-/**
- * A stopped run and a scheduled check that said nothing have no result of their own to mark
- * unread, so the menus leave the action out after one.
- */
-export function canMarkLatestRunUnread(
-  run: { readonly status: string; readonly completedAt?: string | null } | null | undefined,
-  source?: { readonly latestRunQuiet?: boolean | undefined } | undefined,
-): boolean {
-  return (
-    run?.completedAt != null &&
-    run.status !== "interrupted" &&
-    run.status !== "cancelled" &&
-    source?.latestRunQuiet !== true
-  );
 }
 
 export function isThreadTriageAction(action: string): boolean {
@@ -414,6 +414,17 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
+    ...(state.attentionTarget && !state.isRunning
+      ? [
+          {
+            id: "move-attention" as const,
+            label:
+              state.attentionTarget === "maybe"
+                ? resolve(msg("Move to Maybe"))
+                : resolve(msg("Move to main list")),
+          },
+        ]
+      : []),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")) }]
       : []),
@@ -624,6 +635,17 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.attentionTarget && !state.isRunning
+      ? [
+          {
+            id: "move-attention" as const,
+            label:
+              state.attentionTarget === "maybe"
+                ? resolve(msg("Move to Maybe"))
+                : resolve(msg("Move to main list")),
+          },
+        ]
+      : []),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
@@ -648,6 +670,38 @@ export function buildThreadActionMenuItems(
             icon: "monitor-up",
             // A move waits for nothing: the server refuses one while a turn runs.
             disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.projectFilter
+      ? [
+          {
+            id: "filter-by-project" as const,
+            label: state.projectFilter.isActive
+              ? resolve(msg("Show all projects"))
+              : resolve(msg`Filter by ${{ project: state.projectFilter.label }}`),
+            icon: "folder-tree",
+          },
+          {
+            id: "hide-project" as const,
+            label: resolve(msg`Hide ${{ project: state.projectFilter.label }}`),
+            icon: "eye-off",
+          },
+        ]
+      : []),
+    ...(state.hostFilter
+      ? [
+          {
+            id: "filter-by-host" as const,
+            label: state.hostFilter.isActive
+              ? resolve(msg("Show all hosts"))
+              : resolve(msg`Filter by ${{ host: state.hostFilter.label }}`),
+            icon: "server",
+          },
+          {
+            id: "hide-host" as const,
+            label: resolve(msg`Hide ${{ host: state.hostFilter.label }}`),
+            icon: "eye-off",
           },
         ]
       : []),

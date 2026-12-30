@@ -1,19 +1,22 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   HTML_RENDER_COLUMN_WIDTH,
+  VISUAL_ZOOM_METHOD,
   htmlRenderFitHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { textDirection } from "~/textDirection";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
+import { cn } from "~/lib/utils";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export function HtmlRenderDialog(props: {
@@ -29,8 +32,14 @@ export function HtmlRenderDialog(props: {
 }) {
   const gt = useGT();
   const { title } = props.htmlRender;
+  const [zoomable, setZoomable] = useState(false);
   const [zoom, setZoom] = useState(1);
   const previewRef = useRef<HTMLIFrameElement>(null);
+  function changeZoom(scale: number) {
+    if (zoomable) {
+      previewRef.current?.contentWindow?.postMessage({ method: VISUAL_ZOOM_METHOD, scale }, "*");
+    } else setZoom(scale);
+  }
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   // A callback ref, since the popup can mount after this component's first commit.
   const measureBox = (box: HTMLDivElement) => {
@@ -41,11 +50,44 @@ export function HtmlRenderDialog(props: {
     });
   };
   const [contentHeight, setContentHeight] = useState<number>();
-  // Zoom divides the page's layout width, so the page reflows to fill the card
-  // at every level, and the frame is as tall as the page so only the card scrolls.
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const enteredFullscreen = useRef(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const { onClose } = props;
+  const closing = useRef(false);
+  const close = useStableCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    if (box && document.fullscreenElement === box) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+    onClose();
+  });
+  // Expand is a real fullscreen: the card itself fills the screen where the
+  // Fullscreen API is available, and the dialog becomes the fallback shell.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the state mirrors the browser's fullscreenchange event, which no render input holds
+  useEffect(() => {
+    if (!box || typeof box.requestFullscreen !== "function") return;
+    if (!enteredFullscreen.current && !closing.current)
+      box.requestFullscreen().then(
+        () => {
+          enteredFullscreen.current = true;
+        },
+        () => undefined,
+      );
+    const onChange = () => {
+      const active = document.fullscreenElement === box;
+      setIsFullscreen(active);
+      // Leaving fullscreen by Esc closes the preview, like the dialog's own Esc.
+      if (!active && enteredFullscreen.current) close();
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, [box, close]);
+  // Older servers omit the gesture bridge. Keep layout zoom as their fallback.
   const height = htmlRenderFitHeight(props.htmlRender, width / zoom, contentHeight);
   return (
-    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+    <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogPopup
         variant="media"
         showCloseButton={false}
@@ -54,40 +96,69 @@ export function HtmlRenderDialog(props: {
         initialFocus={previewRef}
       >
         <DialogTitle className="sr-only">{gt`Expanded ${{ title }} preview`}</DialogTitle>
-        {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
-        <div className="relative w-[min(92vw,1176px)]">
+        <div
+          ref={setBox}
+          className={cn(
+            "relative",
+            isFullscreen ? "flex h-full w-full flex-col bg-background" : "w-[min(96vw,1600px)]",
+          )}
+        >
           <Button
             aria-label={gt`Close`}
             size="icon-xs"
             variant="media-close"
-            className="absolute right-0 -top-10 z-20"
-            onClick={props.onClose}
+            className={cn("absolute right-0 z-20", isFullscreen ? "top-2" : "-top-10")}
+            onClick={close}
           >
             <XIcon />
           </Button>
           {/* Keep the measured width fixed when a page reflows just enough to toggle the scrollbar. */}
-          <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
-            <div ref={measureBox}>
-              <div className="relative" style={{ zoom, height }}>
+          <div
+            className={cn(
+              "scrollbar-gutter-stable overflow-y-auto overscroll-contain bg-background",
+              isFullscreen
+                ? "min-h-0 flex-1 p-4"
+                : "max-h-[calc(100dvh-8rem)] rounded-lg p-4 shadow-2xl ring-1 ring-border/70",
+            )}
+          >
+            <div
+              ref={measureBox}
+              className={
+                zoomable ? (isFullscreen ? "h-full" : "h-[calc(100dvh-10rem)]") : undefined
+              }
+            >
+              <div className="relative h-full" style={zoomable ? undefined : { zoom, height }}>
                 <HtmlRenderDocument
+                  zoomable="visual"
+                  onZoom={(value) => {
+                    setZoomable(true);
+                    setZoom(value);
+                  }}
                   key={props.src}
                   frameRef={previewRef}
                   src={props.src}
                   title={title}
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
-                  awaitingHeight={contentHeight === undefined}
-                  onContentHeight={(height) => setContentHeight(height)}
+                  awaitingHeight={!zoomable && contentHeight === undefined}
+                  onContentHeight={(height) => {
+                    if (!zoomable) setContentHeight(height);
+                  }}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                   onCite={props.onCite}
                   onAskInSideChat={props.onAskInSideChat}
-                  onSelectionHandled={props.onClose}
-                  onUnhandledEscape={props.onClose}
+                  onSelectionHandled={close}
+                  onUnhandledEscape={close}
                 />
               </div>
             </div>
           </div>
-          <div className="mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80">
+          <div
+            className={cn(
+              "flex min-w-0 items-center justify-center gap-3 text-xs",
+              isFullscreen ? "border-t px-4 py-2 text-foreground/70" : "mt-2 text-white/80",
+            )}
+          >
             <span className="truncate" dir={textDirection(title)}>
               {title}
             </span>
@@ -97,7 +168,7 @@ export function HtmlRenderDialog(props: {
                 size="icon-sm"
                 variant="overlay"
                 disabled={zoom === 0.5}
-                onClick={() => setZoom((value) => value - 0.25)}
+                onClick={() => changeZoom(zoom - 0.25)}
               >
                 <MinusIcon />
               </Button>
@@ -105,7 +176,7 @@ export function HtmlRenderDialog(props: {
                 aria-label={gt`Reset zoom`}
                 size="sm"
                 variant="overlay"
-                onClick={() => setZoom(1)}
+                onClick={() => changeZoom(1)}
               >
                 {Math.round(zoom * 100)}%
               </Button>
@@ -113,8 +184,8 @@ export function HtmlRenderDialog(props: {
                 aria-label={gt`Zoom in`}
                 size="icon-sm"
                 variant="overlay"
-                disabled={zoom === 2}
-                onClick={() => setZoom((value) => value + 0.25)}
+                disabled={zoom === (zoomable ? 5 : 2)}
+                onClick={() => changeZoom(zoom + 0.25)}
               >
                 <PlusIcon />
               </Button>

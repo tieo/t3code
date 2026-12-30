@@ -5,9 +5,13 @@ import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalSt
 
 const STORAGE_KEY = "t3code:usage-page-preferences:v1";
 const UsagePagePreferencesSchema = Schema.Struct({
-  metric: Schema.Literals(["cost", "tokens", "limits"]),
-  windowDays: Schema.Literals([1, 7, 30, 90]),
+  metric: Schema.Literals(["cost", "paid", "tokens", "limits"]),
+  windowDays: Schema.Literals([0, 1, 7, 30, 90]),
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
+  groupBy: Schema.optional(Schema.Literals(["project", "model"])),
+  /** Colours already given out, so a project keeps its own. */
+  projectColors: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  modelColors: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
 });
 export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;
 

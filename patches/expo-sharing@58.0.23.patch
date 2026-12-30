@@ -29,6 +29,37 @@ index 1113a0adbb951081dea5214a711fe1dbb5a3e814..e89529a43258ae3bd6ec730c19453aed
  ) : Record
  
  @OptimizedRecord
+diff --git a/android/src/main/java/expo/modules/sharing/SharingSingleton.kt b/android/src/main/java/expo/modules/sharing/SharingSingleton.kt
+index 86b1f161266ab47104b5021030f9ad3b23803af5..31d39b61f572bbbf51ddd973e18a745184545683 100644
+--- a/android/src/main/java/expo/modules/sharing/SharingSingleton.kt
++++ b/android/src/main/java/expo/modules/sharing/SharingSingleton.kt
+@@ -2,2 +2,3 @@ package expo.modules.sharing
+-
++
++import android.content.ContentResolver
+ import android.content.Intent
+@@ -6,2 +7,21 @@ object SharingSingleton {
+   var intent: Intent? = null
++    set(value) {
++      field = value?.withClipStreams()
++    }
++
++  // Both payload parsers read EXTRA_STREAM. Some senders put the granted
++  // content URIs only in ClipData, while others populate both fields.
++  private fun Intent.withClipStreams(): Intent {
++    if (hasExtra(Intent.EXTRA_STREAM)) return this
++    val clip = clipData ?: return this
++    val streams = (0 until clip.itemCount).mapNotNull { index ->
++      clip.getItemAt(index).uri?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
++    }
++    if (streams.isEmpty()) return this
++    return when (action) {
++      Intent.ACTION_SEND_MULTIPLE -> Intent(this).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(streams))
++      Intent.ACTION_SEND -> Intent(this).putExtra(Intent.EXTRA_STREAM, streams.first())
++      else -> this
++    }
++  }
+ }
 diff --git a/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt b/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt
 index 3381c5fd207ebb4cd8e0301aac59d307939ff162..88984c7237751e3a859aa425a3dfe55ec6f7897e 100644
 --- a/android/src/main/java/expo/modules/sharing/dataParsers/SimpleShareIntentDataParser.kt

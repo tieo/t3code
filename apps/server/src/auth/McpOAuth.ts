@@ -155,6 +155,8 @@ const ClientIdPayload = Schema.Struct({
   r: Schema.Array(Schema.String),
   /** Registered as another T3 Code environment's peer link. */
   p: Schema.optionalKey(Schema.Literal(1)),
+  /** The linking environment's id, signed with the rest so it cannot change after approval. */
+  e: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
 });
 const decodeClientIdPayload = Schema.decodeUnknownOption(Schema.fromJsonString(ClientIdPayload));
 
@@ -163,6 +165,8 @@ export interface McpOAuthClient {
   readonly name: string;
   readonly redirectUris: ReadonlyArray<string>;
   readonly peerLink: boolean;
+  readonly peerEnvironmentId?: string;
+  readonly verifiedPeer?: true;
 }
 
 export class McpOAuthPageError extends Schema.TaggedError<McpOAuthPageError>()(
@@ -197,6 +201,8 @@ interface PendingCode {
   readonly clientId: string;
   readonly clientName: string;
   readonly peerLink: boolean;
+  readonly peerEnvironmentId?: string;
+  readonly verifiedPeer?: true;
   readonly redirectUri: string;
   readonly codeChallenge: string;
   readonly resource: string;
@@ -279,9 +285,20 @@ const make = Effect.gen(function* () {
 
   const sign = (domain: string, payload: string) => signer.sign(`${domain}.${payload}`);
 
-  const signClientId = (name: string, redirectUris: ReadonlyArray<string>, peerLink: boolean) => {
+  const signClientId = (
+    name: string,
+    redirectUris: ReadonlyArray<string>,
+    peerLink: boolean,
+    peerEnvironmentId: string | undefined,
+  ) => {
     const body = base64UrlEncode(
-      JSON.stringify({ v: 1, n: name, r: redirectUris, ...(peerLink ? { p: 1 } : {}) }),
+      JSON.stringify({
+        v: 1,
+        n: name,
+        r: redirectUris,
+        ...(peerLink ? { p: 1 } : {}),
+        ...(peerLink && peerEnvironmentId !== undefined ? { e: peerEnvironmentId } : {}),
+      }),
     );
     return sign("mcp-client-id", body).pipe(Effect.map((signature) => `${body}.${signature}`));
   };
@@ -303,6 +320,7 @@ const make = Effect.gen(function* () {
           name: payload.n,
           redirectUris: payload.r,
           peerLink: payload.p === 1,
+          ...(payload.p === 1 && payload.e !== undefined ? { peerEnvironmentId: payload.e } : {}),
         })),
       ),
     );
@@ -356,7 +374,10 @@ const make = Effect.gen(function* () {
           error_description: linksDisabled,
         });
       }
-      const clientId = yield* signClientId(name, redirectUris, peerLink);
+      const peerEnvironmentId = peerLink
+        ? metadata.t3_environment_id?.trim().slice(0, 128) || undefined
+        : undefined;
+      const clientId = yield* signClientId(name, redirectUris, peerLink, peerEnvironmentId);
       if (
         redirectUris.length > MAX_UNBOUNDED_CLIENT_ID_REDIRECT_URIS &&
         clientId.length > MAX_CLIENT_ID_LENGTH
@@ -371,6 +392,7 @@ const make = Effect.gen(function* () {
         name,
         redirectUris,
         peerLink,
+        ...(peerEnvironmentId !== undefined ? { peerEnvironmentId } : {}),
       };
     },
   );
@@ -462,6 +484,10 @@ const make = Effect.gen(function* () {
         clientId: authorization.client.clientId,
         clientName: authorization.client.name,
         peerLink: authorization.client.peerLink,
+        ...(authorization.client.verifiedPeer ? { verifiedPeer: true as const } : {}),
+        ...(authorization.client.peerEnvironmentId !== undefined
+          ? { peerEnvironmentId: authorization.client.peerEnvironmentId }
+          : {}),
         redirectUri: authorization.redirectUri,
         codeChallenge: authorization.codeChallenge,
         resource: authorization.resource,
@@ -582,6 +608,10 @@ const make = Effect.gen(function* () {
           label: pending.clientName,
           access: pending.access,
           peerLink: pending.peerLink,
+          ...(pending.verifiedPeer ? { verifiedPeer: true as const } : {}),
+          ...(pending.peerEnvironmentId !== undefined
+            ? { peerEnvironmentId: pending.peerEnvironmentId }
+            : {}),
           client: deriveAuthClientMetadata({ request }),
           approvedAtRevocationCount: pending.approvedAtRevocationCount,
         })

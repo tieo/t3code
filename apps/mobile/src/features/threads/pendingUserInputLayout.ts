@@ -1,11 +1,7 @@
-const PENDING_USER_INPUT_MAX_HEIGHT = 560;
 const PENDING_USER_INPUT_MIN_HEIGHT = 160;
 const PENDING_USER_INPUT_VERTICAL_GAP = 12;
 
 export const ESTIMATED_KEYBOARD_HEIGHT = 336;
-
-/** Card transitions and feed insets must share timing to avoid drift. */
-export const USER_INPUT_TOGGLE_DURATION_MS = 220;
 
 export function derivePendingUserInputMaxHeight(input: {
   readonly windowHeight: number;
@@ -21,10 +17,7 @@ export function derivePendingUserInputMaxHeight(input: {
     Math.max(0, input.composerOverlapHeight) -
     PENDING_USER_INPUT_VERTICAL_GAP;
 
-  return Math.min(
-    PENDING_USER_INPUT_MAX_HEIGHT,
-    Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight),
-  );
+  return Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight);
 }
 
 // Card padding, border and the gaps around the question text and the footer.
