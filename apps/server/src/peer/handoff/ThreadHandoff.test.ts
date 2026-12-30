@@ -2181,8 +2181,8 @@ it.live("handoffAutoAccept: a project id from this machine is refused, a failed 
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
 
       yield* propose("project:box-two");
-      // The checkout stops being a repository before the turn ends, so the move fails.
-      yield* fs.remove(path.join(laptopRepo, ".git"), { recursive: true });
+      // Hide Git metadata atomically while checkpoint preparation can still write objects.
+      yield* fs.rename(path.join(laptopRepo, ".git"), path.join(root, "hidden-laptop-git"));
       yield* Deferred.succeed(turnEnds, undefined);
       yield* until(a.orchestrator, threadId, (projection) =>
         projection.runs.every(
