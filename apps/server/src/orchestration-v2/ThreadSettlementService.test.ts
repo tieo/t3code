@@ -1704,6 +1704,10 @@ describe("delegated limit recovery sweep", () => {
         summary:
           "Completed and reconciled the workflow extractions. The source-linked synthesis is ready for discussion, with separate evidence for state and event behavior.",
       },
+      {
+        text: "**No strategy qualified. The existing validation window is exhausted.** The audit found 17 qualifying dates. Replication requires a fresh, authorized period. [Coverage audit](/repo/inventory.json) · [Research ledger](/repo/research.md)",
+        summary: "No strategy qualified. The inventory covers every required minute. Only 17 dates matched.",
+      },
     ];
     const evidence = { runId, human: false, hasHumanParticipation: true, hasOutput: false };
     for (const { text, summary } of cases) {
@@ -1724,6 +1728,22 @@ describe("delegated limit recovery sweep", () => {
         declaration: { runId, vote: "result", summary: "The report is ready for review." },
       }).kind,
     ).toBe("maybe");
+    expect(
+      decideThreadAttention({
+        ...evidence,
+        text: "**No strategy qualified.** The [coverage audit](/repo/audit.json) contains the preliminary matches. Validation is still pending.",
+        declaration: { runId, vote: "result", summary: "No strategy qualified." },
+      }).kind,
+    ).toBe("maybe");
+    expect(
+      decideThreadAttention({
+        ...evidence,
+        hasHumanParticipation: false,
+        text: cases[2]!.text,
+        declaration: { runId, vote: "result", summary: cases[2]!.summary },
+      }).kind,
+    ).toBe("maybe");
+
   });
 
   it("clears stale carried input/result on explicit nothing votes and requires structured asks", () => {
