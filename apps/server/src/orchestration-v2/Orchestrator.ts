@@ -6645,9 +6645,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const failure = latestRootProviderFailure(run, turnItems);
       if (failure === undefined || failure === null) return;
-      // Usage-limit recovery owns its continuation at the reset time; the thread already
-      // has a waker and an immediate continuation would only burn the exhausted quota.
-      if (failure.class === "usage_limit") return;
+      // Usage-limit and network recovery own their retries and exhaustion reports.
+      if (failure.class === "usage_limit" || failure.class === "network") return;
       const message = messages.find((candidate) => candidate.id === run.userMessageId);
       if (message?.scheduledTaskId !== undefined) return;
       // Backlog with a live or queued run already has a waker (the failure-retry schedule).
