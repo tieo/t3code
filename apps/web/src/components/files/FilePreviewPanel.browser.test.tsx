@@ -972,6 +972,7 @@ describe("workspace image previews", () => {
 
 describe("open file in preview browser", () => {
   it("mints a fresh asset URL on every click so the browser cannot reuse cached bytes", async () => {
+    // state:ui.target=unique,absent
     using _settings = setup();
     state.file = {
       relativePath: "page.html",
@@ -981,6 +982,9 @@ describe("open file in preview browser", () => {
     };
     await using screen = await render(filePreview("page.html"));
     const button = screen.getByRole("button", { name: "Open file in preview browser" });
+    await expect
+      .element(screen.getByRole("button", { name: "Open in system browser" }))
+      .toBeVisible();
 
     await userEvent.click(button);
     await vi.waitFor(() => expect(state.openedBrowserUrls).toHaveLength(1));
@@ -990,6 +994,11 @@ describe("open file in preview browser", () => {
     expect(state.openedBrowserUrls[1], "the second click reused the first signed URL").not.toBe(
       state.openedBrowserUrls[0],
     );
+
+    await screen.rerender(filePreview("notes.md"));
+    await expect
+      .element(screen.getByRole("button", { name: "Open in system browser" }))
+      .not.toBeInTheDocument();
   });
 });
 
