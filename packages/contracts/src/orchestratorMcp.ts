@@ -1649,7 +1649,7 @@ export const OrchestratorMcpJobStartInput = Schema.Struct({
   receiptOnlyOnSuccess: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Only for deterministic checks requiring no follow-up on success. Keep the exit record and output without waking the thread on success. Failures still wake.",
+        "Receipt-only on success by default: record and output stay, no wake. False keeps the wake for resumed work. Failures always wake.",
     }),
   ),
   command: TrimmedNonEmptyString.check(Schema.isMaxLength(32_000)).annotate({
