@@ -644,6 +644,7 @@ export const ThreadAttentionDeclaration = Schema.Struct({
   runId: RunId,
   vote: ThreadAttentionVote,
   summary: Schema.optional(ThreadAttentionSummary),
+  parkOnJobId: Schema.optional(TrimmedNonEmptyString),
 });
 export const ThreadAttentionMove = Schema.Struct({
   runId: RunId,

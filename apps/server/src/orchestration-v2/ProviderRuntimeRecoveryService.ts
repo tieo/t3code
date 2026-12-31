@@ -36,6 +36,7 @@ import { adoptStepTurn } from "../workflows/WorkflowStore.ts";
 import {
   restartContinuationBlocked,
   restartContinuationRun,
+  restartJobOwnsWake,
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
@@ -1256,13 +1257,22 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
+      const candidateContinuation =
         continueAfterRestart && trigger === "startup"
           ? restartContinuationRun(
               { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
               now,
             )
           : undefined;
+      const continuationRun =
+        candidateContinuation !== undefined &&
+        (yield* restartJobOwnsWake(
+          projection,
+          candidateContinuation.id,
+          projections.getThreadJobHolds,
+        ))
+          ? undefined
+          : candidateContinuation;
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
@@ -1531,6 +1541,7 @@ export const make = Effect.gen(function* () {
             yield* rewindUnacceptedRuns(projection),
             yield* DateTime.now,
           );
+          // Keep the prepared effect in case the bound job loses its wake during shutdown.
           if (!run) return;
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
           yield* eventSink.writeWithEffects({
