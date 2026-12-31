@@ -22145,8 +22145,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       // Messages behind a usage limit wait only while the limited run is the latest one, so
       // discarding it would send them while its prompt is being edited. Held here, not when the
-      // rewind commits, so a send or Resume during the rewind still releases them. Runs the
-      // start gate already held behind the limit belong to this request too.
+      // rewind commits, so a send or Resume during the rewind still releases them.
+      // Runs the start gate already held behind the limit belong to this request too, so a
+      // failed rewind releases them with the ones held here.
       const waiting = projection.runs.filter(
         (run) =>
           run.status === "queued" &&
