@@ -227,6 +227,9 @@ export class ServerBrowserTabNotFoundError extends Schema.TaggedError<ServerBrow
 }
 
 const isTabNotFound = Schema.is(ServerBrowserTabNotFoundError);
+const isClosedPopup = (page: Page) =>
+  page.isClosed() && page.context().browser()?.isConnected() === true;
+
 const isHostSetupError = Schema.is(
   Schema.Union([
     PreviewBrowserHost.PreviewBrowserSandboxError,
@@ -1318,11 +1321,23 @@ const make = Effect.gen(function* () {
     deadline?: SetupDeadline,
   ): Promise<ServerTab> => {
     const opened: Array<() => Promise<void>> = [];
+    const popup = adoptedPages.get(tabKey(snapshot.threadId, snapshot.tabId))?.page;
     try {
       return await setUpTab(snapshot, opened, crashedUrl, deadline);
     } catch (cause) {
+      const closedDuringSetup =
+        popup !== undefined &&
+        cause instanceof Error &&
+        cause.message.endsWith("Target page, context or browser has been closed") &&
+        isClosedPopup(popup);
       // An unpublished tab is in no list, so nothing else would ever close it.
       for (const close of opened.reverse()) await close().catch(Function.constVoid);
+      if (closedDuringSetup) {
+        throw new ServerBrowserTabNotFoundError({
+          threadId: snapshot.threadId,
+          tabId: snapshot.tabId,
+        });
+      }
       throw cause;
     }
   };
@@ -1368,7 +1383,15 @@ const make = Effect.gen(function* () {
         isolatedContext ? tabKey(snapshot.threadId, snapshot.tabId) : undefined,
       ));
     if (isolatedContext) opened.push(() => context.close());
-    if (adopted?.page.isClosed()) throw new Error("The popup closed before it opened.");
+    if (adopted?.page.isClosed()) {
+      if (isClosedPopup(adopted.page)) {
+        throw new ServerBrowserTabNotFoundError({
+          threadId: snapshot.threadId,
+          tabId: snapshot.tabId,
+        });
+      }
+      throw new Error("The popup closed before it opened.");
+    }
     const page = adopted?.page ?? desktop?.page ?? (await context.newPage());
     if (!desktop) opened.push(() => page.close());
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
@@ -1683,7 +1706,7 @@ const make = Effect.gen(function* () {
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
     const key = tabKey(tab.threadId, tab.tabId);
-    if (closedPendingTabs.delete(key)) {
+    if (closedPendingTabs.delete(key) || (adopted !== undefined && isClosedPopup(page))) {
       if (desktop) {
         tab.closing = true;
         await unloadDesktopPage(tab).catch(Function.constVoid);
@@ -2090,12 +2113,14 @@ const make = Effect.gen(function* () {
       abandon: pending !== undefined,
     })
       .catch((cause: unknown) => {
-        runFork(
-          Effect.logWarning(
-            isHostSetupError(cause) ? cause.message : "server preview tab failed to start",
-            { cause },
-          ),
-        );
+        if (!isTabNotFound(cause)) {
+          runFork(
+            Effect.logWarning(
+              isHostSetupError(cause) ? cause.message : "server preview tab failed to start",
+              { cause },
+            ),
+          );
+        }
         throw cause;
       })
       .finally(() => {
