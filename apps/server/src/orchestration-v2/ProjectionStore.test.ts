@@ -7385,6 +7385,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  // state:agent.session=*
   it.effect("reads one run's items even where a long turn's ordinals pass the next run's", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -7535,6 +7536,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         newestOfFirst.items.map((row) => row.position),
         [120, 121],
       );
+      const readEarlier = (beforePosition: number) =>
+        projectionStore.getTimelinePage(threadId, {
+          runId: first,
+          view: "activity",
+          beforePosition,
+          limit: 2,
+        });
+      const earlier = yield* readEarlier(newestOfFirst.items[0]!.position);
+      assert.deepStrictEqual(
+        earlier.items.map((row) => row.position),
+        [118, 119],
+      );
+      assert.isTrue(earlier.hasEarlier);
+      // Exercise the indexed snapshot path too, where a zero-size backward read builds the index.
+      yield* projectionStore.getTimelinePage(threadId, {
+        view: "activity",
+        beforePosition: 120,
+        limit: 0,
+      });
+      assert.deepStrictEqual(yield* readEarlier(120), earlier);
+      const exhausted = yield* readEarlier(0);
+      assert.deepStrictEqual(exhausted.items, []);
+      assert.isFalse(exhausted.hasEarlier);
     }),
   );
 
