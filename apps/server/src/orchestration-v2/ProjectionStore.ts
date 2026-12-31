@@ -945,7 +945,8 @@ export interface ProjectionTimelinePageOptions {
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
   /**
-   * Only this run's own items, the newest `limit` of them; the position bounds do not apply.
+   * Only this run's own items, the newest `limit` of them unless a position bound pages
+   * earlier (`beforePosition`) or later (`afterPosition`) within the run.
    * Positions follow item ordinals, which a long turn can carry past the next run's, so a read
    * back from the end cannot tell where a run starts.
    */
@@ -14192,21 +14193,89 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT COUNT(*) AS count FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${local.records.thread.id}`;
       const totalItems = (totals[0]?.count ?? 0) - local.hidden.length;
-      const found = (yield* local.read(
+      const runWhere =
         options.view === "activity"
           ? sql`AND item.run_id = ${options.runId}`
           : sql`AND item.run_id = ${options.runId}
-              AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`,
+              AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`;
+      // The cursor is a global visible position, so resolve it to its item key first.
+      // Ignoring it returned the newest page again for every earlier page.
+      const hiddenIds = local.hidden.map((row) => row.turn_item_id);
+      const visibleItems =
+        hiddenIds.length === 0
+          ? sql``
+          : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
+      const allVisible = sql`FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${local.records.thread.id} ${visibleItems}`;
+      const boundaryAt = (edge: number) =>
+        Effect.gen(function* () {
+          const nearerEnd = edge >= totalItems / 2;
+          const order = sql.literal(nearerEnd ? "DESC" : "ASC");
+          return (yield* sql<typeof TimelineKey.Type>`
+              SELECT ordinal, turn_item_id ${allVisible}
+              ORDER BY ordinal ${order}, turn_item_id ${order}
+              LIMIT 1 OFFSET ${nearerEnd ? totalItems - 1 - edge : edge}`)[0];
+        });
+      const descending = options.beforePosition !== undefined;
+      const after = options.afterPosition ?? -1;
+      let bound = sql``;
+      let order: "ASC" | "DESC" = "DESC";
+      let hasEarlierBeforePage = false;
+      if (descending) {
+        const before = options.beforePosition;
+        if (before <= 0) return { page: [], totalItems, hasMore: false, hasEarlier: false };
+        const edge = Math.min(before, totalItems);
+        if (edge >= 0 && edge < totalItems) {
+          const boundary = yield* boundaryAt(edge);
+          if (boundary !== undefined)
+            bound = sql`AND (item.ordinal, item.turn_item_id) < (${boundary.ordinal}, ${boundary.turn_item_id})`;
+        }
+      } else if (after >= 0) {
+        order = "ASC";
+        if (after >= totalItems) {
+          const anyRun = yield* local
+            .read(sql`${runWhere}`, sql`LIMIT 1`, "ASC")
+            .pipe(Effect.map((rows) => rows.filter(local.isVisible)));
+          return {
+            page: [],
+            totalItems,
+            hasMore: false,
+            hasEarlier: anyRun.length > 0,
+          };
+        }
+        const boundary = yield* boundaryAt(after);
+        if (boundary !== undefined) {
+          bound = sql`AND (item.ordinal, item.turn_item_id) > (${boundary.ordinal}, ${boundary.turn_item_id})`;
+          const earlierRun = yield* local
+            .read(
+              sql`${runWhere} AND (item.ordinal, item.turn_item_id) <= (${boundary.ordinal}, ${boundary.turn_item_id})`,
+              sql`LIMIT 1`,
+              "ASC",
+            )
+            .pipe(Effect.map((rows) => rows.filter(local.isVisible)));
+          hasEarlierBeforePage = earlierRun.length > 0;
+        }
+      }
+      const found = (yield* local.read(
+        sql`${runWhere} ${bound}`,
         sql`LIMIT ${options.limit + 1 + local.hidden.length}`,
-        "DESC",
+        order,
       )).filter(local.isVisible);
-      const newest = found.slice(Math.max(0, found.length - options.limit));
+      const newest =
+        order === "DESC"
+          ? found.slice(Math.max(0, found.length - options.limit))
+          : found.slice(0, options.limit);
       const page = yield* Effect.forEach(newest, (item) =>
         local
           .visibleBefore(item.ordinal, item.id)
           .pipe(Effect.map((position) => ({ ...localTimelineRow(item), position }))),
       );
-      return { page, totalItems, hasMore: false, hasEarlier: found.length > newest.length };
+      return {
+        page,
+        totalItems,
+        hasMore: false,
+        hasEarlier: hasEarlierBeforePage || found.length > newest.length,
+      };
     });
 
     const getTimelinePage: ProjectionStoreV2Shape["getTimelinePage"] = (threadId, options) =>
@@ -14263,16 +14332,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 );
               const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
               const matching =
-                options.itemId === undefined && options.runId === undefined
+                options.itemId === undefined
                   ? inView.filter(
                       (row) =>
                         row.position > (options.afterPosition ?? -1) && row.position < before,
                     )
                   : inView;
               const page =
-                options.beforePosition === undefined && options.runId === undefined
-                  ? matching.slice(0, options.limit)
-                  : matching.slice(Math.max(0, matching.length - options.limit));
+                options.beforePosition !== undefined ||
+                (options.runId !== undefined && options.afterPosition === undefined)
+                  ? matching.slice(Math.max(0, matching.length - options.limit))
+                  : matching.slice(0, options.limit);
               const pageStart = page[0]?.position ?? (options.afterPosition ?? -1) + 1;
               return {
                 page,
