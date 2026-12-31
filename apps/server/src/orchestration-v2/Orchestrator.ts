@@ -1666,7 +1666,8 @@ function nextQueuedRun(
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find(
     (run) =>
-      (run.queueHeld !== true || run.queueHoldReason === "usageLimit") &&
+      (run.queueHeld !== true ||
+        (run.queueHoldReason === "usageLimit" && isProviderWakeRun(projection, run))) &&
       !pullRequestWatchWakeAwaitsRead(projection, run),
   );
 }
