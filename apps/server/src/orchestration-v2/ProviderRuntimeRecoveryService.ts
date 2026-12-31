@@ -37,6 +37,7 @@ import { adoptStepTurn } from "../workflows/WorkflowStore.ts";
 import {
   restartContinuationBlocked,
   restartContinuationRun,
+  restartJobOwnsWake,
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import {
@@ -1296,13 +1297,22 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const continuationRun =
+      const candidateContinuation =
         continueAfterRestart && trigger === "startup"
           ? restartContinuationRun(
               { ...projection, providerSessions: sessionsLiveAtStart(projection, stoppedThisPass) },
               now,
             )
           : undefined;
+      const continuationRun =
+        candidateContinuation !== undefined &&
+        (yield* restartJobOwnsWake(
+          projection,
+          candidateContinuation.id,
+          projections.getThreadJobHolds,
+        ))
+          ? undefined
+          : candidateContinuation;
       let processLossCount = 1;
       let waitingRuns: ReturnType<typeof restartQueue> = {};
       if (continuationRun && !isSettledRun(continuationRun)) {
@@ -1558,6 +1568,7 @@ export const make = Effect.gen(function* () {
             yield* rewindUnacceptedRuns(projection),
             yield* DateTime.now,
           );
+          // Keep the prepared effect in case the bound job loses its wake during shutdown.
           if (!run) return;
           const waitingRuns = isSettledRun(run)
             ? {}

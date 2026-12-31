@@ -1,3 +1,4 @@
+import { restartJobOwnsWake } from "./RestartContinuation.ts";
 import { queuedJobBatch, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import * as NodeSqlite from "node:sqlite";
 
@@ -4791,6 +4792,71 @@ const jobReceiptCommand = (threadId: ThreadId, index: number) => {
     creationSource: "server",
   } as const;
 };
+
+// state:agent.session=*
+it.effect(
+  "parks restart continuation only on the caller run's acknowledged wake-producing job",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:restart-job-park");
+      const { run } = yield* seedActiveThread(threadId, RunId.make("run:restart-job-park"));
+      const jobId = T3JobId.make("t3job-000000000006");
+      const declare = (key: string) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          threadId,
+          commandId: CommandId.make(key),
+          attentionDeclaration: { runId: run.id, vote: "nothing", parkOnJobId: jobId },
+        });
+      const ownsWake = Effect.gen(function* () {
+        const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
+        return yield* restartJobOwnsWake(projection, run.id, projections.getThreadJobHolds);
+      });
+
+      assert.isFalse(yield* ownsWake);
+      yield* sql`CREATE TABLE t3_jobs (job_id TEXT, thread_id TEXT, label TEXT, state TEXT,
+      wake TEXT, ended_at TEXT, receipt_only_on_success INTEGER)`;
+      yield* sql`INSERT INTO t3_jobs VALUES (${jobId}, 'another-thread', NULL, 'running', 'pending', NULL, 0)`;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(declare("park:another-thread"))));
+      yield* sql`UPDATE t3_jobs SET thread_id = ${threadId}, receipt_only_on_success = 1`;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(declare("park:silent"))));
+      yield* sql`UPDATE t3_jobs SET receipt_only_on_success = 0`;
+      yield* declare("park:ack");
+      assert.isTrue(yield* ownsWake);
+
+      yield* sql`UPDATE t3_jobs SET state = 'failed'`;
+      assert.isTrue(yield* ownsWake);
+      yield* sql`UPDATE t3_jobs SET wake = 'failed'`;
+      assert.isFalse(yield* ownsWake);
+
+      yield* sql`UPDATE t3_jobs SET state = 'running', wake = 'pending'`;
+      const acknowledged = yield* projections.getRuntimeRecoveryProjection(threadId);
+      assert.isFalse(
+        yield* restartJobOwnsWake(
+          acknowledged,
+          RunId.make("run:some-other-turn"),
+          projections.getThreadJobHolds,
+        ),
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        threadId,
+        commandId: CommandId.make("park:queued-user-input"),
+        messageId: MessageId.make("park:queued-user-input"),
+        text: "Take care of this first.",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const withUserInput = yield* projections.getRuntimeRecoveryProjection(threadId);
+      assert.isTrue(withUserInput.runs.some((candidate) => candidate.status === "queued"));
+      assert.isFalse(yield* ownsWake);
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("guarded tending delivers one exact job wake across concurrent retries", () =>
   Effect.gen(function* () {

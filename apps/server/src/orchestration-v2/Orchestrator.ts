@@ -716,6 +716,7 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<void, OrchestratorProjectionError>;
   readonly getThreadJobHolds: (
     threadId: ThreadId,
+    wakeJobId?: string,
   ) => Effect.Effect<ReadonlyArray<ThreadJobHold>, OrchestratorProjectionError>;
   readonly interruptRunFollowingRestart: (
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
@@ -8880,9 +8881,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         declaration &&
         thread.attentionDeclaration?.runId === declaration.runId &&
         thread.attentionDeclaration.vote === declaration.vote &&
-        thread.attentionDeclaration.summary === declaration.summary
+        thread.attentionDeclaration.summary === declaration.summary &&
+        thread.attentionDeclaration.parkOnJobId === declaration.parkOnJobId
       )
         return;
+      if (declaration?.parkOnJobId !== undefined) {
+        const jobs = yield* projectionStore
+          .getThreadJobHolds(command.threadId, declaration.parkOnJobId)
+          .pipe(mapDispatchError(command));
+        if (declaration.vote !== "nothing" || !jobs.some((job) => job.running)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "Parking requires vote nothing and a running job on this thread that wakes on completion.",
+          });
+        }
+      }
     }
     let markUnreadVisitedAt: DateTime.Utc | null = null;
     if (command.type === "thread.mark-unread") {
@@ -26455,9 +26470,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       ),
     ),
-    getThreadJobHolds: Effect.fn("OrchestratorV2.getThreadJobHolds")((threadId) =>
+    getThreadJobHolds: Effect.fn("OrchestratorV2.getThreadJobHolds")((threadId, wakeJobId) =>
       projectionStore
-        .getThreadJobHolds(threadId)
+        .getThreadJobHolds(threadId, wakeJobId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
     ),
     interruptRunFollowingRestart,

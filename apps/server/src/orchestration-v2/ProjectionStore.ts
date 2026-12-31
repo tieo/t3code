@@ -1108,6 +1108,7 @@ export interface ProjectionStoreV2Shape {
   /** The thread's T3 jobs that still run, or whose wake is owed or was given up. */
   readonly getThreadJobHolds: (
     threadId: ThreadId,
+    wakeJobId?: string,
   ) => Effect.Effect<ReadonlyArray<ThreadJobHold>, ProjectionStoreV2Error>;
   readonly getNextTurnItemOrdinal: (
     threadId: ThreadId,
@@ -11713,7 +11714,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     let jobsTableSeen = false;
     const getThreadJobHolds: ProjectionStoreV2Shape["getThreadJobHolds"] = Effect.fn(
       "ProjectionStore.getThreadJobHolds",
-    )(function* (threadId) {
+    )(function* (threadId, wakeJobId) {
       if (!jobsTableSeen) {
         const table = yield* sql`SELECT 1 FROM sqlite_master
           WHERE type = 'table' AND name = 't3_jobs'`.pipe(
@@ -11729,9 +11730,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly wake: ThreadJobHold["wake"];
         readonly ended_at: string | null;
       }>`SELECT job_id, label, state, wake, ended_at FROM t3_jobs
-        WHERE thread_id = ${threadId} AND (state = 'running' OR wake IN ('pending', 'failed'))`.pipe(
-        Effect.mapError(controlReadError(threadId)),
-      );
+        WHERE thread_id = ${threadId}
+          ${
+            wakeJobId === undefined
+              ? sql`AND (state = 'running' OR wake IN ('pending', 'failed'))`
+              : sql`AND job_id = ${wakeJobId} AND wake = 'pending' AND receipt_only_on_success = 0`
+          }`.pipe(Effect.mapError(controlReadError(threadId)));
       return rows.map((row): ThreadJobHold => ({
         jobId: row.job_id,
         label: row.label,
