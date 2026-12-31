@@ -13,6 +13,31 @@ import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientP
 
 let cachedApi: LocalApi | undefined;
 
+export async function openExternalUrl(resolveUrl: () => string | Promise<string>): Promise<void> {
+  const bridge = window.desktopBridge;
+  // Reserve the web tab during the click, before a fresh asset grant or HTTP check.
+  const opened = bridge ? null : window.open("", "_blank");
+  if (opened) opened.opener = null;
+  const unavailable = async () => new Error((await getMessages())(msg("Unable to open link.")));
+  try {
+    if (!bridge && !opened) throw await unavailable();
+    const url = await resolveUrl();
+    if (bridge) {
+      if (!(await bridge.openExternal(url))) throw await unavailable();
+    } else if (opened) {
+      if (!isWebUrl(url)) throw await unavailable();
+      const link = opened.document.createElement("a");
+      link.href = url;
+      link.rel = "noreferrer";
+      opened.document.body.append(link);
+      link.click();
+    }
+  } catch (error) {
+    opened?.close();
+    throw error;
+  }
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {
@@ -25,28 +50,7 @@ export function createLocalApi(): LocalApi {
       },
     },
     shell: {
-      openExternal: async (url) => {
-        const m = await getMessages();
-        if (window.desktopBridge) {
-          const opened = await window.desktopBridge.openExternal(url);
-          if (!opened) {
-            throw new Error(m(msg("Unable to open link.")));
-          }
-          return;
-        }
-
-        if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
-        // `noopener` makes open() return null even on success, so open a blank tab to detect a
-        // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.
-        const opened = window.open("", "_blank");
-        if (!opened) throw new Error(m(msg("Unable to open link.")));
-        opened.opener = null;
-        const link = opened.document.createElement("a");
-        link.href = url;
-        link.rel = "noreferrer";
-        opened.document.body.append(link);
-        link.click();
-      },
+      openExternal: (url) => openExternalUrl(() => url),
       openSystemSettings: async (pane) => {
         const m = await getMessages();
         if (!window.desktopBridge) {
