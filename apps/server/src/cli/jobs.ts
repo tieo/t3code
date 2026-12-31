@@ -30,7 +30,12 @@ const runCommand = Command.make("run", {
   ),
   receiptOnlyOnSuccess: Flag.Boolean("receipt-only-on-success").pipe(
     Flag.withDescription(
-      "Keep the exit record and output without a wake on success. Failures still wake.",
+      "Keep the exit record and output without a wake on success (the default). Failures still wake.",
+    ),
+  ),
+  wakeOnSuccess: Flag.Boolean("wake-on-success").pipe(
+    Flag.withDescription(
+      "Wake the thread on success too, when this job's completion is how dependent work resumes.",
     ),
   ),
   label: Flag.String("label").pipe(
@@ -62,7 +67,7 @@ const runCommand = Command.make("run", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Run a long command as a T3 job: it survives T3 restarts and by default wakes the thread once when it ends.",
+    "Run a long command as a T3 job: it survives T3 restarts, keeps a receipt on success by default and wakes the thread on failure.",
   ),
   Command.withHandler((flags) =>
     withThreadTools(
@@ -79,7 +84,11 @@ const runCommand = Command.make("run", {
           "t3_job_start",
           {
             command: flags.command,
-            ...(flags.receiptOnlyOnSuccess ? { receiptOnlyOnSuccess: true } : {}),
+            ...(flags.wakeOnSuccess
+              ? { receiptOnlyOnSuccess: false }
+              : flags.receiptOnlyOnSuccess
+                ? { receiptOnlyOnSuccess: true }
+                : {}),
             cwd,
             ...(placement === undefined ? {} : { placement }),
             ...(memoryGiB === undefined ? {} : { memoryGiB }),
