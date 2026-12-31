@@ -971,7 +971,11 @@ function CardDetail({
                 editingQueuedAttachments={null}
                 onRemoveEditingQueuedAttachment={NOOP}
                 onCompactContext={NOOP}
-                onSend={question ? handlers.onAdvanceActivePendingUserInput : () => void send()}
+                onSend={(event) => {
+                  event?.preventDefault();
+                  if (question) handlers.onAdvanceActivePendingUserInput();
+                  else void send();
+                }}
                 onSteerNextQueuedMessage={RETURN_FALSE}
                 threadOwesWork={RETURN_FALSE}
                 onResume={NOOP}

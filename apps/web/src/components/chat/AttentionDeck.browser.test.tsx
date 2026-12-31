@@ -10,6 +10,7 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { environmentSession } from "~/state/session";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { makeThreadFixture } from "~/test-fixtures";
 import { AttentionDeckView } from "./AttentionDeck";
 
@@ -50,23 +51,21 @@ it.each([false, true])(
       }),
       thread.createdAt,
     );
-    const registry = AtomRegistry.make({
-      initialValues: [
-        Atom.initialValue(
-          environmentSession.sessionStateAtom(thread.environmentId),
-          AsyncResult.success({
-            authenticated: true,
-            auth: {
-              policy: "loopback-browser",
-              bootstrapMethods: [],
-              sessionMethods: [],
-              sessionCookieName: "test",
-            },
-            scopes: [AuthOrchestrationOperateScope],
-          }),
-        ),
-      ],
+    const sessionAtom = environmentSession.sessionStateAtom(thread.environmentId);
+    const session = AsyncResult.success({
+      authenticated: true as const,
+      auth: {
+        policy: "loopback-browser" as const,
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "test",
+      },
+      scopes: [AuthOrchestrationOperateScope],
     });
+    const registry = AtomRegistry.make({
+      initialValues: [Atom.initialValue(sessionAtom, session)],
+    });
+    appAtomRegistry.ensureNode(sessionAtom).setInitialValue(session);
     try {
       await using _screen = await render(
         <RegistryContext value={registry}>
@@ -96,7 +95,11 @@ it.each([false, true])(
         ? page.getByRole("textbox", { name: /^Message/ })
         : page.getByRole("textbox", { name: "Your answer" });
       await answer.fill("33");
-      await page.getByRole("button", { name: /^Next( question)?$/ }).click();
+      await (
+        inline
+          ? page.getByRole("button", { name: /^Next( question)?$/ })
+          : page.getByRole("button", { name: "Next question", exact: true })
+      ).click();
       await expect.element(page.getByText("1 / 5")).toBeVisible();
       for (let i = 0; i < 3; i++) {
         await answer.fill(String(i + 1));
