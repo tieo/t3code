@@ -457,6 +457,7 @@ export const layer: Layer.Layer<
       input: ProviderEventIngestInput,
       threadId: ThreadId,
       match: (item: OrchestrationV2TurnItem, runId: RunId | null, runTerminal: boolean) => boolean,
+      preserveBackgroundTools = false,
     ) {
       const records = yield* projections
         .getThreadRecords(threadId, ["turnItems", "runs"], {
@@ -472,6 +473,12 @@ export const layer: Layer.Layer<
       const zombies = records.turnItems.filter(
         (item) =>
           !zombieSweepExcludedItemTypes.has(item.type) &&
+          // At a turn's end, background tools legitimately outlive it (the provider
+          // session keeps running them); on resume they are zombies like anything else.
+          !(
+            preserveBackgroundTools &&
+            (item.type === "command_execution" || item.type === "dynamic_tool")
+          ) &&
           match(item, item.runId, item.runId !== null && terminalRunIds.has(item.runId)),
       );
       if (zombies.length === 0) return [];
@@ -599,6 +606,7 @@ export const layer: Layer.Layer<
           itemBelongsToTurn(item, runId, providerTurnId, input.runId) &&
           (!preservesSteeringWork ||
             pendingBackgroundTurnItems({ turnItems: [item] }).length === 0),
+        true,
       );
     });
 
@@ -1052,6 +1060,7 @@ export const layer: Layer.Layer<
               const zombie =
                 itemOpen &&
                 !zombieSweepExcludedItemTypes.has(incoming.type) &&
+                !(incoming.type === "command_execution" || incoming.type === "dynamic_tool") &&
                 ((storedTurn !== undefined && isEndedProviderTurn(storedTurn.status)) || runEnded);
               const now = yield* DateTime.now;
               const settled = zombie

@@ -132,6 +132,7 @@ import {
   makeStartRetryItem,
   START_RETRY_MAX_ATTEMPTS,
   startFailureReportEffect,
+  promptDroppedItemId,
   startRetryItemId,
 } from "./StartRetry.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -399,7 +400,7 @@ const PROMPT_REFUSAL_TAGS = [
   "ClaudeMcpRegistrationTimeoutError",
 ] as const;
 
-const refusedBeforePrompt = (error: unknown): boolean =>
+export const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (isProviderAdapterTurnStartError(error) && error.refusedBeforePrompt === true) ||
   (isProviderAdapterProtocolError(error) &&
@@ -4077,6 +4078,59 @@ export const layer: Layer.Layer<
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
                 ? Effect.all(
                     [
+                      // Mark the turn dropped so recovery continuations do not resend a refused prompt.
+                      refusedBeforePrompt(error)
+                        ? Effect.gen(function* () {
+                            const now = yield* DateTime.now;
+                            yield* eventSink.write({
+                              events: [
+                                {
+                                  id: yield* idAllocator.allocate.event({
+                                    threadId: projection.thread.id,
+                                  }),
+                                  type: "turn-item.updated" as const,
+                                  threadId: projection.thread.id,
+                                  runId: run.id,
+                                  providerInstanceId: run.providerInstanceId,
+                                  occurredAt: now,
+                                  payload: {
+                                    id: promptDroppedItemId(run.id),
+                                    threadId: projection.thread.id,
+                                    runId: run.id,
+                                    nodeId: rootNode.id,
+                                    providerThreadId: targetThread.id,
+                                    providerTurnId: null,
+                                    nativeItemRef: null,
+                                    parentItemId: null,
+                                    ordinal:
+                                      Math.max(
+                                        0,
+                                        ...projection.turnItems
+                                          .filter((item) => item.runId === run.id)
+                                          .map((item) => item.ordinal),
+                                      ) + 1,
+                                    status: "completed" as const,
+                                    title: "Prompt refused",
+                                    startedAt: now,
+                                    completedAt: now,
+                                    updatedAt: now,
+                                    type: "system_notice" as const,
+                                    message:
+                                      "The provider refused this prompt before accepting it.",
+                                    level: "error" as const,
+                                  },
+                                },
+                              ],
+                            });
+                          }).pipe(
+                            Effect.catchCause((cause) =>
+                              Effect.logWarning("Failed to mark prompt dropped", {
+                                runId: run.id,
+                                cause,
+                              }),
+                            ),
+                          )
+                        : Effect.void,
                       delivery.unsent,
                       ...(redeliveredSideChatHandoff === undefined
                         ? []
@@ -4647,6 +4701,13 @@ export const layer: Layer.Layer<
       recordStartRetry: Effect.fn("ProviderTurnStartService.recordStartRetry")(
         function* ({ threadId, runId, attemptId, rootNodeId, cause }) {
           const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+          // A delegated completion wake has its own retry budget in the delivery path;
+          // retrying its start here would spend attempts the budget does not count.
+          const wakeMessage = yield* projectionStore.getRunMessage(threadId, runId);
+          if (wakeMessage?.delegatedCompletion !== undefined) return "exhausted" as const;
+          // A prompt the provider refused before accepting is terminal for this run:
+          // retrying the start would only burn the same refusal.
+          if (refusedBeforePrompt(cause)) return "exhausted" as const;
           const run = projection.runs.find((candidate) => candidate.id === runId);
           const attempt = projection.attempts.find((candidate) => candidate.id === attemptId);
           if (

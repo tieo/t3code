@@ -1962,8 +1962,11 @@ export function applyToProjection(
     case "run.updated": {
       const previousRun = base.runs.find((run) => run.id === event.payload.id);
       // Inv-1: Any preparing, starting, running, or non-backup queued run atomically clears snooze.
+      // The thread's first run is exempt: a thread created snoozed with its group keeps
+      // that snooze through the initial message that created it.
       const clearsSnooze =
         isSnoozeBlockingRun(event.payload) &&
+        base.runs.some((run) => run.id !== event.payload.id) &&
         (base.thread.snoozedUntil != null ||
           base.thread.snoozedAt != null ||
           base.thread.snoozeWakesOnRequest !== undefined);
@@ -4294,6 +4297,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
                   OR json_extract(payload_json, '$.snoozedAt') IS NOT NULL
                   OR json_extract(payload_json, '$.snoozeWakesOnRequest') IS NOT NULL
+                )
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs r
+                  WHERE r.thread_id = ${event.threadId} AND r.run_id <> ${String(event.payload.id)}
                 )
             `);
               }

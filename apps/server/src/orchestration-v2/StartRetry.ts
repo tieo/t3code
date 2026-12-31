@@ -50,6 +50,10 @@ export const startNeedsAWait = (error: unknown): boolean =>
 export const startRetryItemId = (runId: RunId): TurnItemId =>
   IdAllocator.derive.runSignalTurnItem({ runId, signal: "provider-start-retry" });
 
+/** One row per run marks a prompt the provider refused before accepting it. */
+export const promptDroppedItemId = (runId: RunId): TurnItemId =>
+  IdAllocator.derive.runSignalTurnItem({ runId, signal: "prompt-dropped" });
+
 export type StartRetryItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }> & {
   readonly retry: OrchestrationV2ProviderRetry;
 };

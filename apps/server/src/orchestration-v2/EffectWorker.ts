@@ -510,7 +510,9 @@ export const layerExecutorWithOptions = (
                   ),
                 ),
               );
-      if (hold) {
+      // The last attempt must reach the provider start so it terminalizes the run;
+      // deferring it would strand the run in starting with no attempt left to spend.
+      if (hold && willRetry) {
         const nowMs = yield* Clock.currentTimeMillis;
         const entry = yield* Ref.modify(pressureDeferrals, (counts) => {
           const prior = counts.get(effect.id);
@@ -583,7 +585,10 @@ export const layerExecutorWithOptions = (
         runMessage.scheduledTaskId === undefined &&
         priorHold?.reason === "pressure_hold";
       const remaining = recovering ? DateTime.toEpochMillis(priorHold.retryAt) - nowForAgeMs : 0;
-      if (refusal !== null || (recovering && (remaining > 0 || readHealth().saturated))) {
+      if (
+        willRetry &&
+        (refusal !== null || (recovering && (remaining > 0 || readHealth().saturated)))
+      ) {
         const retryDelayMs = remaining > 0 ? remaining : START_BREAKER_RETRY_DELAY_MS;
         // A refusal never reached the provider. Keep the same outbox entry and
         // its carried job results without spending a provider attempt.
@@ -725,8 +730,10 @@ export const layerExecutorWithOptions = (
                 });
               }),
           ),
+          // A failure this start retries counts against that run's own budget, not the
+          // host breaker: only a start that terminalizes signals a saturated host.
           Effect.tapCause((cause) =>
-            Cause.hasInterruptsOnly(cause) || isDeferredExecutionFailure(cause)
+            willRetry || Cause.hasInterruptsOnly(cause) || isDeferredExecutionFailure(cause)
               ? Effect.void
               : recordBreakerFailure,
           ),
@@ -744,7 +751,10 @@ export const layerExecutorWithOptions = (
                   !ProviderTurnStartService.isProviderTurnStartError(failure) ||
                   failure.attemptId === undefined ||
                   failure.rootNodeId === undefined ||
-                  !startNeedsAWait(failure)
+                  !(
+                    startNeedsAWait(failure) ||
+                    ProviderTurnStartService.refusedBeforePrompt(failure)
+                  )
                 ) {
                   return yield* Effect.failCause(cause);
                 }
@@ -754,21 +764,6 @@ export const layerExecutorWithOptions = (
                   attemptId: failure.attemptId,
                   rootNodeId: failure.rootNodeId,
                 };
-                // The failure just recorded may have opened the breaker: refuse the
-                // re-enqueue instead of spending another start on a saturated host.
-                const breakerState = yield* Ref.get(startBreaker);
-                if (isStartCircuitBreakerOpen(breakerState)) {
-                  const nowMs = yield* Clock.currentTimeMillis;
-                  const refusal =
-                    startCircuitBreakerRefusal(breakerState, readHealth(), nowMs) ??
-                    "start circuit breaker open after repeated start failures";
-                  return yield* new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause: refusal,
-                    retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
-                  });
-                }
                 const retry = yield* providerTurnStart
                   .recordStartRetry({ ...ids, cause: failure })
                   .pipe(
@@ -799,6 +794,21 @@ export const layerExecutorWithOptions = (
                   return yield* providerTurnStart.failStartingRun({
                     ...ids,
                     message,
+                  });
+                }
+                // The failure just recorded may have opened the breaker: refuse the
+                // re-enqueue instead of spending another start on a saturated host.
+                const breakerState = yield* Ref.get(startBreaker);
+                if (isStartCircuitBreakerOpen(breakerState)) {
+                  const nowMs = yield* Clock.currentTimeMillis;
+                  const refusal =
+                    startCircuitBreakerRefusal(breakerState, readHealth(), nowMs) ??
+                    "start circuit breaker open after repeated start failures";
+                  return yield* new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause: refusal,
+                    retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
                   });
                 }
                 return yield* new OrchestrationEffectExecutionError({
