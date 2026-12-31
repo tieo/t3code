@@ -7,6 +7,7 @@ import {
   CheckIcon,
   Code2Icon,
   EyeIcon,
+  ExternalLinkIcon,
   QuoteIcon,
   Table2Icon,
 } from "lucide-react";
@@ -73,6 +74,7 @@ import {
 } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
+import { openAssetInSystemBrowser } from "~/browser/openAssetInSystemBrowser";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -2015,6 +2017,18 @@ function FilePreviewPanelContent({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+  const systemBrowserResource =
+    canReadFiles && canOperatePreview && isHtml && previewPath !== null && absolutePath !== null
+      ? workspaceAssetResource({
+          kind: "workspace-file",
+          threadRef,
+          draft,
+          workspaceRoot: cwd,
+          absolutePath,
+        })
+      : null;
+  const mintSystemBrowserUrl = useAssetUrlRefresh(environmentId, systemBrowserResource);
+  const [openingSystemBrowser, setOpeningSystemBrowser] = useState(false);
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
@@ -2109,6 +2123,25 @@ function FilePreviewPanelContent({
         }),
       );
     })();
+  };
+
+  const handleOpenInSystemBrowser = async () => {
+    if (systemBrowserResource === null || openingSystemBrowser) return;
+    setOpeningSystemBrowser(true);
+    const opened = await openAssetInSystemBrowser({
+      environmentId,
+      httpBaseUrl: environmentHttpBaseUrl,
+      assetUrl: mintSystemBrowserUrl,
+    });
+    setOpeningSystemBrowser(false);
+    if (!opened) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt`Unable to open file in browser`,
+        }),
+      );
+    }
   };
 
   if (attachment === undefined && !canReadFiles) {
@@ -2240,6 +2273,20 @@ function FilePreviewPanelContent({
               onPress={handleOpenInBrowser}
             >
               <Globe2 className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
+          {systemBrowserResource !== null ? (
+            <FileSurfaceAction
+              label={gt`Open in system browser`}
+              disabled={openingSystemBrowser}
+              focusableWhenDisabled
+              onPress={() => void handleOpenInSystemBrowser()}
+            >
+              {openingSystemBrowser ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <ExternalLinkIcon className="size-3.5" />
+              )}
             </FileSurfaceAction>
           ) : null}
           {handleSave ? (
