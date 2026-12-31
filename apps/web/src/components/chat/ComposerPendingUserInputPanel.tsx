@@ -1,3 +1,4 @@
+import { ArrowRightIcon } from "lucide-react";
 import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
@@ -124,6 +125,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
   const activeQuestion = progress.activeQuestion;
   const decision = activeQuestion?.decision;
+  const directAnswers = inDeck && decision !== undefined && !activeQuestion?.multiSelect;
   const recommendation = decisionRecommendation(activeQuestion);
   const customAnswerActive = !decision && progress.customAnswer.trim().length > 0;
   // Read before later hooks to preserve the question's compiler cache.
@@ -168,6 +170,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
     if (disabled || isResponding) return;
+    if (directAnswers) {
+      if (
+        progress.selectedOptionValues.includes(optionValue) ||
+        onToggleOption(questionId, optionValue)
+      )
+        advance();
+      return;
+    }
     if (inDeck || activeQuestion?.multiSelect || activeQuestion?.decision) {
       onToggleOption(questionId, optionValue);
       return;
@@ -373,7 +383,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               ref={optionsRef}
               role="group"
               aria-labelledby={questionTextId}
-              className="-ms-2 mt-1.5 sm:-ms-1.5"
+              className={
+                directAnswers
+                  ? "mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-2"
+                  : "-ms-2 mt-1.5 sm:-ms-1.5"
+              }
             >
               {activeQuestion.options.map((option, index) => {
                 const optionValue = option.value ?? option.label;
@@ -388,19 +402,24 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   questionTextAlign,
                   "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
                   isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
+                  directAnswers &&
+                    "h-full rounded-xl border border-border bg-card px-3 py-2.5 text-foreground hover:bg-accent",
+                  directAnswers && (isSelected || isRecommendation) && "border-primary/50",
                   (disabled || isResponding) && "opacity-50 cursor-not-allowed",
                   !disabled && !isResponding && "cursor-pointer",
                 );
                 // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
                 const content = (
                   <>
-                    <span className="pointer-events-none flex h-5 shrink-0 items-center">
-                      {activeQuestion.multiSelect ? (
-                        <CheckboxMark checked={isSelected} />
-                      ) : (
-                        <OptionRadio checked={isSelected} />
-                      )}
-                    </span>
+                    {directAnswers ? null : (
+                      <span className="pointer-events-none flex h-5 shrink-0 items-center">
+                        {activeQuestion.multiSelect ? (
+                          <CheckboxMark checked={isSelected} />
+                        ) : (
+                          <OptionRadio checked={isSelected} />
+                        )}
+                      </span>
+                    )}
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="text-sm font-medium" dir={textDirection(option.label)}>
@@ -424,13 +443,18 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                           {option.description}
                         </span>
                       ) : null}
-                      {isRecommendation ? (
+                      {isRecommendation && !directAnswers ? (
                         <span className="text-secondary-label text-xs">
                           {recommendation.reason}
                         </span>
                       ) : null}
                     </div>
-                    {index < 9 || decision ? (
+                    {directAnswers ? (
+                      <ArrowRightIcon
+                        className="mt-0.5 size-4 shrink-0 rtl:rotate-180"
+                        aria-hidden="true"
+                      />
+                    ) : index < 9 || decision ? (
                       <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
                         {index < 9 ? (
                           <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
@@ -448,7 +472,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   <div key={`${activeQuestion.id}:${optionValue}`}>
                     <button
                       type="button"
-                      aria-pressed={isSelected}
+                      aria-pressed={directAnswers ? undefined : isSelected}
                       disabled={disabled || isResponding}
                       onClick={() => {
                         handleOptionSelection(activeQuestion.id, optionValue);

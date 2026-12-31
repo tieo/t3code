@@ -4,6 +4,7 @@ import {
   decisionRecommendation,
   nextMissingQuestion,
   isPendingUserInputOptionSelected,
+  togglePendingUserInputOptionSelection,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
@@ -341,13 +342,22 @@ export function PendingUserInputCard(props: {
   const theme = useTheme();
   const m = useMessages();
   const { request } = props;
+  const [customAnswerQuestion, setCustomAnswerQuestion] = useState<string | null>(null);
   const visible = request.questions.slice(props.questionIndex, props.questionIndex + 1);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
-  const disabled = !canRespond || responding;
+  const disabled = !props.canOperate || !canRespond || responding;
   const missing = nextMissingQuestion(request.questions, drafts, props.questionIndex);
+  const submit = props.onSubmit ?? (() => submitUserInput(props.threadRef, request));
+  const active = request.questions[props.questionIndex];
+  const showSubmit =
+    !active?.decision ||
+    active.multiSelect ||
+    active.options.length === 0 ||
+    customAnswerQuestion === active.id ||
+    Boolean(drafts[active.id]?.customAnswer);
   return (
     <View layout={{ flex: 1, gap: 8 }}>
       {canRespond ? null : (
@@ -396,6 +406,7 @@ export function PendingUserInputCard(props: {
                 ) : null}
                 <GroupedSection>
                   {question.options.map((option, index) => {
+                    const direct = question.decision !== undefined && !question.multiSelect;
                     const value = option.value ?? option.label.trim();
                     const selected = isPendingUserInputOptionSelected(question, draft, value);
                     const description =
@@ -410,7 +421,21 @@ export function PendingUserInputCard(props: {
                       ? m(msg`${{ title: accessibleTitle }} (selected)`)
                       : m(msg`${{ title: accessibleTitle }} (not selected)`);
                     return (
-                      <View key={value}>
+                      <View
+                        key={value}
+                        layout={direct ? { marginBottom: 8, borderWidth: 1 } : {}}
+                        style={
+                          direct
+                            ? {
+                                background: theme.cardAlt,
+                                cornerRadius: 12,
+                                borderColor: isRecommendation
+                                  ? theme.primaryText
+                                  : theme.inputBorder,
+                              }
+                            : {}
+                        }
+                      >
                         <View
                           layout={{
                             flexDirection: "row",
@@ -434,7 +459,9 @@ export function PendingUserInputCard(props: {
                               }}
                             >
                               <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
-                                {question.decision ? `${index + 1}. ${option.label}` : option.label}
+                                {question.decision && !direct
+                                  ? `${index + 1}. ${option.label}`
+                                  : option.label}
                               </Text>
                               {isRecommendation ? (
                                 <View
@@ -474,18 +501,47 @@ export function PendingUserInputCard(props: {
                             ) : null}
                           </View>
                           <View layout={{ width: 24, alignItems: "center" }}>
-                            {selected ? (
-                              <Icon name="checkmark" size={18} color={theme.primaryText} />
+                            {selected || direct ? (
+                              <Icon
+                                name={direct ? "arrow.right" : "checkmark"}
+                                size={18}
+                                color={theme.primaryText}
+                              />
                             ) : null}
                           </View>
                           {disabled ? null : (
                             <MenuOverlay
                               items={[]}
                               onSelect={NOOP_SELECT}
-                              accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
-                              onPress={() =>
-                                selectUserInputOption(props.threadRef, request, question, value)
+                              accessibilityTitle={
+                                direct
+                                  ? accessibleTitle
+                                  : hint
+                                    ? [selection, hint].join(". ")
+                                    : selection
                               }
+                              onPress={() => {
+                                if (!direct || !selected)
+                                  selectUserInputOption(props.threadRef, request, question, value);
+                                if (!direct) return;
+                                const nextDrafts = selected
+                                  ? drafts
+                                  : {
+                                      ...drafts,
+                                      [question.id]: togglePendingUserInputOptionSelection(
+                                        question,
+                                        draft,
+                                        value,
+                                      ),
+                                    };
+                                const next = nextMissingQuestion(
+                                  request.questions,
+                                  nextDrafts,
+                                  props.questionIndex,
+                                );
+                                if (next === null) void submit();
+                                else props.onQuestion(next);
+                              }}
                             />
                           )}
                         </View>
@@ -498,7 +554,18 @@ export function PendingUserInputCard(props: {
                     );
                   })}
                 </GroupedSection>
-                {question.allowCustomAnswer !== false ? (
+                {question.allowCustomAnswer !== false &&
+                question.decision &&
+                !question.multiSelect &&
+                question.options.length > 0 &&
+                customAnswerQuestion !== question.id &&
+                !draft?.customAnswer ? (
+                  <Button
+                    label={m(msg("Your own answer"))}
+                    tone="text"
+                    onPress={() => setCustomAnswerQuestion(question.id)}
+                  />
+                ) : question.allowCustomAnswer !== false ? (
                   <TextInput
                     multiline
                     defaultValue={draft?.customAnswer ?? ""}
@@ -536,27 +603,25 @@ export function PendingUserInputCard(props: {
           })}
         </ScrollViewContent>
       </ScrollView>
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <View layout={{ flex: 1 }}>
-          <Button
-            label={
-              missing !== null && missing !== props.questionIndex
-                ? m(msg("Next question"))
-                : request.questions.length === 1
-                  ? m(msg("Submit answer"))
-                  : m(msg("Submit answers"))
-            }
-            fullWidth
-            tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || missing === props.questionIndex}
-            onPress={() =>
-              missing === null
-                ? void (props.onSubmit ?? (() => submitUserInput(props.threadRef, request)))()
-                : props.onQuestion(missing)
-            }
-          />
+      {showSubmit ? (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View layout={{ flex: 1 }}>
+            <Button
+              label={
+                missing !== null && missing !== props.questionIndex
+                  ? m(msg("Next question"))
+                  : request.questions.length === 1
+                    ? m(msg("Submit answer"))
+                    : m(msg("Submit answers"))
+              }
+              fullWidth
+              tone={answers ? "primary" : "secondary"}
+              disabled={!props.canOperate || disabled || missing === props.questionIndex}
+              onPress={() => (missing === null ? void submit() : props.onQuestion(missing))}
+            />
+          </View>
         </View>
-      </View>
+      ) : null}
       {request.dismissible ? (
         <Button
           label={m(msg("Dismiss without answering"))}

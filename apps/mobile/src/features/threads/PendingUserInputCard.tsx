@@ -37,7 +37,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
+  buildPendingUserInputAnswers,
   decisionRecommendation,
+  togglePendingUserInputOptionSelection,
   isPendingUserInputOptionSelected,
   nextMissingQuestion,
   type PendingUserInputDraftAnswer,
@@ -65,7 +67,9 @@ export interface PendingUserInputCardProps {
     questionId: string,
     customAnswer: string,
   ) => void;
-  readonly onSubmit: () => Promise<unknown>;
+  readonly onSubmit: (
+    answers?: NonNullable<PendingUserInputCardProps["answers"]>,
+  ) => Promise<unknown>;
   readonly onDismiss: () => Promise<unknown>;
 }
 
@@ -176,7 +180,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const currentQuestion = props.pendingUserInput.questions[props.questionIndex];
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
-  const responseDisabled = !canRespond || isResponding;
+  const responseDisabled = !props.canOperateThread || !canRespond || isResponding;
   const setDirection = markdownFieldsDirection(
     props.pendingUserInput.questions.flatMap((question) => [
       question.header,
@@ -232,9 +236,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       </>
     );
   };
+  const [customAnswerQuestion, setCustomAnswerQuestion] = useState<string | null>(null);
   const renderChoices = (question: ThreadUserInputQuestion) => {
     const draft = props.drafts[question.id];
     const recommendation = decisionRecommendation(question);
+    const direct = question.decision !== undefined && !question.multiSelect;
     return (
       <>
         <ListSection>
@@ -248,24 +254,62 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             return (
               <View
                 key={optionValue}
-                className={index > 0 ? "border-t border-border-subtle" : undefined}
+                className={
+                  direct
+                    ? "mb-2 rounded-xl border border-border-subtle bg-card"
+                    : index > 0
+                      ? "border-t border-border-subtle"
+                      : undefined
+                }
               >
                 <Pressable
-                  accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
-                  accessibilityState={{ checked: selected, disabled: responseDisabled }}
+                  accessibilityRole={
+                    direct ? "button" : question.multiSelect ? "checkbox" : "radio"
+                  }
+                  accessibilityState={
+                    direct
+                      ? { disabled: responseDisabled }
+                      : { checked: selected, disabled: responseDisabled }
+                  }
                   disabled={responseDisabled}
                   className={cn(
                     "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
                     responseDisabled && "opacity-45",
                   )}
-                  onPress={() =>
-                    props.onSelectOption(props.pendingUserInput.requestId, question, optionValue)
-                  }
+                  onPress={() => {
+                    if (!direct || !selected) {
+                      props.onSelectOption(props.pendingUserInput.requestId, question, optionValue);
+                    }
+                    if (!direct) return;
+                    const nextDrafts = selected
+                      ? props.drafts
+                      : {
+                          ...props.drafts,
+                          [question.id]: togglePendingUserInputOptionSelection(
+                            question,
+                            draft,
+                            optionValue,
+                          ),
+                        };
+                    const next = nextMissingQuestion(
+                      props.pendingUserInput.questions,
+                      nextDrafts,
+                      props.questionIndex,
+                    );
+                    if (next !== null) props.onQuestion(next);
+                    else {
+                      const answers = buildPendingUserInputAnswers(
+                        props.pendingUserInput.questions,
+                        nextDrafts,
+                      );
+                      if (answers) void props.onSubmit(answers);
+                    }
+                  }}
                 >
                   <View className="min-w-0 flex-1 gap-0.5">
                     <View className="flex-row flex-wrap items-center gap-2">
                       <Text textRole="body" style={proseDirectionStyle(option.label, setDirection)}>
-                        {question.decision ? `${index + 1}. ` : ""}
+                        {question.decision && !direct ? `${index + 1}. ` : ""}
                         {option.label}
                       </Text>
                       {isRecommendation ? (
@@ -300,9 +344,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                     importantForAccessibility="no-hide-descendants"
                     className="size-6 items-center justify-center"
                   >
-                    {selected ? (
+                    {selected || direct ? (
                       <SymbolView
-                        name="checkmark"
+                        name={direct ? "arrow.right" : "checkmark"}
                         size={18}
                         tintColorClassName="accent-primary-text"
                         type="monochrome"
@@ -327,7 +371,17 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             );
           })}
         </ListSection>
-        {question.allowCustomAnswer !== false ? (
+        {question.allowCustomAnswer !== false &&
+        direct &&
+        question.options.length > 0 &&
+        customAnswerQuestion !== question.id &&
+        !draft?.customAnswer ? (
+          <Button
+            label={gt`Your own answer`}
+            tone="text"
+            onPress={() => setCustomAnswerQuestion(question.id)}
+          />
+        ) : question.allowCustomAnswer !== false ? (
           <QuestionAttachments
             environmentId={props.environmentId}
             threadId={props.threadId}
@@ -375,27 +429,41 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           </Text>
         ) : null}
         {renderPrompt(currentQuestion)}
-        <View className="gap-2 rounded-xl bg-card-alt p-2">{renderChoices(currentQuestion)}</View>
-      </ScrollView>
-      <View className="flex-row items-center gap-3">
-        <View className="min-w-0 flex-1">
-          <Button
-            label={
-              missing !== null && missing !== props.questionIndex
-                ? gt`Next question`
-                : count === 1
-                  ? gt`Submit answer`
-                  : gt`Submit answers`
-            }
-            fullWidth
-            tone={props.answers ? "primary" : "secondary"}
-            disabled={
-              !props.canOperateThread || responseDisabled || missing === props.questionIndex
-            }
-            onPress={() => (missing === null ? void props.onSubmit() : props.onQuestion(missing))}
-          />
+        <View
+          className={
+            currentQuestion.decision && !currentQuestion.multiSelect
+              ? "gap-2"
+              : "gap-2 rounded-xl bg-card-alt p-2"
+          }
+        >
+          {renderChoices(currentQuestion)}
         </View>
-      </View>
+      </ScrollView>
+      {currentQuestion.decision &&
+      !currentQuestion.multiSelect &&
+      currentQuestion.options.length > 0 &&
+      customAnswerQuestion !== currentQuestion.id &&
+      !props.drafts[currentQuestion.id]?.customAnswer ? null : (
+        <View className="flex-row items-center gap-3">
+          <View className="min-w-0 flex-1">
+            <Button
+              label={
+                missing !== null && missing !== props.questionIndex
+                  ? gt`Next question`
+                  : count === 1
+                    ? gt`Submit answer`
+                    : gt`Submit answers`
+              }
+              fullWidth
+              tone={props.answers ? "primary" : "secondary"}
+              disabled={
+                !props.canOperateThread || responseDisabled || missing === props.questionIndex
+              }
+              onPress={() => (missing === null ? void props.onSubmit() : props.onQuestion(missing))}
+            />
+          </View>
+        </View>
+      )}
       {props.pendingUserInput.dismissible ? (
         <Button
           label={gt`Dismiss without answering`}

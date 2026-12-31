@@ -383,8 +383,10 @@ function CardBody({
           respondingUserInputId={requests.respondingUserInputId}
           onSelectOption={requests.onSelectUserInputOption}
           onChangeCustomAnswer={requests.onChangeUserInputCustomAnswer}
-          onSubmit={() =>
-            submitAttentionCardAnswer(appAtomRegistry, card, requests.onSubmitUserInput)
+          onSubmit={(answers) =>
+            submitAttentionCardAnswer(appAtomRegistry, card, () =>
+              requests.onSubmitUserInput(answers),
+            )
           }
           onDismiss={requests.onDismissUserInput}
         />

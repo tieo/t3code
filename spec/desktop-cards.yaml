@@ -21,3 +21,7 @@ desktop_cards:
     expectation: Move to the next available card on desktop and Android as soon as the answer is submitted. Retain the answer draft and return the source card to the queue if delivery fails.
   answer_options:
     expectation: Offer direct choices whenever distinct answers are evident, including permission requests. Leave an ordinary text response for open-ended facts and a custom reply.
+  direct_answer_tiles:
+    action: Choose one answer on a single-choice decision in Cards.
+    expectation: Show the option label and its consequence together as an action tile. Commit the choice on one tap, keep an optional custom answer available, and advance without waiting for delivery. Multi-select questions keep explicit submission.
+    approved_preview: answer-cards-recommended.html

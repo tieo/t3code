@@ -188,3 +188,89 @@ it("renders Markdown and composer icon controls for result cards", async () => {
     registry.dispose();
   }
 });
+
+it("commits a visual option on one click and opens the next question", async () => {
+  const thread = makeThreadFixture();
+  const requestId = RuntimeRequestId.make("tile-choice");
+  const deck = attentionDeck(
+    [
+      {
+        ...thread,
+        hasPendingUserInput: true,
+        source: {
+          ...thread.source,
+          pendingRuntimeRequest: {
+            id: requestId,
+            kind: "user_input",
+            createdAt: thread.source.createdAt,
+          },
+        },
+      },
+    ],
+    () => ({
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: thread.createdAt,
+          dismissible: true,
+          responseCapability: "message",
+          questions: [
+            {
+              id: "permit",
+              header: "Display test",
+              question: "Open the temporary test window?",
+              options: [
+                {
+                  label: "Allow the test window",
+                  description: "Open one temporary window and close it afterward.",
+                },
+                { label: "Skip the test", description: "Leave the desktop untouched." },
+              ],
+              multiSelect: false,
+              decision: { context: "The test checks display detection." },
+            },
+            {
+              id: "observation",
+              header: "Observation",
+              question: "What did you notice?",
+              options: [],
+              multiSelect: false,
+            },
+          ],
+        },
+      ],
+    }),
+    thread.createdAt,
+  );
+  const registry = AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(
+        environmentSession.sessionStateAtom(thread.environmentId),
+        AsyncResult.success({
+          authenticated: true,
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "test",
+          },
+          scopes: [AuthOrchestrationOperateScope],
+        }),
+      ),
+    ],
+  });
+  try {
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <AttentionDeckView deck={deck} onClose={() => {}} inline />
+      </RegistryContext>,
+    );
+    await expect.element(page.getByRole("textbox")).not.toBeInTheDocument();
+    await page.getByRole("button", { name: /Allow the test window/ }).click();
+    await expect.element(page.getByText("2 / 2")).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
+  } finally {
+    registry.dispose();
+  }
+});

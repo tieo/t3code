@@ -582,6 +582,7 @@ function CardDetail({
   const startTurn = useOrchestrationCommand(startComposerTurn);
   const [image, setImage] = useState<ExpandedImagePreview | null>(null);
   const [sending, setSending] = useState(false);
+  const [customAnswerVisible, setCustomAnswerVisible] = useState(false);
   const [multipleModelSelections, setMultipleModelSelections] =
     useState<ReadonlyArray<ModelSelection> | null>(null);
   const promptRef = useRef("");
@@ -630,6 +631,13 @@ function CardDetail({
     ? nextMissingQuestion(input.questions, draft.activePendingDraftAnswers, questionIndex)
     : null;
   const disabled = !allowed || activePendingIsResponding;
+  const directAnswer =
+    question?.decision !== undefined && !question.multiSelect && question.options.length > 0;
+  const showCustomAnswerChoice =
+    directAnswer &&
+    question.allowCustomAnswer !== false &&
+    !customAnswerVisible &&
+    !draft.activePendingProgress?.customAnswer;
   const reportSendError = (error: unknown) => {
     toastManager.add({
       type: "error",
@@ -811,7 +819,19 @@ function CardDetail({
           {accordion.progress}
         </div>
       ) : null}
-      {card.guest ? null : question && !accordion ? (
+      {card.guest ||
+      (directAnswer && question.allowCustomAnswer === false) ? null : showCustomAnswerChoice ? (
+        <div className="mx-auto w-full max-w-5xl px-3 pb-3 sm:px-6">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => setCustomAnswerVisible(true)}
+          >
+            {gt`Your answer`}
+          </Button>
+        </div>
+      ) : question && !accordion && !directAnswer ? (
         <div className="px-3 pb-3 pt-2 sm:px-6">
           <ComposerSurface.Shell>
             <ComposerSurface.Host>
