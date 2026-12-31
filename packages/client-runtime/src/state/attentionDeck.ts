@@ -3,7 +3,7 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 import type { MessageId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
-import type { AtomRegistry } from "effect/reactivity/AtomRegistry";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as DateTime from "effect/DateTime";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { reportMissingAttentionCardBody } from "../errorReporting.ts";
@@ -411,7 +411,7 @@ function cardRequestKey(card: AttentionCard): string {
 }
 
 export async function submitAttentionCardAnswer<Result>(
-  registry: AtomRegistry,
+  registry: AtomRegistry.AtomRegistry,
   card: AttentionCard,
   submit: () => Promise<Result>,
 ): Promise<Result | undefined> {
