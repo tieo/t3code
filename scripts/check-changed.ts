@@ -83,7 +83,7 @@ export const fitConcurrency = (
   return 1;
 };
 
-export type Outcome = "pass" | "FAIL" | "TIMEOUT";
+export type Outcome = "pass" | "FAIL" | "TIMEOUT" | "SKIP";
 
 const formatGiB = (bytes: number) => `${(bytes / GiB).toFixed(1)} GiB`;
 // The figure a caller sizing a job reads from --print-memory's last line; check:changed
@@ -411,6 +411,12 @@ export interface Step<R> {
   readonly memoryKinds?: ReadonlyArray<string>;
   // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
   readonly serial?: boolean;
+  // Resume scope: input categories whose digests key this step's checkpoint, so fixing
+  // another step's inputs leaves this step's pass reusable. Unset keys on every category.
+  readonly inputCategories?: ReadonlyArray<InputCategory>;
+  // Resume scope for a step reading named files rather than a category: a digest over
+  // exactly those files, so an unrelated source edit leaves the pass reusable.
+  readonly checkpointInputs?: Effect.Effect<string, never, R>;
 }
 
 // Interrupting a step at its timeout closes the scopes of the processes it
@@ -421,8 +427,12 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
     readonly concurrency: number;
     readonly timeoutSeconds: number;
     readonly compact?: boolean;
+    // Stop scheduling steps that have not started once one fails or times out. Steps
+    // already running finish; with one slot the steps behind a failure never start.
+    readonly stopOnFailure?: boolean;
   },
 ) {
+  let failed = false;
   const budget = yield* Semaphore.make(options.concurrency);
   // Steps claim budget one at a time, in order: Semaphore lets a light request
   // take free slots ahead of a waiting heavier one, which would delay typecheck.
@@ -432,6 +442,17 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
     steps,
     (step) => {
       const timed = Effect.gen(function* () {
+        if (options.stopOnFailure && failed) {
+          yield* Console.log(`\n> vp ${step.name}  SKIP  not run`);
+          return {
+            name: step.name,
+            outcome: "SKIP" as Outcome,
+            time: "not run",
+            output: undefined,
+            peakBytes: undefined,
+            memoryKinds: step.memoryKinds,
+          };
+        }
         const started = yield* Clock.currentTimeMillis;
         const result = yield* Effect.timeoutOption(step.run, `${options.timeoutSeconds} seconds`);
         const seconds = ((yield* Clock.currentTimeMillis) - started) / 1000;
@@ -453,6 +474,7 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
             yield* Console.log(options.compact ? compactStepOutput(output) : output);
           }
         }
+        if (outcome !== "pass") failed = true;
         const output = outcome === "FAIL" ? Option.getOrUndefined(result)?.output : undefined;
         return { name: step.name, outcome, time, output, peakBytes, memoryKinds: step.memoryKinds };
       });
@@ -850,6 +872,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly skipTests: boolean;
   readonly skipReactCompiler: boolean;
   readonly resume: boolean;
+  readonly exhaustive: boolean;
   readonly ignoreMemory: Option.Option<string>;
   readonly printMemory: boolean;
 }) {
@@ -1280,9 +1303,55 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const planSteps = (concurrency: number): Array<Step<never>> => [
-    ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
+    ...(runPatchCheck
+      ? [
+          {
+            name: "unused patches",
+            run: checkPatches,
+            // Reads only manifests, the lockfile, patches and file dependencies, so a
+            // source edit fixing another step leaves this pass reusable on resume.
+            checkpointInputs: Effect.gen(function* () {
+              const extra = yield* gitLines(root, [
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "patches",
+                "apps/mobile/deps",
+                "apps/web/deps",
+              ]).pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<string>)));
+              const modulesDir = "apps/mobile/modules";
+              const moduleManifests: Array<string> = [];
+              const modules = yield* fs
+                .readDirectoryEntries(inRoot(modulesDir))
+                .pipe(Effect.option);
+              if (Option.isSome(modules)) {
+                for (const entry of directoryCandidateNames(modules.value)) {
+                  moduleManifests.push(`${modulesDir}/${entry}/package.json`);
+                }
+              }
+              return yield* hashFiles([
+                "package.json",
+                "pnpm-workspace.yaml",
+                "pnpm-lock.yaml",
+                ".pnpmfile.cjs",
+                ...packages.map((pkg) => `${pkg.dir}/package.json`),
+                ...moduleManifests,
+                ...extra,
+              ]);
+            }),
+          },
+        ]
+      : []),
     ...(preResults.length === 0 && present.length > 0
-      ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
+      ? [
+          {
+            ...command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present]),
+            // Formats only the changed files: generated, declaration, env and install
+            // drift cannot change its verdict.
+            inputCategories: ["tracked", "untracked"] as const,
+          },
+        ]
       : []),
     ...(runCheck
       ? [
@@ -1441,7 +1510,24 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     run: Effect.gen(function* () {
       const stepId = NodeCrypto.createHash("sha256").update(step.name).digest("hex");
       const checkpoint = inRoot(`node_modules/.cache/check-changed-steps/${stepId}`);
-      const key = snapshot.key;
+      // A step that declares its resume scope keys only on that scope, so fixing a later
+      // step's inputs (the usual lint fix) leaves this step's pass reusable. Unscoped
+      // steps keep the whole-input key, exactly as before.
+      const scopeHash = (material: string) =>
+        NodeCrypto.createHash("sha256")
+          .update(
+            `${process.version}\0${base}\0${ci}\0${input.skipTests}\0${input.skipReactCompiler}\0${material}`,
+          )
+          .digest("hex");
+      const key = step.checkpointInputs
+        ? scopeHash(yield* step.checkpointInputs)
+        : step.inputCategories
+          ? scopeHash(
+              step.inputCategories
+                .map((category) => `${category}:${snapshot.categories[category]}\0`)
+                .join(""),
+            )
+          : snapshot.key;
       const stored = yield* fs.readFileString(checkpoint).pipe(Effect.option);
       if (Option.contains(stored, key)) {
         return { ok: true, output: "", cached: true } as const;
@@ -1449,7 +1535,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       const result = yield* step.run;
       if (result.ok) {
         yield* Effect.gen(function* () {
-          if ((yield* inputSnapshot).key !== key) return;
+          if ((yield* inputSnapshot).key !== snapshot.key) return;
           yield* fs.makeDirectory(path.dirname(checkpoint), { recursive: true });
           const temp = `${checkpoint}.${process.pid}`;
           yield* fs
@@ -1496,6 +1582,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       concurrency,
       timeoutSeconds,
       compact: input.compact,
+      stopOnFailure: !input.exhaustive,
     })),
   ];
 
@@ -1537,6 +1624,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     summary.push(
       `  peak memory ${formatGiB(runPeak)} with ${concurrency} parallel slots; ` +
         `give a run of this change at least ${Math.ceil((runPeak * MEMORY_HEADROOM) / GiB)} GiB`,
+    );
+  }
+  if (results.some((result) => result.outcome === "SKIP")) {
+    summary.push(
+      "  SKIP: steps behind the first failure were not run. Rerun with --exhaustive for full diagnostics.",
     );
   }
   if (results.some((result) => result.outcome === "TIMEOUT")) {
@@ -1638,6 +1730,12 @@ export const checkChangedCommand = Command.make(
     resume: Flag.Boolean("resume").pipe(
       Flag.withDescription(
         "Reuse completed checks from the same inputs after a failure or interruption.",
+      ),
+      Flag.withDefault(false),
+    ),
+    exhaustive: Flag.Boolean("exhaustive").pipe(
+      Flag.withDescription(
+        "Run every step even after a failure, for full diagnostics. By default scheduling stops at the first failure.",
       ),
       Flag.withDefault(false),
     ),

@@ -118,6 +118,41 @@ describe("check:changed", () => {
       }),
   );
 
+  it.effect(
+    "stopOnFailure never starts the steps behind a failure; without it every step runs",
+    () =>
+      Effect.gen(function* () {
+        const started: Array<string> = [];
+        const step = (name: string, ok: boolean): Step<never> => ({
+          name,
+          run: Effect.sync(() => {
+            started.push(name);
+            return { ok, output: name };
+          }),
+        });
+        const plan = () => [step("lint", false), step("tests", true), step("more tests", true)];
+
+        const stopped = yield* runSteps(plan(), {
+          concurrency: 1,
+          timeoutSeconds: 60,
+          stopOnFailure: true,
+        });
+        assert.deepStrictEqual(
+          stopped.map((result) => result.outcome),
+          ["FAIL", "SKIP", "SKIP"],
+        );
+        assert.deepStrictEqual(started, ["lint"]);
+
+        started.length = 0;
+        const exhaustive = yield* runSteps(plan(), { concurrency: 1, timeoutSeconds: 60 });
+        assert.deepStrictEqual(
+          exhaustive.map((result) => result.outcome),
+          ["FAIL", "pass", "pass"],
+        );
+        assert.deepStrictEqual(started, ["lint", "tests", "more tests"]);
+      }),
+  );
+
   it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
     const packages = readWorkspace();
     const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;
@@ -461,6 +496,48 @@ it("checks the standalone fork launcher and propagates a failing selection test"
   expect(result.status, result.stdout + result.stderr).toBe(1);
 });
 
+// state:svc.data=current,missing-field
+it("does not start the test step behind a failing check unless --exhaustive is given", () => {
+  using project = launcherFixture();
+  project.write("fork/README.md", "Release changes");
+  project.write("fork/releaser/release.ts", "export const version = 2;");
+  const stopped = project.run("exec", ["--compact"]);
+  expect(stopped.status, stopped.stdout + stopped.stderr).toBe(1);
+  expect(stopped.stdout).toContain("SKIP");
+  expect(project.calls().some(({ args }) => args[0] === "test")).toBe(false);
+
+  NodeFS.rmSync(NodePath.join(project.root, "records"), { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(project.root, "records"));
+  const full = project.run("exec", ["--compact", "--exhaustive"]);
+  expect(full.status, full.stdout + full.stderr).toBe(1);
+  expect(project.calls().some(({ args }) => args[0] === "test")).toBe(true);
+});
+
+it("resume keeps a passing patch check when a source edit fixes the failing check", () => {
+  using project = launcherFixture();
+  project.write(
+    "packages/example/package.json",
+    JSON.stringify({ name: "example", version: "1.0.1" }),
+  );
+  project.write(project.source, "export const value = 2;\n");
+  const installs = () => project.calls().filter(({ args }) => args[0] === "install").length;
+  const execs = () => project.calls().filter(({ args }) => args[0] === "exec").length;
+
+  const first = project.run("exec", ["--resume"]);
+  expect(first.status, first.stdout + first.stderr).toBe(1);
+  expect(installs()).toBe(1);
+  expect(execs()).toBe(1);
+
+  // The lint fix edits a source file only; the patch check's inputs are untouched.
+  project.write(project.source, "export const value = 3;\n");
+  const second = project.run("", ["--resume"]);
+  expect(second.status, second.stdout + second.stderr).toBe(0);
+  expect(installs()).toBe(1);
+  expect(second.stdout).toContain("unused patches  pass  cached");
+  // The failing step itself always reruns against the fixed inputs.
+  expect(execs()).toBe(2);
+});
+
 it("retains full checks for an unknown file beside the fork launcher", () => {
   using project = launcherFixture();
   project.write("fork/releaser/release.ts", "export const version = 2;");
@@ -732,7 +809,10 @@ it("--resume reruns an unsuccessful group and only reuses passes with matching i
   expect(resumed.status, resumed.stdout + resumed.stderr).toBe(0);
   expect(resumed.stdout).toContain("pass  format  cached");
   expect(resumed.stdout).toContain("pass  check");
-  expect(project.calls()).toHaveLength(calls + 1);
+  // Knip never ran in the first run (scheduling stops at the check failure), so the
+  // resume runs it for the first time beside the rerun check: two new calls, not one.
+  expect(resumed.stdout).toContain("pass  knip");
+  expect(project.calls()).toHaveLength(calls + 2);
 
   project.write(project.source, "export const value = 3;\n");
   const changed = project.run("", ["--resume", "--compact"]);
