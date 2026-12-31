@@ -2287,6 +2287,10 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const closeDesktopCards = useStableCallback(() => {
+    desktopCardsStore.setState({ open: false });
+    scheduleComposerFocusStable();
+  });
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -4311,10 +4315,6 @@ export default function ChatView(props: ChatViewProps) {
     worktreePath: detailsWorktreePath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
-  const closeDesktopCards = useStableCallback(() => {
-    desktopCardsStore.setState({ open: false });
-    scheduleComposerFocusStable();
-  });
 
   const content = (
     <div

@@ -404,7 +404,7 @@ function completedAnswer(
   return message ? message.text : null;
 }
 
-const submittingCardAnswersAtom = Atom.make<ReadonlySet<string>>(new Set()).pipe(Atom.keepAlive);
+const submittingCardAnswersAtom = Atom.make(new Set<string>()).pipe(Atom.keepAlive);
 
 function cardRequestKey(card: AttentionCard): string {
   return JSON.stringify([card.environmentId, card.threadId, card.requestId]);
