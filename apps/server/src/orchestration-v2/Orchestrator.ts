@@ -12109,8 +12109,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     // Inv-1: Any message dispatch (user or wake/automatic) that schedules or starts a run
-    // atomically wakes the thread so a running or queued thread never stays snoozed.
-    if (projection.thread.snoozedUntil != null && command.dispatchMode.type !== "hold_in_queue") {
+    // atomically wakes the thread so a running or queued thread never stays snoozed. The
+    // exception is the message that creates the thread: it may start snoozed with its group,
+    // and its first message is part of that creation, not a wake.
+    if (
+      projection.thread.snoozedUntil != null &&
+      options?.createsThread !== true &&
+      command.dispatchMode.type !== "hold_in_queue"
+    ) {
       const now = yield* DateTime.now;
       const thread = withSnoozeWake(
         {
