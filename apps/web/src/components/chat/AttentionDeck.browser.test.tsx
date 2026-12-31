@@ -37,7 +37,7 @@ it.each([false, true])(
       questions: Array.from({ length: count }, (_, i) => ({
         id: String(i),
         header: "Width",
-        question: "Width " + i,
+        question: id.startsWith("extra") ? "Extra question" : "Width " + i,
         options: [],
         multiSelect: false,
       })),
@@ -79,30 +79,38 @@ it.each([false, true])(
         await page.getByRole("button", { name: "Switch chat" }).click();
         await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
       }
-      const next = page.getByRole("button", { name: "Next", exact: true });
+      const next = (index: number) =>
+        inline
+          ? page.getByRole("button", {
+              name: index === 4 ? "Extra question" : `Width ${index}`,
+              exact: true,
+            })
+          : page.getByRole("button", { name: "Next", exact: true });
       await expect.element(page.getByText("1 / 5")).toBeVisible();
       for (let i = 0; i < 3; i++) {
-        await expect.element(next).toBeEnabled();
-        await next.click();
+        await expect.element(next(i + 1)).toBeEnabled();
+        await next(i + 1).click();
         await expect.element(page.getByText(`${i + 2} / 5`)).toBeVisible();
       }
       const answer = inline
         ? page.getByRole("textbox", { name: /^Message/ })
         : page.getByRole("textbox", { name: "Your answer" });
       await answer.fill("33");
-      await page.getByRole("button", { name: "Next question" }).click();
+      await page.getByRole("button", { name: /^Next( question)?$/ }).click();
       await expect.element(page.getByText("1 / 5")).toBeVisible();
       for (let i = 0; i < 3; i++) {
         await answer.fill(String(i + 1));
-        await next.click();
+        await next(i + 1).click();
       }
       if (inline) {
         await expect.element(answer).toHaveTextContent("33");
       } else {
         await expect.element(answer).toHaveValue("33");
       }
-      await expect.element(page.getByRole("button", { name: "Submit answers" })).toBeEnabled();
-      await next.click();
+      await expect
+        .element(page.getByRole("button", { name: /^(Submit answers?|Submit)$/ }))
+        .toBeEnabled();
+      await next(4).click();
       if (inline) {
         await expect.element(answer).not.toHaveTextContent("33");
       } else {

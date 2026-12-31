@@ -286,27 +286,29 @@ export function AttentionDeckView({
             <DialogTitle>{gt`Cards`}</DialogTitle>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={gt`Previous`}
-            disabled={index === 0}
-            onClick={() => choose(items[index - 1])}
-          >
-            <ChevronLeftIcon className="size-4" aria-hidden="true" />
-          </Button>
-          {inline ? null : progressLabel}
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={gt`Next`}
-            disabled={index + 1 >= items.length}
-            onClick={() => choose(items[index + 1])}
-          >
-            <ChevronRightIcon className="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+        {inline ? null : (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Previous`}
+              disabled={index === 0}
+              onClick={() => choose(items[index - 1])}
+            >
+              <ChevronLeftIcon className="size-4" aria-hidden="true" />
+            </Button>
+            {progressLabel}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Next`}
+              disabled={index + 1 >= items.length}
+              onClick={() => choose(items[index + 1])}
+            >
+              <ChevronRightIcon className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-1">
           {snoozedCount > 0 || snoozed ? (
             <Button
