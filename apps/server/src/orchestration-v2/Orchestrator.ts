@@ -1,5 +1,6 @@
 import { decodeBackupMail } from "@t3tools/shared/backupMail";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import * as NodeUtil from "node:util";
 
 import {
   type GuestShareId,
@@ -1111,6 +1112,16 @@ const decodeUserInputAnswers = Schema.decodeUnknownEffect(
     ]),
   ),
 );
+
+const normalizeUserInputAnswers = (answers: unknown) =>
+  Effect.map(decodeUserInputAnswers(answers), (decoded) =>
+    Object.fromEntries(
+      Object.entries(decoded).map(([questionId, answer]) => [
+        questionId,
+        typeof answer === "object" && "answers" in answer ? answer.answers : answer,
+      ]),
+    ),
+  );
 
 function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
@@ -17659,6 +17670,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (runtimeRequest.status !== "pending") {
+        if (
+          runtimeRequest.status === "resolved" &&
+          runtimeRequest.kind === "user_input" &&
+          runtimeRequest.responseCapability.type === "message" &&
+          runtimeRequest.answers !== undefined &&
+          command.createdBy === "user" &&
+          command.answers !== undefined &&
+          command.decision === undefined &&
+          command.feedback === undefined &&
+          command.modelSelection === undefined &&
+          command.attachmentsByQuestionId === undefined
+        ) {
+          const answers = yield* normalizeUserInputAnswers(command.answers).pipe(
+            mapDispatchError(command),
+          );
+          if (NodeUtil.isDeepStrictEqual(answers, runtimeRequest.answers)) {
+            const messageId = MessageId.make(`async-answer:${command.requestId}`);
+            const messages = yield* projectionStore
+              .getMessagesById(command.threadId, [messageId])
+              .pipe(mapDispatchError(command));
+            const accepted = messages.get(messageId);
+            if (accepted?.createdBy === "user" && accepted.attachments.length === 0) {
+              return "already-answered" as const;
+            }
+          }
+        }
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -17718,13 +17755,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       let answers = command.answers;
       if (runtimeRequest.kind === "user_input" && answers !== undefined) {
-        const decoded = yield* decodeUserInputAnswers(answers).pipe(mapDispatchError(command));
-        answers = Object.fromEntries(
-          Object.entries(decoded).map(([questionId, answer]) => [
-            questionId,
-            typeof answer === "object" && "answers" in answer ? answer.answers : answer,
-          ]),
-        );
+        answers = yield* normalizeUserInputAnswers(answers).pipe(mapDispatchError(command));
       }
 
       const approvalTurnItem = context.item;
@@ -23417,6 +23448,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
       readonly startsQueuedRun?: boolean;
+      readonly alreadyApplied?: true;
     },
     OrchestratorV2Error
   > {
@@ -23841,7 +23873,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchPreparedRunRetry(command, events);
         break;
       case "runtime-request.respond":
-        yield* dispatchRuntimeRequestRespond(command, events, effects);
+        if (
+          (yield* dispatchRuntimeRequestRespond(command, events, effects)) === "already-answered"
+        ) {
+          return { events: [], effects: [], alreadyApplied: true };
+        }
         break;
       case "thread.user-input.dismiss":
         yield* dispatchThreadUserInputDismiss(command, events, effects);
@@ -24488,6 +24524,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
+          planned.alreadyApplied === true ||
           // A pending restart may already have a stop marker from another command.
           pendingRestartStop !== undefined ||
           isUnobservedAcknowledgement(command) ||
