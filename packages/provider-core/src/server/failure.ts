@@ -535,8 +535,10 @@ export function makeProviderFailure(input: {
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
-  // Callers name the stage that failed; a curated class names why it did.
-  const declaredClass = curated.class ?? input.class;
+  // Callers name the stage that failed; a curated class names why it did. A rejected
+  // provider input is a validation failure whatever stage reported it.
+  const declaredClass =
+    curated.inputRejected === true ? "validation_error" : (curated.class ?? input.class);
   const resetAt = input.resetAt ?? curated.resetAt;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
   // Every adapter builds its failures here, so one connectivity reading covers all of them. An
