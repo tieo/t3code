@@ -225,6 +225,7 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
   const reason = "Verify before you claim it works: ünïcode.";
   const dispatched: Array<{ readonly text: string }> = [];
   const recorded: Array<HookTextEntry> = [];
+  const hookInputs: string[] = [];
   const warnings: Array<unknown> = [];
   const completed = (provider: string, thread: string) => ({
     type: "run.updated" as const,
@@ -251,6 +252,12 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
       archivedAt: null,
       deletedAt: null,
       lineage: { type: "root", parentThreadId: null },
+      attentionDeclaration:
+        thread === "t-claude"
+          ? { runId: "run-t-claude", vote: "nothing", summary: "Private summary" }
+          : thread === "t-codex"
+            ? { runId: "run-previous", vote: "nothing" }
+            : undefined,
     },
     runs: [],
     messages: [
@@ -306,13 +313,16 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     Layer.succeed(ProjectStore.ProjectStoreV2, { get: () => Effect.succeedNone } as never),
     Layer.succeed(ProcessRunner, {
       run: ({ stdin }: ProcessRunInput) =>
-        Effect.succeed({
-          code: 0,
-          timedOut: false,
-          stdout: stdin?.includes('"thread_id":"t-waiter-')
-            ? ""
-            : JSON.stringify({ decision: "block", reason }),
-          stderr: "",
+        Effect.sync(() => {
+          if (stdin !== undefined) hookInputs.push(stdin);
+          return {
+            code: 0,
+            timedOut: false,
+            stdout: stdin?.includes('"thread_id":"t-waiter-')
+              ? ""
+              : JSON.stringify({ decision: "block", reason }),
+            stderr: "",
+          };
         }),
     } as never),
     Layer.succeed(HookTextRecorder, {
@@ -323,6 +333,14 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     const reactor = yield* TurnEndCheckReactor;
     yield* reactor.handle(completed("claudeAgent", "t-claude") as never);
     yield* reactor.handle(completed("codex", "t-codex") as never);
+    assert.include(hookInputs[0]!, '"run_id":"run-t-claude"');
+    assert.include(
+      hookInputs[0]!,
+      '"attention_declaration":{"runId":"run-t-claude","vote":"nothing"}',
+    );
+    assert.notInclude(hookInputs[0]!, "Private summary");
+    assert.include(hookInputs[1]!, '"run_id":"run-t-codex"');
+    assert.notInclude(hookInputs[1]!, '"attention_declaration"');
     // A moving thread takes no push and that is no fault; any other refusal is still one.
     yield* reactor.handle(completed("codex", "t-moving") as never);
     assert.deepStrictEqual(warnings, []);

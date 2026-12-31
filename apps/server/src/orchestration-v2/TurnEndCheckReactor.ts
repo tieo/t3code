@@ -362,8 +362,13 @@ const make = Effect.gen(function* () {
           toolCallsOf(records.turnItems),
           HOOK_INPUT_TOTAL_LIMIT - assistantTexts.join("").length,
         );
+        const declaration = thread.attentionDeclaration;
         const input = hookInput({
           hook_event_name: "Stop",
+          run_id: run.id,
+          ...(declaration?.runId === run.id
+            ? { attention_declaration: { runId: declaration.runId, vote: declaration.vote } }
+            : {}),
           session_id: thread.id,
           thread_id: thread.id,
           provider: thread.providerInstanceId,
