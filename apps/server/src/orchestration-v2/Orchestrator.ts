@@ -7032,6 +7032,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A prompt the provider refused before accepting is not stranded: nothing landed,
       // and an immediate continuation would only burn the same refusal. Resend owns it.
       if (turnItems.some((item) => item.id === promptDroppedItemId(run.id))) return;
+      // Preserve live work from the failed run so the user can still stop it.
+      if (shell.pendingBackgroundTasks?.some((task) => task.runId === run.id)) return;
       const message = messages.find((candidate) => candidate.id === run.userMessageId);
       if (message?.scheduledTaskId !== undefined) return;
       // A delegated completion wake's retry is owned by its delivery backoff, and a run with a
