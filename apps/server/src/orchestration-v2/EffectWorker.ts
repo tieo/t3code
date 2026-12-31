@@ -510,7 +510,9 @@ export const layerExecutorWithOptions = (
                   ),
                 ),
               );
-      if (hold) {
+      // The last attempt must reach the provider start so it terminalizes the run;
+      // deferring it would strand the run in starting with no attempt left to spend.
+      if (hold && willRetry) {
         const nowMs = yield* Clock.currentTimeMillis;
         const entry = yield* Ref.modify(pressureDeferrals, (counts) => {
           const prior = counts.get(effect.id);
@@ -725,8 +727,13 @@ export const layerExecutorWithOptions = (
                 });
               }),
           ),
+          // A failure this start retries counts against that run's own budget, not the
+          // host breaker, unless the host is saturated: a start failing into saturation
+          // is what opens the breaker that preserves its final attempt until healthy.
           Effect.tapCause((cause) =>
-            Cause.hasInterruptsOnly(cause) || isDeferredExecutionFailure(cause)
+            (willRetry && !readHealth().saturated) ||
+            Cause.hasInterruptsOnly(cause) ||
+            isDeferredExecutionFailure(cause)
               ? Effect.void
               : recordBreakerFailure,
           ),
@@ -744,7 +751,10 @@ export const layerExecutorWithOptions = (
                   !ProviderTurnStartService.isProviderTurnStartError(failure) ||
                   failure.attemptId === undefined ||
                   failure.rootNodeId === undefined ||
-                  !startNeedsAWait(failure)
+                  !(
+                    startNeedsAWait(failure) ||
+                    ProviderTurnStartService.refusedBeforePrompt(failure)
+                  )
                 ) {
                   return yield* Effect.failCause(cause);
                 }
@@ -754,21 +764,6 @@ export const layerExecutorWithOptions = (
                   attemptId: failure.attemptId,
                   rootNodeId: failure.rootNodeId,
                 };
-                // The failure just recorded may have opened the breaker: refuse the
-                // re-enqueue instead of spending another start on a saturated host.
-                const breakerState = yield* Ref.get(startBreaker);
-                if (isStartCircuitBreakerOpen(breakerState)) {
-                  const nowMs = yield* Clock.currentTimeMillis;
-                  const refusal =
-                    startCircuitBreakerRefusal(breakerState, readHealth(), nowMs) ??
-                    "start circuit breaker open after repeated start failures";
-                  return yield* new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause: refusal,
-                    retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
-                  });
-                }
                 const retry = yield* providerTurnStart
                   .recordStartRetry({ ...ids, cause: failure })
                   .pipe(
@@ -799,6 +794,21 @@ export const layerExecutorWithOptions = (
                   return yield* providerTurnStart.failStartingRun({
                     ...ids,
                     message,
+                  });
+                }
+                // The failure just recorded may have opened the breaker: refuse the
+                // re-enqueue instead of spending another start on a saturated host.
+                const breakerState = yield* Ref.get(startBreaker);
+                if (isStartCircuitBreakerOpen(breakerState)) {
+                  const nowMs = yield* Clock.currentTimeMillis;
+                  const refusal =
+                    startCircuitBreakerRefusal(breakerState, readHealth(), nowMs) ??
+                    "start circuit breaker open after repeated start failures";
+                  return yield* new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause: refusal,
+                    retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
                   });
                 }
                 return yield* new OrchestrationEffectExecutionError({

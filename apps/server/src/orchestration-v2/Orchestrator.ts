@@ -346,7 +346,12 @@ import {
   isOversizedProviderRequest,
   isSafetyRefusalProviderFailure,
 } from "@t3tools/provider-core/server/failure";
-import { asStartRetryItem, settleStartRetryItem, startRetryItemId } from "./StartRetry.ts";
+import {
+  asStartRetryItem,
+  promptDroppedItemId,
+  settleStartRetryItem,
+  startRetryItemId,
+} from "./StartRetry.ts";
 import {
   isJobResultMessage,
   jobResultCollectsUntil,
@@ -1592,8 +1597,7 @@ function nextQueuedRun(
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find(
     (run) =>
-      (run.queueHeld !== true ||
-        (run.queueHoldReason === "usageLimit" && isProviderWakeRun(projection, run))) &&
+      (run.queueHeld !== true || run.queueHoldReason === "usageLimit") &&
       !pullRequestWatchWakeAwaitsRead(projection, run),
   );
 }
@@ -1857,11 +1861,29 @@ function queueUsageLimitedRun(
       latestSession = session;
     }
   }
-  const limited = usageLimitBlockedRun(
-    projection.runs.filter((run) => run.providerInstanceId === providerInstanceId),
+  const onInstance = projection.runs.filter((run) => run.providerInstanceId === providerInstanceId);
+  let limited = usageLimitBlockedRun(
+    onInstance,
     projection.turnItems,
     latestSession?.lastError ?? null,
   );
+  if (limited === null) {
+    // A rewound limited turn no longer reads failed, but its queue stays held until
+    // another run executes or the thread moves: the reset alone does not release it.
+    const executed = latestExecutedRun(onInstance);
+    if (
+      executed?.status === "rolled_back" &&
+      projection.turnItems.some(
+        (item) =>
+          item.type === "error" &&
+          item.runId === executed.id &&
+          item.nodeId === executed.rootNodeId &&
+          item.failure?.class === "usage_limit",
+      )
+    ) {
+      limited = executed;
+    }
+  }
   if (limited === null || latestExecutedRun(projection.runs)?.id === limited.id) return limited;
   if (now === undefined) return null;
   const resetAt = latestRootProviderFailure(limited, projection.turnItems)?.resetAt;
@@ -4159,6 +4181,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A limited provider would fail and consume every waiting message. A provider's own wake
     // prompts nothing and already ran there, so it starts even then.
     const queueCheckAt = yield* DateTime.now;
+    const latestExecutedForGate = latestExecutedRun(projection.runs);
+    if (latestExecutedForGate?.status === "rolled_back") {
+      const { turnItems: rolledBackErrorItems } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["turnItems"],
+        { turnItemRunIds: [latestExecutedForGate.id], turnItemTypes: ["error"] },
+      );
+      if (rolledBackErrorItems.length > 0) {
+        projection = {
+          ...projection,
+          turnItems: [...projection.turnItems, ...rolledBackErrorItems],
+        };
+      }
+    }
     const limitedRun = isProviderWakeRun(projection, queuedRun)
       ? null
       : queueUsageLimitedRun(
@@ -5548,6 +5584,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const retry = yield* readContinuationStartRetry(threadId, runId);
     if (retry === undefined) return false;
     const { run, delayMs } = retry;
+    // A run that never started has nothing to continue: its failure is terminal for the
+    // run (a delegated task's parent is woken by that failure, not by a continuation).
+    if (run.startedAt === null) return false;
+    // A prompt the provider refused before accepting is resent by the user, not continued.
+    const { turnItems: runTurnItems } = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["turnItems"],
+      {
+        turnItemRunIds: [run.id],
+      },
+    );
+    if (runTurnItems.some((item) => item.id === promptDroppedItemId(run.id))) return false;
     const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
     // A start retry is not a crash: carry the crash budget and waiting runs forward unchanged.
     const previous =
@@ -6743,7 +6791,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const forwardStrandedTerminalFailure = Effect.fn("Orchestrator.forwardStrandedTerminalFailure")(
     function* (threadId: ThreadId, run: OrchestrationV2Run) {
       if (run.status !== "failed") return;
+      // A run that never started has nothing to continue: its failure is terminal for the
+      // run and a resend owns the message, as with a prompt refused before acceptance.
+      if (run.startedAt === null) return;
       if (run.delegatedTaskId !== undefined) return;
+      // A delegated child's terminal failure is its task's result, reported to the parent
+      // by the delivery path; a recovery continuation would only delay that report.
+      const shellForLineage = yield* projectionStore.getThreadShell(threadId);
+      if (shellForLineage?.lineage.relationshipToParent === "subagent") return;
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) return;
       const shell = yield* projectionStore.getThreadShell(threadId);
       if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) return;
@@ -6764,8 +6819,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Usage-limit recovery owns its continuation at the reset time; the thread already
       // has a waker and an immediate continuation would only burn the exhausted quota.
       if (failure.class === "usage_limit") return;
+      // A prompt the provider refused before accepting is not stranded: nothing landed,
+      // and an immediate continuation would only burn the same refusal. Resend owns it.
+      if (turnItems.some((item) => item.id === promptDroppedItemId(run.id))) return;
+      // Background work the failed turn left running already wakes this thread (and Stop
+      // can end it); an immediate continuation would race that work.
+      if (pendingBackgroundTurnItems({ turnItems }).length > 0) return;
       const message = messages.find((candidate) => candidate.id === run.userMessageId);
       if (message?.scheduledTaskId !== undefined) return;
+      // A delegated completion wake's retry is owned by its delivery backoff, and a run with a
+      // delivery still pending is woken by that delivery, not by an immediate continuation.
+      if (message?.delegatedCompletion !== undefined) return;
+      if (run.delegatedCompletion?.delivery != null) return;
       // Backlog with a live or queued run already has a waker (the failure-retry schedule).
       if (
         runs.some(
@@ -12869,7 +12934,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run.status === "queued" && run.queueHeld === true && run.queueHoldReason === "usageLimit",
       );
       // A person retries the seat before its reset; after it, earlier messages still go first.
-      return (sentByPerson ? !resetAhead && earlierHeld : resetAhead || earlierHeld)
+      // A server recovery send queues only while the reset is ahead; after it, it unblocks the queue.
+      return (
+        sentByPerson
+          ? !resetAhead && earlierHeld
+          : command.creationSource === "server"
+            ? resetAhead
+            : resetAhead || earlierHeld
+      )
         ? { run: latestRun, resetAt: failure.resetAt, reason: "usageLimit" as const }
         : undefined;
     });
@@ -12899,7 +12971,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (run) =>
         !run.queueHeld || run.queueHoldReason === "restart" || run.queueHoldReason === "usageLimit",
     );
+    const headLimitNow = yield* DateTime.now;
+    const headLimitResetPassed =
+      queuedHead !== undefined &&
+      command.creationSource === "server" &&
+      (() => {
+        const limited = queueUsageLimitedRun(projection, queuedHead.providerInstanceId);
+        const resetAt =
+          limited === null
+            ? undefined
+            : latestRootProviderFailure(limited, projection.turnItems)?.resetAt;
+        return resetAt != null && Date.parse(resetAt) <= DateTime.toEpochMillis(headLimitNow);
+      })();
     const queuedAhead =
+      !headLimitResetPassed &&
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
       steerFollowUpSource === undefined &&
@@ -13246,6 +13331,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     (heldRunsToRelease.size === 0 &&
                       queueIsHeld &&
                       !skipsInheritedHold &&
+                      // Send now released this message; the other messages' hold is not its own.
+                      promotedRun?.queueHeld !== false &&
                       queuedRunStop?.skipsHeldQueue !== true)
                   ? {
                       queueHeld: true as const,
@@ -20560,15 +20647,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .map((attempt) => attempt.id),
       ],
     });
+    // Background work counts for Stop when it belongs to the targeted run, even when a
+    // later failed retry run exists (the work itself is tied to its owning run), and
+    // when the targeted run is the latest: a rollback keeps earlier work alive under it.
+    const derivedBackgroundWork = derivePendingBackgroundWork({
+      latestRun: run,
+      providerThreads: projection.providerThreads,
+      turnItems: projection.turnItems,
+      activeProviderThreadId: projection.thread.activeProviderThreadId,
+      runs: projection.runs,
+    });
     const hasBackgroundWork =
-      run?.id === projection.runs.findLast((candidate) => candidate.status !== "queued")?.id &&
-      derivePendingBackgroundWork({
-        latestRun: run,
-        providerThreads: projection.providerThreads,
-        turnItems: projection.turnItems,
-        activeProviderThreadId: projection.thread.activeProviderThreadId,
-        runs: projection.runs,
-      }).length > 0;
+      (run.id === projection.runs.findLast((candidate) => candidate.status !== "queued")?.id &&
+        derivedBackgroundWork.length > 0) ||
+      derivedBackgroundWork.some((task) => task.runId === undefined || task.runId === run.id);
     const latestProviderTurn = (providerThreadId: ProviderThreadId) =>
       loadProjectionForCommand(command, ["providerTurns"], {
         providerTurnThreadIds: [providerThreadId],
@@ -21616,9 +21708,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       // Messages behind a usage limit wait only while the limited run is the latest one, so
       // discarding it would send them while its prompt is being edited. Held here, not when the
-      // rewind commits, so a send or Resume during the rewind still releases them.
-      // Runs the start gate already held behind the limit belong to this request too, so a
-      // failed rewind releases them with the ones held here.
+      // rewind commits, so a send or Resume during the rewind still releases them. Runs the
+      // start gate already held behind the limit belong to this request too.
       const waiting = projection.runs.filter(
         (run) =>
           run.status === "queued" &&
@@ -22673,7 +22764,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ];
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
-
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
         yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
       }

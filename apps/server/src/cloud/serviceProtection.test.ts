@@ -60,6 +60,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
         ].join("\n"),
         { mode: 0o755 },
       );
+      // The script runs a coreutils subset under a synthetic PATH; link the host's tools
+      // in where the FHS locations are absent (NixOS keeps them off /usr/bin).
+      for (const tool of ["mkdir", "cat", "rm", "rmdir"]) {
+        if (NodeFS.existsSync(`/usr/bin/${tool}`)) continue;
+        const dir = (process.env.PATH ?? "")
+          .split(":")
+          .find(
+            (candidate) => candidate !== "" && NodeFS.existsSync(NodePath.join(candidate, tool)),
+          );
+        if (dir !== undefined) {
+          NodeFS.symlinkSync(NodePath.join(dir, tool), NodePath.join(bin, tool));
+        }
+      }
       const calls = NodePath.join(root, "calls");
       const runScript = (protection: ServiceProtection.ProtectionPlan, mode: "apply" | "undo") => {
         const result = NodeChildProcess.spawnSync(

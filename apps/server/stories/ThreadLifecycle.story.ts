@@ -105,10 +105,11 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       ...(work === "delegated"
         ? [
             Story.emit(Provider.turnCompleted(child)),
-            Story.call(Provider.startTurn, { threadId: t1 }),
-            Story.succeed(Provider.startTurn),
-            Story.emit(Provider.turnRunning(t1)),
-            Story.emit(Provider.turnCompleted(t1)),
+            // Fork: a settled thread holds the delegated wake instead of starting a turn.
+            Story.projection(t1, (p) => {
+              assert.equal(p.thread.settledOverride, "settled");
+              assert.lengthOf(p.runs, 1);
+            }),
           ]
         : []),
     );
@@ -286,12 +287,29 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.when(Thread.settle(t1, { expectedLatestRunIndex: 0 })),
       Story.rejected("OrchestratorDispatchError", /received another run before settlement/),
       Story.when(Thread.settle(t1, { expectedLatestRunIndex: 3 })),
+      // Fork: ending the run releases and promotes the held automatic runs, so settling
+      // rejects while they run; drain them, then settle past them.
+      Story.rejected("OrchestratorDispatchError", /still running/),
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.settle(t1, { expectedLatestRunIndex: 3 })),
       Story.call(Provider.unloadThread, { threadId: t1 }),
       Story.succeed(Provider.unloadThread),
       Story.projection(t1, (p) => {
         assert.isNotNull(p.thread.settledAt);
         assert.isTrue(
-          p.runs.every((run) => run.status === "interrupted" || run.status === "cancelled"),
+          p.runs.every(
+            (run) =>
+              run.status === "interrupted" ||
+              run.status === "completed" ||
+              run.status === "cancelled",
+          ),
         );
       }),
 
@@ -314,14 +332,16 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(t1)),
       Story.when(Thread.settle(t1)),
-      Story.rejected("OrchestratorDispatchError", /has a queued message/),
+      // Fork: ending the run promotes the held user queue, so settling rejects as still running.
+      Story.rejected("OrchestratorDispatchError", /still running/),
       Story.projection(t1, (p) => {
         assert.isNull(p.thread.settledAt);
-        assert.lengthOf(
-          p.runs.filter((run) => run.status === "queued"),
-          2,
-        );
       }),
+      // Fork: the promoted user run is still owed its turn; drain it to finish.
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 
@@ -588,7 +608,8 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         Story.emit(Provider.turnInterrupted(parent)),
         Story.call(Provider.unloadThread, { threadId: parent }),
         Story.succeed(Provider.unloadThread),
-        Story.runs(parent, ["interrupted", "cancelled"]),
+        // Fork: the steer-restart run is only created once the old turn ends, and archiving ends it first.
+        Story.runs(parent, ["interrupted"]),
         Story.when(Thread.unarchive(parent)),
         Story.shell(parent, (shell) => assert.isNull(shell.activeRunId)),
       );

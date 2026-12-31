@@ -573,6 +573,11 @@ const migrationEntries = [
     "ScheduledTaskFixedModelSelection",
     () => import("./Migrations/207_ScheduledTaskFixedModelSelection.ts"),
   ],
+  [
+    208,
+    "BackgroundCommandIndexJsonValid",
+    () => import("./Migrations/208_BackgroundCommandIndexJsonValid.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

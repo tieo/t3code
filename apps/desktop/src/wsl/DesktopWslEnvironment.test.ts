@@ -75,9 +75,11 @@ const awaitHolder = (condition: string) =>
   `i=0; until ${condition}; do i=$((i + 1)); [ "$i" -lt 500 ] || exit 1; sleep 0.01; done`;
 
 // Use runtime-entry argv[0] for /proc detection; an open pipe keeps it alive only while this script runs.
+// Bash itself as the sleeper: exec -a names argv0 after the runtime entry, and a multicall
+// coreutils binary (NixOS) would dispatch on that basename ("t3") and exit instead of sleeping.
 const holdRuntimeBusy = (entry: string) =>
   [
-    `exec 7> >(exec -a ${entry} cat >/dev/null 2>&1)`,
+    `exec 7> >(exec -a ${entry} bash -c 'while :; do sleep 3600; done' >/dev/null 2>&1)`,
     awaitHolder(`grep -qF -- ${entry} /proc/[0-9]*/cmdline 2>/dev/null`),
   ].join("\n");
 

@@ -2095,14 +2095,23 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
       bystander.exec("INSERT INTO events VALUES ('before trial')");
 
       // Refuse cp for that file, so the launcher copies through node:fs, where the disk is full.
+      // /bin/cp is an FHS path; delegate to the host's cp by absolute path.
+      const hostPath = (yield* HostProcess.Environment).PATH ?? "";
+      let hostCp = "/bin/cp";
+      for (const dir of hostPath.split(":")) {
+        if (dir !== "" && (yield* fs.exists(path.join(dir, "cp")))) {
+          hostCp = path.join(dir, "cp");
+          break;
+        }
+      }
       const bin = path.join(root, "bin");
       yield* fs.makeDirectory(bin, { recursive: true });
       yield* fs.writeFileString(
         path.join(bin, "cp"),
-        '#!/bin/sh\ncase "$*" in *.restore-*) exit 1 ;; esac\nexec /bin/cp "$@"\n',
+        `#!/bin/sh\ncase "$*" in *.restore-*) exit 1 ;; esac\nexec '${hostCp.replaceAll("'", "'\\\\''")}' "$@"\n`,
       );
       yield* fs.chmod(path.join(bin, "cp"), 0o755);
-      vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+      vi.stubEnv("PATH", `${bin}:${hostPath}`);
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
       let full = true;
       const failed = Promise.withResolvers<void>();

@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -67,7 +68,16 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
   }
-  const { cmd, args } = resolved!;
+  const { cmd, args: resolvedArgs } = resolved!;
+  // electron-updater hardcodes /bin/bash as the sudo wrapper shell, which does not exist on
+  // NixOS; fall back to the bash on PATH there.
+  const bash = NodeFS.existsSync("/bin/bash")
+    ? "/bin/bash"
+    : (process.env.PATH ?? "")
+        .split(":")
+        .map((dir) => `${dir}/bash`)
+        .find((candidate) => NodeFS.existsSync(candidate));
+  const args = bash ? resolvedArgs.map((arg) => (arg === "/bin/bash" ? bash : arg)) : resolvedArgs;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
   return new Promise<void>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {

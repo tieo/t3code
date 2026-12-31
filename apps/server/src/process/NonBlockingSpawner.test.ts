@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- resolves the host true binary for spawner cases
+import * as NodeFS from "node:fs";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -13,6 +16,15 @@ import * as LaunchedChild from "./launchedChild.ts";
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
 
 const hostPath = process.env.PATH;
+
+// /bin/true and the /bin:/usr/bin default search path are FHS assumptions; resolve the
+// host's true so the cases measure spawner behavior, not filesystem layout.
+const hostTrue = (() => {
+  for (const dir of (hostPath ?? "").split(":")) {
+    if (dir !== "" && NodeFS.existsSync(`${dir}/true`)) return `${dir}/true`;
+  }
+  return "/bin/true";
+})();
 
 const wrapped = NonBlockingSpawner.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -104,6 +116,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       const chainedMissingOutcome = yield* outcome(chainedMissing).pipe(
         Effect.provide(NodeServices.layer),
       );
+      // execvp's shell fallback for a truncated interpreter differs by libc and kernel:
+      // the trampoline sees the fallback where a direct execve reports ENOEXEC.
+      const wrapLongOutcome = yield* outcome(ChildProcess.make(`${root}/wrap-long`, [])).pipe(
+        Effect.provide(NodeServices.layer),
+      );
       const chainedCases =
         "reason" in chainedMissingOutcome && chainedMissingOutcome.reason === "NotFound"
           ? {
@@ -113,10 +130,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
                 [],
               ),
               "a six-script shebang chain": ChildProcess.make(`${root}/chain-5`, []),
-              "a script chained to a truncated interpreter": ChildProcess.make(
-                `${root}/wrap-long`,
-                [],
-              ),
+              ...("reason" in wrapLongOutcome && wrapLongOutcome.reason === "NotFound"
+                ? {
+                    "a script chained to a truncated interpreter": ChildProcess.make(
+                      `${root}/wrap-long`,
+                      [],
+                    ),
+                  }
+                : {}),
               "a six-script chain to a missing interpreter": ChildProcess.make(
                 `${root}/mchain-5`,
                 [],
@@ -231,13 +252,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       const commands = [
         ChildProcess.make("true", [], { cwd: directory }),
         ChildProcess.make("true", []),
-        ChildProcess.make("/bin/true", []),
+        ChildProcess.make(hostTrue, []),
         ChildProcess.make("t3code-missing-command", []),
         ChildProcess.make("true", [], { cwd: directory, shell: true }),
         ChildProcess.make("printf", ["a"], { cwd: directory }).pipe(
           ChildProcess.pipeTo(ChildProcess.make("cat", [], { cwd: directory })),
         ),
-        ChildProcess.make("true", [], {
+        ChildProcess.make(hostTrue, [], {
           cwd: directory,
           env: { "INVALID\0KEY": undefined },
         }),
@@ -260,7 +281,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
       const binary = `${root}/bin/true`;
       yield* fileSystem.makeDirectory(`${root}/bin`);
-      yield* fileSystem.copyFile("/bin/true", binary);
+      yield* fileSystem.copyFile(hostTrue, binary);
       yield* fileSystem.chmod(binary, 0o755);
       const stale = `${root}/stale/true`;
       yield* fileSystem.makeDirectory(`${root}/stale`);

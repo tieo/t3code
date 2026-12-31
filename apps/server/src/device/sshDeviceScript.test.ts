@@ -31,6 +31,25 @@ const completeSdk = async (sdk: string, adb = "echo Android Debug Bridge") => {
   await executable(NodePath.join(sdk, "cmdline-tools/latest/bin/avdmanager"));
 };
 
+// The script verifies a hub through `ps`, which the synthetic PATH lacks off the FHS
+// (NixOS keeps it out of /usr/bin); link the host's ps into the fake bin there.
+const linkHostPs = async (home: string) => {
+  const bin = NodePath.join(home, "bin");
+  await NodeFSP.mkdir(bin, { recursive: true });
+  try {
+    await NodeFSP.stat("/usr/bin/ps");
+    return;
+  } catch {}
+  for (const dir of (hostPath ?? "").split(":")) {
+    if (dir === "") continue;
+    try {
+      await NodeFSP.stat(NodePath.join(dir, "ps"));
+      await NodeFSP.symlink(NodePath.join(dir, "ps"), NodePath.join(bin, "ps"));
+      return;
+    } catch {}
+  }
+};
+
 /** Runs the probe through the SSH shell setup, then `after` in that same shell. */
 const probeAndroid = (setup: (home: string) => Promise<Record<string, string>>, after = "true") =>
   Effect.promise(async () => {
@@ -194,6 +213,7 @@ it.effect("stop kills a hub that ignores SIGTERM instead of leaving it running",
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
       const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-stop-"));
+      await linkHostPs(home);
       const run = (mode: "start" | "stop") =>
         NodeChildProcess.spawnSync(process.execPath, [], {
           input: remoteDeviceScript("owner", mode),
@@ -254,6 +274,7 @@ it.effect("stop keeps the hub record and fails when the hub outlives SIGKILL", (
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
       const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-stuck-"));
+      await linkHostPs(home);
       // SIGKILL has no effect on a process stuck in uninterruptible I/O; the preload stands in for that.
       const preload = NodePath.join(home, "unkillable.cjs");
       await NodeFSP.writeFile(

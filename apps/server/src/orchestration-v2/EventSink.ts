@@ -819,7 +819,6 @@ const layerBase: Layer.Layer<
         { concurrency: 1 },
       );
     };
-
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
