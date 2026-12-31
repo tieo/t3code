@@ -10,6 +10,7 @@ import {
   type UsageChartMetric,
 } from "./usageChartData";
 import { Button } from "../../components/ui/Button";
+import { useSuppressAndroidHomeFab } from "../home/FabScrollContext";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -145,7 +146,8 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
-  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const headerOnly = tabActivity?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
@@ -185,6 +187,7 @@ function UsageScreen(props: {
   );
   const { projects } = merged;
   const isFocused = useIsFocused();
+  useSuppressAndroidHomeFab(isFocused && (tabActivity?.active ?? true) && !headerOnly);
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,

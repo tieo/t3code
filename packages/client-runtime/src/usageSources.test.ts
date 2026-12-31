@@ -1,5 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { collectHttpQuotaSources } from "@t3tools/shared/usageLimits";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
@@ -7,11 +9,57 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
   buildUsageSourceRows,
+  collectMobileHttpQuotaSources,
   saveUsageSource,
   usageSourceForm,
   usageSourceId,
   usageSourceView,
 } from "./usageSources.ts";
+
+// state:ui.content=ready,empty
+it("hides Stay Seated quota cards on mobile while retaining other HTTP sources", () => {
+  const sources = ["stay-seated", "other-quota"].map((id) => ({
+    id: UsageLimitSourceId.make(id),
+    kind: "http" as const,
+    label: id === "stay-seated" ? "Stay Seated seats" : "Other quota",
+    checkedAt: "2026-12-30T00:00:00.000Z",
+    accounts: [],
+    quotaAccounts: [
+      {
+        id: "seat",
+        label: "Seat",
+        windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 20 }],
+      },
+    ],
+  }));
+  const presentations = new Map([
+    [
+      EnvironmentId.make("home"),
+      {
+        entry: { target: { label: "Home" } },
+        serverConfig: { providers: [], usageLimitSources: sources },
+      },
+    ],
+  ]);
+
+  expect(collectHttpQuotaSources(presentations).map(({ label }) => label)).toEqual([
+    "Stay Seated seats",
+    "Other quota",
+  ]);
+  expect(collectMobileHttpQuotaSources(presentations).map(({ label }) => label)).toEqual([
+    "Other quota",
+  ]);
+  const staySeatedOnly = new Map(
+    [...presentations].map(([id, presentation]) => [
+      id,
+      {
+        ...presentation,
+        serverConfig: { providers: [], usageLimitSources: sources.slice(0, 1) },
+      },
+    ]),
+  );
+  expect(collectMobileHttpQuotaSources(staySeatedOnly)).toEqual([]);
+});
 
 describe("adding usage limit sources", () => {
   it.each([["http://proxy.test:8318/hub-a", "http://proxy.test:8318/hub-b"]])(
