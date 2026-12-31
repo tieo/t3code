@@ -189,6 +189,7 @@ function curatedCauseMessages(cause: unknown): {
   readonly processExited?: true;
   readonly seatRefusal?: Error;
   readonly inputRejected?: true;
+  readonly terminal?: true;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
@@ -236,6 +237,11 @@ function curatedCauseMessages(cause: unknown): {
             resetAt: stringField(cause, "resetAt"),
           };
         case "AcpModelSelectionError":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            terminal: true,
+          };
         case "ClaudeAppendSystemPromptFileError":
         case "ClaudeAppendSystemPromptMissingValueError":
         case "ClaudeSettingsLaunchArgError":
@@ -565,7 +571,9 @@ export function makeProviderFailure(input: {
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
     retryable:
-      requestTooLarge || curated.inputRejected === true ? false : (input.retryable ?? null),
+      requestTooLarge || curated.inputRejected === true || curated.terminal === true
+        ? false
+        : (input.retryable ?? null),
     ...(failureClass === "usage_limit" && resetAt != null && Number.isFinite(Date.parse(resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetAt)) }
       : {}),
