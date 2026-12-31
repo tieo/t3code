@@ -6648,6 +6648,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (failure === undefined || failure === null) return;
       // Usage-limit and network recovery own their retries and exhaustion reports.
       if (failure.class === "usage_limit" || failure.class === "network") return;
+      // Preserve live work from the failed run so the user can still stop it.
+      if (shell.pendingBackgroundTasks?.some((task) => task.runId === run.id)) return;
       const message = messages.find((candidate) => candidate.id === run.userMessageId);
       if (message?.scheduledTaskId !== undefined) return;
       // Backlog with a live or queued run already has a waker (the failure-retry schedule).
