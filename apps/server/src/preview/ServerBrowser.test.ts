@@ -24,6 +24,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -274,6 +275,7 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     page,
     sessions,
     cssViewport,
+    browser: () => ({ isConnected: () => true }),
     newPage: async () => page as unknown as Page,
     grantPermissions: vi.fn(async () => {}),
     newCDPSession: async (_target: unknown) => {
@@ -4845,6 +4847,62 @@ it.effect("a popup opens in its opener's appearance and names its opener", () =>
       expect(event.snapshot.openerTabId).toBe(opened.tabId);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+// state:svc.lifecycle=*
+it.effect.each([true, false])(
+  "reports the popup PDF setup failure only if its page did not close: %s",
+  (closed) => {
+    const warnings: unknown[] = [];
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const manager = yield* Manager.PreviewManager;
+        yield* Effect.yieldNow;
+        const opened = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+        yield* browser.attachViewer(viewerInput(opened.tabId, true));
+        const events = yield* manager.subscribeEvents;
+        const popup = makeContext();
+        const openSession = popup.newCDPSession;
+        popup.newCDPSession = async (target) => {
+          const session = await openSession(target);
+          const send = session.send.getMockImplementation()!;
+          session.send.mockImplementation(async (method, input) => {
+            if (
+              method === "Runtime.evaluate" &&
+              (input as { expression?: string } | undefined)?.expression ===
+                "navigator.pdfViewerEnabled"
+            ) {
+              if (closed) await popup.page.close();
+              throw new Error("cdpSession.send: Target page, context or browser has been closed");
+            }
+            return send(method, input);
+          });
+          return session;
+        };
+        contexts[0]!.page.emit("popup", popup.page);
+        let event = yield* PubSub.take(events);
+        while (event.type !== "closed") event = yield* PubSub.take(events);
+        yield* Effect.yieldNow;
+        expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toHaveLength(1);
+        expect(warnings).toHaveLength(closed ? 0 : 1);
+      }),
+    ).pipe(
+      Effect.provide(
+        layer.pipe(
+          Layer.provideMerge(
+            Logger.layer([
+              Logger.make(({ message }) => {
+                if (Array.isArray(message) && message[0] === "server preview tab failed to start") {
+                  warnings.push(message);
+                }
+              }),
+            ]),
+          ),
+        ),
+      ),
+    );
+  },
 );
 
 it.effect("a popup that loaded before it was adopted reports success", () =>
