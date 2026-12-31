@@ -4098,7 +4098,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       if (external !== undefined) return;
       yield* writeSystemEvents(
-        queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
+        queuedRunCancellationEvents(
+          projection,
+          storedQueuedRun,
+          yield* DateTime.now,
+          latestExecutedRun(projection.runs)?.completedAt,
+        ),
       );
       projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
       storedQueuedRun = nextQueuedRun(projection);
