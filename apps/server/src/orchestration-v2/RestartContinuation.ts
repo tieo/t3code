@@ -35,6 +35,28 @@ export { restartStopRequested } from "./RestartBackgroundNote.ts";
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
 
+export function restartJobOwnsWake<E>(
+  projection: Pick<ProjectionRuntimeRecoveryState, "thread" | "runs">,
+  sourceRunId: RunId,
+  getJobs: (threadId: ThreadId, wakeJobId: string) => Effect.Effect<ReadonlyArray<unknown>, E>,
+): Effect.Effect<boolean> {
+  const declaration = projection.thread.attentionDeclaration;
+  if (
+    declaration?.runId !== sourceRunId ||
+    declaration.parkOnJobId === undefined ||
+    projection.runs.some((run) => run.status === "queued")
+  )
+    return Effect.succeed(false);
+  return getJobs(projection.thread.id, declaration.parkOnJobId).pipe(
+    Effect.map((jobs) => jobs.length > 0),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not verify the parked run's job wake", { cause }).pipe(
+        Effect.as(false),
+      ),
+    ),
+  );
+}
+
 export function restartContinuationBlocked(
   ...args: Parameters<typeof restartContinuationBlockReason>
 ) {
@@ -249,6 +271,15 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         : note.settled
           ? noteText
           : `${noteText}\n\n${CHECK_BEFORE_REPEAT_PROMPT}`;
+    const declaration = projection.thread.attentionDeclaration;
+    if (
+      declaration?.runId === source.id &&
+      declaration.parkOnJobId !== undefined &&
+      projection.runs.some((run) => run.status === "queued")
+    )
+      return yield* skip("queued-work");
+    if (yield* restartJobOwnsWake(projection, source.id, threads.getThreadJobHolds))
+      return yield* skip("parked-on-job");
     yield* threads
       .dispatch({
         type: "message.dispatch",

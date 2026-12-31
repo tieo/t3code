@@ -29,6 +29,7 @@ import {
   ThreadTendingInput,
   ThreadTendingResult,
   clampedPositiveInt,
+  T3JobId,
 } from "@t3tools/contracts/orchestratorMcp";
 import {
   RuntimeMode,
@@ -356,10 +357,11 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 const ThreadAttentionTool = Tool.make("t3_thread_attention", {
   ...commandTool,
   description:
-    "Declare what this thread now leaves for the human before your final reply. input: the human must answer or act (requires standalone `summary` of the exact question or action; prefer `ask_decision` for decisions). result: a new answer, change, or deliverable for the human to read or inspect (requires standalone `summary` of what changed or is ready). nothing: routine traffic, agent relays, waits on other sessions, or work with nothing for the human now (clears any earlier non-card input/result). A declaration never answers an open request.",
+    "Declare what this thread now leaves for the human before your final reply. input: the human must answer or act (requires standalone `summary` of the exact question or action; prefer `ask_decision` for decisions). result: a new answer, change, or deliverable for the human to read or inspect (requires standalone `summary` of what changed or is ready). nothing: routine traffic, agent relays, waits on other sessions, or work with nothing for the human now (clears any earlier non-card input/result). A declaration never answers an open request. When this run is waiting exclusively for a managed T3 job that will wake this thread, pass its ID as parkOnJobId with vote nothing.",
   parameters: Schema.Struct({
     vote: ThreadAttentionVote,
     summary: Schema.optional(Schema.String),
+    parkOnJobId: Schema.optional(T3JobId),
   }),
   success: Schema.Struct({ runId: RunId }),
 })

@@ -708,6 +708,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             runId,
             vote: input.vote,
             ...(validated.summary === undefined ? {} : { summary: validated.summary }),
+            ...(input.parkOnJobId === undefined ? {} : { parkOnJobId: input.parkOnJobId }),
           },
         })
         .pipe(Effect.mapError(dispatchFailure));
