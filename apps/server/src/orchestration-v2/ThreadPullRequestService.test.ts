@@ -18,10 +18,14 @@ import type {
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  SourceControlProviderError,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1205,4 +1209,47 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       );
     }),
   );
+});
+
+// state:svc.host=clean-environment,non-interactive-session
+describe("forgeCredentialMissingCause", () => {
+  const providerError = (reason?: SourceControlProviderError["reason"]) =>
+    new SourceControlProviderError({
+      provider: SourceControlProviderKind.make("github"),
+      operation: "listChangeRequests",
+      cwd: "/workspace/project",
+      detail: "No GitHub credential for github.com: run `gh auth login --hostname github.com`.",
+      ...(reason === undefined ? {} : { reason }),
+    });
+
+  it("stays quiet when the forge cannot sign in or its CLI is missing", () => {
+    expect(
+      ThreadPullRequestService.forgeCredentialMissingCause(
+        Cause.fail(providerError("unauthenticated")),
+      ),
+    ).toBe(true);
+    expect(
+      ThreadPullRequestService.forgeCredentialMissingCause(
+        Cause.fail(providerError("missing-tool")),
+      ),
+    ).toBe(true);
+    const wrapped = Object.assign(new Error("lookup failed"), {
+      cause: providerError("unauthenticated"),
+    });
+    expect(ThreadPullRequestService.forgeCredentialMissingCause(Cause.fail(wrapped))).toBe(true);
+  });
+
+  it("still reports other forge failures and plain errors", () => {
+    expect(
+      ThreadPullRequestService.forgeCredentialMissingCause(
+        Cause.fail(providerError("rate-limited")),
+      ),
+    ).toBe(false);
+    expect(ThreadPullRequestService.forgeCredentialMissingCause(Cause.fail(providerError()))).toBe(
+      false,
+    );
+    expect(
+      ThreadPullRequestService.forgeCredentialMissingCause(Cause.fail(new Error("git failed"))),
+    ).toBe(false);
+  });
 });
