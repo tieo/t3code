@@ -1330,7 +1330,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
                 "patches",
                 "apps/mobile/deps",
                 "apps/web/deps",
-              ]).pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<string>)));
+              ]).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
               const modulesDir = "apps/mobile/modules";
               const moduleManifests: Array<string> = [];
               const modules = yield* fs
@@ -1350,7 +1350,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
                 ...moduleManifests,
                 ...extra,
               ]);
-            }),
+            }).pipe(
+              // Self-contained like the step's own run: the spawner comes from the layer,
+              // and a read failure keys the checkpoint on the empty material.
+              Effect.provide(NodeServices.layer),
+              Effect.orElseSucceed(() => ""),
+            ),
           },
         ]
       : []),

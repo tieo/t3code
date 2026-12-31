@@ -694,7 +694,7 @@ describe("text from another machine's agent is never a command", () => {
       expect(
         withMessageSenderNote({ createdBy: "agent", creationSource: "mcp", linkedSender }, text),
       ).toBe(
-        `[T3 Code: the agent in T3 thread \"r\" on linked environment \"e\" sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\n${text}`,
+        `[T3 Code: the agent in T3 thread "r" on linked environment "e" sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\n${text}`,
       );
       expect(parseGoalCommand({ text, linkedSender })).toBeNull();
       expect(isCompactionCommandMessage({ role: "user", text, linkedSender })).toBe(false);
@@ -743,7 +743,7 @@ describe("withMessageSenderNote", () => {
         },
       },
       "Hi",
-      '[T3 Code: the agent in T3 thread \"r\" on linked environment \"e\" (\"Laptop\") sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\nHi',
+      '[T3 Code: the agent in T3 thread "r" on linked environment "e" ("Laptop") sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\nHi',
     ],
     [
       { createdBy: "user", creationSource: "web", scheduledTaskId: ScheduledTaskId.make("s") },
