@@ -59,6 +59,10 @@ import {
   resolveDiscoveredServerUrl,
   resolveExternalServerUrl,
 } from "~/browser/browserTargetResolver";
+import {
+  openAssetInSystemBrowser,
+  systemBrowserAssetReference,
+} from "~/browser/openAssetInSystemBrowser";
 import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
@@ -529,6 +533,17 @@ export function PreviewView({
 
   const handleOpenInBrowser = () => {
     if (!localApi || !url) return;
+    if (systemBrowserAssetReference(url, environmentHttpBaseUrl) !== null) {
+      void openAssetInSystemBrowser({
+        environmentId: threadRef.environmentId,
+        httpBaseUrl: environmentHttpBaseUrl,
+        assetUrl: () => url,
+      }).then((opened) => {
+        if (!opened)
+          toastManager.add({ type: "warning", title: gt`Unable to open file in browser` });
+      });
+      return;
+    }
     // A desktop tab's localhost is the environment's; the system browser needs its own route there.
     const externalUrl = isServerTab ? url : resolveExternalServerUrl(threadRef.environmentId, url);
     void localApi.shell.openExternal(externalUrl).catch(() => undefined);
