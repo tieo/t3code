@@ -226,7 +226,7 @@ it.live("wakes its thread once with the exit code and the output's end", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.live("keeps a receipt across restart and skips only opted in successful wakes", () =>
+it.live("keeps a receipt across restart and skips successful wakes unless kept", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();
     const dispatched: Array<Dispatched> = [];
@@ -244,17 +244,18 @@ it.live("keeps a receipt across restart and skips only opted in successful wakes
       );
     const quiet = yield* start("echo verified", true);
     const failed = yield* start("exit 7", true);
-    const normal = yield* start("echo normal");
+    const normal = yield* start("echo normal", false);
+    const unflagged = yield* start("echo unflagged");
     yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
-      for (const job of [quiet, failed, normal]) {
+      for (const job of [quiet, failed, normal, unflagged]) {
         yield* sweepWhenEnded(jobs, NodePath.dirname(job.outputPath));
       }
       yield* jobs.sweep;
     }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, released })));
     assert.lengthOf(dispatched, 2);
-    // Only the job that ends without a wake settles a task waiting on it.
-    assert.deepEqual(released, [threadId]);
+    // Only jobs that end without a wake settle a task waiting on them.
+    assert.deepEqual(released, [threadId, threadId]);
     assert.sameMembers(
       dispatched.map((event) => (event.type === "message.dispatch" ? event.messageId : null)),
       [`message:t3-job:${failed.jobId}`, `message:t3-job:${normal.jobId}`],
@@ -263,6 +264,10 @@ it.live("keeps a receipt across restart and skips only opted in successful wakes
     const rows = yield* sql`SELECT state, exit_code, wake FROM t3_jobs WHERE job_id = ${quiet.jobId}
       AND ended_at IS NOT NULL`;
     assert.deepEqual(rows, [{ state: "exited", exit_code: 0, wake: "none" }]);
+    // An unflagged success keeps only its receipt now; the failure above still woke.
+    const unflaggedRows = yield* sql`SELECT state, exit_code, wake FROM t3_jobs
+      WHERE job_id = ${unflagged.jobId} AND ended_at IS NOT NULL`;
+    assert.deepEqual(unflaggedRows, [{ state: "exited", exit_code: 0, wake: "none" }]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -282,6 +287,7 @@ it.live("wakes once for a job that outlives the server that started it", () =>
           command:
             "sleep 1; echo check:changed summary; echo '  pass  lint  1.2s'; echo '  pass  test (3 files)  2.4s'; echo 'WARNING: check /tmp/result.txt'",
           cwd: stateDir,
+          receiptOnlyOnSuccess: false,
         });
       }),
     );
@@ -346,7 +352,14 @@ it.effect("wakes once per completed job across restarts and retries", () =>
       yield* jobs.sweep;
       yield* jobs.sweep;
       assert.lengthOf(dispatched, 2);
-      const retry = () => jobs.start({ threadId, command: "true", cwd: stateDir, label: "Build" });
+      const retry = () =>
+        jobs.start({
+          threadId,
+          command: "true",
+          cwd: stateDir,
+          label: "Build",
+          receiptOnlyOnSuccess: false,
+        });
       const expired = yield* retry();
       finish(expired.outputPath, 124, true);
       yield* jobs.sweep;
@@ -421,7 +434,12 @@ it.effect("defers a completed job's wake until server activation", () =>
     const layer = jobsLayer({ stateDir, dispatched, launches: false });
     const started = yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
-      return yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      return yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        receiptOnlyOnSuccess: false,
+      });
     }).pipe(Effect.provide(layer));
     NodeFS.writeFileSync(
       NodePath.join(NodePath.dirname(started.outputPath), JOB_FILES.status),
@@ -615,7 +633,12 @@ it.live("keeps the wake of a job that ended just before its stop arrived", () =>
     const released: Array<ThreadId> = [];
     yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
-      const started = yield* jobs.start({ threadId, command: "echo done", cwd: stateDir });
+      const started = yield* jobs.start({
+        threadId,
+        command: "echo done",
+        cwd: stateDir,
+        receiptOnlyOnSuccess: false,
+      });
       yield* fileWritten(NodePath.dirname(started.outputPath), JOB_FILES.status);
       assert.deepEqual(yield* jobs.stop({ threadId, jobId: started.jobId }), { state: "ended" });
       yield* jobs.sweep;
@@ -659,7 +682,12 @@ it.effect("gives up a wake that keeps failing after a bounded number of tries", 
     const released: Array<ThreadId> = [];
     yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
-      const started = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      const started = yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        receiptOnlyOnSuccess: false,
+      });
       NodeFS.writeFileSync(
         NodePath.join(NodePath.dirname(started.outputPath), JOB_FILES.status),
         JSON.stringify({

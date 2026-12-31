@@ -127,6 +127,8 @@ export interface JobsShape {
     readonly label?: string | undefined;
     readonly maxRunMinutes?: number | undefined;
     readonly executionMinutes?: number | undefined;
+    // Undefined keeps only a receipt on success; failure always wakes.
+    // False keeps the success wake for a job whose completion resumes work.
     readonly receiptOnlyOnSuccess?: boolean | undefined;
     readonly scope?: McpInvocationContext.McpInvocationScope | undefined;
     readonly allowRemoteCaller?: boolean | undefined;
@@ -554,7 +556,7 @@ const make = Effect.gen(function* () {
         max_run_ms, created_at, wake, receipt_only_on_success)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
         ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, ${initialWake},
-        ${input.receiptOnlyOnSuccess === true ? 1 : 0})`.pipe(
+        ${input.receiptOnlyOnSuccess === false ? 0 : 1})`.pipe(
         Effect.mapError(storageError("record")),
       );
     yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
