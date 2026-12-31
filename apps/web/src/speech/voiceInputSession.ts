@@ -318,6 +318,7 @@ export class VoiceInputSession {
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
         if (!this.target?.attachRecording) return null;
+        const startedTarget = this.target;
         return async (uri, options) => {
           // The recording has ended: what joins the draft while it is read goes behind it.
           const addition = beginAttachmentAddition();
@@ -325,8 +326,12 @@ export class VoiceInputSession {
             const response = await fetch(uri, { signal: options.signal });
             const samples = new Float32Array(await response.arrayBuffer());
             options.signal.throwIfAborted();
-            // An editor that remounted during the read has replaced the target.
-            const attach = this.target?.attachRecording;
+            // An editor that remounted during the read has replaced the target for the same
+            // draft; a different draft now showing must not receive this recording, whose
+            // own target routes it to the original draft's stored audio.
+            const attachTarget =
+              this.target?.ownerKey === startedTarget.ownerKey ? this.target : startedTarget;
+            const attach = attachTarget?.attachRecording;
             if (!attach) throw translatableError(msg("This draft is no longer available."));
             await attach(encodeSpeechWav(samples), addition);
           } finally {
