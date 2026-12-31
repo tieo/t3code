@@ -193,7 +193,7 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
 
 const JobStartTool = Tool.make("t3_job_start", {
   description:
-    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell, or watch for a condition or a deploy to finish by passing an until-loop as the command. Give a short label for automatic status. Skip manual status and cleanup. It survives T3 restarts and by default wakes this thread once when it ends, with its exit code, output file and last lines. Use this, not your own Monitor or background shell, for any wait that must survive a T3 restart, including the restart a deploy causes: those die with your provider process and never report back. Quick commands: run them yourself. Do not poll or wait for it.",
+    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell, or watch for a condition or a deploy to finish by passing an until-loop as the command. Give a short label for automatic status. Skip manual status and cleanup. It survives T3 restarts and normally wakes this thread once with the outcome. Set receiptOnlyOnSuccess=true for a deterministic check whose success needs no follow-up. Its outcome and output stay available, and failure still wakes the thread. Keep the wake if completion is how dependent work resumes. Use this, not your own Monitor or background shell, for any wait that must survive a T3 restart, including the restart a deploy causes: those die with your provider process and never report back. Quick commands: run them yourself. Do not poll or wait for it.",
   parameters: OrchestratorMcpJobStartInput,
   success: OrchestratorMcpJobStartResult,
   failure: OrchestratorMcpFailure,
