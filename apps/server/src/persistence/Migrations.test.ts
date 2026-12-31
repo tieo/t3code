@@ -359,7 +359,9 @@ describe("runMigrations", () => {
           ('bg-terminal', 'thread-a', 6, 'command_execution', 'completed',
             strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{"output":{"execution_state":"completed"}}')
       `;
-        assert.deepStrictEqual(yield* runMigrations(), [[206, "GuardBackgroundCommandIndexPayload"]]);
+        assert.deepStrictEqual(yield* runMigrations(), [
+          [206, "GuardBackgroundCommandIndexPayload"],
+        ]);
         yield* sql`
           UPDATE orchestration_v2_projection_turn_items
           SET payload_json = 'invalid JSON' WHERE turn_item_id = 'bg-malformed'
