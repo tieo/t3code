@@ -563,7 +563,7 @@ it.live(
             "do the thing",
           ),
         ).toBe(
-          `[T3 Code: the agent in T3 thread "${senderThread}" on linked environment "${laptop.environmentId}" ("Laptop") sent this message, not the user.]\n\ndo the thing`,
+          `[T3 Code: the agent in T3 thread "${senderThread}" on linked environment "${laptop.environmentId}" ("Laptop") sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\ndo the thing`,
         );
 
         // Without a sender the note could not name who wrote it, so nothing is delivered.
@@ -642,7 +642,7 @@ it.live(
               },
               text,
             ),
-          ).toContain("sent this message, not the user.]");
+          ).toContain("sent this message, not the user.");
         }
         // Ordinary text is delivered as it was written.
         yield* inbound.handle(link, sendMessage("plain", openThread, "hello there"));

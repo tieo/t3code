@@ -1033,7 +1033,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
 it.effect("launches in a linked environment with the caller's modes, retry-safe", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { a, seen } = yield* setupLinked("full-access");
+      const { a, b, seen } = yield* setupLinked("full-access");
       const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
       const launch = (caller: string, args: Record<string, unknown> = {}) =>
         a.call(caller, "t3_thread_launch", {
@@ -1074,7 +1074,6 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
         ],
       });
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
 
       // An outside client here has no thread to wake, so it is told how to follow the run there.

@@ -2402,6 +2402,8 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
+          const runtimeProcessBound =
+            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
@@ -2585,7 +2587,7 @@ export const layerWithOptions = (
             gracefulSubscribers: true,
             onlyIfRuntime: victim.runtime,
             keepIfBusyOrOpen: true,
-            keepIf: hasListeningAgentServerFor(victim.attachedThreadIds),
+            keepIf: hasListeningAgentServerFor(victim.attachedThreadIds, victimId),
           }).pipe(Effect.ignoreCause);
           const stillLive = (yield* Ref.get(sessions)).get(sessionKey(victimId));
           if (stillLive?.runtime === victim.runtime) {
@@ -3329,7 +3331,11 @@ export const layerWithOptions = (
             : yield* entry.runtime.hasPendingBackgroundWork.pipe(
                 Effect.catchCause(() => Effect.succeed(true)),
               );
-        if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds))) return;
+        if (
+          hasPendingWork ||
+          (yield* hasListeningAgentServerFor(entry.attachedThreadIds, providerSessionId))
+        )
+          return;
         // Checked under the request permit so a runless request mid-persist is not cancelled.
         const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
           projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {

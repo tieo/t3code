@@ -194,8 +194,10 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
     })
     .pipe(Effect.orElseSucceed(() => null));
   // Only Git saying "no commit yet" (exit 1) or "not a repository" keeps the launch shared.
-  if (commit?.exitCode === 1 || (commit !== null && NON_REPOSITORY_FATAL.test(commit.stderr)))
-    return undefined;
+  // A checkout that cannot be spawned into at all (its folder is gone) stays shared too;
+  // Git refusing an existing checkout still fails the launch below.
+  if (commit === null) return undefined;
+  if (commit.exitCode === 1 || NON_REPOSITORY_FATAL.test(commit.stderr)) return undefined;
   if (commit?.exitCode !== 0) return yield* unreadable;
   // symbolic-ref skips the index, so a held index lock cannot drop the launch into the shared checkout.
   const head = yield* git
@@ -740,7 +742,6 @@ const launchesThread = McpToolAccess.startsThreads(
           message: "The project has no clean checkout containing the required revision.",
         });
       }
-      const launchedFrom = McpInvocationContext.callerThread(scope);
       const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,

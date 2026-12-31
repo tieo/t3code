@@ -647,6 +647,7 @@ export function createReadAloudController(
     resumeAt?: number,
     host: ReadAloudHost = {},
   ) => {
+    const { responseAt, onComplete } = host;
     const request = { id };
     preparing = request;
     if (settings.provider !== "off" && settings.provider !== "system") platform.primeAudio?.();

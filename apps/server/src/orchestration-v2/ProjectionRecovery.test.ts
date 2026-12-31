@@ -2312,6 +2312,8 @@ it.effect("startup recovery records an awaited dynamic_tool monitor once and kee
       `;
     assert.deepEqual(effects, [{ effect_id: `effect:restart-continuation:${settledRun}` }]);
   }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 // state:svc.lifecycle=running,restart-mid-action
 it.effect(
   "startup recovery releases restart holds behind a failure hold without starting past it",

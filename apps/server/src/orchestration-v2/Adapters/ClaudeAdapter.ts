@@ -1841,6 +1841,7 @@ const locateClaudeTranscriptIn = Effect.fnUntraced(function* (
   path: Path.Path,
   projectsDir: string,
   nativeThreadId: string,
+  options?: { readonly skipEmpty?: boolean },
 ) {
   let newest: { readonly path: string; readonly mtime: number } | undefined;
   const candidates = yield* Effect.forEach(
@@ -1856,6 +1857,7 @@ const locateClaudeTranscriptIn = Effect.fnUntraced(function* (
   );
   for (const { candidate, info } of candidates) {
     if (Option.isNone(info) || info.value.type !== "File") continue;
+    if (options?.skipEmpty && info.value.size === 0n) continue;
     const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
     if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
   }
@@ -7907,6 +7909,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       path,
       yield* claudeProjectsDirFor(cwd),
       nativeThreadId,
+      options,
     );
   });
 

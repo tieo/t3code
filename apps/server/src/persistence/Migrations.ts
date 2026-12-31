@@ -568,7 +568,11 @@ const migrationEntries = [
   ],
   [205, "LaunchNotices", () => import("./Migrations/205_LaunchNotices.ts")],
   [206, "SubagentThreadIndex", () => import("./Migrations/206_SubagentThreadIndex.ts")],
-  [207, "ScheduledTaskFixedModelSelection", () => import("./Migrations/207_ScheduledTaskFixedModelSelection.ts")],
+  [
+    207,
+    "ScheduledTaskFixedModelSelection",
+    () => import("./Migrations/207_ScheduledTaskFixedModelSelection.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

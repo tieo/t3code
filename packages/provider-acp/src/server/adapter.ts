@@ -4435,11 +4435,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
-            ...(mcpContext.processEnvironment === undefined
+            ...(processEnvironment === undefined
               ? {}
               : {
                   processEnvironment: {
-                    ...mcpContext.processEnvironment,
+                    ...processEnvironment,
                     [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
                   },
                 }),

@@ -443,8 +443,6 @@ export function AddEnvironmentDialog({
 
   // A pasted pairing URL fills both fields, whichever one it lands in.
   const fillFromPairingUrl = (value: string): boolean => {
-  const handleSavedBackendHostChange = (value: string) => {
-    setListed(null);
     const parsedPairingUrl = parsePairingUrlFields(value);
     if (!parsedPairingUrl) return false;
     setSavedBackendHost(parsedPairingUrl.host);

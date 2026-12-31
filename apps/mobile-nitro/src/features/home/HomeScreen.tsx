@@ -10,7 +10,6 @@ import {
   toggleHiddenValue,
 } from "@t3tools/client-runtime/state/host-filter";
 import { useAtomValue } from "@effect/atom-react";
-import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,

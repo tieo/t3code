@@ -123,7 +123,10 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
   );
   const diffColors = useDiffColorOverrides();
   const nativeReviewDiffTheme = useMemo(
-    () => ({ ...createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme, customThemes), ...diffColors }),
+    () => ({
+      ...createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme, customThemes),
+      ...diffColors,
+    }),
     [appearanceScheme, appTheme, customThemes, diffColors, themeId],
   );
   const nativeRowsJson = useMemo(() => JSON.stringify(compactNativeRows), [compactNativeRows]);

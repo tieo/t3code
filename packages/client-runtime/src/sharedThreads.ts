@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { GuestShareListResult } from "@t3tools/contracts/guestShare";
-import * as Cause from "effect/Cause";
+import { squashCause } from "./errors/index.ts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, type M } from "gt-i18n";
@@ -82,7 +82,7 @@ export function createSharedThreadsAtom(input: {
           unread.push({
             environmentId,
             label,
-            error: Cause.squash(result.cause),
+            error: squashCause(result.cause),
             retrying: result.waiting,
           });
           continue;

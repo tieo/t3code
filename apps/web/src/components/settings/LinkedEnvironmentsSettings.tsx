@@ -365,7 +365,6 @@ export function LinkEnvironmentDialog({
   const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
   const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
   const savedTarget = prefill?.saved ? prefilledExpected : null;
-  const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);

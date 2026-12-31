@@ -711,6 +711,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                 ),
             })
           : Effect.void,
+      ),
       Effect.map((response) => trackToolReplies(response, pending)),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),

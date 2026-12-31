@@ -1,9 +1,8 @@
-import { hasThreadLinks, parseThreadLinkHref, threadLinkRefs } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { useState } from "react";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
-import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { Button } from "../../components/ui/Button";
@@ -86,17 +85,7 @@ export function CardMarkdown(props: {
   readonly preserveSoftBreaks?: boolean;
 }) {
   const styles = useMarkdownPreviewStyles();
-  const linkedEnvironmentIds = hasThreadLinks(props.markdown)
-    ? threadLinkRefs(props.markdown, props.environmentId).map((ref) => ref.environmentId)
-    : [];
-  const markdown = useLiveThreadLinkLabels(
-    props.markdown,
-    props.environmentId,
-    useLinkedEnvironments(
-      hasThreadLinks(props.markdown) ? props.environmentId : null,
-      linkedEnvironmentIds,
-    ),
-  );
+  const markdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
   const navigation = useNavigation();
   const openPullRequest = useOpenPullRequest();
   const openThread = useOpenLinkedThread();

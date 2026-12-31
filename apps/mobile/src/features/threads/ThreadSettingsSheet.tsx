@@ -874,6 +874,7 @@ function buildThreadSettingsCatalogItems(
     if (matches) {
       items.push({ kind: "accessNotice", key: `access:${notice.instanceId}`, notice });
     }
+  }
   if (!searching && session.noModel) {
     items.push({ kind: "noModel", key: "noModel", choice: session.noModel });
   }

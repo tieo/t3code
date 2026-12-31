@@ -87,12 +87,20 @@ export const ModelListRow = memo(function ModelListRow(props: {
       <div className="min-w-0 flex-1 text-left">
         <div className="flex min-w-0 items-center gap-2">
           <div
-            className="line-clamp-2 min-w-0 text-sm font-normal leading-snug wrap-break-word"
+            // With a usage badge at the right edge the name keeps one line, cut off with a
+            // hover title; without one it wraps to two lines as upstream lays out the row.
+            className={cn(
+              "min-w-0 text-sm font-normal leading-snug",
+              props.usageBadge ? "truncate" : "line-clamp-2 wrap-break-word",
+            )}
             data-model-name
             // Names the row in full on hover only when it is cut off.
             onPointerEnter={(event) => {
               const name = event.currentTarget;
-              name.title = name.scrollHeight > name.clientHeight ? getDisplayModelName(model) : "";
+              name.title =
+                name.scrollHeight > name.clientHeight || name.scrollWidth > name.clientWidth
+                  ? getDisplayModelName(model)
+                  : "";
             }}
           >
             {getDisplayModelName(model)}

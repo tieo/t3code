@@ -43,7 +43,7 @@ export function claudeResumeCompactionAge(questionAnswer: {
  * stale-thread Compact chip. Matches Claude Code's idleCompaction default
  * of 200K.
  */
-const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
 
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;

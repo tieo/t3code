@@ -395,14 +395,21 @@ it.effect("sql: blocked tool calls hold settlement until the user opens the thre
     const answer = yield* createRun(answered, "completed", 2);
 
     const candidates = yield* store.getSettlementCandidates();
-    const settles = (threadId: ThreadId) =>
-      ThreadSettlementService.resolveAutoSettlementAt({
-        thread: candidates.find((thread) => thread.id === threadId)!,
-        pullRequest: null,
-        nowMs: DateTime.toEpochMillis(now),
-        autoSettleAfterDays: 7,
-        autoSettleOnMerge: false,
-      }) !== null;
+    // A thread with a held user queue is not a candidate at all, which settles
+    // nothing; only a present candidate reaches the resolver.
+    const settles = (threadId: ThreadId) => {
+      const candidate = candidates.find((thread) => thread.id === threadId);
+      return (
+        candidate !== undefined &&
+        ThreadSettlementService.resolveAutoSettlementAt({
+          thread: candidate,
+          pullRequest: null,
+          nowMs: DateTime.toEpochMillis(now),
+          autoSettleAfterDays: 7,
+          autoSettleOnMerge: false,
+        }) !== null
+      );
+    };
     assert.deepEqual([denied, held, reopened, opened, answered].map(settles), [
       false,
       false,

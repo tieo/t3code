@@ -712,6 +712,14 @@ export function ServerSettingsScreen() {
                     m(msg("Fallback model")),
                   )}
               {choiceRow("defaultThreadEnvMode", "folder", m(msg("Workspace")), WORKSPACE_CHOICES)}
+              {projectSelected
+                ? null
+                : choiceRow(
+                    "defaultReasoningLevel",
+                    undefined,
+                    m(msg("Default reasoning level")),
+                    DEFAULT_REASONING_CHOICES,
+                  )}
               {choiceRow(
                 "defaultRuntimeMode",
                 "exclamationmark.shield",

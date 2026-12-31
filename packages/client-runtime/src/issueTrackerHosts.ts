@@ -11,7 +11,7 @@ import {
   type MatrixState,
   reportedMatrixRow,
 } from "./environmentMatrix.ts";
-import { errorDisplayMessage } from "./errors/index.ts";
+import { errorDisplayMessage, squashCause } from "./errors/index.ts";
 import type { SourceControlEnvironment } from "./sourceControlHosts.ts";
 import { issueTrackerConnectFailure } from "./state/issueTrackers.ts";
 
@@ -215,7 +215,7 @@ export function issueTrackerCheckFailure(
     return resolve(msg("The connection dropped before this finished."));
   }
   return (
-    errorDisplayMessage(Cause.squash(connections.cause), resolve) ??
+    errorDisplayMessage(squashCause(connections.cause), resolve) ??
     resolve(msg("The environment request failed."))
   );
 }

@@ -49,7 +49,7 @@ import {
   linkTroubleRank,
 } from "@t3tools/client-runtime/environments-map";
 import { LinkInboundControl } from "./LinkInboundControl";
-import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
+import { useForgetPeerLink } from "./LinkedEnvironmentsSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;

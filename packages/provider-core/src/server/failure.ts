@@ -541,7 +541,6 @@ export function makeProviderFailure(input: {
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
   // Every adapter builds its failures here, so one connectivity reading covers all of them. An
   // adapter's own limit, permission or validation reading is never overridden.
-  const reportedClass = curated.inputRejected === true ? "validation_error" : input.class;
   const failureClass =
     (declaredClass === undefined ||
       declaredClass === "unknown" ||

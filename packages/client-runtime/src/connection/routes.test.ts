@@ -140,6 +140,8 @@ describe("connection routes", () => {
     expect(canEditRouteAddress(entry, "lan")).toBe(true);
     expect(canEditRouteAddress(entry, "tailnet")).toBe(false);
     expect(canEditRouteAddress(entryWithRoutes(entry, [LAN, RELAY]), "lan")).toBe(false);
+  });
+
   it("names a forwarded route after the environment forwarding it, never its address", () => {
     // A browser on the hub's own page through a tunnel: the hub, a laptop, and desktop forwarded.
     const entry = (route: ConnectionRoute): ConnectionCatalogEntry => ({

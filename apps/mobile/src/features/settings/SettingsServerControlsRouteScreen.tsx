@@ -197,33 +197,6 @@ const STREAMING_CHOICES: ReadonlyArray<{
 
 /** Null reuses the method last picked on the device. */
 const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
-// Only servers with thread auto-settlement store these, so other targets get the rest of a patch.
-const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
-  "sidebarAutoSettleOnMerge",
-  "sidebarAutoSettleAfterDays",
-  "autoResumeLimitedThreads",
-  "snoozeLimitedThreads",
-  "moveLimitedThreads",
-]);
-
-function planServerSettingsWrites(
-  targets: readonly ScopedMobileSettingsTarget[],
-  projectSelected: boolean,
-  patch: ServerSettingsPatch,
-) {
-  const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
-  const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
-  const othersPatch = Object.fromEntries(
-    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
-  ) as ServerSettingsPatch;
-  return [
-    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
-    ...(Object.keys(othersPatch).length > 0
-      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
-      : []),
-  ];
-}
-
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
 }
@@ -1108,6 +1081,22 @@ function ManagedPolicyNotice(props: { readonly targets: readonly ScopedMobileSet
         Some settings are managed by <Var>{organizations.join(", ")}</Var> and cannot be changed
         here.
       </T>
+    </Text>
+  );
+}
+
+function MixedValuesLabel(props: { readonly projectSelected: boolean }) {
+  const gt = useGT();
+  return (
+    <Text
+      accessibilityLabel={
+        props.projectSelected
+          ? gt`Selected project checkouts use different values`
+          : gt`Selected environments use different values`
+      }
+      className="px-2 text-sm text-foreground-muted android:px-4"
+    >
+      <T>Mixed</T>
     </Text>
   );
 }

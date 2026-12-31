@@ -6086,49 +6086,60 @@ it.effect.each<{
   "forks a long thread from its source run: %j",
   (scenario) => {
     const providerCalls: Array<unknown> = [];
+    // The session manager returns one runtime per session id, and a slow native copy is
+    // resumed on the same session object; wrapping per open would break that identity.
+    const wrappedSessions = new Map<string, ProviderAdapter.ProviderAdapterSessionRuntime>();
     const layer = makeTestLayer(undefined, {
       ...liveSessionAdapter,
       openSession: (input) =>
         liveSessionAdapter.openSession(input).pipe(
-          Effect.map((session) => ({
-            ...session,
-            forkThread: (fork) =>
-              Effect.sync(() => {
-                providerCalls.push({
-                  forkedFromTurnId: fork.providerTurnId,
-                  sourceTurnIds: fork.sourceProviderTurns?.map((turn) => turn.id),
-                });
-                return {
-                  ...fork.sourceProviderThread,
-                  id: ProviderThreadId.make("provider-thread:forked"),
-                  appThreadId: fork.targetThreadId,
-                  providerSessionId: input.providerSessionId,
-                  nativeThreadRef: {
-                    driver: adapter.driver,
-                    nativeId: "native:forked",
-                    strength: "strong" as const,
-                  },
-                };
-                // A slow copy must not cost the start its idle session, nor keep other turns on the
-                // checkout from starting.
-              }).pipe(
-                Effect.tap(() => TestClock.adjust("5 minutes")),
-                Effect.tap(() =>
-                  withTurnStartLease("/repo", Effect.succeed("checkout free")).pipe(
-                    Effect.timeoutOption("3 seconds"),
-                    TestClock.withLive,
-                    Effect.map((lease) => providerCalls.push(Option.getOrNull(lease))),
+          Effect.map((session) => {
+            const key = String(input.providerSessionId);
+            const cached = wrappedSessions.get(key);
+            if (cached !== undefined) return cached;
+            const wrapped: ProviderAdapter.ProviderAdapterSessionRuntime = {
+              ...session,
+              forkThread: (fork) =>
+                Effect.sync(() => {
+                  providerCalls.push({
+                    forkedFromTurnId: fork.providerTurnId,
+                    sourceTurnIds: fork.sourceProviderTurns?.map((turn) => turn.id),
+                  });
+                  return {
+                    ...fork.sourceProviderThread,
+                    id: ProviderThreadId.make("provider-thread:forked"),
+                    appThreadId: fork.targetThreadId,
+                    providerSessionId: input.providerSessionId,
+                    nativeThreadRef: {
+                      driver: adapter.driver,
+                      nativeId: "native:forked",
+                      strength: "strong" as const,
+                    },
+                  };
+                  // A slow copy must not cost the start its idle session, nor keep other turns on the
+                  // checkout from starting.
+                }).pipe(
+                  // Past the fork pickup's 5s wait, inside the start's overall 120s bound.
+                  Effect.tap(() => TestClock.adjust("30 seconds")),
+                  Effect.tap(() =>
+                    withTurnStartLease("/repo", Effect.succeed("checkout free")).pipe(
+                      Effect.timeoutOption("3 seconds"),
+                      TestClock.withLive,
+                      Effect.map((lease) => providerCalls.push(Option.getOrNull(lease))),
+                    ),
                   ),
                 ),
-              ),
-            startTurn: (turn) =>
-              Effect.sync(() => {
-                providerCalls.push({
-                  startedText: turn.message.text.split("\n").at(-1),
-                  nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId,
-                });
-              }),
-          })),
+              startTurn: (turn) =>
+                Effect.sync(() => {
+                  providerCalls.push({
+                    startedText: turn.message.text.split("\n").at(-1),
+                    nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId,
+                  });
+                }),
+            };
+            wrappedSessions.set(key, wrapped);
+            return wrapped;
+          }),
         ),
     });
     return Effect.gen(function* () {

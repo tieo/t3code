@@ -2682,20 +2682,18 @@ export function deriveThreadFeedPresentation(
       compactionItemRunIds.add(entry.runId);
     }
   }
-  const foldsByAnchorId = zen
-    ? new Map<string, ThreadFeedRunFold>()
-    : deriveThreadFeedRunFolds(
-        sourceFeed,
-        latestRun,
-        isWorking && runlessWorkActive,
-        resolve,
-        foldRetainedAssistantIds,
-        feedWakeFoldTargets(groupsByRunId, foldRetainedAssistantIds),
-        display.hasSubagents === true,
-        display.cutOffRun,
-        foldBackgroundUpdates,
-        zen,
-      );
+  const foldsByAnchorId = deriveThreadFeedRunFolds(
+    sourceFeed,
+    latestRun,
+    isWorking && runlessWorkActive,
+    resolve,
+    foldRetainedAssistantIds,
+    feedWakeFoldTargets(groupsByRunId, foldRetainedAssistantIds),
+    display.hasSubagents === true,
+    display.cutOffRun,
+    foldBackgroundUpdates,
+    zen,
+  );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
     if (!expandedRunIds.has(fold.runId)) {

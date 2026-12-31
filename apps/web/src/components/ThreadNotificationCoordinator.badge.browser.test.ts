@@ -233,7 +233,12 @@ function setup() {
   state.inApp = false;
   state.onlyWhenNeeded = false;
   state.settingsListeners.clear();
-  const unfiltered = { sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] };
+  const unfiltered = {
+    sidebarProjectScopeKeys: [],
+    sidebarHiddenProjectKeys: [],
+    sidebarProjectScopeKeysToMigrate: [],
+    sidebarExcludedEnvironmentIds: [],
+  };
   useUiStateStore.setState(unfiltered);
   stack.defer(() => useUiStateStore.setState(unfiltered));
   registry.set(environmentIdsAtom, ["one", "two"]);

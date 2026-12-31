@@ -244,12 +244,14 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                   cause,
                 }),
             });
-            yield* applyAntigravityThinkingLevel({
-              runtime,
-              modelSelection: input.modelSelection,
-              appliedModel,
-              models: yield* options.models ?? Effect.succeed([]),
-            });
+            if (input.modelSelection !== undefined) {
+              yield* applyAntigravityThinkingLevel({
+                runtime,
+                modelSelection: input.modelSelection,
+                appliedModel,
+                models: options.models === undefined ? [] : yield* options.models,
+              });
+            }
 
             const checkOutcome = input.watchOutcome
               ? yield* input.watchOutcome(sessionId)

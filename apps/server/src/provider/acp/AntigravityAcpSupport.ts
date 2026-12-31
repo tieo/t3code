@@ -369,7 +369,7 @@ export const applyAntigravityThinkingLevel = Effect.fn("applyAntigravityThinking
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       "getConfigOptions" | "setConfigOption"
     >;
-    readonly modelSelection: ModelSelection;
+    readonly modelSelection: Pick<ModelSelection, "model" | "options">;
     /** The model `applyAntigravityAcpModelSelection` selected. */
     readonly appliedModel: string | undefined;
     readonly models: ReadonlyArray<ServerProviderModel>;

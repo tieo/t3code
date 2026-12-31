@@ -128,7 +128,6 @@ import {
   pendingSubagentRequestsByThread,
   type RolledUpRequest,
 } from "@t3tools/shared/subagentRequests";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
 import {

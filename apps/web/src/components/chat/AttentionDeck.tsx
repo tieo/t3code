@@ -705,6 +705,7 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
           <ComposerSurface.Shell>
             <ComposerSurface.Host>
               <ChatComposer
+                embedded
                 onPromptEdit={NOOP}
                 composerDraftTarget={ref}
                 environmentId={environmentId}
