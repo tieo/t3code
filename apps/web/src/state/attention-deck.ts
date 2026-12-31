@@ -7,3 +7,5 @@ export const { cardsCountAtom, cardsDeckAtom } = createCardsAtoms({
   quietThreadAtom: environmentThreadDetails.quietThreadAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
+
+export const globalCardsDeckAtom = cardsDeckAtom();

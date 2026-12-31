@@ -1,0 +1,18 @@
+desktop_cards:
+  approved_layout: unfold_upward_from_the_composer
+  approval: "2026-12-31: Unfold upward from the composer"
+  open:
+    action: Open Cards from a desktop chat or from the sidebar.
+    expectation: Expand from the bottom of the conversation lane, with the Chats sidebar and right context still available. Skip motion when reduced motion is requested.
+  switch_thread:
+    action: Click another chat while Cards is active.
+    expectation: Show that chat and its accordion. Keep unanswered drafts associated with their original requests. A chat with no cards shows its transcript.
+  submit_answer:
+    action: Answer the active card.
+    expectation: Reveal the next available question in the same thread. A refused submission retains its answer draft and remains available to retry.
+  finish_thread:
+    action: Answer the final card in the current thread.
+    expectation: Continue to the next chat with a pending card under the active sidebar filter from either entry point. Return to the transcript when the queue is empty.
+  close:
+    action: Close Cards or press Escape inside the Cards pane.
+    expectation: Restore the current conversation and focus its composer. Preserve draft answers.
