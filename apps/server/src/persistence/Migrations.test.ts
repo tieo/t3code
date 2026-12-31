@@ -329,7 +329,16 @@ describe("runMigrations", () => {
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations();
+        yield* runMigrations({ toMigrationInclusive: 205 });
+        yield* sql`DROP INDEX orchestration_v2_projection_turn_items_background_command_idx`;
+        yield* sql`
+          CREATE INDEX orchestration_v2_projection_turn_items_background_command_idx
+          ON orchestration_v2_projection_turn_items(updated_at, thread_id)
+          WHERE type = 'command_execution' AND status = 'completed'
+            AND CASE WHEN json_valid(json_extract(payload_json, '$.output'))
+              THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+            END = 'background_running'
+        `;
         yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items
           (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
@@ -350,10 +359,22 @@ describe("runMigrations", () => {
           ('bg-terminal', 'thread-a', 6, 'command_execution', 'completed',
             strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '{"output":{"execution_state":"completed"}}')
       `;
+        assert.deepStrictEqual(yield* runMigrations(), [[206, "GuardBackgroundCommandIndexPayload"]]);
+        yield* sql`
+          UPDATE orchestration_v2_projection_turn_items
+          SET payload_json = 'invalid JSON' WHERE turn_item_id = 'bg-malformed'
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_turn_items
+          SET payload_json = ${'{"deep":' + "[".repeat(1001) + "]".repeat(1001) + "}"}
+          WHERE turn_item_id = 'bg-terminal'
+        `;
         // Spelled as in ProjectionStore's completed-command branch so the partial index serves it.
         const backgroundRunning = `
-        CASE WHEN json_valid(json_extract(payload_json, '$.output'))
-          THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+        CASE WHEN json_valid(payload_json) THEN
+          CASE WHEN json_valid(json_extract(payload_json, '$.output'))
+            THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+          END
         END = 'background_running'`;
         // The 2026-12-28T22:12:00Z cutoff is a real-data sample: no sampled poll fell inside it,
         // while the early cutoff returns the 2020 poll, so historical wakes are preserved.

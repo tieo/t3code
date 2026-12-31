@@ -12,8 +12,10 @@ export default Effect.gen(function* () {
     CREATE INDEX IF NOT EXISTS orchestration_v2_projection_turn_items_background_command_idx
     ON orchestration_v2_projection_turn_items(updated_at, thread_id)
     WHERE type = 'command_execution' AND status = 'completed'
-      AND CASE WHEN json_valid(json_extract(payload_json, '$.output'))
-        THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+      AND CASE WHEN json_valid(payload_json) THEN
+        CASE WHEN json_valid(json_extract(payload_json, '$.output'))
+          THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+        END
       END = 'background_running'
   `;
 });
