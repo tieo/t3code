@@ -140,7 +140,7 @@ const DecisionQuestion = Schema.Struct({
 
 const AskDecisionTool = Tool.make("ask_decision", {
   description:
-    "Ask for a decision in this thread. Give a standalone subject and context explaining what matters now. Describe what each option changes and recommend one by number (1 first), with confidence 0 to 100 and a reason. For a missing fact omit options and recommendation. Attach a free-form visual when helpful: use html_preview first, then pass html or an absolute path and its height here. Returns immediately. The answer arrives as a user message.",
+    "Ask for a decision in this thread. Give a standalone subject and context explaining what matters now. Include obvious choices as options, including explicit allow and decline choices when requesting permission. Describe what each option changes and recommend one by number (1 first), with confidence 0 to 100 and a reason. Omit options and recommendation only when you need an open-ended fact and cannot give meaningful choices. Attach a free-form visual when helpful: use html_preview first, then pass html or an absolute path and its height here. Returns immediately. The answer arrives as a user message.",
   parameters: Schema.Struct({
     clientRequestId: Schema.optional(
       Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(128)),

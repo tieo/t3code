@@ -336,6 +336,7 @@ export function PendingUserInputCard(props: {
   readonly canOperate: boolean;
   readonly questionIndex: number;
   readonly onQuestion: (index: number) => void;
+  readonly onSubmit?: () => Promise<unknown>;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -550,7 +551,7 @@ export function PendingUserInputCard(props: {
             disabled={!props.canOperate || disabled || missing === props.questionIndex}
             onPress={() =>
               missing === null
-                ? void submitUserInput(props.threadRef, request)
+                ? void (props.onSubmit ?? (() => submitUserInput(props.threadRef, request)))()
                 : props.onQuestion(missing)
             }
           />

@@ -5,6 +5,7 @@ import {
   createAttentionBodyAtom,
   createAttentionCountAtom,
   createCardsAtoms,
+  submitAttentionCardAnswer,
 } from "./attentionDeck.ts";
 import { installClientErrorReporting } from "../errorReporting.ts";
 import { presentThreadShell } from "./models.ts";
@@ -54,6 +55,60 @@ import {
   type ThreadRequestsResolved,
   type ThreadPendingApproval,
 } from "./threadRequests.ts";
+
+it("advances past a submitting Cards request and restores it on failure", async () => {
+  const first = RuntimeRequestId.make("first");
+  const second = RuntimeRequestId.make("second");
+  const local = presentThreadShell(EnvironmentId.make("local"), {
+    ...v2ThreadShell,
+    pendingRuntimeRequest: { id: first, kind: "user_input", createdAt: v2Now },
+  });
+  const remote = { ...local, environmentId: EnvironmentId.make("remote") };
+  const request = (requestId: RuntimeRequestId) => ({
+    requestId,
+    createdAt: local.createdAt,
+    dismissible: true,
+    responseCapability: "message" as const,
+    questions: [
+      { id: "1", header: "Choice", question: "First choice", options: [], multiSelect: false },
+      { id: "2", header: "Choice", question: "Second choice", options: [], multiSelect: false },
+    ],
+  });
+  const pending = Atom.make({ approvals: [], userInputs: [request(first), request(second)] });
+  const { cardsDeckAtom } = createCardsAtoms({
+    threadShellsAtom: Atom.make([local, remote]),
+    pendingRequestsAtom: () => pending,
+    quietThreadAtom: () => Atom.make(null),
+    visibleTurnItemsAtom: () => Atom.make([]),
+  });
+  const registry = AtomRegistry.make();
+  const deck = cardsDeckAtom();
+  const unmount = registry.mount(deck);
+  try {
+    const before = registry.get(deck);
+    const card = before.items[0]!;
+    const result = Promise.withResolvers<string>();
+    const send = vi.fn(() => result.promise);
+    const submitting = submitAttentionCardAnswer(registry, card, send);
+    const current = registry.get(deck);
+    expect(current.submitting).toBe(true);
+    expect(current.items).toHaveLength(before.items.length - 2);
+    expect(attentionPage(current, card.key, false, before).card?.requestId).toBe(second);
+    expect(
+      current.items.some(
+        (item) => item.environmentId === remote.environmentId && item.requestId === first,
+      ),
+    ).toBe(true);
+    expect(await submitAttentionCardAnswer(registry, card, send)).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+    result.resolve("failed");
+    await submitting;
+    expect(registry.get(deck).items).toEqual(before.items);
+  } finally {
+    unmount();
+    registry.dispose();
+  }
+});
 
 const requestId = RuntimeRequestId.make("async-question");
 const nodeId = NodeId.make("async-question-node");

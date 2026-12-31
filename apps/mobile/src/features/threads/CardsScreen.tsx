@@ -11,6 +11,7 @@ import {
   cardKinds,
   attentionPage,
   createAttentionBodyAtom,
+  submitAttentionCardAnswer,
   type AttentionCard,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -41,6 +42,7 @@ import { PendingApprovalCard } from "./PendingApprovalCard";
 import { CardMarkdown, PendingUserInputCard } from "./PendingUserInputCard";
 import { ThreadComposer } from "./ThreadComposer";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { appAtomRegistry } from "../../state/atom-registry";
 
 const NO_SIDE_CHAT = async () => false;
 
@@ -307,7 +309,13 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
         ) : (
           <View className="flex-1 items-center justify-center">
             <Text className="text-foreground-secondary">
-              {deck.loading ? gt`Loading…` : snoozed ? gt`No snoozed threads` : gt`All caught up`}
+              {deck.loading
+                ? gt`Loading…`
+                : deck.submitting
+                  ? gt`Sending…`
+                  : snoozed
+                    ? gt`No snoozed threads`
+                    : gt`All caught up`}
             </Text>
           </View>
         )}
@@ -375,7 +383,9 @@ function CardBody({
           respondingUserInputId={requests.respondingUserInputId}
           onSelectOption={requests.onSelectUserInputOption}
           onChangeCustomAnswer={requests.onChangeUserInputCustomAnswer}
-          onSubmit={requests.onSubmitUserInput}
+          onSubmit={() =>
+            submitAttentionCardAnswer(appAtomRegistry, card, requests.onSubmitUserInput)
+          }
           onDismiss={requests.onDismissUserInput}
         />
       ) : (

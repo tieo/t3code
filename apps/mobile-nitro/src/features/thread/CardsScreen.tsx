@@ -9,6 +9,7 @@ import {
   cardKinds,
   attentionPage,
   createAttentionBodyAtom,
+  submitAttentionCardAnswer,
   type AttentionCard,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -32,6 +33,8 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { settleThread, snoozeThread, unsnoozeThread } from "../home/threadListActions.ts";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { submitUserInput } from "../../state/threadRequests.ts";
 
 export function CardsScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -235,6 +238,11 @@ export function CardsScreen() {
                 request={question}
                 canOperate={canOperate}
                 questionIndex={card.questionIndex}
+                onSubmit={() =>
+                  submitAttentionCardAnswer(appAtomRegistry, card, () =>
+                    submitUserInput(card, question),
+                  )
+                }
                 onQuestion={(questionIndex) => {
                   const target = items.find(
                     (item) =>
@@ -281,7 +289,9 @@ export function CardsScreen() {
             ? m(msg("Loading…"))
             : snoozed
               ? m(msg("No snoozed threads"))
-              : m(msg("All caught up"))}
+              : deck.submitting
+                ? m(msg("Sending…"))
+                : m(msg("All caught up"))}
         </Text>
       )}
     </View>

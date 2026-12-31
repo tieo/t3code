@@ -3,6 +3,7 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 import type { MessageId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
+import type { AtomRegistry } from "effect/reactivity/AtomRegistry";
 import * as DateTime from "effect/DateTime";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { reportMissingAttentionCardBody } from "../errorReporting.ts";
@@ -27,6 +28,7 @@ export interface AttentionCard extends ScopedThreadRef {
 export interface AttentionDeck {
   readonly items: readonly AttentionCard[];
   readonly loading: boolean;
+  readonly submitting?: boolean;
 }
 
 function plainPreviewText(text: string): string {
@@ -232,7 +234,14 @@ export function createCardsAtoms(
       // Only an open deck needs to load answers missing from the sidebar summary.
       return Atom.make((get) => {
         const deck = get(source);
-        const items = deck.items.map((card) => {
+        const submitting = get(submittingCardAnswersAtom);
+        const visible =
+          submitting.size === 0
+            ? deck.items
+            : deck.items.filter(
+                (card) => card.kind !== "question" || !submitting.has(cardRequestKey(card)),
+              );
+        const items = visible.map((card) => {
           if (card.kind === "failure") {
             const prompt = unansweredPromptText(
               card,
@@ -251,7 +260,7 @@ export function createCardsAtoms(
           const preview = answer?.trim().split(/\n\s*\n/, 1)[0];
           return preview ? { ...card, preview } : card;
         });
-        return { ...deck, items };
+        return { ...deck, items, submitting: visible.length !== deck.items.length };
       }).pipe(Atom.setIdleTTL(0));
     },
   };
@@ -393,4 +402,28 @@ function completedAnswer(
       candidate.text.trim().length > 0,
   );
   return message ? message.text : null;
+}
+
+const submittingCardAnswersAtom = Atom.make<ReadonlySet<string>>(new Set()).pipe(Atom.keepAlive);
+
+function cardRequestKey(card: AttentionCard): string {
+  return JSON.stringify([card.environmentId, card.threadId, card.requestId]);
+}
+
+export async function submitAttentionCardAnswer<Result>(
+  registry: AtomRegistry,
+  card: AttentionCard,
+  submit: () => Promise<Result>,
+): Promise<Result | undefined> {
+  const key = cardRequestKey(card);
+  const current = registry.get(submittingCardAnswersAtom);
+  if (current.has(key)) return;
+  registry.set(submittingCardAnswersAtom, new Set([...current, key]));
+  try {
+    return await submit();
+  } finally {
+    const remaining = new Set(registry.get(submittingCardAnswersAtom));
+    remaining.delete(key);
+    registry.set(submittingCardAnswersAtom, remaining);
+  }
 }

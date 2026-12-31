@@ -2,7 +2,7 @@ import { cardsDeckAtom, globalCardsDeckAtom } from "~/state/attention-deck";
 import { GuestPendingMessages } from "./GuestShareControls";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -14,6 +14,7 @@ import {
   cardKinds,
   attentionPage,
   createAttentionBodyAtom,
+  submitAttentionCardAnswer,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { nextMissingQuestion } from "@t3tools/client-runtime/state/pending-user-input";
@@ -44,7 +45,7 @@ import {
   UserRoundIcon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, use, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { desktopCardsStore, filterDesktopCards } from "~/state/desktopCards";
 import {
@@ -157,10 +158,19 @@ export function DesktopAttentionDeck({
       if (advancing.current) return;
       advancing.current = true;
       void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(next) });
-    } else {
+    } else if (!local.submitting) {
       onClose();
     }
-  }, [global.loading, hasOpenCards, local.items, local.loading, navigate, next, onClose]);
+  }, [
+    global.loading,
+    hasOpenCards,
+    local.items,
+    local.loading,
+    local.submitting,
+    navigate,
+    next,
+    onClose,
+  ]);
 
   return <AttentionDeckView deck={deck} onClose={onClose} inline />;
 }
@@ -394,7 +404,7 @@ export function AttentionDeckView({
             />
           ) : (
             <div className="m-auto text-muted-foreground">
-              {deck.loading ? gt`Loading…` : gt`All caught up`}
+              {deck.loading ? gt`Loading…` : deck.submitting ? gt`Sending…` : gt`All caught up`}
             </div>
           )}
         </div>
@@ -478,7 +488,7 @@ export function AttentionDeckView({
               <CardDetail key={card.key} card={card} next={selectQuestion} />
             ) : (
               <div className="m-auto text-muted-foreground">
-                {deck.loading ? gt`Loading…` : gt`All caught up`}
+                {deck.loading ? gt`Loading…` : deck.submitting ? gt`Sending…` : gt`All caught up`}
               </div>
             )}
           </div>
@@ -537,6 +547,7 @@ function CardDetail({
 }) {
   const gt = useGT();
   const { thread, environmentId, threadId, questionIndex, requests, requestId } = card;
+  const registry = use(RegistryContext);
   const ref = { environmentId, threadId };
   const body = useAtomValue(createAttentionBodyAtom(card, environmentThreadDetails));
   const activeEnvironment = useEnvironment(environmentId);
@@ -594,7 +605,11 @@ function CardDetail({
     setThreadError: (_, error) => {
       if (error) toastManager.add({ type: "error", title: error });
     },
-    deck: { questionIndex, next },
+    deck: {
+      questionIndex,
+      next,
+      submit: (answer) => void submitAttentionCardAnswer(registry, card, answer),
+    },
   });
   const {
     activePendingUserInput: input,

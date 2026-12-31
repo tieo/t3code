@@ -16,3 +16,8 @@ desktop_cards:
   close:
     action: Close Cards or press Escape inside the Cards pane.
     expectation: Restore the current conversation and focus its composer. Preserve draft answers.
+  delivery:
+    action: Commit a card answer.
+    expectation: Move to the next available card on desktop and Android as soon as the answer is submitted. Retain the answer draft and return the source card to the queue if delivery fails.
+  answer_options:
+    expectation: Offer direct choices whenever distinct answers are evident, including permission requests. Leave an ordinary text response for open-ended facts and a custom reply.
