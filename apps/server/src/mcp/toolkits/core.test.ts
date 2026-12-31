@@ -315,6 +315,7 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
   });
 });
 
+// state:svc.concurrency=alone,same-action-twice
 it.effect("links each ask_decision visual to a durable question and routes its answer", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -535,15 +536,45 @@ it.effect("links each ask_decision visual to a durable question and routes its a
       requestId: request.id,
       answers: { "1": "List", "2": "Eight" },
     });
+    const retry = {
+      type: "runtime-request.respond",
+      threadId,
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("respond:decision-retry"),
+      requestId: request.id,
+      answers: { "1": "List", "2": "Eight" },
+    } as const;
+    const receipt = yield* threads.dispatch(retry);
+    expect(yield* threads.dispatch(retry)).toEqual({ ...receipt, replayed: true });
+    for (const [commandId, createdBy, answers] of [
+      ["respond:conflicting-answer", "user", { "1": "Grid", "2": "Eight" }],
+      ["respond:unauthorized-retry", "agent", { "1": "List", "2": "Eight" }],
+    ] as const) {
+      const rejected = yield* Effect.flip(
+        threads.dispatch({
+          type: "runtime-request.respond",
+          threadId,
+          createdBy,
+          commandId: CommandId.make(commandId),
+          requestId: request.id,
+          answers,
+        }),
+      );
+      expect(rejected).toMatchObject({ cause: `Runtime request ${request.id} is resolved.` });
+    }
     const after = yield* threads.getThreadRecords(threadId, [
       "runtimeRequests",
       "messages",
+      "runs",
       "turnItems",
     ]);
     expect(after.runtimeRequests.find((r) => r.id === request.id)?.status).toBe("resolved");
-    expect(after.messages.some((m) => m.text.includes("List") && m.text.includes("Eight"))).toBe(
-      true,
-    );
+    const replies = after.messages.filter((m) => m.id === `async-answer:${request.id}`);
+    expect(replies).toHaveLength(1);
+    expect(after.runs.filter((run) => run.userMessageId === replies[0]?.id)).toHaveLength(1);
+    expect(replies[0]?.text).toContain("List");
+    expect(replies[0]?.text).toContain("Eight");
     expect(after.turnItems.find((i) => i.id === item.id)).toMatchObject({
       questions: item.questions,
     });
