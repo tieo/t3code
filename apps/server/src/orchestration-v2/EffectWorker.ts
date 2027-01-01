@@ -753,9 +753,12 @@ export const layerExecutorWithOptions = (
               }),
           ),
           // A failure this start retries counts against that run's own budget, not the
-          // host breaker: only a start that terminalizes signals a saturated host.
+          // host breaker, unless the host is saturated: a start failing into saturation
+          // is what opens the breaker that preserves its final attempt until healthy.
           Effect.tapCause((cause) =>
-            willRetry || Cause.hasInterruptsOnly(cause) || isDeferredExecutionFailure(cause)
+            (willRetry && !readHealth().saturated) ||
+            Cause.hasInterruptsOnly(cause) ||
+            isDeferredExecutionFailure(cause)
               ? Effect.void
               : recordBreakerFailure,
           ),
