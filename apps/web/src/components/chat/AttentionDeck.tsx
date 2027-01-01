@@ -38,7 +38,6 @@ import {
   MessagesSquareIcon,
   MessageCircleQuestionIcon,
   ShieldCheckIcon,
-  TriangleAlertIcon,
   KeyboardIcon,
   FileTextIcon,
   UserRoundIcon,
@@ -105,7 +104,6 @@ const DECK_SHORTCUT_CONTEXT = (): ShortcutMatchContext => ({
 const rowIcons = {
   question: MessageCircleQuestionIcon,
   approval: ShieldCheckIcon,
-  failure: TriangleAlertIcon,
   result: CircleCheckIcon,
   input: KeyboardIcon,
   plan: FileTextIcon,
@@ -273,7 +271,7 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
                 <TooltipPopup>{gt`Snooze thread`}</TooltipPopup>
               </Tooltip>
             ) : null}
-            {card && (card.kind === "result" || card.kind === "failure") ? (
+            {card && card.kind === "result" ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -349,11 +347,9 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
                       "flex items-center gap-1.5 text-xs font-semibold",
                       item.kind === "result"
                         ? "text-success-foreground"
-                        : item.kind === "failure"
-                          ? "text-destructive"
-                          : item.kind === "input" || item.kind === "approval"
-                            ? "text-warning-foreground"
-                            : "text-primary",
+                        : item.kind === "input" || item.kind === "approval"
+                          ? "text-warning-foreground"
+                          : "text-primary",
                     )}
                   >
                     <KindIcon className="size-4" />

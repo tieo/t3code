@@ -70,13 +70,13 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   );
   const select = (i: number) => setKey(items.at(i % items.length)?.key ?? null);
 
-  const isResultOrFailure = card !== null && (card.kind === "failure" || card.kind === "result");
+  const isResult = card !== null && card.kind === "result";
   const canSnoozeCard =
     card !== null && canOperate && (card.snoozed || canSnooze(card.thread, { now }));
 
   // Keep Android AppBar to at most 2 inline actions so none collapse into a stray overflow menu.
   const barActions: AppBarAction[] = [];
-  if (card && canOperate && isResultOrFailure) {
+  if (card && canOperate && isResult) {
     if (canSnoozeCard) {
       barActions.push({
         icon: "clock",
@@ -124,7 +124,7 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
       icon: "arrow.up.right",
       onPress: () => openThread({ environmentId: card.environmentId, threadId: card.threadId }),
     });
-    if (isResultOrFailure && items.length > 1) {
+    if (isResult && items.length > 1) {
       menuItems.push(
         {
           id: "next-card",
@@ -140,7 +140,7 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
         },
       );
     }
-    if (!isResultOrFailure && items.length > 1 && canSnoozeCard) {
+    if (!isResult && items.length > 1 && canSnoozeCard) {
       menuItems.push({
         id: "snooze-card",
         title: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
