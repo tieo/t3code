@@ -883,8 +883,36 @@ const DETACHED_ENV_NAMES = [
   "REMOTE_RUN_PRIORITY",
 ];
 
+// True once the unit has begun publishing: from the first public release
+// operation on, an abandoned launcher must let the unit finish instead of
+// stopping it between uploads.
+function publicationBegun(logText) {
+  const markers = [
+    "with gh release create",
+    "Reusing published",
+    "Publishing Android assets",
+    "Publishing SHA256SUMS",
+  ];
+  return markers.some((marker) => String(logText ?? "").includes(marker));
+}
+
+// Pending lane ticket ids of one revision, for withdrawal when a release
+// is abandoned before publication.
+function pendingForkLaneIds(jobs, rev7) {
+  if (!Array.isArray(jobs) || typeof rev7 !== "string") return [];
+  const label = new RegExp(
+    `^fork-(?:checks|archive|browser|android|validation)-${rev7}$`,
+  );
+  return jobs
+    .filter((job) => job?.state === "pending" && label.test(job.label ?? ""))
+    .map((job) => job.id)
+    .filter((id) => typeof id === "string" && /^[a-z0-9]+$/.test(id));
+}
+
 module.exports = {
   DETACHED_ENV_NAMES,
+  publicationBegun,
+  pendingForkLaneIds,
   parseMigrationEntries,
   parseLaneProbe,
   laneEligibleHosts,

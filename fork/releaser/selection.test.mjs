@@ -965,6 +965,24 @@ test("lane actual host parses the last remote-run placement", () => {
   NodeAssert.equal(selection.laneActualHost("no placement\n", "worker-c"), "worker-c");
 });
 
+test("publicationBegun marks the first public release operation", () => {
+  NodeAssert.equal(selection.publicationBegun("building lanes"), false);
+  NodeAssert.equal(selection.publicationBegun("Publishing fork-x with gh release create"), true);
+  NodeAssert.equal(selection.publicationBegun("Reusing published fork-x: target matches"), true);
+  NodeAssert.equal(selection.publicationBegun("Publishing Android assets for fork-x"), true);
+});
+
+test("pendingForkLaneIds selects only pending lanes of the revision", () => {
+  const jobs = [
+    { state: "pending", label: "fork-archive-abc1234", id: "lane1" },
+    { state: "running", label: "fork-archive-abc1234", id: "lane2" },
+    { state: "pending", label: "fork-android-def5678", id: "lane3" },
+    { state: "pending", label: "other-work", id: "lane4" },
+  ];
+  NodeAssert.deepEqual(selection.pendingForkLaneIds(jobs, "abc1234"), ["lane1"]);
+  NodeAssert.deepEqual(selection.pendingForkLaneIds(undefined, "abc1234"), []);
+});
+
 test("detached release unit inherits the peer and priority env", () => {
   NodeAssert.ok(selection.DETACHED_ENV_NAMES.includes("T3_RELEASE_PEER_HOSTS"));
   NodeAssert.ok(selection.DETACHED_ENV_NAMES.includes("REMOTE_RUN_PRIORITY"));
