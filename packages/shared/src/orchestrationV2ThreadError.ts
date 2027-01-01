@@ -216,13 +216,16 @@ export function usageLimitRunPresentedAsLatest(
 ): OrchestrationV2Run | null {
   const blocked = usageLimitBlockedRun(runs, turnItems, sessionError);
   if (blocked === null) return null;
+  if (!runs.some((run) => run.ordinal > blocked.ordinal)) return null;
   const next = runs
     .filter(
       (run) =>
         run.ordinal > blocked.ordinal && !(run.status === "cancelled" && run.startedAt === null),
     )
     .sort((left, right) => left.ordinal - right.ordinal)[0];
-  if (next === undefined) return null;
+  // Only cancelled, never-started runs follow: an unsent resume the recovery pass cancelled
+  // does not erase the limit the thread is still blocked on.
+  if (next === undefined) return blocked;
   return next.providerInstanceId === blocked.providerInstanceId ? blocked : null;
 }
 
