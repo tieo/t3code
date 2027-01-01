@@ -2,12 +2,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /**
- * The 202/206 index predicate guards only the extracted output, so its build and
- * later inserts still evaluate json_extract over a malformed payload. Hosts whose
- * index was rebuilt with the outer payload guard then reject the inner-only
- * query predicate with "no query solution" under INDEXED BY. Recreate the index
- * with the outer guard so query and index predicates match on every host; hosts
- * that already recorded 206 keep its definition until this runs.
+ * Recreate the background-command index with the outer payload guard so the
+ * 202/206 inner-only predicate and the query predicate match on every host.
  */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
