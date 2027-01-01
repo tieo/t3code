@@ -1,4 +1,9 @@
-import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  ProjectId,
+  deriveThreadRunId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   foldSearchQuery,
   isMessageWordMatch,
@@ -217,6 +222,7 @@ export type PartitionableThread = Pick<
     "pendingRuntimeRequest" | "attention"
   > & {
     readonly createdBy?: EnvironmentThreadShell["source"]["createdBy"];
+    readonly forkedFrom?: EnvironmentThreadShell["source"]["forkedFrom"];
   };
 };
 
@@ -359,6 +365,16 @@ export function partitionThreadList<T extends PartitionableThread>(
       thread.latestUserMessageAt == null &&
       thread.latestUserAuthoredMessageAt == null &&
       (thread.source?.createdBy === "agent" || thread.source?.createdBy === "system");
+    const isInterruptedAgentLaunch =
+      thread.latestRun?.status === "interrupted" &&
+      thread.latestRun.startedAt === null &&
+      thread.source?.createdBy === "agent" &&
+      thread.latestUserAuthoredMessageAt === null &&
+      attention == null &&
+      thread.source.forkedFrom == null &&
+      thread.movedFrom == null &&
+      thread.runtime?.lastError == null &&
+      thread.latestRun.runId === deriveThreadRunId(thread.id, 1);
     const currentCompletedAttention =
       attention &&
       thread.latestRun?.status === "completed" &&
@@ -366,10 +382,11 @@ export function partitionThreadList<T extends PartitionableThread>(
         ? attention.kind
         : null;
     // Collapse rows that ask nothing of the user: maybe/unclassified completions,
-    // self-recovering limit/seat failures, cancelled runs, and idle empty agent/system threads.
+    // self-recovering limit/seat failures, cancelled runs, and agent launches interrupted before starting.
     // A later classification, request, or run moves the row back out on its own.
     const collapsesToMaybe =
       isIdleEmptyAgentThread ||
+      isInterruptedAgentLaunch ||
       currentCompletedAttention === "maybe" ||
       (thread.latestRun?.status === "completed" &&
         (attention == null ||

@@ -1,4 +1,9 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  deriveThreadRunId,
+} from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -129,6 +134,46 @@ describe("partitionThreadList", () => {
       "result",
       "running",
     ]);
+  });
+
+  it("folds interrupted initial agent launches while retaining started work and user attention", () => {
+    const interrupted = runShell("interrupted-launch", { status: "interrupted" });
+    const first = {
+      ...interrupted,
+      latestRun: {
+        ...interrupted.latestRun!,
+        startedAt: null,
+        runId: deriveThreadRunId(interrupted.id, 1),
+      },
+      latestUserAuthoredMessageAt: null,
+      source: { ...interrupted.source, createdBy: "agent" as const },
+    };
+    const started = { ...first, latestRun: { ...first.latestRun, startedAt: first.updatedAt } };
+    const continuation = {
+      ...first,
+      latestRun: { ...first.latestRun, runId: deriveThreadRunId(first.id, 2) },
+    };
+    const human = { ...first, latestUserAuthoredMessageAt: first.updatedAt };
+    const question = { ...first, hasPendingUserInput: true };
+    const pinned = { ...first, pinnedAt: first.updatedAt };
+    const result = {
+      ...first,
+      source: {
+        ...first.source,
+        attention: {
+          kind: "result" as const,
+          runId: first.latestRun.runId,
+          sourceRunId: first.latestRun.runId,
+        },
+      },
+    };
+    const now = first.updatedAt;
+
+    expect(partitionThreadList({ threads: [first], now }).maybeThreads).toEqual([first]);
+    for (const control of [started, continuation, human, question, result]) {
+      expect(partitionThreadList({ threads: [control], now }).activeThreads).toEqual([control]);
+    }
+    expect(partitionThreadList({ threads: [pinned], now }).pinnedThreads).toEqual([pinned]);
   });
 
   it("keeps routine completions searchable without placing them in Maybe", () => {
