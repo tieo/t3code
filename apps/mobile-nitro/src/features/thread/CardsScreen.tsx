@@ -233,52 +233,51 @@ export function CardsScreen() {
               </View>
             ) : null}
           </View>
-          <KeyboardInset key={card.key} layout={{ flex: 1 }}>
-            {card.kind === "question" && question ? (
-              <PendingUserInputCard
-                threadRef={card}
-                request={question}
-                canOperate={canOperate}
-                questionIndex={card.questionIndex}
-                onQuestion={(questionIndex) => {
-                  const target = items.find(
-                    (item) =>
-                      item.threadId === card.threadId &&
-                      item.environmentId === card.environmentId &&
-                      item.requestId === card.requestId &&
-                      item.kind === "question" &&
-                      item.questionIndex === questionIndex,
-                  );
-                  if (target) setKey(target.key);
-                }}
-              />
-            ) : (
-              <>
-                <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
-                  <ScrollViewContent layout={{ gap: 12 }}>
-                    {card.guest ? (
-                      <GuestMessageContent
-                        threadRef={card}
-                        guestName={card.guest.name ?? m(msg("Guest"))}
-                        message={card.guest.message}
-                      />
-                    ) : card.kind === "approval" && approval ? (
-                      <PendingApprovalCard
-                        threadRef={card}
-                        approval={approval}
-                        canOperate={canOperate}
-                      />
-                    ) : (
-                      <ResultMarkdown card={card} />
-                    )}
-                  </ScrollViewContent>
-                </ScrollView>
-                {!card.guest && !(card.kind === "approval" && approval) ? (
-                  <Composer threadRef={card} bottomInset={0} />
-                ) : null}
-              </>
-            )}
-          </KeyboardInset>
+          {card.kind === "question" && question ? (
+            <PendingUserInputCard
+              key={card.key}
+              threadRef={card}
+              request={question}
+              canOperate={canOperate}
+              questionIndex={card.questionIndex}
+              onQuestion={(questionIndex) => {
+                const target = items.find(
+                  (item) =>
+                    item.threadId === card.threadId &&
+                    item.environmentId === card.environmentId &&
+                    item.requestId === card.requestId &&
+                    item.kind === "question" &&
+                    item.questionIndex === questionIndex,
+                );
+                if (target) setKey(target.key);
+              }}
+            />
+          ) : (
+            <KeyboardInset key={card.key} layout={{ flex: 1 }}>
+              <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
+                <ScrollViewContent layout={{ gap: 12 }}>
+                  {card.guest ? (
+                    <GuestMessageContent
+                      threadRef={card}
+                      guestName={card.guest.name ?? m(msg("Guest"))}
+                      message={card.guest.message}
+                    />
+                  ) : card.kind === "approval" && approval ? (
+                    <PendingApprovalCard
+                      threadRef={card}
+                      approval={approval}
+                      canOperate={canOperate}
+                    />
+                  ) : (
+                    <ResultMarkdown card={card} />
+                  )}
+                </ScrollViewContent>
+              </ScrollView>
+              {!card.guest && !(card.kind === "approval" && approval) ? (
+                <Composer threadRef={card} bottomInset={0} />
+              ) : null}
+            </KeyboardInset>
+          )}
         </>
       ) : (
         <Text fontSize={16} color={theme.foreground}>
