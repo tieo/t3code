@@ -30,7 +30,6 @@ import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage
 import {
   getThemeDefinition,
   getThemePreviewSidebarArtwork,
-  resolveThemeHalf,
   subscribeToThemePreview,
   themeAllowsSidebarArtwork,
 } from "~/themePalette";
@@ -417,13 +416,12 @@ function resolveEnvironmentIdentificationMode(input: {
 export function useEnvironmentIdentificationMode(): EnvironmentIdentificationMode {
   const settingsHydrated = useClientSettingsHydrated();
   const mode = useClientSettings((settings) => settings.environmentIdentificationMode);
-  const { resolvedTheme, theme, themeHalves } = useTheme();
+  const { activeTheme } = useTheme();
   const previewSidebarArtwork = useSyncExternalStore(
     subscribeToThemePreview,
     getThemePreviewSidebarArtwork,
     () => null,
   );
-  const activeTheme = resolveThemeHalf(theme, themeHalves, resolvedTheme);
   const activeThemeDefinition = getThemeDefinition(activeTheme);
   return resolveEnvironmentIdentificationMode({
     mode,
