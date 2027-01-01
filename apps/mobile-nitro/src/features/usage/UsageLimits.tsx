@@ -1,10 +1,10 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { collectMobileHttpQuotaSources } from "@t3tools/client-runtime/usage-sources";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
@@ -472,7 +472,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
 });
 
 const QuotaSourceCard = memo(function QuotaSourceCard(props: {
-  readonly source: ReturnType<typeof collectHttpQuotaSources>[number];
+  readonly source: ReturnType<typeof collectMobileHttpQuotaSources>[number];
   readonly now: number;
 }) {
   const { source, now } = props;
@@ -630,7 +630,7 @@ export function useUsageLimitBlocks(props: {
     if (!enabled) return [];
     const selected = selectPresentations(presentations, selectedEnvironmentIds);
     const pools = collectLimitPools(collectLimitAccounts(selected), now);
-    const quotaSources = collectHttpQuotaSources(selected);
+    const quotaSources = collectMobileHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
     const blocks: { readonly key: string; readonly node: ReactNode; readonly signature: string }[] =
