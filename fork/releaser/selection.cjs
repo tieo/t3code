@@ -353,6 +353,17 @@ function checksMemAsk(
 }
 
 /**
+ * Checks worker memory in GiB: an explicit --check-mem wins, then an explicit --mem, else the
+ * computed checks ask the release printed. Validate-only used the plain 8 GiB default before,
+ * submitting workers under a printed 15 GiB ask whose proven peak was 11.83 GiB.
+ */
+function checksWorkerMem({ checkMem, mem, asksChecks }) {
+  if (checkMem !== undefined) return checkMem;
+  if (mem !== undefined) return mem;
+  return asksChecks;
+}
+
+/**
  * The largest memory ask in GiB a release step makes on a batch slice whose MemoryMax is
  * memoryMax bytes: a GiB below the slice, since work outside heavy-queue holds some of the slice
  * and an ask of the whole slice would wait for it to be empty.
@@ -810,6 +821,7 @@ module.exports = {
   selectSuites,
   stepMem,
   checksMemAsk,
+  checksWorkerMem,
   systemdJobsForUnits,
   systemdUnitFromCgroup,
   validationSuites,
