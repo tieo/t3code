@@ -1728,6 +1728,30 @@ describe("delegated limit recovery sweep", () => {
     );
   });
 
+  // state:svc.data=current,missing-field
+  it("keeps an exact unvoted system probe out of Maybe", () => {
+    const runId = RunId.make("run:health-probe");
+    const probe = {
+      runId,
+      human: false,
+      hasHumanParticipation: false,
+      text: "T3 PROBE OK",
+      hasOutput: false,
+    };
+    expect(decideThreadAttention(probe).kind).toBe("routine");
+    expect(decideThreadAttention({ ...probe, declaration: { runId, vote: "nothing" } }).kind).toBe(
+      "routine",
+    );
+    expect(decideThreadAttention({ ...probe, human: true }).kind).toBe("result");
+    expect(decideThreadAttention({ ...probe, hasHumanParticipation: true }).kind).toBe(
+      "unclassified",
+    );
+    expect(decideThreadAttention({ ...probe, hasOutput: true }).kind).toBe("unclassified");
+    expect(decideThreadAttention({ ...probe, text: "T3 PROBE OK. Inspect the result." }).kind).toBe(
+      "unclassified",
+    );
+  });
+
   // state:svc.scale=one,beyond-limit
   it("keeps automated nothing-vote receipt tails out of Maybe while genuine human results still card", () => {
     const runId = RunId.make("run-688");
