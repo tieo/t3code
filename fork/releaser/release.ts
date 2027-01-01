@@ -142,6 +142,7 @@ const {
   parseLaneProbe,
   laneEligibleHosts,
   laneSubmission,
+  laneQueueMinutes,
   laneActualHost,
   archiveCacheKeyParts,
   DETACHED_ENV_NAMES,
@@ -2666,8 +2667,13 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             // (defer other revs, cancel their pending jobs at admission).
             "--label",
             `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}-${sha.slice(0, 7)}`,
-            "--queue-minutes",
-            String(MAX_QUEUE_MINUTES),
+            // A caller queue bound pins the job and disables remote-run
+            // hopping, so movable lanes omit it (bounded hop wait instead);
+            // pinned lanes keep their own bound.
+            ...(() => {
+              const bound = laneQueueMinutes(submission, MAX_QUEUE_MINUTES);
+              return bound === null ? [] : ["--queue-minutes", String(bound)];
+            })(),
             ...(kind === "browser" ? ["--quiet"] : []),
             "--",
             ...(requiredImage !== undefined

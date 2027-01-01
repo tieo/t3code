@@ -930,6 +930,16 @@ function laneSubmission({ kind, preferredHost, eligibleHosts }) {
 }
 
 /**
+ * The --queue-minutes bound for a lane submission, or null for movable
+ * lanes. A caller queue bound disables remote-run host hopping entirely
+ * (it becomes the job's own pin), so movable lanes omit it and inherit
+ * remote-run's bounded hop wait instead; pinned lanes keep the bound.
+ */
+function laneQueueMinutes(submission, bound) {
+  return submission?.stay ? bound : null;
+}
+
+/**
  * The host a remote-run lane actually started on, from its placement line.
  * Falls back to the submitted host when no placement line was printed.
  */
@@ -1011,6 +1021,7 @@ module.exports = {
   parseLaneProbe,
   laneEligibleHosts,
   laneSubmission,
+  laneQueueMinutes,
   laneActualHost,
   archiveCacheKeyParts,
   migrationHistoryViolations,

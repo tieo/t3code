@@ -1415,6 +1415,22 @@ test("lane submission moves only checks/archive with at least two eligible hosts
     selection.laneSubmission({ kind: "checks", preferredHost: "worker-a", eligibleHosts: [] }),
     { host: "worker-a", stay: true },
   );
+  // Queue bound: movable lanes omit --queue-minutes so remote-run hopping
+  // engages (a caller bound pins the job); pinned lanes keep the bound as
+  // the named-host affinity control.
+  NodeAssert.equal(selection.laneQueueMinutes({ host: "worker-a", stay: false }, 90), null);
+  NodeAssert.equal(selection.laneQueueMinutes({ host: "worker-a", stay: true }, 90), 90);
+  NodeAssert.equal(
+    selection.laneQueueMinutes(
+      selection.laneSubmission({
+        kind: "browser",
+        preferredHost: "worker-a",
+        eligibleHosts: ["worker-a", "worker-b"],
+      }),
+      90,
+    ),
+    90,
+  );
 });
 
 test("lane actual host parses the last remote-run placement", () => {
