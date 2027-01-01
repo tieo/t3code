@@ -2115,7 +2115,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             : undefined;
           const startModel = yield* resolveModel(args.modelSelection);
           const permissionProfile = musePermissionProfile(args.runtimePolicy.runtimeMode);
-          if (requestedId) yield* reportStartupPhase("resume");
+          yield* reportStartupPhase(requestedId ? "resume" : "start");
           const result = yield* request(
             requestedId ? "session/resume" : "session/start",
             requestedId
