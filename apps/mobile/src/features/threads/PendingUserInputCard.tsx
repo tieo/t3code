@@ -364,6 +364,15 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           </Text>
         ) : null}
         {renderPrompt(currentQuestion)}
+      </ScrollView>
+      <ScrollView
+        key={currentQuestion.id}
+        bounces={false}
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+        style={{ flexGrow: 0, flexShrink: 1, maxHeight: "45%" }}
+      >
         <View className="gap-2 rounded-xl bg-card-alt p-2">{renderChoices(currentQuestion)}</View>
       </ScrollView>
       <View className="flex-row items-center gap-3">
