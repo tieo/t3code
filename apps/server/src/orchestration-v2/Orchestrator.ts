@@ -7115,14 +7115,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
-  // Cancelling a run ends its turn without a provider terminal event on some paths
-  // (adapter finish), so the ingestor's dismiss-on-ended-turn never runs and the run's
-  // live question cards stay pending until the provider session eventually closes.
-  // Release run-owned live requests here, at the run transition that obsoletes them.
-  // Message-capable requests are durable decisions answered by a later message, and a
-  // request whose provider turn already ended was either dismissed by the ingestor or
-  // deliberately retained by the provider; both stay untouched, as do requests owned
-  // by other runs.
+  // Some cancellations never emit a provider terminal event. Release their live requests here.
+  // Preserve durable decisions, requests from ended provider turns, and requests owned by other runs.
   const releaseRunOwnedRuntimeRequests = Effect.fn("Orchestrator.releaseRunOwnedRuntimeRequests")(
     function* (threadId: ThreadId, run: OrchestrationV2Run) {
       if (run.status !== "cancelled" && run.status !== "interrupted") return;
@@ -7131,9 +7125,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["runtimeRequests"],
         { runtimeRequestStatuses: ["pending"] },
       );
-      const live = runtimeRequests.filter(
-        (request) => request.responseCapability.type === "live",
-      );
+      const live = runtimeRequests.filter((request) => request.responseCapability.type === "live");
       if (live.length === 0) return;
       const { nodes, turnItems, providerTurns } = yield* projectionStore.getThreadRecords(
         threadId,
