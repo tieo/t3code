@@ -82,6 +82,33 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  // state:svc.host=same-host,other-host
+  it.effect("continues a database recorded by the deployed 204-206 line", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 203 });
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name) VALUES
+          (204, 'ScheduledTaskFixedModelSelection'),
+          (205, 'RunCompletionRangeIndex'),
+          (206, 'GuardBackgroundCommandIndexPayload')
+      `;
+      yield* runMigrations();
+      const rows = yield* history;
+      assert.deepStrictEqual(
+        rows.filter(([id]) => id >= 204),
+        [
+          [204, "ScheduledTaskFixedModelSelection"],
+          [205, "RunCompletionRangeIndex"],
+          [206, "GuardBackgroundCommandIndexPayload"],
+          [207, "SharedSessionSubagentIndexes"],
+          [208, "LaunchNotices"],
+          [209, "SubagentThreadIndex"],
+        ],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("upgrades a database at exactly 54, then rechecks it without a write lock", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
