@@ -15,13 +15,17 @@ export interface OfflineQueuedComposerSend {
   readonly prompt: string;
   readonly dispatchMode: ComposerDispatchMode;
   readonly submissionIntent: ComposerSubmissionIntent;
-  /** Held copy in another environment's backup inbox; cancelled when this send lands or cancels. */
-  readonly heldBackup?: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly messageId: MessageId;
-    readonly destination: string;
-  };
+  /** Confirmed held copy, used for the composer status. */
+  readonly heldBackup?: OfflineBackupSend;
+  /** A dropped acknowledgement can leave a held copy to reconcile with the same receipt. */
+  readonly backupAttempt?: OfflineBackupSend;
+}
+
+interface OfflineBackupSend {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly destination: string;
 }
 
 const useOfflineQueuedSendStore = create<{

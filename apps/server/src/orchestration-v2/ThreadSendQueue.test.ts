@@ -1,12 +1,24 @@
+import { backupDeliveryCommandId, encodeBackupMail } from "@t3tools/shared/backupMail";
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BackupMail from "../peer/BackupMail.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import {
+  descriptorOf,
+  layerLinkingEnvironment,
+  linkTo,
+  servePeer,
+} from "../peer/PeerLinks.testkit.ts";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -21,6 +33,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -37,6 +50,10 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("Runs here never reach a provider"),
 } as ProviderAdapter.ProviderAdapter["Service"];
+const configuredInbox = {
+  environmentId: EnvironmentId.make("backup-host"),
+  threadId: ThreadId.make("thread:send-queue:configured-backup-inbox"),
+};
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = ThreadManagementService.layer.pipe(
   Layer.provideMerge(
@@ -51,7 +68,11 @@ const layerTest = ThreadManagementService.layer.pipe(
       ProviderReplayHarness.layerWithRegistry(
         { name: "thread-send-queue" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: false,
+          settings: { messageBackupInboxes: [configuredInbox] },
+        },
       ),
     ),
   ),
@@ -444,6 +465,18 @@ it.effect(
       assert.equal(afterSweep.runs[0]?.status, "queued");
       assert.equal(afterSweep.runs[0]?.queueHoldReason, "backup");
 
+      const archive = (attempt: string) =>
+        orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`archive:${threadId}:${attempt}`),
+          threadId,
+        });
+      const heldRefusal = yield* Effect.flip(archive("held"));
+      assert.include(String(heldRefusal.cause), "outstanding backup messages");
+      const afterRefusal = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(afterRefusal.thread.archivedAt);
+      assert.equal(afterRefusal.runs[0]?.status, "queued");
+
       // Forwarding to the intended thread cancels the held copy cleanly.
       yield* orchestrator.dispatch({
         type: "queued-run.cancel",
@@ -453,5 +486,107 @@ it.effect(
       });
       const afterCancel = yield* orchestrator.getThreadProjection(threadId);
       assert.isEmpty(afterCancel.runs.filter((run) => run.status === "queued"));
+      yield* createThread(configuredInbox.threadId);
+      const configuredRefusal = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive:configured-backup-inbox"),
+          threadId: configuredInbox.threadId,
+        }),
+      );
+      assert.include(String(configuredRefusal.cause), "configured backup inbox");
+      assert.isNull(
+        (yield* orchestrator.getThreadProjection(configuredInbox.threadId)).thread.archivedAt,
+      );
+      yield* archive("ordinary");
+      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a returning composer and backup peer share exactly one destination receipt", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = yield* busyThread("backup-delivery");
+    const ref = { threadId, environmentId: EnvironmentId.make("destination") };
+    const messageId = MessageId.make("1b03c301-bc89-4162-a506-794d7359d215");
+    const prompt = "Keep the exact text.\n\nEven across paragraphs.";
+    const recipient = descriptorOf(ref.environmentId, "Recipient");
+    const sender = descriptorOf("sending-backup", "Backup");
+    const inboxThreadId = ThreadId.make("fixture:inbox");
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const allowInbox = yield* Ref.make(false);
+    const peerSettings = Layer.effect(
+      ServerSettings.ServerSettingsService,
+      Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        return {
+          ...settings,
+          getSettings: Effect.gen(function* () {
+            const current = yield* settings.getSettings;
+            return (yield* Ref.get(allowInbox))
+              ? {
+                  ...current,
+                  messageBackupInboxes: [
+                    { environmentId: sender.environmentId, threadId: inboxThreadId },
+                  ],
+                }
+              : current;
+          }),
+        };
+      }),
+    );
+    const peer = yield* servePeer(
+      recipient,
+      Layer.empty,
+      BackupMail.routeLayer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
+            peerSettings,
+          ),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const links = yield* PeerLinks.PeerLinks;
+      yield* linkTo(links, peer, "full-access");
+      const target = yield* links.resolve(ref.environmentId);
+      const envelope = encodeBackupMail(ref, prompt, "queue");
+      const send = BackupMail.sendBackupMail(target, { inboxThreadId, messageId, envelope });
+
+      assert.equal((yield* send).status, 403);
+      yield* Ref.set(allowInbox, true);
+      // The backup server delivers without the composer. Retrying simulates a lost receipt.
+      const first = yield* send;
+      assert.equal(first.status, 204, yield* first.text);
+      const [retried, composer] = yield* Effect.all(
+        [
+          send,
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: backupDeliveryCommandId(ref, messageId),
+            threadId,
+            messageId,
+            text: prompt,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "queue_after_active" },
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.equal(retried.status, 204);
+      assert.isTrue(composer.replayed === true);
+    }).pipe(Effect.provide(Layer.merge(layerLinkingEnvironment(sender), FetchHttpClient.layer)));
+    const { runs, messages } = yield* orchestrator.getThreadProjection(threadId);
+    assert.lengthOf(
+      runs.filter((run) => run.userMessageId === messageId),
+      1,
+    );
+    const received = messages.filter((message) => message.id === messageId);
+    assert.lengthOf(received, 1);
+    assert.equal(received[0]?.text, prompt);
+    assert.equal(received[0]?.createdBy, "user");
+  }).pipe(Effect.provide(Layer.merge(layerTest, NodeHttpServer.layerTest))),
 );

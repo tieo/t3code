@@ -1,3 +1,4 @@
+import { backupDeliveryCommandId } from "@t3tools/shared/backupMail";
 import { getProviderSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
@@ -27,7 +28,7 @@ import {
 } from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
@@ -162,6 +163,7 @@ import {
   enqueueOfflineComposerSend,
   getOfflineQueuedComposerSend,
   takeOfflineComposerSend,
+  type OfflineQueuedComposerSend,
 } from "./offlineQueuedSend";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import {
@@ -644,9 +646,18 @@ export function useComposerSend(input: ComposerSendInput) {
       !detachedOverride &&
       !queuedRunEdit.isEditing &&
       !sendCtx?.answeringPendingUserInput;
+    const targetKey = composerTargetKey(composerDraftTarget);
+    const previous = canQueueOffline ? getOfflineQueuedComposerSend(targetKey) : null;
+    const previousHeld = previous?.heldBackup ?? previous?.backupAttempt;
+    let backupAttempt: OfflineQueuedComposerSend["backupAttempt"];
+    if (
+      previousHeld &&
+      previous?.prompt === promptAtSend &&
+      previous?.dispatchMode === dispatchMode &&
+      !draftHasNonPromptContent(composerDraftTarget)
+    )
+      return;
     if (canQueueOffline && (activeEnvironmentUnavailable || threadNeedsBackup(activeThread))) {
-      const targetKey = composerTargetKey(composerDraftTarget);
-      const previousHeld = getOfflineQueuedComposerSend(targetKey)?.heldBackup;
       const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
       const source = presentations.get(environmentId);
       const backup =
@@ -659,6 +670,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? backupComposerMessage({
               source: scopeThreadRef(environmentId, activeThread.id),
               text: promptAtSend,
+              mode: dispatchMode,
               inboxes: resolveDeclaredBackupInboxes(
                 source?.serverConfig?.settings.messageBackupInboxes,
                 Array.from(
@@ -670,7 +682,8 @@ export function useComposerSend(input: ComposerSendInput) {
                 const target = presentations.get(ref.environmentId);
                 if (
                   target?.connection.phase !== "connected" ||
-                  !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+                  !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope) ||
+                  !readEnvironmentScope(ref.environmentId, AuthSettingsWriteScope)
                 )
                   return null;
                 return {
@@ -683,6 +696,13 @@ export function useComposerSend(input: ComposerSendInput) {
           : null;
       if (backup) {
         const heldMessageId = newMessageId();
+        backupAttempt = {
+          environmentId: backup.ref.environmentId,
+          threadId: backup.ref.threadId,
+          messageId: heldMessageId,
+          destination: backup.destination,
+        };
+        sendInFlightRef.current = true;
         const result = await startThreadTurn({
           environmentId: backup.ref.environmentId,
           input: {
@@ -697,6 +717,8 @@ export function useComposerSend(input: ComposerSendInput) {
             interactionMode: backup.shell.interactionMode,
             dispatchMode: "hold_backup",
           },
+        }).finally(() => {
+          sendInFlightRef.current = false;
         });
         if (result._tag !== "Failure") {
           if (previousHeld) {
@@ -711,12 +733,7 @@ export function useComposerSend(input: ComposerSendInput) {
             prompt: promptAtSend,
             dispatchMode,
             submissionIntent,
-            heldBackup: {
-              environmentId: backup.ref.environmentId,
-              threadId: backup.ref.threadId,
-              messageId: heldMessageId,
-              destination: backup.destination,
-            },
+            heldBackup: backupAttempt,
           });
           toastManager.add({
             ...stackedThreadToast({
@@ -731,6 +748,14 @@ export function useComposerSend(input: ComposerSendInput) {
           return;
         }
         if (!activeEnvironmentUnavailable) {
+          enqueueOfflineComposerSend({
+            targetKey,
+            environmentId,
+            prompt: promptAtSend,
+            dispatchMode,
+            submissionIntent,
+            backupAttempt,
+          });
           setThreadError(
             activeThread.id,
             thrownErrorMessage(squashAtomCommandFailure(result), m) ??
@@ -748,6 +773,7 @@ export function useComposerSend(input: ComposerSendInput) {
           prompt: promptAtSend,
           dispatchMode,
           submissionIntent,
+          ...(backupAttempt === undefined ? {} : { backupAttempt }),
         });
         toastManager.add({
           ...stackedThreadToast({
@@ -2291,30 +2317,68 @@ export function useComposerSend(input: ComposerSendInput) {
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
   const captureDetachedSend = useStableCallback(() => onSend);
+  const clearDeliveredBackupDraft = useStableCallback((prompt: string) => {
+    if (useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt !== prompt)
+      return;
+    setComposerDraftPrompt(composerDraftTarget, "");
+    writeToEditor("");
+  });
   const offlineQueuedSendTargetKey = composerTargetKey(composerDraftTarget);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flush the offline send when the connection and provider are ready again
   useEffect(() => {
     if (activeEnvironmentUnavailable) return;
-    if (threadNeedsBackup(activeThread)) return;
+    if (
+      threadNeedsBackup(activeThread) ||
+      activeThread?.hasPendingApprovals ||
+      activeThread?.hasPendingUserInput
+    )
+      return;
     if (phase === "disconnected" || phase === "connecting") return;
     const queued = getOfflineQueuedComposerSend(offlineQueuedSendTargetKey);
     if (!queued || queued.environmentId !== environmentId) return;
+    const held = queued.heldBackup ?? queued.backupAttempt;
+    if (held && !activeThread) return;
     if (threadDetailLoading || isSendBusy || sendInFlightRef.current) return;
     if (composerRef.current?.getSendContext()?.providerAvailable === false) return;
+    if (held && activeThread) {
+      // Retry the backup intent with its original key and text even if its acknowledgement was lost.
+      const ref = scopeThreadRef(environmentId, activeThread.id);
+      sendInFlightRef.current = true;
+      void startThreadTurn({
+        environmentId,
+        input: {
+          commandId: backupDeliveryCommandId(ref, held.messageId),
+          threadId: ref.threadId,
+          message: {
+            messageId: held.messageId,
+            role: "user",
+            text: queued.prompt,
+            attachments: [],
+          },
+          runtimeMode: activeThread.runtimeMode,
+          interactionMode: activeThread.interactionMode,
+          dispatchMode: queued.dispatchMode,
+        },
+      })
+        .then((result) => {
+          if (result._tag === "Failure") return;
+          void cancelQueuedMessage({
+            environmentId: held.environmentId,
+            input: { threadId: held.threadId, messageId: held.messageId },
+          });
+          if (takeOfflineComposerSend(offlineQueuedSendTargetKey, queued))
+            clearDeliveredBackupDraft(queued.prompt);
+        })
+        .finally(() => {
+          sendInFlightRef.current = false;
+        });
+      return;
+    }
     const taken = takeOfflineComposerSend(offlineQueuedSendTargetKey, queued);
     if (!taken) return;
-    const cancelHeld = () => {
-      const held = taken.heldBackup;
-      if (!held) return;
-      void cancelQueuedMessage({
-        environmentId: held.environmentId,
-        input: { threadId: held.threadId, messageId: held.messageId },
-      });
-    };
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     if (currentPrompt !== taken.prompt) {
-      cancelHeld();
       toastManager.add({
         ...stackedThreadToast({
           type: "info",
@@ -2325,17 +2389,12 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    void Promise.resolve(
-      sendWithEnvironmentRefreshLatest(undefined, taken.dispatchMode, taken.submissionIntent),
-    ).then(() => {
-      if (getOfflineQueuedComposerSend(offlineQueuedSendTargetKey) === null) {
-        cancelHeld();
-      }
-    });
+    void sendWithEnvironmentRefreshLatest(undefined, taken.dispatchMode, taken.submissionIntent);
   }, [
     activeEnvironmentUnavailable,
     activeThread,
     cancelQueuedMessage,
+    clearDeliveredBackupDraft,
     composerDraftTarget,
     composerRef,
     environmentId,
@@ -2345,6 +2404,7 @@ export function useComposerSend(input: ComposerSendInput) {
     phase,
     sendInFlightRef,
     sendWithEnvironmentRefreshLatest,
+    startThreadTurn,
     threadDetailLoading,
   ]);
   return { onSend: onSendWithRouting, captureDetachedSend };

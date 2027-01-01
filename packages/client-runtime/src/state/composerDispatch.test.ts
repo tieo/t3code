@@ -1,3 +1,4 @@
+import { decodeBackupMail } from "@t3tools/shared/backupMail";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
@@ -157,12 +158,18 @@ it("picks only a reciprocal, unarchived, idle backup on another environment and 
 
   const picked = backupComposerMessage({
     source,
+    mode: "auto",
     text: "please fix this",
     inboxes: resolved,
     read: read(true),
     now: Date.parse("2026-12-27T00:03:00.000Z"),
   });
   expect(picked?.ref).toEqual(backupRef);
+  expect(decodeBackupMail(picked?.text ?? "")).toEqual({
+    ref: source,
+    mode: "auto",
+    prompt: "please fix this",
+  });
   expect(picked?.text).toContain("Held mail for the linked thread");
   expect(picked?.text).toContain("Do not answer it.");
   expect(picked?.text).toContain("please fix this");
@@ -170,6 +177,7 @@ it("picks only a reciprocal, unarchived, idle backup on another environment and 
   expect(
     backupComposerMessage({
       source,
+      mode: "auto",
       text: "please fix this",
       inboxes: [backupRef],
       read: read(true, { archivedAt: "2026-12-27T00:00:00.000Z" }),
@@ -178,6 +186,7 @@ it("picks only a reciprocal, unarchived, idle backup on another environment and 
   expect(
     backupComposerMessage({
       source,
+      mode: "auto",
       text: "please fix this",
       inboxes: [backupRef],
       read: read(false),
@@ -186,12 +195,19 @@ it("picks only a reciprocal, unarchived, idle backup on another environment and 
   expect(
     backupComposerMessage({
       source,
+      mode: "auto",
       text: "please fix this",
       inboxes: [{ ...backupRef, environmentId: source.environmentId }],
       read: read(true),
     }),
   ).toBeNull();
   expect(
-    backupComposerMessage({ source, text: "/compact", inboxes: [backupRef], read: read(true) }),
+    backupComposerMessage({
+      source,
+      mode: "auto",
+      text: "/compact",
+      inboxes: [backupRef],
+      read: read(true),
+    }),
   ).toBeNull();
 });

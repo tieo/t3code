@@ -27,6 +27,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  type CommandId,
   type EnvironmentId,
   type ProjectId,
   type ThreadId,
@@ -409,6 +410,7 @@ export function sendMessage(
     readonly text: string;
     /** The id the caller follows the message by, when it has to find the run it starts. */
     readonly messageId?: MessageId;
+    readonly commandId?: CommandId;
     /** Uploaded attachment references, in composer order. */
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     /** Records the text's context chips name, such as review comments. */
@@ -479,6 +481,7 @@ export function sendMessage(
       environmentId: input.environmentId,
       input: {
         threadId: input.threadId,
+        ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
         message: {
           messageId: input.messageId ?? MessageId.make(randomUUID()),
           role: "user",

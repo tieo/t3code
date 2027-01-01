@@ -3202,7 +3202,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   const offlineQueuedSend = useOfflineQueuedComposerSend(composerDraftTargetKey);
   const cancelOfflineQueuedSendStable = useStableCallback(() => {
-    const held = getOfflineQueuedComposerSend(composerDraftTargetKey)?.heldBackup;
+    const queued = getOfflineQueuedComposerSend(composerDraftTargetKey);
+    const held = queued?.heldBackup ?? queued?.backupAttempt;
     cancelOfflineComposerSend(composerDraftTargetKey);
     if (held) {
       void runAtomCommand(

@@ -1,3 +1,4 @@
+import { decodeBackupMail } from "@t3tools/shared/backupMail";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
@@ -341,6 +342,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { draftModelPickMatchesThread, modelSelectionCommandType } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -2735,6 +2737,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const environmentIdentity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
   const seatUsage = yield* SeatUsageReadings.SeatUsageReadings;
   const runtimePolicy = yield* RuntimePolicyV2;
   // Dispatch records the checkpoint root. ProviderTurnStartService discovers the live folders after commit.
@@ -8483,6 +8486,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           )
         : undefined;
+    if (archive) {
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const localEnvironmentId = yield* Option.match(environmentIdentity, {
+        onNone: () => Effect.undefined,
+        onSome: (identity) => identity.getEnvironmentId,
+      });
+      const configured = settings.messageBackupInboxes?.some(
+        (ref) =>
+          ref.threadId === command.threadId &&
+          (localEnvironmentId === undefined || ref.environmentId === localEnvironmentId),
+      );
+      const blocker = configured
+        ? "This thread is a configured backup inbox."
+        : archive.runs.some((run) => run.status === "queued" && run.queueHoldReason === "backup")
+          ? "This thread has outstanding backup messages."
+          : null;
+      if (blocker !== null) {
+        if (origin === "side-chat") return;
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: blocker,
+        });
+      }
+    }
     if (archive && hasRunningDelegatedTasks(archive.subagents)) {
       if (origin === "side-chat") return;
       return yield* new OrchestratorDispatchError({
@@ -19231,6 +19259,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Queued run ${queuedRun.id} has no user message.`,
+      });
+    }
+    if (
+      queuedRun.queueHoldReason === "backup" &&
+      (decodeBackupMail(queuedMessage.text) !== null || decodeBackupMail(command.text) !== null)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Cancel the held backup message and send a replacement to change it.",
       });
     }
     if (
