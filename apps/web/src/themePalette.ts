@@ -46,6 +46,7 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   OCEAN_THEME,
+  T3_CODE_DARK_THEME_COLORS,
   T3_CHAT_THEME,
   RESERVED_THEME_IDS,
   APP_THEME_VARIABLES,
@@ -544,7 +545,22 @@ function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void
 
 const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
 
+export const OLED_THEME: ThemeDefinition = {
+  id: "__oled",
+  label: "OLED",
+  appearance: "dark",
+  colors: {
+    ...T3_CODE_DARK_THEME_COLORS,
+    canvas: "#000000",
+    chrome: "#000000",
+    toolbar: "#000000",
+    sidebarControlSurface: "#000000",
+    terminalBackground: "#000000",
+  },
+};
+
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
+  if (theme === OLED_THEME.id) return OLED_THEME;
   const themeId = themeIdFromPreference(theme);
   return (
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
