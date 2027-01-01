@@ -1456,8 +1456,15 @@ const FAILURE_CONTINUE_EXHAUSTED_NOTICE = {
   message: `The provider failed again after ${FAILURE_RETRY_DELAYS_MINUTES.length} retries, so this thread waits for your next message.`,
 } as const;
 /** Failures a thread can continue from on its own; usage limits have their own recovery. */
-function failureContinuationEligible(failureClass: string | undefined): boolean {
-  return failureClass === "transport_error" || failureClass === "provider_error";
+function failureContinuationEligible(
+  failure: { readonly class?: string; readonly retryable?: boolean | null } | null | undefined,
+): boolean {
+  // A terminal failure (retryable false, e.g. a rejected ACP model selection) keeps its
+  // refusal as its one answer; an eligible class alone must not continue it.
+  return (
+    failure?.retryable !== false &&
+    (failure?.class === "transport_error" || failure?.class === "provider_error")
+  );
 }
 
 /** Runs that failed at one provider in a row, newest first, counting the one just ended. */
@@ -3802,8 +3809,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.worktreePath === null
       )
         return;
-      if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems)?.class))
+      if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems)))
         return;
+      // Background work the failed turn left running already wakes this thread (and Stop
+      // can end it); a continuation would race that work.
+      if (pendingBackgroundTurnItems({ turnItems }).length > 0) return;
       if (yield* projectionStore.hasRunInterruptRequest(threadId, failedRun.id)) return;
       if (Option.isSome(yield* effectOutbox.get(`effect:queue.failure-continue:${failedRun.id}`)))
         return;
@@ -6392,8 +6402,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     if (latestExecutedRun(runs)?.id !== failedRun.id) return;
-    if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems)?.class))
+    if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems)))
       return;
+    // Background work the failed turn left running already wakes this thread (and Stop
+    // can end it); a continuation would race that work.
+    if (pendingBackgroundTurnItems({ turnItems }).length > 0) return;
     if (yield* projectionStore.hasRunInterruptRequest(threadId, failedRunId)) return;
     if (runtimeRequests.some((request) => request.status === "pending")) return;
     yield* dispatchWithReceipt({
@@ -12268,7 +12281,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !serverFailedTurnRecovery &&
           !(
             source.status === "failed" &&
-            failureContinuationEligible(failure?.class) &&
+            failureContinuationEligible(failure) &&
             command.createdBy === "agent" &&
             command.creationSource === "server"
           )) ||
