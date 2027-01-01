@@ -2604,17 +2604,62 @@ const make = Effect.gen(function* () {
   // Only ready queues need a nudge. Promotion uses the same outbox as an immediate
   // turn and rechecks holds and active work under the thread command lock.
   let balancing = false;
+
+  /**
+   * A ready human head must not wait out an automatic turn-end check: the
+   * check is advisory (it re-pushes after the human turn), so it yields via
+   * the durable interrupt path. Human-started runs and required wakes
+   * (delegated completions, not turn-end-check pushes) never yield.
+   */
+  const preemptAutomaticCheckForHumanHead = Effect.fn("ThreadHandoff.humanPriority")(function* (
+    threadId: ThreadId,
+  ) {
+    const records = yield* threads
+      .getThreadRecords(threadId, ["runs", "messages"])
+      .pipe(Effect.orElseSucceed(() => null));
+    if (records === null) return;
+    const active = records.runs.find(
+      (run) =>
+        run.userMessageId?.startsWith("message:turn-end-check:") === true &&
+        ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
+    );
+    if (active === undefined) return;
+    const byId = new Map(records.messages.map((message) => [message.id, message] as const));
+    const head = records.runs
+      .filter((run) => run.status === "queued" && run.queueHoldReason === undefined)
+      .sort((a, b) => a.ordinal - b.ordinal)[0];
+    if (head === undefined || byId.get(head.userMessageId ?? "")?.createdBy !== "user") return;
+    yield* threads
+      .dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(`command:system:human-priority:${active.id}`),
+        threadId,
+        runId: active.id,
+        reason: "Human turn waiting; automatic check yields.",
+      })
+      .pipe(Effect.ignoreCause({ log: true }));
+  });
+
   const balance = Effect.fn("ThreadHandoff.balance")(function* () {
     // Promotion is not a handoff: queued runs must be nudged toward a start
     // whatever the auto-accept setting says, or they strand until an
     // unrelated settle event and newer messages overtake them.
     if (balancing) return;
     balancing = true;
-    yield* projections.getRecoveryThreadIds("queued-runs").pipe(
+    yield* Effect.all([
+      projections.getRecoveryThreadIds("queued-runs"),
+      // Runtime includes threads with an active run, which queued-runs
+      // excludes; the human-priority check below classifies precisely.
+      projections.getRecoveryThreadIds("runtime"),
+    ]).pipe(
+      Effect.map(([queued, runtime]) => [...new Set([...queued, ...runtime])]),
       Effect.flatMap((ids) =>
         Effect.forEach(
           ids,
-          (id) => threads.startQueuedRuns(id).pipe(Effect.ignoreCause({ log: true })),
+          (id) =>
+            preemptAutomaticCheckForHumanHead(id).pipe(
+              Effect.andThen(threads.startQueuedRuns(id).pipe(Effect.ignoreCause({ log: true }))),
+            ),
           // Keep background balance below the SQLite reader pool size (4) so interactive thread opens do not starve.
           { concurrency: 2, discard: true },
         ),
