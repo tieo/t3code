@@ -791,8 +791,85 @@ function migrationHistoryViolations(previousEntries, candidateEntries) {
   return violations;
 }
 
+// Probe lines: NODE_MAJOR=<int|none>, PODMAN=<path|none>, EVIDENCE=<yes|no>.
+// A host may take a movable lane (checks/archive) only when Node >= 24, a
+// podman binary, and the evidence file all hold; browser/Android never move.
+function parseLaneProbe(output) {
+  const fields = {};
+  for (const line of String(output).split("\n")) {
+    const match = /^([A-Z_]+)=(.*)$/.exec(line.trim());
+    if (match !== null) fields[match[1]] = match[2].trim();
+  }
+  const major = Number.parseInt(fields.NODE_MAJOR ?? "", 10);
+  return {
+    node24: Number.isFinite(major) && major >= 24,
+    podman: typeof fields.PODMAN === "string" && fields.PODMAN !== "" && fields.PODMAN !== "none",
+    evidence: fields.EVIDENCE === "yes",
+  };
+}
+
+function laneEligibleHosts(probes) {
+  return probes
+    .filter((probe) => probe.node24 && probe.podman && probe.evidence)
+    .map((probe) => probe.host);
+}
+
+/**
+ * Decide a lane submission. Checks and archive lanes may move to an eligible
+ * peer when remote-run has not started them on the preferred host; every
+ * other lane stays pinned. With fewer than two eligible hosts the lane pins
+ * to the submitted host exactly as before.
+ */
+function laneSubmission({ kind, preferredHost, eligibleHosts }) {
+  const movable = kind === "checks" || kind === "archive";
+  const host = eligibleHosts.includes(preferredHost)
+    ? preferredHost
+    : (eligibleHosts[0] ?? preferredHost);
+  const stay = !movable || eligibleHosts.length < 2;
+  return { host, stay };
+}
+
+/**
+ * The host a remote-run lane actually started on, from its placement line.
+ * Falls back to the submitted host when no placement line was printed.
+ */
+function laneActualHost(output, fallback) {
+  let actual = fallback;
+  for (const match of String(output).matchAll(/remote-run: on (\S+) in /g)) {
+    actual = match[1];
+  }
+  return actual;
+}
+
+/**
+ * Cache identity of a built CLI archive: the candidate tree, its lockfile
+ * blob and the release version. Identical inputs rebuild byte-identical
+ * staged content; the cached tarball is still verified against its own
+ * SHA256SUMS and smoke-tested after download on a cache hit.
+ */
+function archiveCacheKeyParts({ tree, lockfile, version }) {
+  for (const [name, value] of [
+    ["tree", tree],
+    ["lockfile", lockfile],
+    ["version", version],
+  ]) {
+    if (typeof value !== "string" || value === "") {
+      throw new Error(`archive cache key part ${name} is missing`);
+    }
+  }
+  if (!/^[a-f0-9]{40}$/.test(tree) || !/^[a-f0-9]{40}$/.test(lockfile)) {
+    throw new Error("archive cache key parts tree and lockfile must be git blob hashes");
+  }
+  return ["cli-archive-v1", tree, lockfile, version].join("\n");
+}
+
 module.exports = {
   parseMigrationEntries,
+  parseLaneProbe,
+  laneEligibleHosts,
+  laneSubmission,
+  laneActualHost,
+  archiveCacheKeyParts,
   migrationHistoryViolations,
   pairIpv6FailureIndexes,
   REQUIRED_RELEASER_REV,

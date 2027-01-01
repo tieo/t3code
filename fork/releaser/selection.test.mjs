@@ -893,3 +893,83 @@ test("migration history check parses entries and fails on a renumbered id", () =
   ]);
   NodeAssert.deepEqual(migrationHistoryViolations(previous, [...previous, [194, "NewIndex"]]), []);
 });
+
+test("lane probe parses prerequisites and eligibility requires all three", () => {
+  const ready = selection.parseLaneProbe(
+    "NODE_MAJOR=26\nPODMAN=/etc/t3-build/bin/podman\nEVIDENCE=yes\n",
+  );
+  NodeAssert.deepEqual(ready, { node24: true, podman: true, evidence: true });
+  const cold = selection.parseLaneProbe("NODE_MAJOR=22\nPODMAN=none\nEVIDENCE=no\n");
+  NodeAssert.deepEqual(cold, { node24: false, podman: false, evidence: false });
+  NodeAssert.deepEqual(
+    selection.laneEligibleHosts([
+      { host: "worker-a", ...ready },
+      { host: "worker-c", ...cold },
+      { host: "worker-b", ...ready },
+    ]),
+    ["worker-a", "worker-b"],
+  );
+});
+
+test("lane submission moves only checks/archive with at least two eligible hosts", () => {
+  NodeAssert.deepEqual(
+    selection.laneSubmission({
+      kind: "checks",
+      preferredHost: "worker-a",
+      eligibleHosts: ["worker-a", "worker-b"],
+    }),
+    { host: "worker-a", stay: false },
+  );
+  NodeAssert.deepEqual(
+    selection.laneSubmission({
+      kind: "archive",
+      preferredHost: "worker-a",
+      eligibleHosts: ["worker-b"],
+    }),
+    { host: "worker-b", stay: true },
+  );
+  NodeAssert.deepEqual(
+    selection.laneSubmission({
+      kind: "browser",
+      preferredHost: "worker-a",
+      eligibleHosts: ["worker-a", "worker-b"],
+    }),
+    { host: "worker-a", stay: true },
+  );
+  NodeAssert.deepEqual(
+    selection.laneSubmission({
+      kind: "android",
+      preferredHost: "worker-a",
+      eligibleHosts: ["worker-a", "worker-b"],
+    }),
+    { host: "worker-a", stay: true },
+  );
+  NodeAssert.deepEqual(
+    selection.laneSubmission({ kind: "checks", preferredHost: "worker-a", eligibleHosts: [] }),
+    { host: "worker-a", stay: true },
+  );
+});
+
+test("lane actual host parses the last remote-run placement", () => {
+  NodeAssert.equal(
+    selection.laneActualHost(
+      "remote-run: on worker-a in /tmp/x\nremote-run: on worker-b in /tmp/y\n",
+      "worker-a",
+    ),
+    "worker-b",
+  );
+  NodeAssert.equal(selection.laneActualHost("no placement\n", "worker-c"), "worker-c");
+});
+
+test("archive cache key binds tree lockfile and version", () => {
+  const tree = "a".repeat(40);
+  const lockfile = "b".repeat(40);
+  NodeAssert.equal(
+    selection.archiveCacheKeyParts({ tree, lockfile, version: "0.1.19" }),
+    ["cli-archive-v1", tree, lockfile, "0.1.19"].join("\n"),
+  );
+  NodeAssert.throws(() =>
+    selection.archiveCacheKeyParts({ tree: "short", lockfile, version: "0.1.19" }),
+  );
+  NodeAssert.throws(() => selection.archiveCacheKeyParts({ tree, lockfile, version: "" }));
+});
