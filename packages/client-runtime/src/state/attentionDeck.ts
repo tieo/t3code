@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import type { MessageId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
@@ -16,9 +16,8 @@ export interface AttentionCard extends ScopedThreadRef {
   readonly title: string;
   readonly preview: string;
   readonly snoozed: boolean;
-  readonly kind: "question" | "approval" | "input" | "result" | "failure" | "plan" | "guest";
+  readonly kind: "question" | "approval" | "input" | "result" | "plan" | "guest";
   readonly requestId: RuntimeRequestId | null;
-  readonly unansweredMessageId?: MessageId;
   readonly questionIndex: number;
   readonly guest?: { message: ThreadGuestMessage; name: string | null };
   readonly requests: PendingThreadRequests | null;
@@ -49,7 +48,6 @@ export function attentionCardPreview(card: AttentionCard) {
 export const cardKinds = {
   question: { label: msg("Question"), symbol: "questionmark.bubble" },
   approval: { label: msg("Approval"), symbol: "checkmark.shield" },
-  failure: { label: msg("Failed"), symbol: "exclamationmark.triangle" },
   result: { label: msg("Result"), symbol: "checkmark.circle" },
   input: { label: msg("Input"), symbol: "keyboard" },
   plan: { label: msg("Proposed plan"), symbol: "doc.text" },
@@ -108,22 +106,16 @@ export function attentionDeck(
     const add = (
       kind: AttentionCard["kind"],
       preview: string,
-      details: Partial<
-        Pick<AttentionCard, "requestId" | "questionIndex" | "guest" | "unansweredMessageId">
-      > & { questionId?: string } = {},
+      details: Partial<Pick<AttentionCard, "requestId" | "questionIndex" | "guest">> & {
+        questionId?: string;
+      } = {},
     ) => {
-      const {
-        requestId = null,
-        questionIndex = 0,
-        questionId,
-        guest,
-        unansweredMessageId,
-      } = details;
+      const { requestId = null, questionIndex = 0, questionId, guest } = details;
       const key = JSON.stringify([
         environmentId,
         threadId,
         kind,
-        unansweredMessageId ?? guest?.message.id ?? requestId ?? latestRun?.runId,
+        guest?.message.id ?? requestId ?? latestRun?.runId,
         questionId,
       ]);
       if (seen.has(key)) return;
@@ -140,7 +132,6 @@ export function attentionDeck(
         requestId,
         questionIndex,
         requests,
-        ...(unansweredMessageId ? { unansweredMessageId } : {}),
         ...(guest ? { guest } : {}),
       });
     };
@@ -172,11 +163,7 @@ export function attentionDeck(
     }
     if (thread.hasActionableProposedPlan) add("plan", preview);
     if (thread.settledOverride === "settled") continue;
-    // Unanswered prompts can outlive the run that failed and coexist with a later result.
-    for (const id of source.unansweredMessageIds ?? [])
-      add("failure", source.unansweredMessagePreviews?.[id] ?? thread.title, {
-        unansweredMessageId: id,
-      });
+    // Failed prompts stay in thread recovery. Cards require a request or result for the user.
     if (source.attention && source.attention.runId === latestRun?.runId) {
       const carried = source.attention.sourceRunId !== latestRun.runId;
       const attentionPreview =
@@ -233,14 +220,6 @@ export function createCardsAtoms(
       return Atom.make((get) => {
         const deck = get(source);
         const items = deck.items.map((card) => {
-          if (card.kind === "failure") {
-            const prompt = unansweredPromptText(
-              card,
-              get(sources.quietThreadAtom(card))?.projection.messages,
-              get(sources.visibleTurnItemsAtom(card)),
-            );
-            return prompt ? { ...card, preview: prompt } : card;
-          }
           if ((card.kind !== "result" && card.kind !== "input") || card.preview !== card.title)
             return card;
           const answer = completedAnswer(
@@ -304,7 +283,7 @@ export function createAttentionBodyAtom(
     ) => Atom.Atom<OrchestrationV2ThreadProjection["visibleTurnItems"]>;
   },
 ): Atom.Atom<AttentionCardBody> {
-  if (card.kind !== "failure" && card.kind !== "input" && card.kind !== "result") {
+  if (card.kind !== "input" && card.kind !== "result") {
     return Atom.make<AttentionCardBody>({ text: card.preview, status: "ready" });
   }
   if (
@@ -317,10 +296,7 @@ export function createAttentionBodyAtom(
     const structure = get(details.quietThreadAtom(card));
     const messages = structure?.projection.messages;
     const items = get(details.visibleTurnItemsAtom(card));
-    const resolved =
-      card.kind === "failure"
-        ? unansweredPromptText(card, messages, items)
-        : completedAnswer(card, items, messages);
+    const resolved = completedAnswer(card, items, messages);
     if (resolved) return { text: resolved, status: "ready" };
     if (card.preview.trim().length > 0 && card.preview !== card.title) {
       return { text: card.preview, status: "ready" };
@@ -331,7 +307,6 @@ export function createAttentionBodyAtom(
       threadId: card.threadId,
       cardKey: card.key,
       cardKind: card.kind,
-      hasUnansweredMessageId: card.unansweredMessageId !== undefined,
       hasSourceRunId:
         (card.thread.source.attention?.sourceRunId ?? card.thread.source.attention?.runId) !==
         undefined,
@@ -340,33 +315,6 @@ export function createAttentionBodyAtom(
     });
     return { text: "", status: "missing" };
   }).pipe(Atom.setIdleTTL(0));
-}
-
-function unansweredPromptText(
-  card: AttentionCard,
-  messages: OrchestrationV2ThreadProjection["messages"] | undefined,
-  items: OrchestrationV2ThreadProjection["visibleTurnItems"],
-): string | null {
-  const id = card.unansweredMessageId;
-  if (!id) return null;
-  const message = messages?.findLast(
-    (candidate) => candidate.id === id && candidate.role === "user",
-  );
-  if (message) {
-    const text = message.text.trim();
-    if (text) return text;
-    if (message.attachments && message.attachments.length > 0) {
-      return message.attachments.map((attachment) => attachment.name).join(", ");
-    }
-  }
-  const row = items.findLast(({ item }) => item.type === "user_message" && item.messageId === id);
-  if (row?.item.type === "user_message") {
-    const text = row.item.text.trim();
-    if (text) return text;
-  }
-  const preview = card.thread.source.unansweredMessagePreviews?.[id]?.trim();
-  if (preview) return preview;
-  return null;
 }
 
 function completedAnswer(

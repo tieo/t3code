@@ -4,7 +4,6 @@ import {
   attentionPage,
   createAttentionBodyAtom,
   createAttentionCountAtom,
-  createCardsAtoms,
 } from "./attentionDeck.ts";
 import { installClientErrorReporting } from "../errorReporting.ts";
 import { presentThreadShell } from "./models.ts";
@@ -770,127 +769,63 @@ it("includes a request for a reply without a runtime question and leaves routine
     attention: { kind: "unclassified", runId, sourceRunId: runId },
   });
   expect(attentionDeck([failed], read, shell.createdAt).items).toEqual([]);
+  const attachmentPrompt = MessageId.make("attachment-prompt");
+  const textPrompt = MessageId.make("text-prompt");
   const unanswered = {
     ...failed,
-    source: { ...failed.source, unansweredMessageIds: [MessageId.make("unanswered")] },
+    source: {
+      ...failed.source,
+      unansweredMessageIds: [attachmentPrompt, textPrompt],
+      unansweredMessagePreviews: {
+        [attachmentPrompt]: "55409.png",
+        [textPrompt]: "you have 65 queued messages. We want everything to be hyperoptimized",
+      },
+    },
   };
-  expect(attentionDeck([unanswered], read, shell.createdAt).items.map((item) => item.kind)).toEqual(
-    ["failure"],
-  );
+  expect(attentionDeck([unanswered], read, shell.createdAt).items).toEqual([]);
+  expect(
+    attentionDeck([{ ...unanswered, latestRun: shell.latestRun }], read, shell.createdAt).items,
+  ).toEqual([]);
+
   const result = { kind: "result" as const, runId, sourceRunId: runId };
   const carried = {
     ...unanswered,
     source: {
       ...unanswered.source,
-      unansweredMessageIds: [MessageId.make("first"), MessageId.make("second")],
       attention: { ...result, sourceRunId: RunId.make("earlier"), summary: "Preview ready" },
     },
   };
   const retained = attentionDeck([carried], read, shell.createdAt).items;
-  const projection: OrchestrationV2ThreadProjection = {
-    ...v2Projection,
-    messages: [
-      {
-        id: MessageId.make("second"),
-        threadId: carried.id,
-        runId,
-        nodeId: null,
-        role: "user",
-        text: "Check the screenshot",
-        attachments: [],
-        streaming: false,
-        createdBy: "user",
-        creationSource: "web",
-        createdAt: v2Now,
-        updatedAt: v2Now,
-      },
-    ],
-  };
-  const details = Atom.make({ environmentId: carried.environmentId, projection });
-  const { cardsDeckAtom } = createCardsAtoms({
-    threadShellsAtom: Atom.make([carried]),
-    pendingRequestsAtom: () => Atom.make(null),
-    quietThreadAtom: () => details,
-    visibleTurnItemsAtom: () => Atom.make(projection.visibleTurnItems),
+  const retainedResult = retained[0];
+  if (!retainedResult) throw new Error("Missing carried result");
+  const missingResult = { ...retainedResult, preview: retainedResult.title };
+  const reports: Array<{ kind: string; tags?: Readonly<Record<string, string>> | undefined }> = [];
+  installClientErrorReporting({
+    enabled: () => true,
+    setActive: () => {},
+    observe: () => {},
+    report: (entry) => reports.push({ kind: entry.kind, tags: entry.tags }),
   });
   const registry = AtomRegistry.make();
   try {
-    expect(registry.get(cardsDeckAtom()).items.map((item) => item.preview)).toEqual([
-      carried.title,
-      "Check the screenshot",
-      "Preview ready",
-    ]);
-    const [missingFailure, resolvedFailure] = retained;
-    if (!missingFailure || !resolvedFailure) throw new Error("Missing failure cards");
-    expect(
-      registry.get(
-        createAttentionBodyAtom(resolvedFailure, {
-          quietThreadAtom: () => details,
-          visibleTurnItemsAtom: () => Atom.make(projection.visibleTurnItems),
-        }),
-      ),
-    ).toEqual({ text: "Check the screenshot", status: "ready" });
-    expect(
-      registry.get(
-        createAttentionBodyAtom(missingFailure, {
-          quietThreadAtom: () => Atom.make(null),
-          visibleTurnItemsAtom: () => Atom.make([]),
-        }),
-      ),
-    ).toEqual({ text: "", status: "loading" });
-    const previewedId = MessageId.make("off-window");
-    const previewedCard = attentionDeck(
-      [
-        {
-          ...failed,
-          source: {
-            ...failed.source,
-            unansweredMessageIds: [previewedId],
-            unansweredMessagePreviews: { [previewedId]: "Prompt from older page" },
-          },
-        },
-      ],
-      read,
-      shell.createdAt,
-    ).items[0];
-    if (!previewedCard) throw new Error("Missing previewed failure card");
-    expect(previewedCard.preview).toBe("Prompt from older page");
-    expect(
-      registry.get(
-        createAttentionBodyAtom(previewedCard, {
-          quietThreadAtom: () => details,
-          visibleTurnItemsAtom: () => Atom.make([]),
-        }),
-      ),
-    ).toEqual({ text: "Prompt from older page", status: "ready" });
-    const reports: Array<{ kind: string; tags?: Readonly<Record<string, string>> | undefined }> =
-      [];
-    installClientErrorReporting({
-      enabled: () => true,
-      setActive: () => {},
-      observe: () => {},
-      report: (entry) => reports.push({ kind: entry.kind, tags: entry.tags }),
+    const missingAtom = createAttentionBodyAtom(missingResult, {
+      quietThreadAtom: () =>
+        Atom.make({ environmentId: carried.environmentId, projection: v2Projection }),
+      visibleTurnItemsAtom: () => Atom.make([]),
     });
-    try {
-      const missingAtom = createAttentionBodyAtom(missingFailure, {
-        quietThreadAtom: () => details,
-        visibleTurnItemsAtom: () => Atom.make([]),
-      });
-      expect(registry.get(missingAtom)).toEqual({ text: "", status: "missing" });
-      expect(registry.get(missingAtom)).toEqual({ text: "", status: "missing" });
-      expect(reports).toHaveLength(1);
-      expect(reports[0]?.kind).toBe("cards-missing-body");
-      expect(reports[0]?.tags?.cardKind).toBe("failure");
-    } finally {
-      installClientErrorReporting({
-        enabled: () => false,
-        setActive: () => {},
-        observe: () => {},
-        report: () => {},
-      });
-    }
+    expect(registry.get(missingAtom)).toEqual({ text: "", status: "missing" });
+    expect(registry.get(missingAtom)).toEqual({ text: "", status: "missing" });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.kind).toBe("cards-missing-body");
+    expect(reports[0]?.tags?.cardKind).toBe("result");
   } finally {
     registry.dispose();
+    installClientErrorReporting({
+      enabled: () => false,
+      setActive: () => {},
+      observe: () => {},
+      report: () => {},
+    });
   }
   const priorInput = {
     ...failed,
@@ -906,11 +841,7 @@ it("includes a request for a reply without a runtime question and leaves routine
   expect(
     attentionDeck([priorInput], read, shell.createdAt).items.map((item) => item.preview),
   ).toEqual(["Choose the clock size."]);
-  expect(retained.map((item) => item.unansweredMessageId ?? item.preview)).toEqual([
-    "first",
-    "second",
-    "Preview ready",
-  ]);
+  expect(retained.map((item) => item.preview)).toEqual(["Preview ready"]);
   expect(
     attentionDeck([{ ...carried, settledOverride: "settled" }], read, shell.createdAt).items,
   ).toEqual([]);

@@ -126,9 +126,7 @@ export function CardsScreen() {
                   ? theme.online
                   : entry.kind === "input" || entry.kind === "approval"
                     ? theme.warningForeground
-                    : entry.kind === "failure"
-                      ? theme.danger
-                      : theme.input;
+                    : theme.input;
               return (
                 <Pressable
                   key={entry.key}
@@ -216,7 +214,7 @@ export function CardsScreen() {
                     <Icon name="clock" size={18} color={theme.icon} />
                   </Pressable>
                 ) : null}
-                {card.kind === "failure" || card.kind === "result" ? (
+                {card.kind === "result" ? (
                   <Pressable
                     layout={{ padding: 10 }}
                     accessibilityTitle={m(msg("Settle"))}
