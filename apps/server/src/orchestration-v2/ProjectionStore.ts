@@ -15447,7 +15447,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS human_prompt
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
-              SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+              SELECT CASE
+                WHEN latest.status = 'cancelled'
+                  AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+                THEN ${presentedShellRunId(sql.literal("t.thread_id"))}
+                ELSE latest.run_id
+              END
+              FROM orchestration_v2_projection_runs latest
               WHERE latest.thread_id = t.thread_id
                 AND NOT ${isSilentShellRun("latest")}
               ORDER BY latest.ordinal DESC, latest.run_id DESC

@@ -1182,6 +1182,96 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
   }).pipe(Effect.provide(layerSql)),
 );
 
+// state:agent.session=completed,cancelled
+it.effect.each([
+  { name: "outlived callback", callbackIsLater: false, moved: false },
+  { name: "deliberate move on displayed run", callbackIsLater: false, moved: true },
+  { name: "cancellation after result", callbackIsLater: true, moved: false },
+])("classifies the displayed result with $name", ({ name, callbackIsLater, moved }) =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread(name);
+    const earlierRunId = yield* createRun(threadId, "completed", 1);
+    const previousRunId = yield* createRun(threadId, "completed", 2);
+    const finishedAt = DateTime.add(old, { seconds: 2 });
+    const resultRunId = yield* createRun(threadId, "completed", 3, {
+      completedAt: finishedAt,
+      output: { value: { report: "fixture.md" }, submittedAt: DateTime.formatIso(finishedAt) },
+    });
+    const cancelledRunId = yield* createRun(threadId, "cancelled", 4, {
+      requestedAt: DateTime.add(old, { seconds: 1 }),
+      startedAt: null,
+      completedAt: DateTime.add(old, { seconds: callbackIsLater ? 3 : 1 }),
+    });
+    yield* store.apply({
+      id: EventId.make(`event:reply:${resultRunId}`),
+      type: "turn-item.updated",
+      threadId,
+      runId: resultRunId,
+      occurredAt: finishedAt,
+      payload: {
+        id: TurnItemId.make(`item:reply:${resultRunId}`),
+        type: "assistant_message",
+        threadId,
+        runId: resultRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 300,
+        status: "completed",
+        title: null,
+        startedAt: old,
+        completedAt: finishedAt,
+        updatedAt: finishedAt,
+        messageId: MessageId.make(`reply:${resultRunId}`),
+        text: "The audit report is complete and ready for review.",
+        streaming: false,
+      },
+    });
+    yield* store.apply({
+      id: EventId.make(`event:declare:${threadId}`),
+      type: "thread.metadata-updated",
+      threadId,
+      occurredAt: finishedAt,
+      payload: {
+        ...(yield* store.getThread(threadId)),
+        attention: moved
+          ? { runId: resultRunId, sourceRunId: resultRunId, kind: "maybe" }
+          : { runId: previousRunId, sourceRunId: previousRunId, kind: "routine" },
+        attentionDeclaration: { runId: resultRunId, vote: "result" },
+        attentionFeedback: {
+          move: { runId: moved ? resultRunId : earlierRunId, from: "result", to: "maybe" },
+          pattern: "unrelated-report",
+        },
+      },
+    });
+
+    const displayedRunId = callbackIsLater ? cancelledRunId : resultRunId;
+    const shell = yield* store.getThreadShell(threadId);
+    assert.equal(shell?.latestRunId, displayedRunId);
+    const [candidate] = yield* store.getSettlementCandidates(threadId);
+    assert.isDefined(candidate);
+    assert.equal(candidate?.latestRunId, displayedRunId);
+    assert.equal(candidate?.status, callbackIsLater ? "cancelled" : "completed");
+    assert.equal(candidate?.hasQueuedRun, false);
+    if (!candidate || callbackIsLater) return;
+    assert.isTrue(candidate.hasReviewOutput);
+    const attention = decideThreadAttention({
+      runId: displayedRunId,
+      human: candidate.humanPrompt ?? false,
+      text: candidate.latestAssistantTextTail ?? "",
+      hasOutput: candidate.hasReviewOutput === true,
+      declaration: candidate.attentionDeclaration,
+      previous: candidate.attention,
+      feedback: candidate.attentionFeedback,
+    });
+    assert.equal(attention.kind, moved ? "maybe" : "result");
+    assert.equal(attention.sourceRunId, resultRunId);
+  }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect.each([
   { name: "machine repeat count", previousRun: 171, failedRun: 172, kind: "result" },
   { name: "machine repeat reminder", previousRun: 36, failedRun: 37, kind: "input" },
