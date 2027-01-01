@@ -12,6 +12,7 @@ import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
+import { supportsCustomModels } from "./customModelEditor.ts";
 import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 
 /** The settings that save a model, on the pages where one row edits every selected environment. */
@@ -187,7 +188,7 @@ function offersModel(
   // The provider's list can lag behind a removed custom model, so the settings decide.
   const config = settings.providerInstances[instanceId]?.config;
   return (
-    provider.driver !== "antigravity" &&
+    supportsCustomModels(provider.driver) &&
     config !== null &&
     typeof config === "object" &&
     readCustomModelEntries((config as { readonly customModels?: unknown }).customModels).some(
