@@ -1,3 +1,4 @@
+// provider-specific: the Antigravity appeal URL literal is the only provider-named value in these schemas
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";

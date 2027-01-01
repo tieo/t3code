@@ -456,6 +456,10 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   ) => Effect.Effect<Pick<ServerProviderAuth, "email" | "emailUnavailable">> = () =>
     Effect.succeed({}),
   onExtensionFreeModels?: (slugs: ReadonlySet<string>) => Effect.Effect<void>,
+  readAccount: (
+    activeProvider: string | undefined,
+  ) => Effect.Effect<Pick<ServerProviderAuth, "email" | "emailUnavailable">> = () =>
+    Effect.succeed({}),
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = piModelsFromSettings(piSettings.customModels);

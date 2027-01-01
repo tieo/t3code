@@ -45,7 +45,6 @@ import {
   isUnreadSteer,
 } from "./NotificationMailbox.ts";
 import { isJobResultMessage, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
-import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isStepNodeItem, STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
 import {
   endOrphanedNativeSubagent,

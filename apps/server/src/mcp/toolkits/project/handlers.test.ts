@@ -629,7 +629,7 @@ it.effect("a launch refusing a sent attachment says how to prepare a fresh uploa
   ),
 );
 
-it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
+it.effect("a worker inherits full access and tool overrides when an agent requests approvals", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];

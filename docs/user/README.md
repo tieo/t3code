@@ -70,6 +70,7 @@ To work from a [phone or browser](./remote-access.md), keep that computer awake.
 - [Home Screen widgets](./home-screen-widgets.md)
 - [Connect outside agents over MCP](./outside-agents.md)
 - [Secrets and headless 1Password](./secrets.md)
+- [Remove a leaked secret](./redact-secrets.md) — `t3 redact` for history, search and agent session files.
 
 ### Operations, monitoring & admin
 

@@ -2050,7 +2050,7 @@ const FleetScene = memo(function FleetScene({
                   className="flex shrink-0 items-center gap-1.5 border-t border-warning/30 bg-warning/16 px-2.5 text-2xs leading-none font-semibold text-warning-foreground forced-colors:border-t-2"
                 >
                   <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning" />
-                  <span className="shrink-0 whitespace-nowrap tabular-nums">
+                  <span className="shrink-0 leading-4 whitespace-nowrap tabular-nums">
                     {gt({
                       context:
                         "on a card for a group of linked machines: how many of them answer right now",

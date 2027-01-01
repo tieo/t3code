@@ -397,7 +397,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",
+    "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, re-probes while blocked, and recovers on network-changed",
     () => {
       const direct = Story.Host.define("env-direct", {
         label: "Direct Box",

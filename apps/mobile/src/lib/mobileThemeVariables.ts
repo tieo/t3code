@@ -9,6 +9,7 @@ import {
   themeColorWithContrast,
   type MobileThemeAppearance,
   type MobileThemeChoice,
+  type MobileThemeId,
   type MobileThemeVariables,
 } from "./mobileTheme";
 
@@ -62,7 +63,11 @@ function platformThemeVariables(
   const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
   const variables = usesDefaultPalette
     ? defaults[appearance]
-    : getMobileThemeVariables(themeId, appearance, customThemes);
+    : getMobileThemeVariables(
+        themeId as Exclude<MobileThemeId, "material-you">,
+        appearance,
+        customThemes,
+      );
   const frame = themeColorWithAlpha(
     variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
     1,

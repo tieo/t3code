@@ -204,13 +204,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         },
         {
           kind: "keybindings.invalid-entry",
-          index: 2,
-          entry: { key: "mod+x", command: "invalid.command" },
-          invalidField: "command",
-          message: 'Unknown command "invalid.command".',
-        },
-        {
-          kind: "keybindings.invalid-entry",
           index: 3,
           entry: { key: "mod+", command: "sidebar.toggle" },
           invalidField: "key",

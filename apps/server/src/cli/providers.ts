@@ -1,3 +1,4 @@
+// provider-specific: flag help examples name Claude values; the command itself is provider-neutral
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Data from "effect/Data";

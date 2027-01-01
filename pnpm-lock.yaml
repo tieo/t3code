@@ -512,7 +512,7 @@ patchedDependencies:
   react-native-pdf-jsi@6.1.0: 2e980978f88618be428bd6a0db6d191b9105f18bf78815525012d6ad580dc22c
   react-native-reanimated@4.8.0: db905565fb5bd6f0fa7196d5bc417466556aba0abcd81487e84e8e1d1a2f68f7
   react-native-svg@15.16.1: cf36551f0c3f891b7033e7311130ccab21f5bf23789223de7bee2ff2b5b86331
-  react-native-webview@14.0.1: 71009983c76818bd5e73d4ca597f76efd04101600c84cd4b4c5d920781c048ae
+  react-native-webview@14.0.1: 4253a12662f0b790d30bcb24e8a0459792794d710a467483858d3374e62c667a
   react-native-worklets@0.14.0: 7ba92ea3ea1b302528c1e9a552f14d29525b62983eff8edd9711b6d4913d2bb6
   ws@8.22.0: c1ddad6de7506c770c85729ff92c6953ec01d0cfb5a25b4b64dc6272f154663f
 
@@ -809,7 +809,7 @@ importers:
         version: 58.0.5(c77618de06c2253cdb6876eb29af73dd)
       expo-document-picker:
         specifier: 58.0.5
-        version: 58.0.5(patch_hash=b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399)(861052346dfdd1a6f487b21362f64eab)
+        version: 58.0.5(patch_hash=b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399)(c77618de06c2253cdb6876eb29af73dd)
       expo-file-system:
         specifier: ~58.0.14
         version: 58.0.14(c77618de06c2253cdb6876eb29af73dd)
@@ -9856,11 +9856,6 @@ packages:
 
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
-    peerDependencies:
-      ajv: ^8.0.0
-    peerDependenciesMeta:
-      ajv:
-        optional: true
 
   ajv-keywords@5.1.0:
     resolution: {integrity: sha512-YCS/JNFAUyr5vAuhk1DWm1CBxRHW9LbJ2ozWeemrIqpbsqKjHVxYPyi5GC0rjZIT5JxJ3virVTS8wk4i/Z+krw==}
@@ -19389,7 +19384,7 @@ snapshots:
       ajv-formats: 3.0.1
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.2.1(supports-color@8.1.1)
@@ -22288,9 +22283,7 @@ snapshots:
     dependencies:
       ajv: 8.20.0
 
-  ajv-formats@3.0.1:
-    dependencies:
-      ajv: 8.20.0
+  ajv-formats@3.0.1: {}
 
   ajv-keywords@5.1.0(ajv@8.20.0):
     dependencies:
@@ -24353,7 +24346,7 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  expo-document-picker@58.0.5(patch_hash=b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399)(861052346dfdd1a6f487b21362f64eab):
+  expo-document-picker@58.0.5(patch_hash=b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399)(c77618de06c2253cdb6876eb29af73dd):
     dependencies:
       expo: 58.0.26(dfa35d41ba88e0494f616bda1d8630a0)
     transitivePeerDependencies:

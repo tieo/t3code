@@ -68,6 +68,8 @@ To let agents work across machines, open **Settings → Environments → Linked 
 
 The link and thread permissions both limit access. Below Full access, agents can modify only threads they start and skip project setup scripts. Prefer HTTPS or Tailscale. For a private LAN IP over plain HTTP, put the exact IP in `NO_PROXY` to keep credentials out of proxies. An encrypted link won't fall back to plain HTTP.
 
+- **Changing access**: The target machine decides the level. To raise or lower it without pairing again, open **Settings → Sharing & access** on the target and pick a level on the link's row under **Authorized clients** (or run `t3 auth session access <session-id> <level>` there; `t3 auth session list` shows the id). The link's next request uses the new level; the source machine's Linked environments list shows it.
+
 ### Sync personal settings
 
 A Full access link sends personal settings to the other machine. Link both ways for edits in either direction. The latest edit wins for each setting. A list, including the model order or keyboard shortcuts, counts as one setting. If edits have identical timestamps, the higher environment ID wins.
@@ -78,7 +80,7 @@ Set `personalSettingsSeedEnvironmentId` to the same trusted environment ID on ea
 
 ### Read a linked machine's threads
 
-Open a remote thread link to follow it read-only. Choose **Connect to interact** for files or actions.
+Open a remote thread link to follow it read-only. Choose **Connect to interact** for files or actions. When this device cannot reach the linked machine itself, it connects through the machine that links to it, so a phone that reaches only one machine still shows every linked machine's threads. On the **Environments** map, a machine known only through a link offers **Add through** the machine that links to it. The first time, enter a pairing code from that machine (`t3 pair`); clients with permission to manage access and all the scopes of the forward then add it automatically. Removing it on one device keeps it off that device. The map and **Settings → Connections** show **Threads only** or **Limited access** on such a machine; click it, or **Get access** where an action needs more, and enter a new code from that machine to widen access in place. Remove it like any other environment.
 
 ### Continue a thread on another machine
 
@@ -95,7 +97,7 @@ The original becomes read-only. Recent messages travel with the thread. Recreate
 
 In **Settings → Sharing & access** filter to the intended host first. Changes can affect every displayed environment. Revoke unused links and each session for a lost device. **Sign out all other clients** also ends unused pairing links and incoming machine links.
 
-Use `t3 pair --scope orchestration:read` to limit access. Repeat `--scope` for additional permissions. Re-pair to change them. **Account → T3 Connect → Deregister** or `t3 connect unlink` removes the host from Connect. Separately paired devices retain access.
+Use `t3 pair --scope orchestration:read` to limit access. Repeat `--scope` for additional permissions. Re-pair to change them. **Get access** on a limited environment, or **Add environment** with that machine's address, updates the saved environment instead of adding a second one. **Account → T3 Connect → Deregister** or `t3 connect unlink` removes the host from Connect. Separately paired devices retain access.
 
 For remote-only desktop use, disable **Settings → Environments → Local environment**.
 

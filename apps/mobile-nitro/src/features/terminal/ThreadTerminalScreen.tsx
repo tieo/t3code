@@ -243,8 +243,9 @@ function ThreadTerminal(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const appearance = theme.appearance;
   const typography = useAppearanceTypography();
+  const customThemes = useCustomThemes();
   const fontSize = typography.appearance.terminalFontSize;
-  const terminalTheme = getMobileTerminalTheme(theme.themeId, appearance, useCustomThemes());
+  const terminalTheme = getMobileTerminalTheme(theme.themeId, appearance, customThemes);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));

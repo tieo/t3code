@@ -542,7 +542,11 @@ export const Thread = {
       }),
   }),
 
-  snooze: (threadId: ThreadId, snoozedUntil: string): CommandBuilder => ({
+  snooze: (
+    threadId: ThreadId,
+    snoozedUntil: string,
+    snoozeReason = "test: snooze",
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `thread.snooze (${snoozedUntil})`,
     threadId,
@@ -552,6 +556,7 @@ export const Thread = {
         commandId: ctx.nextCommandId("snooze"),
         threadId: tid,
         snoozedUntil,
+        snoozeReason,
       }),
   }),
 

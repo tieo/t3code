@@ -1,3 +1,4 @@
+// provider-specific: the memory tab lists Claude's on-disk memory files (CLAUDE.md and .claude/rules) only
 import * as SecureRandom from "effect/crypto/SecureRandom";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Hashes file bytes synchronously; Effect has no sha256 API.
 import * as NodeCrypto from "node:crypto";

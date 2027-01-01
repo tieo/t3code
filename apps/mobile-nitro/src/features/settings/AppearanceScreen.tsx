@@ -2,11 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   customMobileThemeId,
+  DEFAULT_MOBILE_THEME_ID,
   findCustomMobileTheme,
   getMobileThemePreviewColors,
-  mobileThemeOptions,
-  type MobileCustomTheme,
+  isMobileThemeId,
+  MOBILE_THEME_OPTIONS,
   type MobileThemeAppearance,
+  type MobileThemeChoice,
   mobileThemeAppearances,
   resolveMobileThemeIds,
 } from "@t3tools/shared/mobileTheme";
@@ -49,7 +51,7 @@ import {
 import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { type Theme, themeFor, useCustomThemes, useTheme } from "../../ui/theme.ts";
+import { themeFor, useCustomThemes, useTheme } from "../../ui/theme.ts";
 import { ChoiceMenuRow, Note, ToggleRow } from "./controls.tsx";
 import { AddThemeCard, CustomThemeMenu } from "./CustomThemes.tsx";
 import { ThemePreviewPane } from "./ThemePreviewPane.tsx";
@@ -118,6 +120,15 @@ function fontSizeFormat(locale: string) {
     fontSizeFormats.set(locale, format);
   }
   return format;
+}
+
+function toThemeId(
+  choice: MobileThemeChoice,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): ThemeId {
+  if (isMobileThemeId(choice)) return choice;
+  const custom = customThemes.find((theme) => theme.id === choice);
+  return custom === undefined ? DEFAULT_MOBILE_THEME_ID : customMobileThemeId(custom);
 }
 
 function themeName(
@@ -201,8 +212,7 @@ function orbGradient(
   }
   const system =
     themeId === "material-you" && systemPalettes !== null ? systemPalettes[appearance] : null;
-  const customKey =
-    customThemes.length === 0 ? "" : JSON.stringify(customThemes.find((t) => t.id === themeId));
+  const customKey = custom === undefined ? "" : JSON.stringify(custom);
   const key =
     system === null
       ? `${themeId}:${appearance}:${customKey}`
@@ -228,12 +238,8 @@ function Orb(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const stops = orbGradient(
-    props.themeId,
-    props.appearance,
-    props.systemPalettes,
-    useCustomThemes(),
-  );
+  const customThemes = useCustomThemes();
+  const stops = orbGradient(props.themeId, props.appearance, props.systemPalettes, customThemes);
   return (
     <Pressable
       onPress={props.onPress}
@@ -581,11 +587,14 @@ export function AppearanceScreen() {
   const terminalFontSizeFormat = fontSizeFormat(locale);
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
-  const customThemes = useCustomThemes();
-  const availableThemes = mobileThemeOptions(customThemes).filter(
+  const availableThemes = MOBILE_THEME_OPTIONS.filter(
     (option) => option.id !== "material-you" || systemColorsAvailable,
   );
-  const themeIds = resolveMobileThemeIds(preferences);
+  const resolvedThemeIds = resolveMobileThemeIds(preferences);
+  const themeIds: { readonly light: ThemeId; readonly dark: ThemeId } = {
+    light: toThemeId(resolvedThemeIds.light, preferences.customThemes),
+    dark: toThemeId(resolvedThemeIds.dark, preferences.customThemes),
+  };
   const themeTiles = [
     ...availableThemes.map((option) => ({
       key: option.id as string,

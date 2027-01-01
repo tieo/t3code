@@ -5993,12 +5993,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
+    if (latestExecutedRun(projection.runs)?.id !== endedRunId) return;
     if (
-      latestExecutedRun(projection.runs)?.id !== endedRunId ||
-      projection.turnItems.length > 0 ||
-      worktreeSetupBlocksQueue(projection)
-    )
+      held.some((run) => run.queueHoldReason === "restart") &&
+      Option.exists(
+        yield* effectOutbox.get(`effect:restart-continuation:${endedRunId}`),
+        isPendingRestartContinuation,
+      )
+    ) {
       return;
+    }
     const unattended = new Set(
       projection.messages
         .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)

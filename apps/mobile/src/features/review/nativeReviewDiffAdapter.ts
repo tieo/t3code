@@ -9,8 +9,9 @@ import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 import type { ResolvedMobileCodeSurface } from "../../lib/appearancePreferences";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
+import type { ThemeColors, ThemeDefinition } from "@t3tools/shared/themePalettes";
 import {
-  type MobileCustomTheme,
+  type AnyCustomMobileTheme,
   type MobileThemeChoice,
   type MobileThemeVariables,
 } from "../../lib/mobileTheme";
@@ -231,13 +232,40 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
   );
 }
 
+function isThemeDefinition(theme: AnyCustomMobileTheme): theme is ThemeDefinition {
+  return typeof (theme.colors as ThemeColors).canvas === "string";
+}
+
+function toThemeDefinitions(
+  customThemes: ReadonlyArray<AnyCustomMobileTheme>,
+): ReadonlyArray<ThemeDefinition> {
+  return customThemes.flatMap((theme) => {
+    if (isThemeDefinition(theme)) {
+      return [theme];
+    }
+    const base = theme.colors[theme.appearance];
+    if (base === undefined) return [];
+    const other = theme.appearance === "light" ? "dark" : "light";
+    const variant = theme.colors[other];
+    return [
+      {
+        id: theme.id,
+        label: theme.label,
+        appearance: theme.appearance,
+        colors: base,
+        ...(variant === undefined ? {} : { variants: { [other]: variant } }),
+      },
+    ];
+  });
+}
+
 export function createNativeReviewDiffTheme(
   scheme: TerminalAppearanceScheme,
   themeId: MobileThemeChoice,
   appTheme: MobileThemeVariables,
-  customThemes: ReadonlyArray<MobileCustomTheme> = [],
+  customThemes: ReadonlyArray<AnyCustomMobileTheme> = [],
 ): NativeReviewDiffTheme {
-  const terminalTheme = getMobileTerminalTheme(themeId, scheme, customThemes);
+  const terminalTheme = getMobileTerminalTheme(themeId, scheme, toThemeDefinitions(customThemes));
   const [, terminalRed] = terminalTheme.palette;
   // Swift and Android disagree on alpha-byte order; flatten to shared opaque #RRGGBB.
   const screen = opaqueNativeHexColor(

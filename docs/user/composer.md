@@ -52,7 +52,7 @@ With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `
 
 ## Custom models and defaults
 
-Choose a default in **Settings → Threads** on web or desktop. A project's available default takes priority over the environment's. Without either, T3 Code tries your last selection. Add unlisted models in the provider’s **Models** section under **Settings → Providers** except for Antigravity.
+Choose a default in **Settings → Threads** on web or desktop. A project's available default takes priority over the environment's. Without either, T3 Code tries your last selection. T3 Code remembers your last provider, model and options for new threads; with reasoning unset, each turn uses **Default reasoning level** (Medium initially) or the nearest level the model offers, and an explicit level takes precedence. Leaving the service tier unset uses the provider's default. Add unlisted models in the provider’s **Models** section under **Settings → Providers** except for Antigravity.
 
 Use Tab or Right Arrow to accept a suggested prompt (space on mobile) or Escape to dismiss. Suggestions use your plan. Disable **Settings → Threads → Suggest next prompt** to stop requests.
 
@@ -62,7 +62,7 @@ When switching providers or resuming a fork without native history, repeat essen
 
 ## Activity log
 
-Expand a step to inspect commands and output or **Open diff**. Under **Settings → Chat → Tool calls in chat** (**Appearance** on mobile), hide successful calls or select **Zen** to hide intermediate messages too. Approvals, questions and errors remain visible.
+Expand a step to inspect commands and output or **Open diff**. Under **Settings → Chat → Tool calls in chat** (**Appearance** on mobile), hide successful calls or select **Final answers only** to hide progress updates, automated prompts and routine notifications: your messages, final replies and messages sent directly to you stay visible, even when another agent, hook or schedule started the turn. If filtering would leave the conversation empty, the latest message or activity stays visible. Approvals, questions and errors remain visible.
 
 On web and desktop, **Settings → Chat → Screen reader announcements** reads progress. **Screen reader window title** exposes thread and project names on shared screens.
 

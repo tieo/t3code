@@ -29,13 +29,17 @@ For a missing workspace, restore it and choose **Check again**, **Choose folder*
 
 Use the thread menu. On web and desktop, `mod+z` undoes a change while the notice is visible.
 
-- **Snooze** until a preset time, **Custom…** or **Indefinitely**. Work continues. Input requests, errors and messages can wake it early. Expand **Snoozed** in the sidebar and choose **Wake thread**. Edit presets in **Settings → Threads → Snooze options**.
-- **Settle** keeps the thread searchable. Reopen from **Settled** or send a message. Idle terminals close and [settle actions](./t3-json.md) can run. Check [worktree cleanup](./project-settings.md#storage-cleanup) before leaving uncommitted work.
+- **Snooze** until a preset time, **Custom…** or **Indefinitely**. Work continues. It wakes early on approvals, questions, or a message you send; errors and messages from agents and other sessions keep it snoozed. Expand **Snoozed** in the sidebar and choose **Wake thread**. Edit presets in **Settings → Threads → Snooze options**.
+- **Settle** keeps the thread searchable. Reopen from **Settled** or send a message. Settling closes all its terminals and stops their running commands; [settle actions](./t3-json.md) can run. Check [worktree cleanup](./project-settings.md#storage-cleanup) before leaving uncommitted work.
 - **Archive** removes it from search and blocks messages, including scheduled tasks. Restore in **Settings → Archive**.
 
 On web and desktop, drag from **Settle**, **Un-settle** or **Wake** across several rows. Press `Esc` to cancel.
 
+- A result you opened over an hour ago also settles automatically, unless it asks you something. Mark it unread to keep it.
+
 ![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)
+
+In **Settings → Threads → Snooze**, turn off **Wake early for a question or approval** to keep future snoozes in effect until their scheduled time. Sending a message still wakes the thread early.
 
 ## Link a pull request
 
@@ -46,6 +50,8 @@ Change the rules in **Settings → Threads** or choose the thread title → **Au
 ## Resume after a usage limit
 
 Choose **Resume** in an empty composer after reset. If the provider gives a reset time, choose **Resume at reset** or **Snooze until reset**. Set defaults in **Settings → Threads**. Choose **Cancel auto-resume** to stop retries.
+
+Switch a limited thread to another provider account that still has room and it continues there at once. **Settings → Threads → Models, in order** lists models in order: new threads start on the first. An imported session's first message starts on the first model in the list with room. With **Continue on a model of the list with room** on, a limited thread that no other account of its model can take before its reset continues on the first model in the list, above or below its own, with an account of its group that has room, across providers; a model the thread already hit its limit on counts as full until its reset. When the listed models are exhausted or an account fails, automatic recovery can try the other models offered by enabled accounts in the same seat group. Pick a model in the thread to switch back. A subagent that hits a limit keeps its task open: it resumes at the reset with **Resume after usage limits** on, and otherwise waits until it is resumed. Its parent thread is told which limit it hit, when it resets and what happens next; stop the subagent to end it instead.
 
 ## Side chats
 

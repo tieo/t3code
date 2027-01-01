@@ -4,9 +4,28 @@ import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "./atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "./preferences";
 import { connectedEnvironmentIdsAtom } from "./presentation";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { serverEnvironment } from "./server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+
+function isThemeDefinition(value: unknown): value is ThemeDefinition {
+  if (typeof value !== "object" || value === null) return false;
+  const theme = value as Record<string, unknown>;
+  const colors = theme.colors;
+  return (
+    typeof theme.id === "string" &&
+    typeof theme.label === "string" &&
+    (theme.appearance === "light" || theme.appearance === "dark") &&
+    typeof colors === "object" &&
+    colors !== null &&
+    typeof (colors as Record<string, unknown>).canvas === "string"
+  );
+}
+
+function toThemeDefinitions(customThemes: ReadonlyArray<unknown>): ReadonlyArray<ThemeDefinition> {
+  return customThemes.filter(isThemeDefinition);
+}
 
 export function installPersonalSettingsSync() {
   return startMobileSettingsSync({
@@ -26,7 +45,11 @@ export function installPersonalSettingsSync() {
       };
     }),
     save: async (patch) => {
-      await runAtomCommand(appAtomRegistry, saveMobilePreferences, patch);
+      const { customThemes, ...rest } = patch;
+      await runAtomCommand(appAtomRegistry, saveMobilePreferences, {
+        ...rest,
+        ...(customThemes === undefined ? {} : { customThemes: toThemeDefinitions(customThemes) }),
+      });
     },
   });
 }

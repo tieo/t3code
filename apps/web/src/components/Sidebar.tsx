@@ -4911,7 +4911,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   }
                   if (settledShelfExpanded && hiddenSettledCount > 0) {
                     add("settled:more", "more", () => (
-                      <li className="list-none">
+                      <li className="list-none" onContextMenu={(event) => event.preventDefault()}>
                         <button
                           type="button"
                           data-sidebar-row="settled:more"

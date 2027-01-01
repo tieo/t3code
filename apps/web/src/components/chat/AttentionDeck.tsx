@@ -23,6 +23,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -758,6 +759,7 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
                 resolvedTheme={resolvedTheme}
                 settings={settings}
                 keybindings={keybindings}
+                scriptKeybindings={serverConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS}
                 getShortcutContext={DECK_SHORTCUT_CONTEXT}
                 terminalOpen={false}
                 gitCwd={gitCwd}

@@ -102,8 +102,6 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,

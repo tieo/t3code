@@ -450,13 +450,7 @@ const make = Effect.gen(function* () {
         const refused = decodeFailure(text);
         return Result.fail(
           refused._tag === "Some"
-            ? ToolFailures.atStage(
-                new OrchestratorMcpFailure({
-                  code: refused.value.code,
-                  message: refused.value.message,
-                }),
-                "peer_refusal",
-              )
+            ? ToolFailures.atStage(new OrchestratorMcpFailure(refused.value), "peer_refusal")
             : ToolFailures.orchestrationFailure(
                 "peer_refusal",
                 text || "The linked environment refused the call.",

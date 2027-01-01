@@ -2145,6 +2145,11 @@ const make = Effect.gen(function* () {
     return new Set((yield* familyRollUps(scope, snoozedRoots(shells, nowMs))).keys());
   });
 
+  // What each thread of the given families waits on the user for through its children: a subagent
+  // or side chat asking, or a task delegated to a linked environment, which that machine reports.
+  // Families are read at once, so a machine that never answers costs its wait once. A linked
+  // caller's own wait bounds the machines asked here, so the answer reaches it in time.
+
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
       Effect.mapError((error) =>

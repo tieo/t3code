@@ -148,6 +148,7 @@ import {
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
+  shellsKeptRunning,
   restoreDroppedRestartNotes,
   shellsKeptRunning,
   stoppedDelegatedTasksNote,

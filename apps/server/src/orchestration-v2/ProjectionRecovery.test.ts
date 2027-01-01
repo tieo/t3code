@@ -2513,6 +2513,8 @@ it.effect(
         ).pipe(Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activated)))),
       ),
     );
+  },
+);
 it.effect.each([
   { sentWith: "its continuation" },
   { sentWith: "its continuation, cut between two steps" },

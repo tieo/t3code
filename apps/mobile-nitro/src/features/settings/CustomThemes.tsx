@@ -5,7 +5,14 @@ import {
   readMobileThemeImport,
   withMobileTheme,
 } from "@t3tools/client-runtime/theme-editor";
-import { customThemesPatch } from "@t3tools/shared/mobileTheme";
+import {
+  customMobileThemeId,
+  customThemesPatch,
+  DEFAULT_MOBILE_THEME_ID,
+  isMobileThemeId,
+  type MobileThemeChoice,
+  type MobileThemeId,
+} from "@t3tools/shared/mobileTheme";
 import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -22,16 +29,35 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 
+function toMobileThemeId(
+  choice: MobileThemeChoice,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): MobileThemeId {
+  if (isMobileThemeId(choice)) return choice;
+  const custom = customThemes.find((theme) => theme.id === choice);
+  return custom === undefined ? DEFAULT_MOBILE_THEME_ID : customMobileThemeId(custom);
+}
+
+function saveablePatch(patch: ReturnType<typeof customThemesPatch>) {
+  return {
+    customThemes: patch.customThemes,
+    lightThemeId: toMobileThemeId(patch.lightThemeId, patch.customThemes),
+    darkThemeId: toMobileThemeId(patch.darkThemeId, patch.customThemes),
+  };
+}
+
 /**
  * Adds or replaces a theme, and with `select` uses it where it has a palette. Rejects when it could
  * not be stored, and takes back only what it changed itself: other picks can be made meanwhile.
  */
 export async function saveCustomTheme(theme: ThemeDefinition, select: boolean): Promise<void> {
   const before = readPreferences();
-  const patch = customThemesPatch(
-    before,
-    withMobileTheme(before.customThemes, theme),
-    select ? theme : undefined,
+  const patch = saveablePatch(
+    customThemesPatch(
+      before,
+      withMobileTheme(before.customThemes, theme),
+      select ? theme : undefined,
+    ),
   );
   try {
     await savePreferences(patch);
@@ -68,9 +94,11 @@ async function removeCustomTheme(theme: ThemeDefinition) {
   if (!confirmed) return;
   const current = readPreferences();
   void savePreferences(
-    customThemesPatch(
-      current,
-      current.customThemes.filter(({ id }) => id !== theme.id),
+    saveablePatch(
+      customThemesPatch(
+        current,
+        current.customThemes.filter(({ id }) => id !== theme.id),
+      ),
     ),
   );
 }

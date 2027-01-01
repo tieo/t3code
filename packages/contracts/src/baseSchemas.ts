@@ -1,3 +1,4 @@
+// provider-specific: a per-session compaction window exists only on the Claude Code, Codex and Antigravity drivers
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,3 +1,4 @@
+// provider-specific: transcript editing rewrites Claude session files directly; other drivers go through their writer hooks
 // oxlint-disable effecttsgo/node-builtin-import -- Copies, locks and the atomic replace are Promise-based file work shared with the stream rewrite.
 import {
   handoffByteCap,

@@ -1759,7 +1759,7 @@ export function KeybindingsSettingsPanel() {
       title: gt`Unable to remove keybinding`,
       description:
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`The keybinding was not removed.`,
       type: "error",
     });

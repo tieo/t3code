@@ -193,11 +193,15 @@ export const mcpToolSession = (
       const errorEnvelope = yield* readJsonRpcErrorResponse(response);
       return yield* new AcpMcpBridgeError(
         errorEnvelope === null
-          ? { message: `T3 Code MCP endpoint responded with HTTP ${response.status}.` }
+          ? {
+              message: `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
+              status: response.status,
+            }
           : {
               message: `T3 Code MCP endpoint responded with HTTP ${response.status}: ${errorEnvelope.error.message}`,
               cause: errorEnvelope,
               rpcError: { code: errorEnvelope.error.code, message: errorEnvelope.error.message },
+              status: response.status,
             },
       );
     }

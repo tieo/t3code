@@ -100,7 +100,7 @@ function getPierreTerminalTheme(scheme: TerminalAppearanceScheme): TerminalTheme
 export function getMobileTerminalTheme(
   themeId: MobileThemeChoice,
   scheme: TerminalAppearanceScheme,
-  customThemes?: ReadonlyArray<ThemeDefinition>,
+  customThemes: ReadonlyArray<ThemeDefinition> = [],
 ): TerminalTheme {
   const base = getPierreTerminalTheme(scheme);
   const paletteId = themeId === "material-you" ? "t3-code" : themeId;

@@ -38,7 +38,8 @@ const shared = {
 const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
   ...shared,
   description:
-    "Get an upload URL. POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send or launch with `attachmentId`."
+    "Get an upload URL. POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send or launch with `attachmentId`.",
+  parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     upload: AgentAttachmentCreateUploadUrlInput,
   }),

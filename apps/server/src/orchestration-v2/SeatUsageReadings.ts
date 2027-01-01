@@ -89,6 +89,11 @@ export class SeatUsageReadings extends Context.Reference<{
     limitedModel: string,
     model: string,
   ) => Effect.Effect<boolean>;
+  /**
+   * Whether fresh readings prove the recorded limit overtaken. Stale readings are read
+   * again first (bounded and shared, as in `spentUntil`); readings that stay stale do
+   * not supersede.
+   */
   readonly supersedes: (
     limit: ThreadUsageLimit & { readonly instanceId: ProviderInstanceId },
   ) => Effect.Effect<boolean>;
@@ -186,9 +191,21 @@ export const layer = Layer.effect(
         },
       ),
       supersedes: Effect.fn("SeatUsageReadings.supersedes")(function* (limit) {
-        const seat = yield* provider(limit.instanceId);
+        let seat = yield* provider(limit.instanceId);
         if (seat === undefined) return false;
-        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        let now = DateTime.toEpochMillis(yield* DateTime.now);
+        const stale = (entry: ServerProvider) =>
+          !(now - Date.parse(entry.usageLimits?.checkedAt ?? "") <= SEAT_READINGS_FRESH_MS);
+        if (stale(seat)) {
+          yield* refreshOnce(limit.instanceId);
+          seat = yield* provider(limit.instanceId);
+          if (seat === undefined) return false;
+          now = DateTime.toEpochMillis(yield* DateTime.now);
+          if (stale(seat)) {
+            refreshBackoffUntil.set(limit.instanceId, now + REFRESH_BACKOFF_MS);
+            return false;
+          }
+        }
         const [withPools] = yield* hubPools.apply([seat], now);
         return withPools !== undefined && quotaEpochSupersedesLimit(withPools, limit, now);
       }),

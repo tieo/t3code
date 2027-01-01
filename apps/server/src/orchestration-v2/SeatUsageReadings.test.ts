@@ -225,6 +225,111 @@ describe("SeatUsageReadings.spentUntil", () => {
   );
 });
 
+describe("SeatUsageReadings.supersedes", () => {
+  // Review, 1 Jan: the dispatch gate asked only cached readings whether a recorded limit
+  // was overtaken. A 74-minute-old room snapshot kept the recorded reset holding, and only
+  // a forced refresh showed the room the next send used.
+  const instanceId = ProviderInstanceId.make("codex");
+  const driver = ProviderDriverKind.make("codex");
+  const model = "gpt-6.3-astra";
+  const dispatchAt = Date.parse("2026-12-30T13:27:59.308Z");
+  const limit = {
+    instanceId,
+    model,
+    failedAt: "2026-12-30T12:00:00.000Z",
+    resetAt: "2027-01-04T00:33:00.000Z",
+  };
+  const meter = {
+    id: "weekly",
+    kind: "weekly" as const,
+    label: "Weekly",
+    modelIds: [model],
+    resetsAt: "2027-01-06T02:57:46.000Z",
+  };
+  const providerWith = (checkedAt: string, usedPercent: number) =>
+    ({
+      ...seat(readings({ checkedAt, windows: [{ ...meter, usedPercent }] })),
+      instanceId,
+      driver,
+      status: "ready",
+      availability: "available",
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      models: [],
+    }) as ServerProvider;
+  const staleRoom = providerWith("2026-12-30T12:50:37.000Z", 30);
+  const freshAt = "2026-12-30T13:27:59.308Z";
+
+  const withQueue = (answers: Array<ServerProvider>, refreshed: Array<string>) =>
+    SeatUsageReadings.layer.pipe(
+      Layer.provide(
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.sync(() => [answers[0]!]),
+          refreshUsageLimits: (id) =>
+            Effect.sync(() => {
+              refreshed.push(id ?? "all");
+              answers.shift();
+            }),
+        }),
+      ),
+    );
+
+  it.effect.each([
+    ["room after a refresh of stale readings", providerWith(freshAt, 31), true, 1],
+    ["still full after a refresh of stale readings", providerWith(freshAt, 100), false, 1],
+    ["fresh room readings need no refresh", providerWith(freshAt, 30), true, 0],
+  ] as const)(
+    "reads stale readings again before trusting them: %s",
+    ([, fresh, expected, expectedRefreshes]) => {
+      const refreshed: Array<string> = [];
+      const answers = expectedRefreshes === 0 ? [fresh] : [staleRoom, fresh];
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(dispatchAt);
+        const readingsService = yield* SeatUsageReadings.SeatUsageReadings;
+        const first = yield* readingsService.supersedes(limit);
+        assert.strictEqual(first, expected);
+        assert.strictEqual(refreshed.length, expectedRefreshes);
+        if (expectedRefreshes === 1) {
+          // A second ask on the refreshed readings releases again without reading again.
+          const second = yield* readingsService.supersedes(limit);
+          assert.strictEqual(second, expected);
+          assert.strictEqual(refreshed.length, 1);
+        }
+      }).pipe(Effect.provide(withQueue(answers, refreshed)));
+    },
+  );
+
+  it.effect("stays held when a refresh brings no newer reading, and backs off", () => {
+    const refreshed: Array<string> = [];
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(dispatchAt);
+      const readingsService = yield* SeatUsageReadings.SeatUsageReadings;
+      assert.isFalse(yield* readingsService.supersedes(limit));
+      assert.deepEqual(refreshed, [instanceId]);
+      assert.isFalse(yield* readingsService.supersedes(limit));
+      assert.deepEqual(refreshed, [instanceId]);
+      yield* TestClock.adjust("6 minutes");
+      assert.isFalse(yield* readingsService.supersedes(limit));
+      assert.deepEqual(refreshed, [instanceId, instanceId]);
+    }).pipe(
+      Effect.provide(
+        SeatUsageReadings.layer.pipe(
+          Layer.provide(
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([staleRoom]),
+              refreshUsageLimits: (id) =>
+                Effect.sync(() => void refreshed.push(id ?? "all")).pipe(
+                  Effect.andThen(Effect.yieldNow),
+                ),
+            }),
+          ),
+        ),
+      ),
+    );
+  });
+});
+
 describe("dispatch with a recorded model limit", () => {
   // state:svc.time=stale,fresh
   const instanceId = ProviderInstanceId.make("codex");

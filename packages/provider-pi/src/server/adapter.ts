@@ -118,7 +118,6 @@ import {
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 import { isLowReasoning } from "@t3tools/shared/reasoningDefault";
-import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
 import {
   formatUserInstructions,
   PI_INSTRUCTION_SOURCES,

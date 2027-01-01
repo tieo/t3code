@@ -1,3 +1,4 @@
+// provider-specific: this module registers the OpenCode and Antigravity text generation layers; other providers generate through their adapters
 // Text generation with the provider stack it runs on. Layers memoize by reference, so the server,
 // the orchestration runtime and command-line entry points that use these constants share one
 // instance of each service; a second build of any of them would be a second provider registry.

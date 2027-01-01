@@ -6,6 +6,7 @@ import {
   T3_CODE_DARK_THEME_COLORS,
   MOBILE_THEME_IDS,
   getThemeColorsForAppearance,
+  type ThemeDefinition,
 } from "@t3tools/shared/themePalettes";
 import {
   readDefaultMobileThemeVariables,
@@ -225,12 +226,27 @@ describe("mobile themes", () => {
     );
     expect(themeIds).toEqual({ light: "t3-code-copy", dark: "t3-code-copy" });
     expect(resolveMobileThemeAppearance(themeIds.light, "light", customThemes)).toBe("dark");
+    const themeDefinitions: ReadonlyArray<ThemeDefinition> = customThemes.flatMap((theme) => {
+      const base = theme.colors[theme.appearance];
+      if (base === undefined) return [];
+      const other = theme.appearance === "light" ? "dark" : "light";
+      const variant = theme.colors[other];
+      return [
+        {
+          id: theme.id,
+          label: theme.label,
+          appearance: theme.appearance,
+          colors: base,
+          ...(variant === undefined ? {} : { variants: { [other]: variant } }),
+        },
+      ];
+    });
     for (const platform of ["ios", "android"]) {
       const variables = getMobileThemeRuntimeVariables(
         themeIds.dark,
         "dark",
         platform,
-        customThemes,
+        themeDefinitions,
       );
       expect(variables["--color-screen"]).toBe(themeColorToNativeColor("oklch(0.084673 0 0)"));
       expect(variables["--color-foreground"]).toBe(

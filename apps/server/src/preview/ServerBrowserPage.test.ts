@@ -133,6 +133,7 @@ describe("snapshot deadline diagnostics", () => {
         page,
         cdp,
         renderScale: 1,
+        zoomFactor: 1,
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],

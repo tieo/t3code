@@ -87,7 +87,8 @@ Expo pairing helper. It creates a fresh credential and opens T3 Code Dev.
 
 ### Nitro (`apps/mobile-nitro`)
 
-Install with `--app nitro`. Run `vp run start` in `apps/mobile-nitro`. Set
+Install with `--app nitro`. Run `vp run start` in `apps/mobile-nitro`. Building it and
+`vp run start` both run `nitro-ui prepare`, which needs `bun` on `PATH`. Set
 `url` to the device-reachable bundler URL. Skip the launch command below only
 if a session install with `--metro <url>` already opened Nitro. For local installs
 and sessions installed without `--metro`, run the command for your platform.

@@ -1,3 +1,4 @@
+// provider-specific: the Muse memory path below is the only Muse-specific code; other providers resolve through provider-core
 import * as NodeOS from "node:os";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";

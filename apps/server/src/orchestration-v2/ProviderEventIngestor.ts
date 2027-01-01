@@ -21,6 +21,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  OrchestrationV2RunStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
@@ -460,7 +461,7 @@ export const layer: Layer.Layer<
         item: OrchestrationV2TurnItem,
         runId: RunId | null,
         runTerminal: boolean,
-        runStatus: OrchestrationV2Run["status"] | undefined,
+        runStatus: OrchestrationV2RunStatus | null,
       ) => boolean,
       preserveBackgroundTools = false,
     ) {
@@ -489,7 +490,7 @@ export const layer: Layer.Layer<
             item,
             item.runId,
             item.runId !== null && terminalRunIds.has(item.runId),
-            item.runId === null ? undefined : runStatusById.get(item.runId),
+            item.runId === null ? null : (runStatusById.get(item.runId) ?? null),
           ),
       );
       if (zombies.length === 0) return [];
