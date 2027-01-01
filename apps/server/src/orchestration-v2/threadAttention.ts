@@ -151,7 +151,19 @@ export function decideThreadAttention(input: {
     return { ...previous, runId };
   }
 
-  // Unvoted automated turns (probes, relays) stay unclassified so the client collapses them.
+  // The health check has an exact success reply even on providers that emit no attention vote.
+  if (
+    vote === undefined &&
+    !human &&
+    input.hasHumanParticipation === false &&
+    !input.hasOutput &&
+    !protectsReview(previous) &&
+    text === "T3 PROBE OK"
+  ) {
+    return current("routine");
+  }
+
+  // Other unvoted automated turns stay unclassified so the client collapses them.
   if (vote === undefined) return current("unclassified");
   return current("maybe");
 }
