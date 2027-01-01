@@ -46,7 +46,7 @@ const layerTest = TestProviderHost.layer({
   Layer.provideMerge(NodeCrypto.layer),
 );
 
-function nativeHost() {
+function nativeHost(museHome?: string) {
   let notify: Parameters<sdk.MuseSdkHost["connection"]["onNotification"]>[0] = () => {};
   let close!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -85,7 +85,7 @@ function nativeHost() {
       onServerRequest: () => {},
       closed,
     },
-    initializeResult: { grantedCapabilities: [] },
+    initializeResult: { grantedCapabilities: [], ...(museHome ? { museHome } : {}) },
     exited: closed.then(() => ({ code: 0, signal: null })),
     close: async () => {
       close();
@@ -100,31 +100,42 @@ function nativeHost() {
 
 it.layer(layerTest)("MuseDriver usage", (it) => {
   it.effect(
-    "keeps the newest complete account report across late reports and refresh without probing for usage",
+    "requires a valid allowance for sign in and keeps the newest complete account report",
     () =>
       Effect.gen(function* () {
         const hosts: ReturnType<typeof nativeHost>[] = [];
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        using spawn = vi.spyOn(spawner, "spawn").mockImplementation(() =>
-          Effect.succeed(
+        let allowance: string | undefined;
+        let signedOut = false;
+        using spawn = vi.spyOn(spawner, "spawn").mockImplementation((command) => {
+          const isUsage = "args" in command && command.args.includes("usage");
+          const code = ChildProcessSpawner.ExitCode(isUsage && signedOut ? 1 : 0);
+          return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              exitCode: Effect.succeed(code),
+              exitStatus: Effect.succeed({ _tag: "Exited", code }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
               stdin: Sink.drain,
-              stdout: Stream.encodeText(Stream.make("muse 1.0.3-R2198.1")),
-              stderr: Stream.empty,
+              stdout: Stream.encodeText(
+                Stream.make(isUsage && allowance !== undefined ? allowance : "muse 1.0.3-R2198.1"),
+              ),
+              stderr:
+                isUsage && signedOut
+                  ? Stream.encodeText(
+                      Stream.make("muse usage: not logged in: run `muse login` first"),
+                    )
+                  : Stream.empty,
               all: Stream.empty,
               getInputFd: () => Sink.drain,
               getOutputFd: () => Stream.empty,
             }),
-          ),
-        );
+          );
+        });
         const createHost: typeof sdk.createMuseSdkHost = async () => {
-          const fake = nativeHost();
+          const fake = nativeHost("testuser-home/.muse");
           hosts.push(fake);
           return fake.host;
         };
@@ -145,6 +156,14 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         yield* Stream.take(instance.snapshot.streamChanges, 1).pipe(Stream.runDrain);
         expect((yield* instance.snapshot.getSnapshot).status).toBe("ready");
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        expect((yield* instance.snapshot.getSnapshot).auth.status).toBe("unknown");
+        signedOut = true;
+        expect((yield* instance.snapshot.refresh).auth.status).toBe("unauthenticated");
+        signedOut = false;
+        const window = { usedPercent: 1, resetsAtMs: 1791447761610 };
+        allowance = JSON.stringify({ allowance: { window, weekly: window } });
+        expect((yield* instance.snapshot.refresh).auth.status).toBe("authenticated");
+        allowance = undefined;
         const policy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -201,6 +220,8 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         const latest = yield* instance.snapshot.getSnapshot;
         expect(latest.usageLimits?.unavailable).toBeUndefined();
         expect(latest.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([70, 50]);
+        // Instances sharing the Muse home report one account, without leaking the path.
+        expect(latest.usageLimits?.credentialFingerprint).toMatch(/^muse-home:[0-9a-f]{64}$/);
         expect(latest.auth.label).toBeUndefined();
         yield* publish(0, reading(1791447761610, 10, "tier-1"));
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toEqual(latest.usageLimits);

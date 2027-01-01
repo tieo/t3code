@@ -5,7 +5,7 @@ import {
   type MobileMonoFontId,
 } from "./fontFamilies";
 import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@t3tools/shared/themePalettes";
-import type { MobileThemeAppearance, MobileThemeId, MobileThemeMode } from "./mobileTheme";
+import type { MobileThemeAppearance, MobileThemeChoice, MobileThemeMode } from "./mobileTheme";
 
 export type MobileUniwindThemeName =
   | MobileThemeAppearance
@@ -40,8 +40,9 @@ const UNIWIND_THEME_NAMES: ReadonlyArray<"light" | "dark" | MobileUniwindThemeNa
   ]),
 ];
 
+/** A custom palette has no stylesheet theme; its scoped variables carry every color. */
 export function getMobileUniwindThemeName(
-  themeId: MobileThemeId,
+  themeId: MobileThemeChoice,
   appearance: MobileThemeAppearance,
 ): MobileUniwindThemeName {
   // Other themes have no generated stylesheet; their variables are scoped over the default one.

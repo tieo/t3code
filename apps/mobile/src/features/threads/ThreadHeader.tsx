@@ -40,6 +40,7 @@ import {
   useThreadGitMenuDefinition,
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
+import type { ReactNode } from "react";
 import { useThreadServersMenu } from "./useThreadServersMenu";
 
 export function ThreadHeader(props: {
@@ -47,6 +48,10 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
+  /** Android draws it in place of the title and subtitle; iOS shows `subtitle`. */
+  readonly titleContent?: ReactNode;
+  /** Opens the sync details where the header has no room to show them, on iOS. */
+  readonly syncAction?: AppBarAction;
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
@@ -174,6 +179,7 @@ export function ThreadHeader(props: {
       },
     });
   }
+  if (props.syncAction) actions.unshift(props.syncAction);
   const threadMenu =
     gitMenu && props.activityMenu
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
@@ -191,6 +197,7 @@ export function ThreadHeader(props: {
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
+      titleContent={props.titleContent}
       onBackToList={goBack}
       backInSplitView={
         props.onReturnToThread

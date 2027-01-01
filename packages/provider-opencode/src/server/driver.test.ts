@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lays out fake opencode binaries with chmod and symlinks synchronously
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -81,11 +82,14 @@ const layer = Layer.mergeAll(
   ),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
+// Isolated HOME: shared-skill merging must not see the runner's own skills.
+const testHome = NodeFS.mkdtempSync(`${NodeOS.tmpdir()}/t3-opencode-driver-home-`);
+
 const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, enabled = true) =>
   OpenCodeDriver.create({
     instanceId: ProviderInstanceId.make("opencode-test"),
     displayName: undefined,
-    environment: [],
+    environment: [{ name: "HOME", value: testHome, sensitive: false }],
     enabled,
     usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },
@@ -340,6 +344,57 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       assert.deepEqual(
         skills.map((skill) => skill.path),
         ["skill://opencode", "/builtin/work/.opencode/skills/plum/SKILL.md", "skill://report"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("degrades to an empty workspace listing when the scan read times out", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) => {
+        const path = new URL(request.url).pathname;
+        const json = (body: string) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(JSON.parse(body))));
+        switch (path) {
+          case "/api/info":
+            return json(
+              JSON.stringify({
+                ...JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body),
+                version: "2.2.7",
+              }),
+            );
+          case "/api/event":
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(new ReadableStream(), {
+                  headers: { "content-type": "text/event-stream" },
+                }),
+              ),
+            );
+          case "/api/debug/location":
+            return json('[{"directory":"/work"}]');
+          case "/api/provider":
+          case "/api/model":
+            return json('{"location":{"directory":"/work"},"data":[]}');
+          case "/api/model/default":
+            return json('{"location":{"directory":"/work"}}');
+          case "/api/command":
+          case "/api/skill":
+            // A loaded host can hold the scan reads past the probe budget.
+            return Effect.never;
+          default:
+            return Effect.die(`Unexpected request: ${path}`);
+        }
+      });
+      const instance = yield* create({ serverUrl: "http://127.0.0.1:4096" }, http);
+
+      const snapshot = yield* instance.snapshotForCwd!("/work").pipe(Effect.forkChild);
+      yield* TestClock.adjust("30 seconds");
+      const { skills, slashCommands } = yield* Fiber.join(snapshot);
+      assert.deepEqual(skills, []);
+      assert.deepEqual(
+        slashCommands.map((command) => command.name),
+        ["compact"],
       );
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AccountFees } from "@t3tools/contracts/providerUsageLimits";
 import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/usage";
 import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import {
@@ -14,6 +15,14 @@ import { useState } from "react";
 
 import type { MergedUsage } from "@t3tools/shared/usageMerge";
 import {
+  collectAccountFees,
+  providerFees,
+  usageProviderOfDriver,
+  withPaidCosts,
+  type ProviderFee,
+} from "@t3tools/client-runtime/state/usage-paid";
+import {
+  mergeAnsweredUsage,
   selectEnvironmentUsage,
   type EnvironmentUsageStatus,
 } from "@t3tools/client-runtime/state/usage-selection";
@@ -95,10 +104,32 @@ export interface UsageView {
     readonly environments: readonly EnvironmentUsageStatus[];
   } | null;
   readonly isPartial: boolean;
+  /** What each provider's plans cost in the window; null while costs are API prices. */
+  readonly fees: ReadonlyMap<UsageProviderKind, ProviderFee> | null;
   readonly refresh: (input?: UsageSummaryInput) => Promise<void>;
 }
 
 const NO_HIDDEN_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set();
+const ALL_PROJECTS: ReadonlySet<string> = new Set();
+
+const accountFeesAtom = Atom.make((get): readonly AccountFees[] =>
+  collectAccountFees(
+    [...get(environmentPresentations.presentationsAtom).values()].flatMap(
+      ({ serverConfig }) => serverConfig?.usageLimitSources ?? [],
+    ),
+  ),
+).pipe(Atom.withLabel("web-usage:account-fees"));
+
+const windowBounds = (input: UsageSummaryInput) => ({
+  startMs: Date.parse(input.sinceTime ?? `${input.sinceDay}T00:00:00Z`),
+  // Today's fee counts up to now, as its usage does.
+  endMs: Math.min(
+    Date.now(),
+    input.untilTime === undefined
+      ? Date.parse(`${input.untilDay}T00:00:00Z`) + 24 * 60 * 60 * 1000
+      : Date.parse(input.untilTime),
+  ),
+});
 
 function sameSet<T>(a: ReadonlySet<T> | null, b: ReadonlySet<T> | null): boolean {
   if (a === b) return true;
@@ -113,6 +144,9 @@ export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  selectedProjects: ReadonlySet<string> = ALL_PROJECTS,
+  /** Costs are shares of what the plans cost instead of API prices. */
+  paid = false,
 ): UsageView {
   const windowKey = JSON.stringify({
     sinceDay: input.sinceDay,
@@ -121,35 +155,56 @@ export function useUsage(
     resolution: input.resolution,
     sinceTime: input.sinceTime,
     untilTime: input.untilTime,
+    slotMinutes: input.slotMinutes,
+    includeSessions: input.includeSessions,
   });
   const atom = usageByWindowAtom(windowKey);
   const marked = useAtomValue(atom);
+  const accountFees = useAtomValue(accountFeesAtom);
   const m = useMessages();
   const locale = useLocale();
-  const derive = () => ({
-    marked,
-    locale,
-    ...selectEnvironmentUsage(
-      marked.map((environment) =>
-        environment.error === null ? environment : { ...environment, error: m(environment.error) },
-      ),
-      selectedEnvironmentIds,
-      hiddenProviders,
-    ),
-  });
+  const derive = () => {
+    let reported = marked.map((environment) =>
+      environment.error === null ? environment : { ...environment, error: m(environment.error) },
+    );
+    const fees = paid
+      ? providerFees(accountFees, usageProviderOfDriver, windowBounds(input), "EUR")
+      : null;
+    // A plan covers every host, so its fee is split before any host is filtered out.
+    if (fees !== null) reported = [...withPaidCosts(reported, mergeAnsweredUsage(reported), fees)];
+    const select = (projects?: ReadonlySet<string>) =>
+      selectEnvironmentUsage(
+        reported,
+        selectedEnvironmentIds,
+        hiddenProviders,
+        projects === undefined ? {} : { projects },
+      );
+    let selection = select(selectedProjects.size === 0 ? undefined : selectedProjects);
+    // A project without usage in this window is not listed, so its filter could not be undone.
+    if (
+      selectedProjects.size > 0 &&
+      !selection.merged.projects.some(({ key }) => selectedProjects.has(key))
+    ) {
+      selection = select();
+    }
+    return { marked, locale, accountFees, paid, fees, selectedProjects, ...selection };
+  };
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(derive);
   let current = derived;
   if (
     derived.marked !== marked ||
     derived.locale !== locale ||
+    derived.accountFees !== accountFees ||
+    derived.paid !== paid ||
+    !sameSet(derived.selectedProjects, selectedProjects) ||
     !sameSet(derived.selectedEnvironmentIds, selectedEnvironmentIds) ||
     !sameSet(derived.hiddenProviders, hiddenProviders)
   ) {
     current = derive();
     setDerived(current);
   }
-  const { environments, selectedEnvironments, merged } = current;
+  const { environments, selectedEnvironments, merged, fees } = current;
 
   const refresh = (nextInput?: UsageSummaryInput) =>
     refreshUsage({
@@ -178,6 +233,8 @@ export function useUsage(
     | (NonNullable<UsageView["shown"]> & {
         readonly selection: typeof selectedEnvironmentIds;
         readonly hidden: typeof hiddenProviders;
+        readonly projects: typeof selectedProjects;
+        readonly paid: boolean;
       })
     | null
   >(null);
@@ -186,7 +243,9 @@ export function useUsage(
     (lastAnswered?.merged !== merged ||
       lastAnswered.window !== input ||
       !sameSet(lastAnswered.selection, selectedEnvironmentIds) ||
-      !sameSet(lastAnswered.hidden, hiddenProviders))
+      !sameSet(lastAnswered.hidden, hiddenProviders) ||
+      !sameSet(lastAnswered.projects, selectedProjects) ||
+      lastAnswered.paid !== paid)
   ) {
     setLastAnswered({
       window: input,
@@ -194,12 +253,16 @@ export function useUsage(
       environments: selectedEnvironments,
       selection: selectedEnvironmentIds,
       hidden: hiddenProviders,
+      projects: selectedProjects,
+      paid,
     });
   }
   const kept =
     lastAnswered !== null &&
     sameSet(lastAnswered.selection, selectedEnvironmentIds) &&
-    sameSet(lastAnswered.hidden, hiddenProviders)
+    sameSet(lastAnswered.hidden, hiddenProviders) &&
+    sameSet(lastAnswered.projects, selectedProjects) &&
+    lastAnswered.paid === paid
       ? lastAnswered
       : null;
   const fresh = { window: input, merged, environments: selectedEnvironments };
@@ -212,6 +275,7 @@ export function useUsage(
     isPending,
     shown,
     isPartial: answeredCount > 0 && stillReporting > 0,
+    fees,
     refresh,
   };
 }

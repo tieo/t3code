@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   monitorHoldsWakeCompletion,
+} from "./orchestrationV2PendingBackgroundWork.ts";
+import {
+  backgroundTaskOwesWake,
+  LAST_TURN_WAIT_HOLD_MS,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
 describe("backgroundWorkHoldsCompletion", () => {
@@ -38,6 +42,218 @@ describe("derivePendingBackgroundWork", () => {
     expect(tasks).toEqual([
       { taskId: "owned-item", kind: "subagent", providerInstanceId: owner },
       { taskId: "unknown-item", kind: "subagent" },
+    ]);
+  });
+
+  it("keeps a harness-backgrounded command pending from its latest poll", () => {
+    const poll = (id: string, at: string, state: string) => ({
+      id,
+      type: "command_execution" as const,
+      status: "completed" as const,
+      title: "bash_input",
+      runId: RunId.make("run-1"),
+      updatedAt: at,
+      output: JSON.stringify({
+        chunk_id: id,
+        command: "./gradlew assembleDebug",
+        execution_state: state,
+        session_id: 10,
+        work_id: "work-1",
+      }),
+    });
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
+      providerThreads: [],
+      turnItems: [
+        poll("poll-1", "2026-12-23T00:58:36.000Z", "background_running"),
+        poll("poll-2", "2026-12-23T00:59:02.000Z", "background_running"),
+      ],
+    });
+    expect(tasks).toEqual([
+      {
+        taskId: "work-1",
+        kind: "command",
+        runId: RunId.make("run-1"),
+        awaited: true,
+        nativeItemId: "poll-2",
+        description: "./gradlew assembleDebug",
+      },
+    ]);
+    // A terminal poll supersedes the running ones: the work is no longer owed.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [
+          poll("poll-1", "2026-12-23T00:58:36.000Z", "background_running"),
+          poll("poll-2", "2026-12-23T01:05:00.000Z", "completed"),
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it("ends a poll-derived task when its command item is terminal, even without execution_state", () => {
+    const poll = {
+      id: "poll-1",
+      type: "command_execution" as const,
+      status: "completed" as const,
+      title: "bash",
+      runId: RunId.make("run-1"),
+      updatedAt: "2026-12-23T00:58:36.000Z",
+      input: JSON.stringify({ session_id: 178, yield_time_ms: 120000 }),
+      output: JSON.stringify({
+        chunk_id: "exec-178-1",
+        command: "make build && make test",
+        execution_state: "background_running",
+        session_id: 178,
+        work_id: "work-178",
+      }),
+    };
+    const command = (status: "failed" | "running", updatedAt: string) => ({
+      id: "cmd-1",
+      type: "command_execution" as const,
+      status,
+      title: "bash",
+      runId: RunId.make("run-1"),
+      updatedAt,
+      input: "make build && make test",
+      // Terminal command output is plain text: no execution_state keys.
+      output: "process exited with status 1",
+    });
+    const latestRun = { id: RunId.make("run-1"), ordinal: 1, status: "completed" as const };
+    // Terminal command item after the poll: the derived task is gone.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [poll, command("failed", "2026-12-23T00:59:02.000Z")],
+      }),
+    ).toEqual([]);
+    // Still-running command item: the poll task stays.
+    const live = derivePendingBackgroundWork({
+      latestRun,
+      providerThreads: [],
+      turnItems: [poll, command("running", "2026-12-23T00:59:02.000Z")],
+    });
+    expect(live.map((task) => task.taskId)).toContain("work-178");
+    // Terminal command item older than the poll: the later poll still wins.
+    const older = derivePendingBackgroundWork({
+      latestRun,
+      providerThreads: [],
+      turnItems: [poll, command("failed", "2026-12-23T00:57:00.000Z")],
+    });
+    expect(older.map((task) => task.taskId)).toContain("work-178");
+  });
+
+  it("drops poll and command tasks from a provider thread that is no longer active", () => {
+    const poll = {
+      id: "poll-1",
+      type: "command_execution" as const,
+      status: "completed" as const,
+      title: "bash_input",
+      runId: RunId.make("run-1"),
+      providerThreadId: ProviderThreadId.make("pt-old"),
+      updatedAt: "2026-12-23T00:58:36.000Z",
+      input: JSON.stringify({ session_id: 58, yield_time_ms: 45000 }),
+      output: JSON.stringify({
+        chunk_id: "exec-58-2",
+        command: "ssh buildhost 'grep -rn app.example /proc/1234/cwd'",
+        execution_state: "background_running",
+        session_id: 58,
+        work_id: "work-58",
+      }),
+    };
+    const latestRun = { id: RunId.make("run-1"), ordinal: 1, status: "completed" as const };
+    // Provider switched: the old session's poll no longer counts as waiting.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [poll],
+        activeProviderThreadId: "pt-new",
+      }),
+    ).toEqual([]);
+    // Same poll on the active provider thread still counts.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [poll],
+        activeProviderThreadId: "pt-old",
+      }).map((task) => task.taskId),
+    ).toEqual(["work-58"]);
+    // A still-open command item from the old provider thread drops with it.
+    const command = {
+      id: "cmd-1",
+      type: "command_execution" as const,
+      status: "running" as const,
+      title: "bash",
+      runId: RunId.make("run-1"),
+      providerThreadId: ProviderThreadId.make("pt-old"),
+      updatedAt: "2026-12-23T00:58:36.000Z",
+      input: "ssh buildhost 'grep -rn app.example /proc/1234/cwd'",
+    };
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [command],
+        activeProviderThreadId: "pt-new",
+      }),
+    ).toEqual([]);
+    // Subagents are not tied to the active provider thread: a child started
+    // by the old provider still counts while it runs.
+    expect(
+      derivePendingBackgroundWork({
+        latestRun,
+        providerThreads: [],
+        turnItems: [
+          {
+            id: "sub-1",
+            type: "subagent" as const,
+            status: "running" as const,
+            title: "Review",
+            providerThreadId: ProviderThreadId.make("pt-old"),
+          },
+        ],
+        activeProviderThreadId: "pt-new",
+      }).map((task) => task.taskId),
+    ).toEqual(["sub-1"]);
+  });
+
+  it("merges a poll's runId into a provider task that has none", () => {
+    const poll = {
+      id: "poll-1",
+      type: "command_execution" as const,
+      status: "completed" as const,
+      title: "bash",
+      runId: RunId.make("run-1"),
+      updatedAt: "2026-12-23T00:58:36.000Z",
+      output: JSON.stringify({
+        chunk_id: "exec-1",
+        command: "./gradlew assembleDebug",
+        execution_state: "background_running",
+        work_id: "work-1",
+      }),
+    };
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
+      providerThreads: [
+        {
+          id: ProviderThreadId.make("pt-1"),
+          pendingBackgroundTasks: [{ taskId: "work-1", kind: "command" }],
+        },
+      ],
+      turnItems: [poll],
+    });
+    expect(tasks).toEqual([
+      {
+        taskId: "work-1",
+        kind: "command",
+        runId: RunId.make("run-1"),
+        awaited: true,
+        description: "./gradlew assembleDebug",
+      },
     ]);
   });
 
@@ -666,5 +882,55 @@ describe("deriveRunningSubagentCount", () => {
         ],
       }),
     ).toBe(1);
+  });
+});
+
+describe("backgroundTaskOwesWake", () => {
+  const runId = RunId.make("run:last");
+  const command = { taskId: "build", kind: "command" as const, runId };
+  const endedAt = 1_000_000;
+  const lastTurn = { runId, endedAtMs: endedAt };
+
+  it("owes a wake for a command its turn left running, up to the bound", () => {
+    expect(backgroundTaskOwesWake(command, lastTurn, endedAt + 1)).toBe(true);
+    expect(backgroundTaskOwesWake(command, lastTurn, endedAt + LAST_TURN_WAIT_HOLD_MS - 1)).toBe(
+      true,
+    );
+    // A command that never ends, such as a dev server, stops counting at the bound.
+    expect(backgroundTaskOwesWake(command, lastTurn, endedAt + LAST_TURN_WAIT_HOLD_MS)).toBe(false);
+    expect(backgroundTaskOwesWake(command, { runId, endedAtMs: null }, endedAt * 100)).toBe(true);
+  });
+
+  it("owes a wake for an earlier turn's command still pending, within the bound", () => {
+    const earlier = { ...command, runId: RunId.make("run:earlier") };
+    expect(backgroundTaskOwesWake(earlier, lastTurn, endedAt)).toBe(true);
+    expect(backgroundTaskOwesWake(earlier, lastTurn, endedAt + LAST_TURN_WAIT_HOLD_MS)).toBe(false);
+    expect(backgroundTaskOwesWake(earlier, undefined, endedAt)).toBe(false);
+    expect(backgroundTaskOwesWake({ ...earlier, awaited: true }, undefined, endedAt)).toBe(true);
+    expect(
+      backgroundTaskOwesWake(
+        { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor", runId },
+        lastTurn,
+        endedAt,
+      ),
+    ).toBe(false);
+  });
+
+  // A wake run ends with only earlier runs' commands still pending and no poll has ever
+  // tied them to a turn: the provider still reporting them pending is the wait.
+  it("owes a wake for earlier-run commands with no poll evidence", () => {
+    const last = { runId: RunId.make("run:7"), endedAtMs: endedAt };
+    for (const run of ["run:2", "run:3", "run:6"]) {
+      expect(
+        backgroundTaskOwesWake(
+          { taskId: `task-${run}`, kind: "command", runId: RunId.make(run) },
+          last,
+          endedAt + 60_000,
+        ),
+      ).toBe(true);
+    }
+    expect(
+      backgroundTaskOwesWake({ taskId: "untied", kind: "command" }, last, endedAt + 60_000),
+    ).toBe(false);
   });
 });

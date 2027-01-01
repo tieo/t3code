@@ -1,3 +1,4 @@
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import type { ServerConfigIssue } from "@t3tools/contracts/server";
 import { getMessages, msg } from "gt-react";
 
@@ -37,6 +38,19 @@ export function startKeybindingsUpdateToasts(router: AppRouter): () => void {
     close();
     const serverConfig = appAtomRegistry.get(primaryServerConfigAtom);
     const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+    // The reporter dedupes repeat fingerprints for a day; never let a bad
+    // keybindings file stay only a toast nobody triages.
+    reportClientError(
+      {
+        kind: "keybindings-invalid",
+        level: "warning",
+        message:
+          issues.find((issue) => issue.kind.startsWith("keybindings."))?.message ??
+          issues[0]?.message ??
+          m(msg("Invalid keybindings")),
+      },
+      environmentId ?? undefined,
+    );
     toastId = toastManager.add(
       stackedThreadToast({
         type: "warning",

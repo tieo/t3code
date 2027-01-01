@@ -43,8 +43,12 @@ export const SPEECH_MODELS: readonly SpeechModel[] = catalog.models.map((model) 
   return { ...model, accuracy: 0, speed: 0, ...(superseded ? { superseded } : {}) };
 });
 
-export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-unified-en-0.6b-gguf";
+/** Stand-ins for the default, smallest last, when the environment has no room for it. */
+export const SPEECH_FALLBACK_MODEL_IDS: readonly string[] = [
+  "handy-computer/canary-180m-flash-gguf",
+];
 export const getSpeechModel = (modelId: string): SpeechModel | undefined =>
   SPEECH_MODELS.find((model) => model.id === modelId);
 
 export { effectiveSpeechLanguage } from "@t3tools/shared/speech";
+export { DEFAULT_SPEECH_MODEL_ID } from "@t3tools/contracts/speech";

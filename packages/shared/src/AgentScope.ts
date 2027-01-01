@@ -66,6 +66,30 @@ export interface AgentScopeShape {
    * it, even when the next session runs without one (Cursor, OpenCode).
    */
   readonly clear: (threadId: string) => Effect.Effect<void>;
+  /**
+   * Scopes a stopping server left running because they still held an agent's detached
+   * background work, with whether their work is known to have ended.
+   */
+  readonly handedOver: Effect.Effect<ReadonlyArray<HandedOverScope>>;
+  /** Forgets a handed-over scope, stopping what it still runs when `stop` is set. */
+  readonly settleHandedOver: (unit: string, stop: boolean) => Effect.Effect<void>;
+  /**
+   * Whether this server took over a background task by the agent's task id, settled or not, so a
+   * resumed agent's report that the task stopped with its old process can be told apart.
+   */
+  readonly ownsHandedOverTask: (taskId: string) => Effect.Effect<boolean>;
+}
+
+export interface HandedOverScope {
+  readonly unit: string;
+  readonly threadId: string;
+  /** Only a state read that shows the scope gone or empty; a failed read leaves it false. */
+  readonly ended: boolean;
+  /** The background commands and the files their output goes to, as read when handed over. */
+  readonly processes: ReadonlyArray<{
+    readonly command: string;
+    readonly outputPath: string | undefined;
+  }>;
 }
 
 export function trackAgentProcess(
@@ -153,6 +177,9 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/Ag
     kill: () => Effect.succeed(false),
     controlGroups: Effect.undefined,
     clear: () => Effect.void,
+    handedOver: Effect.succeed([]),
+    settleHandedOver: () => Effect.void,
+    ownsHandedOverTask: () => Effect.succeed(false),
   }),
 });
 
@@ -161,10 +188,11 @@ export const AgentScopeThreadId = Context.Reference<string | undefined>(
   { defaultValue: () => undefined },
 );
 
-// Above the user manager's default (200) so agents die before the session, but close
-// to it: jobs agents detach with `systemd-run --user` get that default, so a detached
-// job using most of memory dies before an agent does.
-export const AGENT_OOM_SCORE_ADJ = 300;
+// 800: agents are the kernel's first OOM victims — above desktop apps'
+// inherited 200 and tabs' ~300, which survived at the same score. Set at
+// exec: the OOMScoreAdjust unit property does not reach systemd-run
+// --scope processes (not spawned by PID1).
+export const AGENT_OOM_SCORE_ADJ = 800;
 
 export const RAISE_OOM_SCORE_LINE = `{ echo ${AGENT_OOM_SCORE_ADJ} >/proc/self/oom_score_adj; } 2>/dev/null`;
 

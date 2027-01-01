@@ -9,7 +9,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { isLoopbackHost } from "@t3tools/shared/preview";
-import { useMessages, T, useGT, Var } from "gt-react";
+import { useMessages, T, useGT, Var, msg } from "gt-react";
 
 import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { memo, type MouseEvent, useState } from "react";
@@ -107,7 +107,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
       stackedThreadToast({
         type: "error",
         title,
-        description: thrownErrorMessage(error, m) ?? String(error),
+        description: thrownErrorMessage(error, m) ?? m(msg("Try again.")),
       }),
     );
   };

@@ -19,6 +19,8 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 import { render } from "../../../test/render";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { useComposerResume } from "./useComposerResume";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -35,6 +37,7 @@ function setup() {
 }
 
 const threadA = ThreadId.make("thread:a");
+const threadARef = scopeThreadRef(EnvironmentId.make("environment:test"), threadA);
 const threadAModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
 const threadBModel = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
 
@@ -61,6 +64,7 @@ function ResumeButton(props: {
     runtimeMode: "full-access",
     localCheckoutBranchMismatch: null,
     composerRef: props.composerRef,
+    composerDraftTarget: threadARef,
     persistThreadSettingsForNextTurn: props.persistSettings,
     clearUsageLimitsFor: () => undefined,
     scrollToEnd: () => undefined,
@@ -75,6 +79,7 @@ function ResumeButton(props: {
 
 it("continues on the resumed thread's model after the composer moves to another thread", async () => {
   const { startedTurn } = setup();
+  useComposerDraftStore.getState().setModelSelection(threadARef, threadAModel, { explicit: true });
   const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
   // ChatView keeps one composer across thread routes, so its ref follows navigation.
   const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
@@ -91,4 +96,21 @@ it("continues on the resumed thread's model after the composer moves to another 
     manualContinuationOfRunId: "run:interrupted",
     modelSelection: threadAModel,
   });
+});
+
+it("resumes without a model when the composer holds no pick, so the thread's own model runs", async () => {
+  const { startedTurn } = setup();
+  useComposerDraftStore.setState({ draftsByThreadKey: {} });
+  const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
+  await using screen = await render(
+    <ResumeButton
+      composerRef={composerRef}
+      persistSettings={async () => AsyncResult.success(undefined)}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Resume" }).click();
+  const input = await startedTurn.promise;
+  expect(input).toMatchObject({ manualContinuationOfRunId: "run:interrupted" });
+  expect(input).not.toHaveProperty("modelSelection");
 });

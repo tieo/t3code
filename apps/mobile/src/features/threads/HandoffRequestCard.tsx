@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
@@ -48,14 +49,15 @@ export function HandoffRequestCard(props: {
   readonly iconColor: ColorValue;
 }) {
   const m = useMessages();
+  const canMove = useCanMoveThreads(props.environmentId);
   const { item, visibility } = props.projectedItem;
   if (item.type !== "handoff_request") return null;
-  const display = handoffRequestDisplay(item, visibility, m);
+  const display = handoffRequestDisplay(item, visibility, canMove, m);
   if (display.kind === "pending") {
     return <PendingHandoffRequest environmentId={props.environmentId} item={item} />;
   }
   const icon: AppSymbolName =
-    display.kind === "pending-elsewhere" ? LOCK_SYMBOL : display.accepted ? "checkmark" : "minus";
+    display.kind !== "answered" ? LOCK_SYMBOL : display.accepted ? "checkmark" : "minus";
   return (
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
@@ -73,7 +75,6 @@ function PendingHandoffRequest(props: {
   const gt = useGT();
   const m = useMessages();
   const { item } = props;
-  const canMove = useCanMoveThreads(props.environmentId);
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
       environmentId: props.environmentId,
@@ -125,7 +126,7 @@ function PendingHandoffRequest(props: {
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
     needsProject,
-    busy !== null || !canMove,
+    busy !== null,
     chosen?.projectChoices,
     item.id,
   );
@@ -154,7 +155,7 @@ function PendingHandoffRequest(props: {
     });
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
+    setError(thrownErrorMessage(failure) ?? gt`The thread could not be moved.`);
   };
 
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
@@ -221,10 +222,6 @@ function PendingHandoffRequest(props: {
         <Text accessibilityRole="alert" className="font-sans text-sm text-danger-foreground">
           {error}
         </Text>
-      ) : !canMove ? (
-        <Text className="font-sans text-xs text-foreground-muted">
-          <T>Only someone who can run agents on this machine can move it or decline.</T>
-        </Text>
       ) : null}
       {options.length > 0 || linkable.length > 0 ? (
         <SettingsSection title={gt`Machine`}>
@@ -236,9 +233,7 @@ function PendingHandoffRequest(props: {
               selected={chosen?.environmentId === option.environmentId}
               separated={index > 0}
               disabled={
-                busy !== null ||
-                (option.reason !== null && !option.projectSelectionRequired) ||
-                !canMove
+                busy !== null || (option.reason !== null && !option.projectSelectionRequired)
               }
               onPress={() => setPicked(option.environmentId)}
             />
@@ -250,7 +245,7 @@ function PendingHandoffRequest(props: {
               description={gt`Not linked yet`}
               selected={pickedLinkable?.environmentId === machine.environmentId}
               separated={options.length + index > 0}
-              disabled={busy !== null || !canMove}
+              disabled={busy !== null}
               onPress={() => setPicked(machine.environmentId)}
             />
           ))}
@@ -304,7 +299,6 @@ function PendingHandoffRequest(props: {
         disabled={
           busy !== null ||
           outboxWaiting ||
-          !canMove ||
           target === undefined ||
           (needsProject && !project.projectId && !project.clone)
         }
@@ -321,7 +315,7 @@ function PendingHandoffRequest(props: {
         label={gt`Not now`}
         tone="text"
         loading={busy === "decline"}
-        disabled={busy !== null || !canMove}
+        disabled={busy !== null}
         onPress={() =>
           void answer("decline", () =>
             cancel({

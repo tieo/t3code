@@ -24,7 +24,7 @@ export function GuestMessageAttachments(props: {
   readonly imageUrl: (attachment: ChatAttachment) => string | undefined;
   readonly onOpenImage: (attachment: ChatAttachment) => void;
   /** A file row as a link, or a button that calls `onOpenFile`. */
-  readonly fileHref?: (attachment: ChatFileAttachment) => string;
+  readonly fileHref?: (attachment: ChatFileAttachment) => string | undefined;
   readonly onOpenFile?: (attachment: ChatFileAttachment) => void;
 }) {
   const gt = useGT();
@@ -81,10 +81,11 @@ export function GuestMessageAttachments(props: {
             </span>
           </>
         );
-        return props.fileHref ? (
+        const href = props.fileHref?.(file);
+        return href ? (
           <a
             key={file.id}
-            href={props.fileHref(file)}
+            href={href}
             download={file.name}
             className={cn(FILE_ROW, "hover:underline")}
           >

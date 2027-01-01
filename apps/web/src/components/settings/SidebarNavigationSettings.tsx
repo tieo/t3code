@@ -18,19 +18,21 @@ const NAVIGATION_ENTRY_ICONS = {
   usage: ChartNoAxesColumnIcon,
 } as const;
 
+const sidebarEntries = OPTIONAL_NAVIGATION_ENTRIES;
 export function SidebarNavigationSettings() {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
   const setting = useSearchableSetting();
   const [hidden, setHidden] = useHiddenNavigationEntries();
-  const visible = OPTIONAL_NAVIGATION_ENTRIES.filter((entry) => !hidden.includes(entry));
+  const visible = sidebarEntries.filter((entry) => !hidden.includes(entry));
   const summary =
     visible.length > 0
       ? new Intl.ListFormat(locale, { type: "conjunction", style: "narrow" }).format(
           visible.map((entry) => m(NAVIGATION_ENTRY_LABELS[entry])),
         )
       : gt`None`;
+  const visibleCount = visible.length;
   return (
     <SettingsRow
       {...setting("navigation-entries")}
@@ -42,7 +44,7 @@ export function SidebarNavigationSettings() {
         </T>
       }
       resetAction={
-        hidden.length > 0 ? (
+        visibleCount < sidebarEntries.length ? (
           <SettingResetButton
             ariaLabel={gt`Show all navigation entries`}
             onClick={() => setHidden([])}
@@ -65,7 +67,7 @@ export function SidebarNavigationSettings() {
             <ChevronDownIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">
-            {OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
+            {sidebarEntries.map((entry) => {
               const Icon = NAVIGATION_ENTRY_ICONS[entry];
               const label = m(NAVIGATION_ENTRY_LABELS[entry]);
               return (

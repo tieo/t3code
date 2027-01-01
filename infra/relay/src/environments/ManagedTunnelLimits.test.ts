@@ -1,13 +1,20 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { PGlite } from "@electric-sql/pglite";
+import { DEFAULT_MANAGED_TUNNEL_LIMIT, type RelayT3ChatPlan } from "@t3tools/contracts/relay";
 import { ne } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
+import * as RelayDb from "../db.ts";
 import { relayManagedEndpointAllocations } from "../persistence/schema.ts";
+import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 import * as ManagedTunnelLimits from "./ManagedTunnelLimits.ts";
 
 const BACKFILL_MIGRATION = "20261028062605_backfill_withdrawn_tunnel_allocations";
@@ -204,5 +211,136 @@ describe("ManagedTunnelLimits migration and counting predicate", () => {
             .toSorted(),
         );
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("ManagedTunnelLimits deployment limit", () => {
+  class FakeTransaction extends Context.Service<FakeTransaction, { holdsLock: boolean }>()(
+    "t3code-relay/environments/ManagedTunnelLimits.test/FakeTransaction",
+  ) {}
+
+  const makeFakeDb = (input: { readonly otherSlots: () => number; readonly override?: number }) => {
+    const userLock = Semaphore.makeUnsafe(1);
+    const dialect = new PgDialect();
+    return {
+      $client: {
+        withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+          const transaction = { holdsLock: false };
+          return effect.pipe(
+            Effect.provideService(FakeTransaction, transaction),
+            Effect.ensuring(
+              Effect.suspend(() => (transaction.holdsLock ? userLock.release(1) : Effect.void)),
+            ),
+          );
+        },
+      },
+      execute: () =>
+        Effect.gen(function* () {
+          const transaction = yield* Effect.serviceOption(FakeTransaction);
+          if (transaction._tag === "None") {
+            return yield* Effect.die("advisory lock taken outside a transaction");
+          }
+          yield* userLock.take(1);
+          transaction.value.holdsLock = true;
+          return [];
+        }),
+      select: () => ({
+        from: (table: unknown) => ({
+          where: (condition: unknown) => {
+            if (table !== relayManagedEndpointAllocations) {
+              return {
+                limit: () =>
+                  Effect.succeed(
+                    input.override === undefined ? [] : [{ maxTunnels: input.override }],
+                  ),
+              };
+            }
+            const countsOthers = dialect
+              .sqlToQuery(condition as never)
+              .sql.includes('"relay_managed_endpoint_allocations"."environment_id" <>');
+            return Effect.yieldNow.pipe(
+              Effect.andThen(Effect.sync(() => [{ slots: countsOthers ? input.otherSlots() : 0 }])),
+            );
+          },
+        }),
+      }),
+    } as unknown as RelayDb.RelayDb["Service"];
+  };
+
+  const t3ChatLayer = (plan: RelayT3ChatPlan) =>
+    Layer.mock(T3ChatAccounts.T3ChatAccounts, {
+      available: true,
+      getLink: () => Effect.succeed({ email: "user@example.com", plan }),
+    });
+
+  const withLimit = <A, E>(
+    effect: Effect.Effect<A, E, ManagedTunnelLimits.ManagedTunnelLimits>,
+    input: { readonly activeTunnels: number; readonly override?: number },
+    deploymentLimit: number | null,
+  ) =>
+    effect.pipe(
+      Effect.provide(
+        ManagedTunnelLimits.layer.pipe(
+          Layer.provide(
+            Layer.succeed(
+              RelayDb.RelayDb,
+              makeFakeDb({
+                otherSlots: () => input.activeTunnels,
+                ...(input.override === undefined ? {} : { override: input.override }),
+              }),
+            ),
+          ),
+          Layer.provide(t3ChatLayer("free")),
+          Layer.provide(
+            Layer.succeed(ManagedTunnelLimits.ManagedTunnelDeploymentLimit, deploymentLimit),
+          ),
+        ),
+      ),
+    );
+  const attempt = Effect.gen(function* () {
+    const limits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+    return yield* limits
+      .withCapacity({ userId: "user-1", environmentId: "env-new" }, Effect.void)
+      .pipe(Effect.result);
+  });
+
+  it.effect("admits a fourth tunnel under a deployment limit of 5", () =>
+    Effect.gen(function* () {
+      const result = yield* withLimit(attempt, { activeTunnels: DEFAULT_MANAGED_TUNNEL_LIMIT }, 5);
+      expect(result._tag).toBe("Success");
+    }),
+  );
+
+  it.effect("rejects a tunnel past the deployment limit", () =>
+    Effect.gen(function* () {
+      const result = yield* withLimit(attempt, { activeTunnels: 5 }, 5);
+      expect(result._tag === "Failure" && result.failure).toMatchObject({
+        _tag: "ManagedTunnelLimitExceeded",
+        maxTunnels: 5,
+      });
+    }),
+  );
+
+  it.effect("keeps the default cap without a deployment limit", () =>
+    Effect.gen(function* () {
+      const result = yield* withLimit(
+        attempt,
+        { activeTunnels: DEFAULT_MANAGED_TUNNEL_LIMIT },
+        null,
+      );
+      expect(result._tag).toBe("Failure");
+    }),
+  );
+
+  it.effect("reports the deployment limit as the override, and a user's own row wins", () =>
+    Effect.gen(function* () {
+      const getOverride = Effect.gen(function* () {
+        const limits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+        return yield* limits.getOverride({ userId: "user-1" });
+      });
+      expect(yield* withLimit(getOverride, { activeTunnels: 0 }, 8)).toBe(8);
+      expect(yield* withLimit(getOverride, { activeTunnels: 0, override: 2 }, 8)).toBe(2);
+      expect(yield* withLimit(getOverride, { activeTunnels: 0 }, null)).toBeNull();
+    }),
   );
 });

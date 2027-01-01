@@ -17,6 +17,7 @@ import {
   type ResetCreditChoice,
   resetCountdown,
 } from "./usageLimits.ts";
+import type { ModelUsageState } from "./usageLimits.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -189,4 +190,43 @@ export function formatResetsIn(
   }
   if (style === "refill") return resolve(msg`↻ ${{ duration }}`);
   return resolve(msg`resets in ${{ duration }}`);
+}
+
+export interface ModelUsageBadge {
+  readonly tone: "unknown" | "limited";
+  readonly label: string;
+}
+
+/**
+ * The badge a model row carries for what its seat's readings say: none with room, "Not known yet"
+ * when they cannot tell, and "Limited until" the reset when full.
+ */
+export function modelUsageBadge(
+  usage: ModelUsageState,
+  formatReset: (resetsAt: string) => string,
+  resolve: M = mSource,
+): ModelUsageBadge | null {
+  switch (usage.state) {
+    case "room":
+      return null;
+    case "unknown":
+      return {
+        tone: "unknown",
+        label: resolve(
+          msg({ context: "badge on a model whose account usage has not been read" })`Not known yet`,
+        ),
+      };
+    case "full":
+      return {
+        tone: "limited",
+        label:
+          usage.resetsAt === undefined
+            ? resolve(msg({ context: "badge on a model whose account has no usage left" })`Limited`)
+            : resolve(
+                msg({
+                  context: "badge on a model whose account has no usage left until a time",
+                })`Limited until ${{ time: formatReset(usage.resetsAt) }}`,
+              ),
+      };
+  }
 }

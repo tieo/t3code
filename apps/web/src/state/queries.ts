@@ -33,7 +33,6 @@ import {
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -50,6 +49,7 @@ import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
 import { projectContentSearch, projectEnvironment } from "./projects";
 import { useEnvironmentQuery } from "./query";
 import { vcsEnvironment } from "./vcs";
+import { squashCause } from "@t3tools/client-runtime/errors";
 
 const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
 const COMPOSER_PATH_SEARCH_LIMIT = 80;
@@ -326,7 +326,7 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
   const error =
     failed?._tag === "Failure"
       ? (() => {
-          const cause = Cause.squash(failed.cause);
+          const cause = squashCause(failed.cause);
           return (
             (cause instanceof Error ? errorDisplayMessage(cause, resolve) : null) ??
             resolve(msg("Failed to load refs."))

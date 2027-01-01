@@ -119,9 +119,11 @@ it.effect("lists a server several agents share once, with each file", () =>
       `{ // mine\n "mcpServers": ${JSON.stringify({ notes })} }`,
     );
     const agentServers = yield* AgentMcpServers.AgentMcpServers;
-    const { servers } = yield* agentServers.list.pipe(
+    const { servers } = yield* agentServers.list().pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
-      Effect.provideService(HostProcess.Environment, { CURSOR_CONFIG_DIR: path.join(home, "cli") }),
+      Effect.provideService(HostProcess.Environment, {
+        CURSOR_CONFIG_DIR: path.join(home, "cli"),
+      }),
     );
     assert.deepStrictEqual(
       servers.map(({ name, unsupported, sources }) => ({ name, unsupported, sources })),
@@ -134,6 +136,7 @@ it.effect("lists a server several agents share once, with each file", () =>
               agent: "Claude",
               driver: ProviderDriverKind.make("claudeAgent"),
               file: "~/.claude.json",
+              canDisable: true,
             },
             {
               agent: "Grok Build",
@@ -150,6 +153,7 @@ it.effect("lists a server several agents share once, with each file", () =>
               agent: "Claude",
               driver: ProviderDriverKind.make("claudeAgent"),
               file: "~/.claude.json",
+              canDisable: true,
             },
           ],
         },
@@ -192,10 +196,12 @@ it.effect("reads each enabled provider instance's own home, not the default one"
       '[mcp_servers.codex-native]\ncommand = "echo"\n',
     );
     const agentServers = yield* AgentMcpServers.AgentMcpServers;
-    const { servers } = yield* agentServers.list.pipe(
-      Effect.provideService(HostProcess.HomeDirectory, home),
-      Effect.provideService(HostProcess.Environment, {}),
-    );
+    const { servers } = yield* agentServers
+      .list()
+      .pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
     assert.deepStrictEqual(servers.map(({ name }) => name).toSorted(), [
       "codex-native",
       "server-b",
@@ -228,6 +234,80 @@ it.effect("reads each enabled provider instance's own home, not the default one"
   ),
 );
 
+it.effect("reads Muse's own settings.json servers, streamable-http included", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(path.join(home, ".config", "muse"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(home, ".config", "muse", "settings.json"),
+      JSON.stringify({
+        schema_version: 1,
+        mcpServers: {
+          notes: {
+            type: "streamable-http",
+            url: "https://tracker.example/mcp",
+            headers: { Authorization: "Basic x" },
+          },
+          local: { type: "stdio", command: "local-mcp", args: ["serve"], env: {} },
+        },
+      }),
+    );
+    const agentServers = yield* AgentMcpServers.AgentMcpServers;
+    const { servers } = yield* agentServers
+      .list()
+      .pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+    assert.deepStrictEqual(
+      servers.map(({ name, transport, sources }) => ({
+        name,
+        transportType: transport?.type,
+        sources: sources.map(({ agent, file }) => ({ agent, file })),
+      })),
+      [
+        {
+          name: "notes",
+          transportType: "http",
+          sources: [{ agent: "Muse", file: "~/.config/muse/settings.json" }],
+        },
+        {
+          name: "local",
+          transportType: "stdio",
+          sources: [{ agent: "Muse", file: "~/.config/muse/settings.json" }],
+        },
+      ],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      AgentMcpServers.layer.pipe(
+        Layer.provideMerge(
+          ServerSettings.ServerSettingsService.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("claudeAgent")]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: false,
+              },
+              [ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: false,
+              },
+              [ProviderInstanceId.make("muse")]: {
+                driver: ProviderDriverKind.make("muse"),
+                enabled: true,
+              },
+            },
+          }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
+);
+
 it.effect("reads CODEX_HOME's config for a shadow home with no home path, as Codex does", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -245,10 +325,12 @@ it.effect("reads CODEX_HOME's config for a shadow home with no home path, as Cod
       '[mcp_servers.from-default-home]\ncommand = "echo"\n',
     );
     const agentServers = yield* AgentMcpServers.AgentMcpServers;
-    const { servers } = yield* agentServers.list.pipe(
-      Effect.provideService(HostProcess.HomeDirectory, home),
-      Effect.provideService(HostProcess.Environment, { CODEX_HOME: codexHome }),
-    );
+    const { servers } = yield* agentServers
+      .list()
+      .pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, { CODEX_HOME: codexHome }),
+      );
     assert.deepStrictEqual(
       servers.map(({ name }) => name),
       ["from-codex-home"],
@@ -280,6 +362,7 @@ it.effect("reads CODEX_HOME's config for a shadow home with no home path, as Cod
 const serverNamesWith = (
   settings: (home: string) => Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0],
   files: Record<string, string>,
+  projects: ReadonlyArray<string> = [],
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -290,7 +373,9 @@ const serverNamesWith = (
       yield* fs.writeFileString(path.join(home, file), text);
     }
     const { servers } = yield* AgentMcpServers.AgentMcpServers.pipe(
-      Effect.flatMap((agentServers) => agentServers.list),
+      Effect.flatMap((agentServers) =>
+        agentServers.list(projects.map((project) => path.join(home, project))),
+      ),
       Effect.provideService(HostProcess.HomeDirectory, home),
       Effect.provideService(HostProcess.Environment, {}),
       Effect.provide(
@@ -420,5 +505,28 @@ it.effect("expands ~/ in an instance CLAUDE_CONFIG_DIR as Claude's launch does",
       },
     );
     assert.deepStrictEqual(names, ["custom-home"]);
+  }),
+);
+
+it.effect("discovers OpenCode 1 global and OpenCode 2 project servers", () =>
+  Effect.gen(function* () {
+    const names = yield* serverNamesWith(
+      () => ({
+        providerInstances: {
+          [ProviderInstanceId.make("opencode")]: {
+            driver: ProviderDriverKind.make("opencode"),
+            enabled: true,
+          },
+        },
+      }),
+      {
+        ".config/opencode/opencode.json":
+          '{"mcp":{"global":{"type":"local","command":["echo","global"]}}}',
+        "checkout/.opencode/opencode.jsonc":
+          '{ // project config\n "mcp":{"servers":{"local":{"type":"remote","url":"https://example.test/mcp","disabled":true}}}}',
+      },
+      ["checkout"],
+    );
+    assert.deepStrictEqual(names, ["global", "local"]);
   }),
 );

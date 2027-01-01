@@ -467,7 +467,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
 
   private static func isStandaloneAction(_ id: String) -> Bool {
     id == "inspector-close" || id == "maximize" || id == "host-pressure" || id == "devices"
-      || id == "browser" || id.hasPrefix("__sep__:")
+      || id == "browser" || id == "cards" || id.hasPrefix("__sep__:")
   }
 
   private func apply() {
@@ -654,7 +654,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     let totalTrailingTools = actions.count + (hasOverflowMenu ? 1 : 0)
     let groupTrailing =
       ComposeTab.isDuoDevice && !inInspector && !isPresentedModal && totalTrailingTools > 1
-    let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
+    let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)|\($0.badge ?? "")" }
+      .joined(separator: "\u{1F}")
     let buttonsChanged =
       appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu
       || appliedGroupedTrailing != groupTrailing || itemChanged
@@ -696,6 +697,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
           button.accessibilityLabel = action.title
           if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
             button.sharesBackground = false
+          }
+          if #available(iOS 26.0, *), let badge = action.badge, !badge.isEmpty {
+            button.badge = .string(badge)
           }
           return button
         }

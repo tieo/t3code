@@ -19,6 +19,7 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
+import { msg } from "gt-react-native";
 
 export type PullRequestEditParams = PullRequestParams &
   (
@@ -123,7 +124,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, m) ?? m(msg("Try again.")))
           : gt`The provider refused the change.`,
       );
       return;

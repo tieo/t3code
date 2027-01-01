@@ -72,6 +72,14 @@ Each minute and on clean shutdown, the server appends one aggregate to `debug/hi
 
 Subagents and background shells only exist on ACP v2. To see them, add another local ACP agent in Settings → Providers with command `node` and arguments `apps/server/scripts/dev-replay-agent.ts --acp-v2` (absolute path), then pick its `Subagents` or `Background shell` model.
 
+Run settlement rejection controls in the isolated orchestration suite. It exercises the real settlement service and archives only the control, even on timeout or interruption.
+
+```sh
+vp test run apps/server/src/orchestration-v2/runtimeLayer.test.ts -t "archives the isolated settlement control"
+```
+
+For production readback, inspect existing threads without changing their state. The scratch launch option allocates a workspace and can hand off to another host.
+
 ### Reusable dev credential
 
 Only use this on a hostname where you trust every service (browsers share cookies across ports on the same hostname). Generate one secret once and put it in the main checkout's gitignored `.env` (which `t3.json` links into worktrees):

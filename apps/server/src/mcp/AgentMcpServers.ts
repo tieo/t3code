@@ -17,6 +17,7 @@ import {
   CodexSettings,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
+import { canDisableOpenCodeMcpServer } from "@t3tools/provider-opencode/settings";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
@@ -154,6 +155,65 @@ function parseMcpServersJson(text: string): ReadonlyArray<FoundMcpServer> {
   return isRecord(file) ? jsonServers(file.mcpServers) : [];
 }
 
+const OPENCODE_ENTRY_KEYS = new Set([
+  "type",
+  "command",
+  "environment",
+  "url",
+  "headers",
+  "disabled",
+  "enabled",
+]);
+
+/** OpenCode 1 uses `mcp`; OpenCode 2 nests server definitions under `mcp.servers`. */
+function parseOpenCodeJson(text: string, project?: string): ReadonlyArray<FoundMcpServer> {
+  const file: unknown = parseJsonc(text);
+  if (!isRecord(file) || !isRecord(file.mcp)) return [];
+  const nested = file.mcp.servers;
+  const servers =
+    isRecord(nested) && typeof nested.type !== "string" && typeof nested.enabled !== "boolean"
+      ? nested
+      : file.mcp;
+  const references = (entries: unknown) =>
+    isRecord(entries)
+      ? Object.fromEntries(
+          Object.entries(entries).map(([name, value]) => [
+            name,
+            typeof value === "string"
+              ? value.replace(/(?<!\$)\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, "$${env:$1}")
+              : value,
+          ]),
+        )
+      : entries;
+  return Object.entries(servers).flatMap(([name, entry]) => {
+    if (!isRecord(entry)) return [];
+    const translated = jsonEntry(
+      name,
+      {
+        type: entry.type,
+        ...(entry.type === "local" && Array.isArray(entry.command)
+          ? {
+              command: entry.command[0],
+              args: entry.command.slice(1),
+              env: references(entry.environment),
+            }
+          : {}),
+        ...(entry.type === "remote" ? { url: entry.url, headers: references(entry.headers) } : {}),
+        disabled: entry.disabled === true || entry.enabled === false,
+      },
+      project,
+    );
+    return translated === undefined
+      ? []
+      : [
+          {
+            ...translated,
+            dropped: Object.keys(entry).filter((key) => !OPENCODE_ENTRY_KEYS.has(key)),
+          },
+        ];
+  });
+}
+
 /** Claude's `.claude.json`: user servers, then each project's own. */
 export function parseClaudeJson(text: string): ReadonlyArray<FoundMcpServer> {
   const file: unknown = parseJsonc(text);
@@ -247,22 +307,21 @@ interface ConfigFile {
   readonly agent: string;
   readonly driver: ProviderDriverKind;
   readonly path: string;
+  readonly canDisable?: (name: string) => boolean;
   readonly parse: (text: string) => ReadonlyArray<FoundMcpServer>;
 }
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
-const enabledInstances = (
-  providerInstances: ProviderInstanceConfigMap,
-  driver: "claudeAgent" | "codex" | "githubCopilot",
-) =>
+const enabledInstances = (providerInstances: ProviderInstanceConfigMap, driver: string) =>
   Object.values(providerInstances).filter(
     (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
   );
 
 const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
   providerInstances: ProviderInstanceConfigMap,
+  projectFolders: ReadonlyArray<string>,
 ) {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -313,19 +372,69 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       (instance) => variable(instance, "COPILOT_HOME") || copilotHome,
     ),
   ].map((folder) => path.join(folder, "mcp-config.json"));
+  const museFiles: Array<string> = [];
+  for (const instance of enabledInstances(providerInstances, "muse")) {
+    const xdg = variable(instance, "XDG_CONFIG_HOME");
+    const instanceHome = variable(instance, "HOME");
+    const base =
+      xdg.length > 0
+        ? xdg
+        : instanceHome.length > 0
+          ? path.join(instanceHome, ".config")
+          : path.join(home, ".config");
+    museFiles.push(path.join(base, "muse", "settings.json"));
+  }
+  const openCodeInstances = enabledInstances(providerInstances, "opencode").filter(
+    (instance) => !isRecord(instance.config) || !stringOf(instance.config.serverUrl)?.trim(),
+  );
+  const openCodeFiles = (folder: string, project?: string): ReadonlyArray<ConfigFile> =>
+    ["opencode.json", "opencode.jsonc"].map((name) => ({
+      agent: "OpenCode",
+      driver: ProviderDriverKind.make("opencode"),
+      path: path.join(folder, name),
+      parse: (text) => parseOpenCodeJson(text, project),
+      canDisable: canDisableOpenCodeMcpServer,
+    }));
+  const openCodeHomes = new Set(
+    openCodeInstances.map((instance) => {
+      const configHome =
+        variable(instance, "XDG_CONFIG_HOME") ||
+        path.join(variable(instance, "HOME") || home, ".config");
+      return variable(instance, "OPENCODE_CONFIG_DIR") || path.join(configHome, "opencode");
+    }),
+  );
   const unique = (files: Array<string>) => [...new Set(files)];
-  return [
+  const files: ReadonlyArray<ConfigFile> = [
+    ...[...openCodeHomes].flatMap((folder) => openCodeFiles(folder)),
+    ...(openCodeInstances.length === 0
+      ? []
+      : projectFolders.flatMap((folder) => [
+          ...openCodeFiles(folder, folder),
+          ...openCodeFiles(path.join(folder, ".opencode"), folder),
+        ])),
     ...unique(claudeFiles).map((file) => ({
       agent: "Claude",
       driver: ProviderDriverKind.make("claudeAgent"),
       path: file,
       parse: parseClaudeJson,
+      canDisable: () => true,
     })),
     ...unique(codexFiles).map((file) => ({
       agent: "Codex",
       driver: ProviderDriverKind.make("codex"),
       path: file,
       parse: parseCodexToml,
+      // Codex splits override keys on every dot.
+      canDisable: (name: string) => !name.includes("."),
+    })),
+    // Muse's settings.json carries its servers in the shared shape, with
+    // http entries typed streamable-http, which the shared parser reads too.
+    // Muse serve never loads those files, so there is no native copy to turn off.
+    ...unique(museFiles).map((file) => ({
+      agent: "Muse",
+      driver: ProviderDriverKind.make("muse"),
+      path: file,
+      parse: parseMcpServersJson,
     })),
     {
       agent: "Grok Build",
@@ -339,6 +448,7 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       driver: ProviderDriverKind.make("githubCopilot"),
       path: file,
       parse: parseMcpServersJson,
+      canDisable: () => true,
     })),
     {
       agent: "Kiro",
@@ -352,13 +462,22 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       path: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
       parse: parseMcpServersJson,
     },
+    // The IDE above and the agy CLI keep separate files.
+    {
+      agent: "Antigravity",
+      driver: ProviderDriverKind.make("antigravity"),
+      path: path.join(home, ".gemini", "config", "mcp_config.json"),
+      canDisable: () => true,
+      parse: parseMcpServersJson,
+    },
     {
       agent: "fx",
       driver: ProviderDriverKind.make("fx"),
       path: path.join(dir("FX_HOME", ".fx"), "mcp.json"),
       parse: parseMcpServersJson,
     },
-  ] satisfies ReadonlyArray<ConfigFile>;
+  ];
+  return files;
 });
 
 /** Two files name the same server when everything T3 would save matches. */
@@ -384,7 +503,9 @@ export class AgentMcpServers extends Context.Service<
      * Every server the agents' config files name. The same server in several files is listed
      * once, with each file it came from; a missing or unreadable file names none.
      */
-    readonly list: Effect.Effect<{ readonly servers: ReadonlyArray<AgentMcpServer> }>;
+    readonly list: (
+      projectFolders?: ReadonlyArray<string>,
+    ) => Effect.Effect<{ readonly servers: ReadonlyArray<AgentMcpServer> }>;
   }
 >()("t3/mcp/AgentMcpServers") {}
 
@@ -393,18 +514,20 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
   const serverSettings = yield* ServerSettingsService.ServerSettingsService;
-  const list = Effect.fn("AgentMcpServers.list")(function* () {
+  const list = Effect.fn("AgentMcpServers.list")(function* (
+    projectFolders: ReadonlyArray<string> = [],
+  ) {
     // The instances the registry runs, project-enabled ones included. Unreadable settings name
     // no Claude or Codex instance, so no file of theirs is offered.
     const providerInstances = yield* serverSettings.getSettings.pipe(
       Effect.map(deriveProviderInstanceConfigMap),
       Effect.orElseSucceed((): ProviderInstanceConfigMap => ({})),
     );
-    return yield* listFrom(fs, icons, providerInstances).pipe(
+    return yield* listFrom(fs, icons, providerInstances, projectFolders).pipe(
       Effect.provideService(Path.Path, path),
     );
   });
-  return AgentMcpServers.of({ list: list() });
+  return AgentMcpServers.of({ list });
 });
 
 export const layer = Layer.effect(AgentMcpServers, make);
@@ -413,6 +536,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
   fs: FileSystem.FileSystem,
   icons: Option.Option<McpServerIcons.McpServerIcons["Service"]>,
   providerInstances: ProviderInstanceConfigMap,
+  projectFolders: ReadonlyArray<string>,
 ) {
   const home = yield* HostProcess.HomeDirectory;
   const tilde = (file: string) => {
@@ -428,7 +552,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
       dropped: Array<string>;
     }
   >();
-  for (const config of yield* configFiles(providerInstances)) {
+  for (const config of yield* configFiles(providerInstances, projectFolders)) {
     const text = yield* fs.readFileString(config.path).pipe(Effect.option);
     if (Option.isNone(text)) continue;
     // A file the agent itself couldn't read either names nothing worth offering.
@@ -441,6 +565,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
         agent: config.agent,
         driver: config.driver,
         file: tilde(config.path),
+        ...(config.canDisable === undefined ? {} : { canDisable: config.canDisable(server.name) }),
         ...(project === undefined ? {} : { project: tilde(project) }),
         ...(disabled ? { disabled } : {}),
       };

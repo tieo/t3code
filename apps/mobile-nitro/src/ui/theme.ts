@@ -1,12 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ProjectIconColor } from "@t3tools/contracts/project";
 import {
+  customMobileThemeId,
   DEFAULT_MOBILE_THEME_ID,
   findCustomMobileTheme,
+  MOBILE_THEME_IDS,
   PROJECT_ICON_COLORS,
   flattenThemeColor,
   getMobileThemeVariables,
   iconTileColor,
+  mobileThemeAppearances,
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
@@ -191,6 +194,8 @@ function buildTheme(
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
   const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {
+    /** The theme drawn, after a stored choice the library no longer holds fell back. */
+    themeId,
     /** Every theme variable, for roles with no name here (the markdown palette). */
     variables: v,
     clerkPage: clerk["--color-sheet-solid"],
@@ -274,13 +279,32 @@ const cache = new Map<string, Theme>();
 
 const customCache = new WeakMap<ThemeDefinition, Map<MobileThemeAppearance, Theme>>();
 
-/** Themes are kept by id, and added ones by their definition, which an edit replaces. */
+/**
+ * Themes are kept by id, and added ones by their definition, which an edit replaces, so a changed
+ * identity means a changed theme. A choice the library no longer holds falls back to the default
+ * theme, a plain pre-prefix id still names its added theme, and a custom palette made for one
+ * appearance draws in that appearance whatever the device asks for.
+ */
 export function themeFor(
-  themeId: ThemeId,
-  appearance: MobileThemeAppearance,
+  choice: ThemeId,
+  deviceAppearance: MobileThemeAppearance,
   customThemes: ReadonlyArray<ThemeDefinition>,
 ): Theme {
-  const custom = findCustomMobileTheme(themeId, customThemes);
+  let themeId = choice;
+  let custom = findCustomMobileTheme(themeId, customThemes);
+  if (custom === undefined && !(MOBILE_THEME_IDS as ReadonlyArray<string>).includes(themeId)) {
+    const byPlainId = customThemes.find((theme) => theme.id === themeId);
+    if (byPlainId !== undefined) {
+      custom = byPlainId;
+      themeId = customMobileThemeId(byPlainId);
+    } else {
+      themeId = DEFAULT_MOBILE_THEME_ID;
+    }
+  }
+  const appearance =
+    custom !== undefined && !mobileThemeAppearances(custom).includes(deviceAppearance)
+      ? custom.appearance
+      : deviceAppearance;
   if (custom !== undefined) {
     let themes = customCache.get(custom);
     if (themes === undefined) {
@@ -301,6 +325,11 @@ export function themeFor(
     cache.set(key, theme);
   }
   return theme;
+}
+
+/** The added and synced themes as this phone holds them. */
+export function useCustomThemes(): ReadonlyArray<ThemeDefinition> {
+  return useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
 }
 
 const appearanceListeners = new Set<() => void>();

@@ -234,6 +234,21 @@ const installed = (operationId: string, phase: ProviderInstallState["phase"]) =>
 });
 
 describe("provider installation routing", () => {
+  it.effect.each(["muse", "opencode"])("routes %s to its vendor installer", (kind) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeHarness({ instance: instance(ProviderDriverKind.make(kind)) });
+      yield* fixture.router.start({ instanceId });
+      assert.deepStrictEqual(
+        fixture.vendorStarts.map(({ driver }) => driver),
+        [kind],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(HostProcess.Platform, "linux"),
+    ),
+  );
+
   it.effect.each([
     { phase: "succeeded", checkFails: false, expectedChecks: 1 },
     { phase: "succeeded", checkFails: true, expectedChecks: 1 },

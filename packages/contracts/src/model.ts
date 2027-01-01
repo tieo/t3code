@@ -150,10 +150,31 @@ export const PREFERRED_DEFAULT_CODEX_MODELS: ReadonlyArray<string> = [
 export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
 /** The model an Antigravity instance advertises as its default. Never send this ID to ACP. */
 export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
-export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";
+export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "medium";
+
+/** Levels the server-wide default reasoning level can name, lowest first. */
+const SelectableReasoningLevel = Schema.Literals(["medium", "high", "xhigh", "max", "ultra"]);
+export type DefaultReasoningLevel = typeof SelectableReasoningLevel.Type;
+export const DEFAULT_REASONING_LEVEL: DefaultReasoningLevel = "medium";
+export const DEFAULT_REASONING_LEVEL_CHOICES = SelectableReasoningLevel.literals;
+export const DefaultReasoningLevel = Schema.Literals([
+  "low",
+  ...DEFAULT_REASONING_LEVEL_CHOICES,
+]).pipe(
+  Schema.decodeTo(
+    SelectableReasoningLevel,
+    SchemaTransformation.transform({
+      decode: (level): DefaultReasoningLevel => (level === "low" ? DEFAULT_REASONING_LEVEL : level),
+      encode: (level) => level,
+    }),
+  ),
+);
 
 /** Let Muse pick the account's default model. Never send this ID to Muse. */
 export const MUSE_DEFAULT_MODEL = "default";
+
+/** The cheapest Muse model; bulk/side text generation names it explicitly instead of the sentinel. */
+export const MUSE_CHEAPEST_MODEL = "muse-ember-1.1";
 
 export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
   [CODEX_DRIVER_KIND]: DEFAULT_MODEL,
@@ -169,16 +190,23 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
   [PI_DRIVER_KIND]: "default",
   [OPENCODE_DRIVER_KIND]: "openai/gpt-5",
   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
+  // Legacy ACP Grok defers to its agent's own default, like the other ACP drivers.
+  [GROK_DRIVER_KIND]: "default",
 };
 
 export const DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER: Partial<
   Record<ProviderDriverKind, string>
 > = {
+  [MUSE_DRIVER_KIND]: MUSE_CHEAPEST_MODEL,
   [CODEX_DRIVER_KIND]: DEFAULT_TEXT_GENERATION_MODEL,
   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
   [CLAUDE_DRIVER_KIND]: "claude-haiku-5-5",
   [CURSOR_DRIVER_KIND]: "composer-2.5",
   [OPENCODE_DRIVER_KIND]: "opencode/big-pickle",
+  [PI_DRIVER_KIND]: "default",
+  [GROK_DRIVER_KIND]: "default",
+  [KIRO_DRIVER_KIND]: "default",
+  [ACP_REGISTRY_DRIVER_KIND]: "default",
 };
 
 export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
@@ -207,17 +235,99 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
   [OPENCODE_DRIVER_KIND]: {},
 };
 
-export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>> = {
-  [ProviderDriverKind.make("antigravity")]: "Antigravity",
-  [CODEX_DRIVER_KIND]: "Codex",
-  [CLAUDE_DRIVER_KIND]: "Claude",
-  [CURSOR_DRIVER_KIND]: "Grok Build",
-  [COPILOT_DRIVER_KIND]: "GitHub Copilot",
-  [GROK_DRIVER_KIND]: "Grok Build (legacy ACP)",
-  [FX_DRIVER_KIND]: "fx",
-  [KIRO_DRIVER_KIND]: "Kiro",
-  [MUSE_DRIVER_KIND]: "Muse Code",
-  [ACP_REGISTRY_DRIVER_KIND]: "ACP Registry",
-  [PI_DRIVER_KIND]: "Pi",
-  [OPENCODE_DRIVER_KIND]: "OpenCode",
+interface ProviderDefinition {
+  readonly label: string;
+  /** Default probe endpoint for drivers with a dedicated service. */
+  readonly apiHost?: string;
+  readonly process?: { readonly group: string; readonly pattern: RegExp };
+  readonly metricFamily?: { readonly label: string; readonly pattern: RegExp };
+  readonly runtimeModelCatalog?: boolean;
+  readonly runtimeDefaultAlias?: boolean;
+  readonly completeModelCatalog?: boolean;
+}
+
+export const PROVIDER_DEFINITIONS: Readonly<Record<ProviderDriverKind, ProviderDefinition>> = {
+  [ProviderDriverKind.make("antigravity")]: {
+    label: "Antigravity",
+    apiHost: "daily-cloudcode-pa.googleapis.com",
+    process: { group: "antigravity", pattern: /antigravity|gemini|\bagy\b/i },
+    metricFamily: { label: "gemini", pattern: /gemini|^antigravity-default$/i },
+    runtimeModelCatalog: true,
+    completeModelCatalog: true,
+    runtimeDefaultAlias: true,
+  },
+  [CODEX_DRIVER_KIND]: {
+    label: "Codex",
+    apiHost: "chatgpt.com",
+    process: { group: "codex", pattern: /codex/i },
+    metricFamily: { label: "gpt", pattern: /gpt/i },
+    runtimeModelCatalog: true,
+  },
+  [CLAUDE_DRIVER_KIND]: {
+    label: "Claude",
+    apiHost: "api.anthropic.com",
+    process: { group: "claude", pattern: /claude/i },
+    metricFamily: { label: "claude", pattern: /claude/i },
+  },
+  [CURSOR_DRIVER_KIND]: {
+    label: "Grok Build",
+    apiHost: "api2.cursor.sh",
+    process: { group: "cursor", pattern: /cursor/i },
+    runtimeModelCatalog: true,
+  },
+  [COPILOT_DRIVER_KIND]: {
+    label: "GitHub Copilot",
+    process: { group: "copilot", pattern: /copilot/i },
+    runtimeModelCatalog: true,
+  },
+  [GROK_DRIVER_KIND]: {
+    label: "Grok Build (legacy ACP)",
+    apiHost: "api.x.ai",
+    process: { group: "grok", pattern: /grok/i },
+  },
+  [FX_DRIVER_KIND]: { label: "fx" },
+  [KIRO_DRIVER_KIND]: {
+    label: "Kiro",
+    process: { group: "kiro", pattern: /kiro/i },
+  },
+  [MUSE_DRIVER_KIND]: {
+    label: "Muse Code",
+    apiHost: "api.meta.ai",
+    process: { group: "muse", pattern: /\bmuse\b/i },
+    metricFamily: { label: "muse", pattern: /\bmuse\b/i },
+    runtimeModelCatalog: true,
+    runtimeDefaultAlias: true,
+  },
+  [ACP_REGISTRY_DRIVER_KIND]: {
+    label: "ACP Registry",
+    runtimeModelCatalog: true,
+    runtimeDefaultAlias: true,
+  },
+  [PI_DRIVER_KIND]: {
+    label: "Pi",
+    runtimeModelCatalog: true,
+  },
+  [OPENCODE_DRIVER_KIND]: {
+    label: "OpenCode",
+    apiHost: "opencode.ai",
+    process: { group: "opencode", pattern: /opencode/i },
+    runtimeModelCatalog: true,
+  },
 };
+
+export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>> =
+  Object.fromEntries(
+    Object.entries(PROVIDER_DEFINITIONS).map(([driver, definition]) => [driver, definition.label]),
+  );
+
+const providerProcesses = Object.values(PROVIDER_DEFINITIONS).flatMap(({ process }) =>
+  process ? [process] : [],
+);
+
+export function matchProviderProcessGroup(label: string): string | undefined {
+  return providerProcesses.find(({ pattern }) => pattern.test(label))?.group;
+}
+
+export const PROVIDER_PROCESS_GROUPS: ReadonlySet<string> = new Set(
+  providerProcesses.map(({ group }) => group),
+);

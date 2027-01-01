@@ -23,6 +23,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
@@ -43,6 +44,7 @@ import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
+  maybe: msg({ context: "thread list section" })`Maybe`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
   settled: msg({ context: "thread list section" })`Settled`,
 } as const;
@@ -585,7 +587,11 @@ export function ShowMoreRow(props: {
 }
 
 /** apps/mobile's EmptyState card, under the filters when the list has nothing to show. */
-export function ListEmptyCard(props: { readonly title: string; readonly detail: string }) {
+export function ListEmptyCard(props: {
+  readonly title: string;
+  readonly detail: string;
+  readonly action?: { readonly label: string; readonly onPress: () => void };
+}) {
   const theme = useTheme();
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}>
@@ -605,6 +611,11 @@ export function ListEmptyCard(props: { readonly title: string; readonly detail: 
         >
           {props.detail}
         </Text>
+        {props.action === undefined ? null : (
+          <View layout={{ marginTop: 16 }}>
+            <Button label={props.action.label} onPress={props.action.onPress} tone="primary" />
+          </View>
+        )}
       </View>
     </View>
   );

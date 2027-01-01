@@ -69,6 +69,7 @@ import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
+import { recoverAbandonedIndexLock } from "./vcs/gitIndexLock.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
@@ -82,7 +83,7 @@ import {
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
+import { withCleanupLease, withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
@@ -141,6 +142,58 @@ const REBUILDABLE_MIN_BYTES = 50 * 1024 * 1024;
 // https://bford.info/cachedir/: how Cargo, uv and others mark a folder they can fill again.
 const CACHE_TAG_SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55";
 const CACHE_TAG_MAX_BYTES = 4096n;
+
+// Stable keys for the free-text reasons a sweep keeps something, so journal readers can count them.
+const KEPT_REASON_CATEGORIES: ReadonlyArray<readonly [string, RegExp]> = [
+  ["submodule", /submodule/],
+  ["uncommitted-changes", /uncommitted changes|local changes exceed/],
+  ["local-files", /local files|ignored files/],
+  ["open-terminal", /terminal/],
+  ["settle-script-queued", /settle script/],
+  ["running", /running or has pending work|session is still open|running background job/],
+  ["not-settled-yet", /^(settled moments ago|inactive for|settled for|not settled)/],
+  ["deletion-pending", /deletion is still pending/],
+  ["shared", /^shared by/],
+  ["changed-since-check", /changed since check/],
+  ["unmerged-commits", /commits beyond|commits not on/],
+  ["no-rules", /no rules apply|no remote is configured/],
+  ["unavailable", /unavailable/],
+  ["inspection-limit", /inspection limit|inspected/],
+];
+
+function keptReasonCategory(reason: string) {
+  const text = reason.toLowerCase();
+  return KEPT_REASON_CATEGORIES.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
+}
+
+// Automatic sweeps start at most once per interval: event triggers under
+// churn otherwise chain multi-minute sweeps back-to-back (2026-12-26).
+// Manual runNow bypasses the pacing.
+export const AUTOMATIC_SWEEP_MIN_INTERVAL_MS = 15 * 60 * 1000;
+
+export function automaticSweepDelayMs(lastStartedAt: number | null, now: number): number {
+  return lastStartedAt === null
+    ? 0
+    : Math.max(0, lastStartedAt + AUTOMATIC_SWEEP_MIN_INTERVAL_MS - now);
+}
+
+export function sweepSummaryFields(
+  trigger: StorageCleanupReport["trigger"],
+  entries: ReadonlyArray<StorageCleanupReportEntry>,
+  freedBytes: number,
+  durationMs: number,
+) {
+  const keptByReason: Record<string, number> = {};
+  let removed = 0;
+  for (const entry of entries) {
+    if (entry.outcome === "removed") removed++;
+    else {
+      const category = entry.outcome === "failed" ? "failed" : keptReasonCategory(entry.reason);
+      keptByReason[category] = (keptByReason[category] ?? 0) + 1;
+    }
+  }
+  return { trigger, removed, freedBytes, keptByReason, durationMs };
+}
 const isGitCommandError = Schema.is(GitCommandError);
 const errorCode = (error: PlatformError.PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
@@ -1008,15 +1061,17 @@ const make = Effect.gen(function* () {
     if (paths === null) return true;
     const [index, reftable, ...states] = paths.stdout.trimEnd().split(/\r?\n/);
     if (!index || !reftable || states.length !== PAUSED_OPERATION_STATES.length) return true;
-    if (yield* fs.exists(`${path.resolve(cwd, index)}.lock`))
-      return yield* failure(
-        "Git index is locked. Status will resume when the index lock is removed.",
-      );
+    // Even on a branch, a paused merge can have clean status and hold edits only in its autostash.
     for (const state of states) {
       if (yield* fs.exists(path.resolve(cwd, state))) return true;
     }
     if ((yield* fs.exists(path.resolve(cwd, reftable))) && (yield* pausedOperationRef(cwd)))
       return true;
+    const lockPath = `${path.resolve(cwd, index)}.lock`;
+    if ((yield* fs.exists(lockPath)) && !(yield* recoverAbandonedIndexLock(lockPath, cwd)))
+      return yield* failure(
+        "Git index is locked. Status will resume when the index lock is removed.",
+      );
     // Detached HEAD exits 1; full refs avoid shortening when a tag shares the branch name.
     const head = yield* read(["symbolic-ref", "--quiet", "HEAD"], 1);
     if (head === null) return true;
@@ -1980,6 +2035,27 @@ const make = Effect.gen(function* () {
     ) {
       return occupiesKey(worktreePaths.map(pathKey), pathKey(target), yield* canonical(target));
     });
+    const runningJobDirectories = Effect.fnUntraced(function* () {
+      // The jobs service creates its table on startup, after migrations.
+      const table =
+        yield* sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 't3_jobs'`.pipe(
+          NodeSqliteClient.readOnly,
+        );
+      if (table.length === 0) return [];
+      return yield* sql<{
+        cwd: string;
+      }>`SELECT DISTINCT cwd FROM t3_jobs WHERE state = 'running'`.pipe(NodeSqliteClient.readOnly);
+    });
+    const jobDirectories = yield* runningJobDirectories();
+    const hasRunningJob = Effect.fnUntraced(function* (
+      paths: ReadonlyArray<string>,
+      fresh: boolean,
+    ) {
+      for (const job of fresh ? yield* runningJobDirectories() : jobDirectories) {
+        if (yield* occupies(paths, job.cwd)) return true;
+      }
+      return false;
+    });
     const hasTerminal = Effect.fnUntraced(function* (worktreePaths: ReadonlyArray<string>) {
       for (const terminal of yield* terminals.listMetadata) {
         if (terminal.status !== "starting" && terminal.status !== "running") continue;
@@ -2117,6 +2193,8 @@ const make = Effect.gen(function* () {
         if (thread.branch === null && !scratch) return keep("thread has no branch");
         if (group.some((member) => member.branch !== thread.branch))
           return keep("a subagent thread's branch differs from this worktree's branch");
+        if (yield* hasRunningJob(guardedPaths, false))
+          return keep(waitForStop("running background job"));
         if (yield* hasTerminal(guardedPaths)) return keep(waitForStop("open terminal"));
         if (members.some((member) => pendingSettleScripts.has(member.id)))
           return keep(waitForStop("settle script is queued"));
@@ -2195,6 +2273,8 @@ const make = Effect.gen(function* () {
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
           const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
+          if (fresh && (yield* hasRunningJob(guardedPaths, true)))
+            return waitForStop("running background job");
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
           const latestThreadIds = fresh
             ? latest.map((binding) => binding.threadId)
@@ -2395,8 +2475,9 @@ const make = Effect.gen(function* () {
           if (blocked !== null) return keep(blocked);
           const inspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
           if (inspection.reason !== null) return keep(inspection.reason);
-          return yield* withWorkspaceLease(
+          return yield* withCleanupLease(
             worktreePath,
+            guardedPath,
             Effect.gen(function* () {
               // Walked again under the lease: a repository deleted with the folder is gone for good.
               const finalInspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
@@ -2435,8 +2516,9 @@ const make = Effect.gen(function* () {
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
           const freeableCheckouts = new Map<string, string>();
           const keptChanged: Array<Parameters<typeof keepAndFree>> = [];
-          yield* withWorkspaceLease(
+          yield* withCleanupLease(
             worktreePath,
+            guardedPath,
             Effect.gen(function* () {
               const blockedSinceLease = yield* blockedSinceCheck(true);
               if (blockedSinceLease !== null) return keep(blockedSinceLease);
@@ -2827,8 +2909,9 @@ const make = Effect.gen(function* () {
         const inspection = yield* measureWorktree(worktreePath, true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
-        yield* withWorkspaceLease(
+        yield* withCleanupLease(
           worktreePath,
+          guardedPath,
           Effect.gen(function* () {
             const pathReason = yield* worktreePathReason(worktreePath);
             if (pathReason !== null) return keep(pathReason);
@@ -3430,12 +3513,34 @@ const make = Effect.gen(function* () {
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
     };
     yield* SubscriptionRef.set(reportRef, latestReport);
+    const summary = sweepSummaryFields(
+      trigger,
+      entries,
+      bytesFreed,
+      (yield* Clock.currentTimeMillis) - now,
+    );
+    for (const entry of entries) {
+      if (entry.outcome === "kept")
+        yield* Effect.logDebug("storage cleanup kept worktree", {
+          threadId: entry.threadId,
+          reason: entry.reason,
+        });
+    }
+    if (entries.length > 0) yield* Effect.logInfo("storage cleanup sweep finished", summary);
     return latestReport;
   });
   const automaticSweepQueued = yield* Ref.make(false);
+  const automaticSweepTrailing = yield* Ref.make(false);
+  let lastAutomaticSweepStartedAt: number | null = null;
   const worker = yield* makeDrainableWorker(
     (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
-      (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
+      (completion === undefined
+        ? Ref.set(automaticSweepQueued, false).pipe(
+            Effect.andThen(Clock.currentTimeMillis),
+            Effect.tap((now) => Effect.sync(() => (lastAutomaticSweepStartedAt = now))),
+          )
+        : Effect.void
+      ).pipe(
         Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
         Effect.exit,
         Effect.flatMap((exit) =>
@@ -3450,8 +3555,32 @@ const make = Effect.gen(function* () {
         ),
       ),
   );
+  // Pacing lives at enqueue time, not inside the serial worker (a sleeping
+  // automatic job would block manual runNow behind it): too soon, one
+  // trailing sweep waits for the interval end; events coalesce into it.
   const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(
-    Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue(undefined))),
+    Effect.flatMap((queued) =>
+      queued
+        ? Effect.void
+        : Effect.gen(function* () {
+            const delayMs = automaticSweepDelayMs(
+              lastAutomaticSweepStartedAt,
+              yield* Clock.currentTimeMillis,
+            );
+            if (delayMs <= 0) {
+              yield* worker.enqueue(undefined);
+              return;
+            }
+            const trailing = yield* Ref.getAndSet(automaticSweepTrailing, true);
+            if (trailing) return;
+            yield* forkParked(
+              Effect.sleep(`${delayMs} millis`).pipe(
+                Effect.andThen(Ref.set(automaticSweepTrailing, false)),
+                Effect.andThen(worker.enqueue(undefined)),
+              ),
+            );
+          }),
+    ),
   );
   const runNow = Effect.gen(function* () {
     const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError>();

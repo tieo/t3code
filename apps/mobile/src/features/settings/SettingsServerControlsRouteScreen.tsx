@@ -1,5 +1,6 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
+import { DEFAULT_REASONING_CHOICES } from "@t3tools/client-runtime/contract-labels";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
@@ -196,7 +197,6 @@ const STREAMING_CHOICES: ReadonlyArray<{
 
 /** Null reuses the method last picked on the device. */
 const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
-
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
 }
@@ -520,6 +520,28 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     runtimeModeChoices,
                   )}
                 </SettingsSection>
+                {!projectSelected ? (
+                  <SettingsSection
+                    title={gt`Default reasoning level`}
+                    footer={managed("defaultReasoningLevel")}
+                    trailing={
+                      pendingWrites === 0 && isMixed("defaultReasoningLevel") ? (
+                        <MixedValuesLabel projectSelected={projectSelected} />
+                      ) : null
+                    }
+                  >
+                    {DEFAULT_REASONING_CHOICES.map(({ value, title }, index) => (
+                      <SettingsChoiceRow
+                        key={value}
+                        label={m(title)}
+                        selected={uniform("defaultReasoningLevel") === value}
+                        separated={index > 0}
+                        disabled={disabledFor("defaultReasoningLevel")}
+                        onPress={() => write({ defaultReasoningLevel: value })}
+                      />
+                    ))}
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection
                   separated
                   title={gt`Agents`}
@@ -1084,6 +1106,22 @@ function ManagedPolicyNotice(props: { readonly targets: readonly ScopedMobileSet
         Some settings are managed by <Var>{organizations.join(", ")}</Var> and cannot be changed
         here.
       </T>
+    </Text>
+  );
+}
+
+function MixedValuesLabel(props: { readonly projectSelected: boolean }) {
+  const gt = useGT();
+  return (
+    <Text
+      accessibilityLabel={
+        props.projectSelected
+          ? gt`Selected project checkouts use different values`
+          : gt`Selected environments use different values`
+      }
+      className="px-2 text-sm text-foreground-muted android:px-4"
+    >
+      <T>Mixed</T>
     </Text>
   );
 }

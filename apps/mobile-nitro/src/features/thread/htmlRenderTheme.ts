@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   HTML_RENDER_DEFAULT_FONTS,
   htmlRenderTheme,
@@ -13,13 +12,12 @@ import {
   nativeColors,
 } from "@t3tools/shared/mobileTheme";
 import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
-import { preferencesAtom } from "../../state/preferences.ts";
 import type { ThemeId } from "../../state/preferences.logic.ts";
 import {
   materialYouPaletteToMobileThemeVariables,
   readSystemColorPalettes,
 } from "../../ui/materialYou.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { useCustomThemes, useTheme } from "../../ui/theme.ts";
 
 // `custom` is the added theme it was built from; an edit replaces that object under the same id.
 const cache = new Map<
@@ -75,11 +73,6 @@ function themeFor(
 }
 
 export function useHtmlRenderTheme(): HtmlRenderTheme {
-  const appearance = useTheme().appearance;
-  const preferences = useAtomValue(preferencesAtom);
-  return themeFor(
-    appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
-    appearance,
-    preferences.customThemes,
-  );
+  const { appearance, themeId } = useTheme();
+  return themeFor(themeId, appearance, useCustomThemes());
 }

@@ -26,7 +26,7 @@ export const t3CodeOrchestrationSections = (
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-Ordinary coding tasks need no T3 tools.
+End every turn, even a one-line acknowledgement, with one \`t3_thread_attention\` call before replying. Vote \`input\` (with a standalone \`summary\` of the ask; prefer \`ask_decision\` for decisions) when the human must answer or act, \`result\` (with a standalone \`summary\` of what is ready) for a new answer or change for the human to inspect, or \`nothing\` for routine receipts, agent relays, or waits on other sessions.
 
 - ${
     nativeSubagents
@@ -45,8 +45,11 @@ Ordinary coding tasks need no T3 tools.
 - Given a thread id, \`t3_thread_read\` it before you answer about it. To look back past a compaction, \`t3_thread_read\` this thread (id: \`t3_thread_list\`), never a transcript file, even if the summary names it. To settle a thread, this one too: \`t3_thread_organize\`.
 - Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
 - Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
-- Link threads with \`[title](link)\` for bare URIs. Copy formatted links verbatim.
+- In replies, mention a thread by its \`link\`, verbatim, never a title or bare id.
+- Results and decisions go in your chat reply. A decision gets a short standalone brief and a file link to its mock.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.
+- A command that runs for minutes (a test suite, build, render): \`t3_job_start\`, not your own background shell. Give it a short label. It survives T3 restarts and wakes you once by default. Don't poll it.
+- Waiting for a condition or a deploy to finish is the same job: pass the until-loop as its command. Never use your own Monitor or background shell for a wait that spans a T3 restart (a deploy causes one), because it dies with your provider process and never reports back. \`watch_pull_request\` likewise for PR checks and reviews.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
     // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
@@ -57,6 +60,7 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
 - T3 tools may load late. Try the name once before calling it absent.`,
   `### Visuals and preview
 
+- For a user decision use \`ask_decision\` with context, what each choice changes, a recommendation, confidence and reason. Attach a helpful visual directly to the question after \`html_preview\`. The user answers in this thread. For a missing fact supply context alone.
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
 - Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
 ];

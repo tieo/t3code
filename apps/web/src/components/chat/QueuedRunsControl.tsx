@@ -227,7 +227,7 @@ export function QueuedRunsControl({
         title: messages(msg("Could not send queued message")),
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, messages) ?? error.message)
+            ? (thrownErrorMessage(error, messages) ?? messages(msg("Try again.")))
             : messages(msg("An error occurred.")),
       });
     }

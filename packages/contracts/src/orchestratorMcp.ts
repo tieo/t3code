@@ -18,6 +18,7 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   SecretRef,
+  ThreadCompactWindowTokens,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -42,6 +43,7 @@ import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTi
 import {
   ThreadGroup,
   OrchestrationV2Actor,
+  OrchestrationV2QueueHoldReason,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
@@ -123,6 +125,19 @@ export const OrchestratorMcpModelSelection = Schema.Any.check(
   Schema.makeFilter(() => true, { toJsonSchema: () => OrchestratorMcpModelSelectionJsonSchema }),
 ).pipe(Schema.decodeTo(ModelSelection, SchemaTransformation.passthrough({ strict: false })));
 
+export const OrchestratorMcpQueueRecoveryRequest = Schema.Struct({
+  runId: RunId,
+  expectedModelSelection: OrchestratorMcpModelSelection,
+  clientRequestId: TrimmedNonEmptyString,
+});
+
+export const OrchestratorMcpQueueRecoveryReceipt = Schema.Struct({
+  runId: RunId,
+  messageId: MessageId,
+  modelSelection: ModelSelection,
+  replayed: Schema.Boolean,
+});
+
 export const OrchestratorMcpTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({
@@ -150,7 +165,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   projectId: Schema.optional(
     ProjectId.annotate({
       description:
-        "With `environmentId`: its project to run in. Default: the one with this project's repository.",
+        "With `environmentId`: its project to run in. Default: the one with this project's repository, else its No project.",
     }),
   ),
 });
@@ -227,6 +242,11 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  compactWindowTokens: Schema.optional(
+    ThreadCompactWindowTokens.annotate({
+      description: "Context size the child compacts at. Omit for the server default.",
+    }),
+  ),
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
@@ -288,6 +308,9 @@ export const orchestratorMcpThreadMovedTo = ({
 // Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
   "Completion wakes this thread. Do not wait on it or poll it. Continue other work, and end your turn when none is left.";
+// Set when a wait ended early because a new instruction arrived on the calling thread.
+export const ORCHESTRATOR_MCP_WAIT_YIELD_NEXT =
+  "A new instruction arrived in this thread. End this turn so the instruction can run. The wait left the target unchanged.";
 // A string, not a literal: linked environments on other versions send their own wording.
 const OrchestratorMcpRunningTaskNext = Schema.String;
 
@@ -451,6 +474,14 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   titleContains: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   settled: Schema.optional(Schema.Boolean),
   snoozed: Schema.optional(Schema.Boolean),
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  updatedSince: Schema.optional(IsoDateTime),
+  /** Only threads with at least one queued run (or none, when false). Reads queued runs, so it costs more than a plain list. */
+  queued: Schema.optional(Schema.Boolean),
+  /** Add each returned thread's queued run count and distinct queue hold reasons. */
+  includeQueueInfo: Schema.optional(Schema.Boolean),
+  /** Add counts over the filtered set: total, failed latest runs, queued, settled, snoozed, and per-status totals. */
+  includeCounts: Schema.optional(Schema.Boolean),
   includeSubagents: Schema.optional(Schema.Boolean),
   excludeLocalSubagents: Schema.optional(Schema.Boolean).annotate({
     description:
@@ -499,6 +530,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   latestRunId: Schema.NullOr(RunId),
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
+  /** Model selection queued while the thread is busy; absent when none is pending. */
+  pendingModelSelection: Schema.optional(ModelSelection),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   linkedPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
@@ -510,15 +543,22 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** Why the thread sleeps (external wait or signal:<kind> from the sweep); null when not snoozed. */
+  snoozeReason: Schema.optional(Schema.NullOr(Schema.String)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
+  unansweredMessageIds: Schema.optional(Schema.Array(MessageId)),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
   /** A question or approval waits on an answer. Absent from linked environments that predate it. */
   waitingForInput: Schema.optional(Schema.Boolean),
+  /** Queued runs behind the latest one. Absent unless queue info was asked for, or from linked environments that predate it. */
+  queuedRunCount: Schema.optional(NonNegativeInt),
+  /** Distinct hold reasons among this thread's queued runs (restart/stop/failure/usageLimit). Absent when none were asked for or none hold. */
+  queueHoldReasons: Schema.optional(Schema.Array(OrchestrationV2QueueHoldReason)),
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   readOnly: OrchestratorMcpThreadReadOnly,
@@ -563,8 +603,39 @@ export const OrchestratorMcpThreadListResult = Schema.Struct({
   threads: Schema.Array(OrchestratorMcpThreadListRow),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
+  /** Counts over the whole filtered set, not just this page. Absent unless asked for. */
+  counts: Schema.optional(
+    Schema.Struct({
+      total: NonNegativeInt,
+      failed: NonNegativeInt,
+      queued: NonNegativeInt,
+      settled: NonNegativeInt,
+      snoozed: NonNegativeInt,
+      byStatus: Schema.Record(Schema.String, NonNegativeInt),
+    }),
+  ),
 });
 export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListResult.Type;
+
+export const OrchestratorMcpThreadActivityInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  cursor: Schema.optional(NonNegativeInt),
+  limit: Schema.optional(clampedPositiveInt(100)),
+});
+export type OrchestratorMcpThreadActivityInput = typeof OrchestratorMcpThreadActivityInput.Type;
+
+export const OrchestratorMcpThreadActivityResult = Schema.Struct({
+  threads: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      status: OrchestratorMcpThreadStatus,
+      latestRunId: Schema.NullOr(RunId),
+      pendingBackgroundCount: NonNegativeInt,
+    }),
+  ),
+  nextCursor: Schema.NullOr(NonNegativeInt),
+});
+export type OrchestratorMcpThreadActivityResult = typeof OrchestratorMcpThreadActivityResult.Type;
 
 export const OrchestratorMcpThreadReadInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
@@ -576,10 +647,14 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   view: Schema.optional(Schema.Literals(["messages", "activity"])),
   afterPosition: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1))),
   beforePosition: Schema.optional(NonNegativeInt),
+  runId: Schema.optional(RunId).annotate({ description: "Only this run's newest items." }),
   limit: Schema.optional(clampedPositiveInt(100)).annotate({ description: "Max 100." }),
   runLimit: Schema.optional(clampedPositiveInt(50)).annotate({ description: "Max 50." }),
   maxCharsPerItem: Schema.optional(clampedPositiveInt(20_000)).annotate({
     description: "Max 20000.",
+  }),
+  maxBytes: Schema.optional(clampedPositiveInt(200_000)).annotate({
+    description: "Whole-result byte bound. Default 20000, max 200000.",
   }),
 });
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
@@ -600,6 +675,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   activeRunId: Schema.NullOr(RunId),
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
+  /** Model selection queued while the thread is busy; absent when none is pending. */
+  pendingModelSelection: Schema.optional(ModelSelection),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   linkedPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
@@ -622,17 +699,25 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   pendingRequestCount: NonNegativeInt,
   /** Live questions the active turn waits on; answer them with `t3_pending_request`. Absent when none. */
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+  /**
+   * For a task another environment delegated here: what it and its subagents, side chats and tasks
+   * wait on the user for. Absent when nothing asks, and from environments that predate it.
+   */
+  asksUser: Schema.optional(Schema.Literals(["approval", "user_input", "user_only_input"])),
   archived: Schema.Boolean,
   settled: Schema.Boolean,
   settledAt: Schema.NullOr(IsoDateTime),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** Why the thread sleeps (external wait or signal:<kind> from the sweep); null when not snoozed. */
+  snoozeReason: Schema.optional(Schema.NullOr(Schema.String)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
+  unansweredMessageIds: Schema.optional(Schema.Array(MessageId)),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -652,6 +737,14 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
+/** A send that left its picked model: `from` read full (or followed the model list), `to` ran the turn. */
+export const OrchestratorMcpModelSwitch = Schema.Struct({
+  from: ModelSelection,
+  to: ModelSelection,
+  reason: Schema.Literals(["out_of_usage", "model_list", "stale_pick"]),
+});
+export type OrchestratorMcpModelSwitch = typeof OrchestratorMcpModelSwitch.Type;
+
 export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   position: NonNegativeInt,
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
@@ -665,6 +758,9 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   senderThreadId: Schema.optional(ThreadId),
   type: Schema.String,
   fileOperation: Schema.optional(OrchestrationV2FileOperation),
+  seatUnavailable: Schema.optional(Schema.Literal(true)),
+  /** On a user message whose turn left its picked model, the model it ran on instead. */
+  modelSwitch: Schema.optional(OrchestratorMcpModelSwitch),
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),
   /** A provider description appears on the first text page only. */
@@ -688,7 +784,7 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   hasMore: Schema.Boolean,
   /** null when nothing is older than the page. Missing from peers that only read forward. */
   earlierPosition: Schema.optional(Schema.NullOr(NonNegativeInt)),
-  /** How to read the rest of cut-off items; present only when an item has `textTruncated`. */
+  /** How to read the rest when items were cut off (`textTruncated`) or left out by the `maxBytes` bound. */
   note: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
@@ -775,8 +871,49 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   /** With `steered`: whether the provider has read the message yet. */
   read: Schema.optional(Schema.Boolean),
   next: Schema.optional(Schema.String),
+  /** 1 = next to run. null when the message started at once or steered. Absent from older servers. */
+  queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
+  /** Messages waiting in the thread's queue after this send. Absent from older servers. */
+  queueLength: Schema.optional(NonNegativeInt),
+  /** Set when this message started a run that left its picked model: out of usage, the model list, or a lapsed pick. */
+  modelSwitch: Schema.optional(OrchestratorMcpModelSwitch),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
+
+/** One queued message of a thread, as `t3_queue` lists it. */
+export const OrchestratorMcpQueueEntry = Schema.Struct({
+  queuedRunId: RunId,
+  /** 1 = next to run, in the order the queue delivers. Absent from older servers. */
+  position: Schema.optional(PositiveInt),
+  /** The id a sender holds from its send, to find the message again. */
+  messageId: Schema.optional(MessageId),
+  senderThreadId: Schema.optional(ThreadId),
+  queuedAt: Schema.optional(IsoDateTime),
+  queueHeld: Schema.optional(Schema.Boolean),
+  queueHoldReason: Schema.optional(OrchestrationV2QueueHoldReason),
+  source: Schema.optional(OrchestrationV2CreationSource),
+  createdBy: Schema.optional(OrchestrationV2Actor),
+  text: Schema.String,
+  truncated: Schema.Boolean,
+  /** Continue a cut-off text with `textOffset=nextTextOffset`. Present only when `truncated`. */
+  nextTextOffset: Schema.optional(Schema.NullOr(NonNegativeInt)),
+});
+export type OrchestratorMcpQueueEntry = typeof OrchestratorMcpQueueEntry.Type;
+
+export const OrchestratorMcpQueueList = Schema.Struct({
+  items: Schema.Array(OrchestratorMcpQueueEntry),
+  nextCursor: Schema.NullOr(NonNegativeInt),
+  /** How to read the rest when the `maxBytes` bound cut this page; absent when nothing was left out. */
+  note: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpQueueList = typeof OrchestratorMcpQueueList.Type;
+
+/** The result of `t3_queue` with `cancel_all`: every queued message cancelled. */
+export const OrchestratorMcpQueueCancelAllResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  cancelled: NonNegativeInt,
+});
+export type OrchestratorMcpQueueCancelAllResult = typeof OrchestratorMcpQueueCancelAllResult.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
@@ -860,8 +997,41 @@ export const OrchestratorMcpThreadForceStopInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadForceStopInput = typeof OrchestratorMcpThreadForceStopInput.Type;
 
+const OrchestratorMcpApprovedReaderInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
+});
+export type OrchestratorMcpApprovedReaderInput = typeof OrchestratorMcpApprovedReaderInput.Type;
+
+const OrchestratorMcpApprovedReaderResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("selected"),
+    target: Schema.Struct({
+      providerInstanceId: ProviderInstanceId,
+      driverKind: ProviderDriverKind,
+      model: TrimmedNonEmptyString,
+    }),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("unavailable"),
+    reason: Schema.Literals([
+      "project_required",
+      "no_eligible_approved_model",
+      "fixed_target_unavailable",
+    ]),
+  }),
+]);
+export type OrchestratorMcpApprovedReaderResult = typeof OrchestratorMcpApprovedReaderResult.Type;
+
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
+  approvedReader: Schema.optional(
+    OrchestratorMcpApprovedReaderInput.annotate({
+      description:
+        "Select a model for bulk reading or routine review with reported quota: Haiku, then Luna or Hydrogen. Pass the destination project when outside its thread. A specified instance or model stays fixed.",
+    }),
+  ),
   search: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
       description: "Match model ids and labels. Replaces the short list.",
@@ -882,6 +1052,16 @@ export const OrchestratorMcpModelOption = Schema.Struct({
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 
+export const OrchestratorMcpModelUsage = Schema.Struct({
+  state: Schema.Literals(["room", "unknown", "full"]),
+  /** When a full model has room again, if the seat reports it. */
+  resetsAt: Schema.optional(Schema.String),
+}).annotate({
+  description:
+    "This seat's usage for the model: `room`, `unknown` (no fresh reading), or `full` until `resetsAt`. `delegate_task` refuses a full model; pick one with room.",
+});
+export type OrchestratorMcpModelUsage = typeof OrchestratorMcpModelUsage.Type;
+
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
@@ -894,6 +1074,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
       /** Set only on the user's favorite models. */
       favorite: Schema.optional(Schema.Literal(true)),
+      /** Absent from older servers. */
+      usage: Schema.optional(OrchestratorMcpModelUsage),
     }),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
@@ -980,6 +1162,9 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messageContext: Schema.optional(Schema.Boolean),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  // The prompt carries the complete result. Older peers must reject rather than lose its
+  // notification status, so this is a top-level argument.
+  completedCommandSummary: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 
@@ -1025,8 +1210,13 @@ export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
 export type OrchestratorMcpThreadHandoffInput = typeof OrchestratorMcpThreadHandoffInput.Type;
 
 export const OrchestratorMcpThreadHandoffResult = Schema.Struct({
-  /** The user was asked; the thread moves only if they accept. */
-  state: Schema.Literal("proposed"),
+  /**
+   * `proposed`: the user was asked; the thread moves only if they accept.
+   * `moving`: this machine's handoffAutoAccept setting already accepted the
+   * suggested move server-side; it proceeds when the turn ends.
+   */
+  state: Schema.Literals(["proposed", "moving"]),
+  autoAccepted: Schema.optionalKey(Schema.Boolean),
   /** The suggested environment, when one was named. */
   environmentId: Schema.NullOr(EnvironmentId),
   label: Schema.NullOr(Schema.String),
@@ -1043,6 +1233,15 @@ export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   access: AuthMcpClientAccess,
   expiresAt: IsoDateTime,
   lastError: Schema.NullOr(Schema.String),
+  /**
+   * `linker`: the environment that linked this one. It has no access level here: it takes messages
+   * to its threads and thread searches, carried over its own link.
+   */
+  via: Schema.optional(Schema.Literals(["link", "linker"])),
+  /** For `linker`: messages queued for it, not yet picked up. */
+  queued: Schema.optional(Schema.Int),
+  /** For `linker`: whether it takes messages from this environment. False while its switch is off. */
+  accepting: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpEnvironmentLink = typeof OrchestratorMcpEnvironmentLink.Type;
 
@@ -1063,6 +1262,7 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   providers: Schema.Array(OrchestratorMcpProviderCapability),
+  approvedReader: Schema.optional(OrchestratorMcpApprovedReaderResult),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
     asyncPolling: Schema.Boolean,
@@ -1099,6 +1299,10 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
       description: "Use `auto` when the bound thread's agent waits in one long turn.",
     }),
   ),
+  fixedModelSelection: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Use the saved provider and model for every run. Fixed runs queue. Defaults to false on create. Omit on update to keep the setting.",
+  }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
@@ -1124,6 +1328,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   boundThreadId: Schema.NullOr(ThreadId),
   freshSession: Schema.Boolean,
   sendMode: ScheduledTask.fields.sendMode,
+  fixedModelSelection: ScheduledTask.fields.fixedModelSelection,
   schedule: ScheduledTaskSchedule,
   nextRunAt: Schema.NullOr(IsoDateTime),
   lastRunStatus: ScheduledTaskRunStatus,
@@ -1170,6 +1375,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
   sendMode: OrchestratorMcpScheduleTaskInput.fields.sendMode,
+  fixedModelSelection: OrchestratorMcpScheduleTaskInput.fields.fixedModelSelection,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;
@@ -1375,5 +1581,156 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
+    /** Receiver commit available for a replacement bundle after a failed fetch. */
+    handoffBase: Schema.optional(
+      Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)),
+    ),
+    /** A message that was sent although the call failed after it; never send it again. */
+    messageId: Schema.optional(MessageId),
   },
 ) {}
+
+/** Identifies a T3 job; distinct from provider task ids so `t3_background_wait` can tell them apart. */
+export const T3JobId = TrimmedNonEmptyString.check(Schema.isPattern(/^t3job-[0-9a-f]{12}$/)).pipe(
+  Schema.brand("T3JobId"),
+);
+export type T3JobId = typeof T3JobId.Type;
+
+export const ThreadTendingObservation = Schema.Struct({
+  generation: NonNegativeInt,
+  latestRunId: Schema.NullOr(RunId),
+  snooze: Schema.NullOr(
+    Schema.Struct({
+      reason: Schema.NullOr(TrimmedNonEmptyString),
+      since: Schema.NullOr(IsoDateTime),
+      until: IsoDateTime,
+    }),
+  ),
+});
+export type ThreadTendingObservation = typeof ThreadTendingObservation.Type;
+
+export const ThreadTendingInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: ThreadId,
+  operation: Schema.Union([
+    Schema.Struct({ action: Schema.Literal("observe") }),
+    Schema.Struct({
+      action: Schema.Literals(["unsnooze", "settle"]),
+      expected: ThreadTendingObservation,
+    }),
+    Schema.Struct({
+      action: Schema.Literal("resume"),
+      expected: ThreadTendingObservation,
+      receipt: Schema.Struct({ jobId: T3JobId, endedAt: IsoDateTime }),
+    }),
+  ]),
+});
+export type ThreadTendingInput = typeof ThreadTendingInput.Type;
+
+export const ThreadTendingResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("observed"), observation: ThreadTendingObservation }),
+  Schema.Struct({
+    status: Schema.Literals(["applied", "already_applied"]),
+    sequence: NonNegativeInt,
+  }),
+]);
+
+export const T3_JOB_DEFAULT_MAX_RUN_MINUTES = 360;
+export const T3_JOB_DEFAULT_EXECUTION_MINUTES = 120;
+const T3_JOB_MAX_RUN_MINUTES = 24 * 60;
+
+export const OrchestratorMcpJobStartInput = Schema.Struct({
+  receiptOnlyOnSuccess: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Only for deterministic checks requiring no follow-up on success. Keep the exit record and output without waking the thread on success. Failures still wake.",
+    }),
+  ),
+  command: TrimmedNonEmptyString.check(Schema.isMaxLength(32_000)).annotate({
+    description: "Shell command, run with sh -c (cmd /c on Windows).",
+  }),
+  cwd: TrimmedNonEmptyString.annotate({ description: "Absolute directory to run it in." }),
+  placement: Schema.optional(
+    Schema.Literals(["local", "capacity"]).annotate({
+      description:
+        "Local by default. Use capacity for a build or test that can run in a copied worktree on a trusted build host.",
+    }),
+  ),
+  memoryGiB: Schema.optional(
+    PositiveInt.annotate({
+      description: "Memory reservation in GiB for capacity placement. Default: 4.",
+    }),
+  ),
+  label: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
+      description:
+        "Short name for the wake message and automatic running status. Receipt-only checks stay quiet.",
+    }),
+  ),
+  maxRunMinutes: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(T3_JOB_MAX_RUN_MINUTES)).annotate({
+      description: `Overall deadline in minutes, including queue time. Default: ${T3_JOB_DEFAULT_MAX_RUN_MINUTES}.`,
+    }),
+  ),
+  executionMinutes: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(T3_JOB_MAX_RUN_MINUTES)).annotate({
+      description: `Capacity job execution deadline in minutes, starting after admission. Default: ${T3_JOB_DEFAULT_EXECUTION_MINUTES}, capped by the overall deadline.`,
+    }),
+  ),
+  threadId: Schema.optional(
+    ThreadId.annotate({ description: "Thread to wake. Default: yours; needed from the CLI." }),
+  ),
+});
+export type OrchestratorMcpJobStartInput = typeof OrchestratorMcpJobStartInput.Type;
+
+export const OrchestratorMcpJobStartResult = Schema.Struct({
+  jobId: T3JobId,
+  outputPath: TrimmedNonEmptyString,
+  maxRunMinutes: PositiveInt,
+  executionMinutes: Schema.optionalKey(PositiveInt),
+});
+export type OrchestratorMcpJobStartResult = typeof OrchestratorMcpJobStartResult.Type;
+
+export const T3JobStatus = Schema.Literals([
+  "running",
+  "exited",
+  "failed",
+  "timed_out",
+  "stopped",
+  "lost",
+]);
+export type T3JobStatus = typeof T3JobStatus.Type;
+
+export const OrchestratorMcpJobListInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: Schema.optional(ThreadId),
+  statuses: Schema.optional(Schema.Array(T3JobStatus).check(Schema.isMaxLength(6))),
+  limit: Schema.optional(clampedPositiveInt(100)),
+});
+export type OrchestratorMcpJobListInput = typeof OrchestratorMcpJobListInput.Type;
+
+const OrchestratorMcpJobListItem = Schema.Struct({
+  jobId: T3JobId,
+  label: Schema.NullOr(Schema.String),
+  threadId: ThreadId,
+  status: T3JobStatus,
+  startedAt: IsoDateTime,
+  endedAt: Schema.NullOr(IsoDateTime),
+  exitCode: Schema.NullOr(Schema.Int),
+  outputPath: TrimmedNonEmptyString,
+});
+export const OrchestratorMcpJobListResult = Schema.Struct({
+  jobs: Schema.Array(OrchestratorMcpJobListItem),
+});
+export type OrchestratorMcpJobListResult = typeof OrchestratorMcpJobListResult.Type;
+
+export const OrchestratorMcpJobStopInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  jobId: T3JobId,
+});
+export type OrchestratorMcpJobStopInput = typeof OrchestratorMcpJobStopInput.Type;
+
+export const OrchestratorMcpJobStopResult = Schema.Struct({
+  state: Schema.Literals(["stopping", "ended"]),
+});
+export type OrchestratorMcpJobStopResult = typeof OrchestratorMcpJobStopResult.Type;

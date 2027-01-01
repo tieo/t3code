@@ -1,22 +1,15 @@
 import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  USAGE_CONTRACT_VERSION,
-  type UsageAccessRequest,
-  type UsageProviderKind,
-  type UsageSummary,
-  type UsageSummaryInput,
-} from "@t3tools/contracts/usage";
-import {
-  refreshUsage,
-  usageSummaryInput,
-  withoutUsageProviders,
-} from "@t3tools/client-runtime/state/usage";
+import { type UsageProviderKind, type UsageSummaryInput } from "@t3tools/contracts/usage";
+import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
-import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
+import { collectAccountFees, type ProviderFee } from "@t3tools/client-runtime/state/usage-paid";
+import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
+import type { MergedUsage } from "@t3tools/shared/usageMerge";
+import { selectUsageOverview } from "../features/usage/usageChartData";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useMessages } from "gt-react-native";
@@ -29,17 +22,15 @@ import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
 
-export interface EnvironmentUsageStatus {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly isPending: boolean;
-  readonly isConnected: boolean;
-  readonly canReadDiagnostics: boolean;
-  /** Agents still waiting for a usage access answer that this session may save. */
-  readonly accessRequests: readonly UsageAccessRequest[];
-  readonly error: string | null;
-  readonly summary: UsageSummary | null;
-}
+export type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
+
+const accountFeesAtom = Atom.make((get) =>
+  collectAccountFees(
+    [...get(environmentPresentations.presentationsAtom).values()].flatMap(
+      ({ serverConfig }) => serverConfig?.usageLimitSources ?? [],
+    ),
+  ),
+);
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
@@ -61,6 +52,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       if (!access.canReadDiagnostics) {
         statuses.push({
           environmentId,
+          pinned: presentation.entry.pinned === true,
           label: presentation.entry.target.label,
           isConnected: presentation.connection.phase === "connected",
           ...access,
@@ -81,6 +73,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
+        pinned: presentation.entry.pinned === true,
         label: presentation.entry.target.label,
         isPending: result.waiting,
         isConnected: presentation.connection.phase === "connected",
@@ -105,6 +98,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[] =>
   [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) => ({
     environmentId,
+    pinned: presentation.entry.pinned === true,
     label: presentation.entry.target.label,
     isPending: true,
     isConnected: presentation.connection.phase === "connected",
@@ -117,6 +111,7 @@ const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[]
 
 export interface UsageView {
   readonly merged: MergedUsage;
+  readonly fees: ReadonlyMap<UsageProviderKind, ProviderFee> | null;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
 
@@ -132,6 +127,8 @@ export function useUsage(
   hiddenProviders: ReadonlySet<UsageProviderKind>,
   /** Off, it lists the environments without loading their usage. */
   load = true,
+  project: string | null = null,
+  paid = false,
 ): UsageView {
   const windowKey = useMemo(
     () =>
@@ -142,6 +139,8 @@ export function useUsage(
         resolution: input.resolution,
         sinceTime: input.sinceTime,
         untilTime: input.untilTime,
+        slotMinutes: input.slotMinutes,
+        includeSessions: input.includeSessions,
       }),
     [
       input.sinceDay,
@@ -150,6 +149,8 @@ export function useUsage(
       input.resolution,
       input.sinceTime,
       input.untilTime,
+      input.slotMinutes,
+      input.includeSessions,
     ],
   );
   const messages = useMessages();
@@ -168,15 +169,19 @@ export function useUsage(
       ),
     [markedEnvironments, messages],
   );
-  const selectedEnvironments = useMemo(
+  const accounts = useAtomValueWhileVisible(accountFeesAtom, load && paid);
+  const { selectedEnvironments, merged, fees } = useMemo(
     () =>
-      withoutUsageProviders(
-        selectedEnvironmentIds === null
-          ? environments
-          : environments.filter(({ environmentId }) => selectedEnvironmentIds.has(environmentId)),
+      selectUsageOverview({
+        environments,
+        environmentIds: selectedEnvironmentIds,
         hiddenProviders,
-      ),
-    [environments, selectedEnvironmentIds, hiddenProviders],
+        project,
+        paid,
+        accounts,
+        window: windowKey === "" ? null : (JSON.parse(windowKey) as UsageSummaryInput),
+      }),
+    [environments, selectedEnvironmentIds, hiddenProviders, project, paid, accounts, windowKey],
   );
 
   const refresh = useCallback(
@@ -198,21 +203,6 @@ export function useUsage(
     [selectedEnvironments, windowKey],
   );
 
-  const merged = useMemo(() => {
-    const answered: EnvironmentUsage[] = selectedEnvironments.flatMap((environment) =>
-      environment.summary === null
-        ? []
-        : [
-            {
-              environmentId: environment.environmentId,
-              label: environment.label,
-              summary: environment.summary,
-            },
-          ],
-    );
-    return mergeUsage(answered, USAGE_CONTRACT_VERSION);
-  }, [selectedEnvironments]);
-
   const answeredCount = selectedEnvironments.filter(
     (environment) => environment.summary !== null,
   ).length;
@@ -222,6 +212,7 @@ export function useUsage(
 
   return {
     merged,
+    fees,
     environments,
     selectedEnvironments,
     isPending: answeredCount === 0 && stillReporting > 0,

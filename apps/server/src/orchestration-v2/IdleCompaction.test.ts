@@ -176,7 +176,7 @@ function records(
         startedAt: at(-MINUTE_MS),
         completedAt: at(),
         tokenUsage: {
-          usedTokens: usage.usedTokens ?? 250_000,
+          usedTokens: usage.usedTokens ?? 450_000,
           ...(usage.cacheExpiresInMs === undefined
             ? {}
             : { promptCacheExpiresAt: DateTime.formatIso(at(usage.cacheExpiresInMs)) }),
@@ -368,9 +368,16 @@ function makeIdleCompactionRuntime(input: {
 }
 
 describe("idleCompactionWindow", () => {
+  it("never idle-compacts below 400K tokens, and does at 450K", () => {
+    const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
+    expect(idleCompactionWindow(records({ ...cache, usedTokens: 332_000 }), NOW_MS)).toBeNull();
+    expect(idleCompactionWindow(records({ ...cache, usedTokens: 400_000 }), NOW_MS)).not.toBeNull();
+    expect(idleCompactionWindow(records({ ...cache, usedTokens: 450_000 }), NOW_MS)).not.toBeNull();
+  });
+
   it("skips small contexts, unknown expiry, other providers, switched threads or models, compactions, and side chats", () => {
     const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
-    expect(idleCompactionWindow(records({ ...cache, usedTokens: 199_999 }), NOW_MS)).toBeNull();
+    expect(idleCompactionWindow(records({ ...cache, usedTokens: 399_999 }), NOW_MS)).toBeNull();
     expect(idleCompactionWindow(records(), NOW_MS)).toBeNull();
     const codex = records(cache);
     codex.providerThreads = [
@@ -622,7 +629,7 @@ describe("IdleCompactionService", () => {
             sourceNativeThreadId: "native-thread",
             modelSelection,
             requiresUnpinnedHead: true,
-            usedTokensAtCut: 250_000,
+            usedTokensAtCut: 450_000,
           }),
         ).toBe(true);
         const service = yield* IdleCompactionService.make;
@@ -901,7 +908,11 @@ describe("IdleCompactionService", () => {
     {
       label: "the user snoozed",
       seed: records,
-      command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
+      command: {
+        type: "thread.snooze",
+        snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)),
+        snoozeReason: "test: snooze",
+      },
     },
     { label: "the user settled", seed: records, command: { type: "thread.settle" } },
     {

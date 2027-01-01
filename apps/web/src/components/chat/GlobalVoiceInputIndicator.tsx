@@ -1,4 +1,5 @@
 import { useGT, useMessages } from "gt-react";
+import { XIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
@@ -119,13 +120,30 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             <StopGlyph />
           </SharedTooltipTrigger>
         ) : (
-          <span
-            role="status"
-            aria-label={status}
-            className="flex size-8 shrink-0 items-center justify-center sm:size-7"
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm-pill"
+                variant="ghost"
+                aria-label={status ? `${status} (${gt`Cancel`})` : gt`Cancel`}
+                onClick={() => session.cancel()}
+                className="group shrink-0"
+              />
+            }
+            label={status ? `${status} (${gt`Cancel`})` : gt`Cancel`}
           >
-            <Spinner aria-hidden size="sm" tone="muted" />
-          </span>
+            <Spinner
+              aria-hidden
+              size="sm"
+              tone="muted"
+              className="group-hover:hidden group-focus-visible:hidden"
+            />
+            <XIcon
+              aria-hidden
+              className="hidden size-3.5 text-muted-foreground group-hover:block group-focus-visible:block"
+            />
+          </SharedTooltipTrigger>
         )}
         {state.phase === "post-processing" ? (
           <Button

@@ -32,7 +32,11 @@ Never run against `~/.t3/userdata`. The Browser panel is optional.
 
 Test with meaningful project and thread data. Read the shared
 [SQLite fixture reference](../test-t3-app/references/sqlite-fixtures.md) only
-when inspecting or seeding SQLite. Stop the test server before fixture writes.
+when inspecting or seeding SQLite, and the
+[provider access reference](../test-t3-app/references/provider-access-fixtures.md)
+when a check needs a provider whose access was refused. Stop the test server
+before fixture writes. Where `vp` is not on `PATH`, run `pnpm install` and call
+`node_modules/.bin/vp`.
 
 ## Install the client
 
@@ -76,7 +80,8 @@ Expo pairing helper. It creates a fresh credential and opens T3 Code Dev.
 
 ### Nitro (`apps/mobile-nitro`)
 
-Install with `--app nitro`. Run `vp run start` in `apps/mobile-nitro`. Set
+Install with `--app nitro`. Run `vp run start` in `apps/mobile-nitro`. Building it and
+`vp run start` both run `nitro-ui prepare`, which needs `bun` on `PATH`. Set
 `url` to the device-reachable bundler URL. Skip the launch command below only
 if a session install with `--metro <url>` already opened Nitro. For local installs
 and sessions installed without `--metro`, run the command for your platform.

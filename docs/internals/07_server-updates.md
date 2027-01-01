@@ -24,3 +24,14 @@ without that deadline.
 Retire lost-process effects before admitting work. Continue from the durable outbox only after
 activation. Bound consecutive crash recoveries. Never auto-resume archived, settled, snoozed,
 user-stopped turns or those awaiting approval, a question response or a secret.
+
+- On SIGTERM under systemd, the server hands over agent scopes whose processes left the agent CLI's
+  session (Claude's background shells, which write to a task output file): it kills only the CLI's
+  session, records the scope in `agent-handover.json`, and the next server adopts the still populated
+  scopes instead of stopping the owned slice. The jobs sweep wakes the thread once the scope empties,
+  naming the output files; the exit status is unknown since the shell was not T3's child. Shells tied
+  to a PTY or pipe the provider owns (Codex terminals, ACP client terminals) still die with it, as
+  does everything on a crash.
+- T3 jobs (`t3_job_start`, `t3 job run`) run in a detached runner, which a restart leaves running;
+  whichever server sees the job end wakes its thread once, keyed by the job's command id so a second
+  server never repeats it.

@@ -67,6 +67,8 @@ describe("filterSettingsSections", () => {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
     },
+    { query: "kiro", expected: [["Server settings", ["Provider accounts"]]] },
+    { query: "muse code", expected: [["Server settings", ["Provider accounts"]]] },
     { query: "boring sidebar", expected: [["Preferences", ["General"]]] },
     { query: "fast worktree checkout", expected: [["Code", ["Worktrees"]]] },
   ])("$query", ({ query, expected }) => {

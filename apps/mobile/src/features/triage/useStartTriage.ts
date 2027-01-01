@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation } from "@react-navigation/native";
-import { useMessages, useGT } from "gt-react-native";
+import { useMessages, useGT, msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -53,7 +53,7 @@ export function useStartTriage() {
       ],
     );
   const errorMessage = (error: unknown, fallback: string) =>
-    error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : fallback;
+    error instanceof Error ? (errorDisplayMessage(error, m) ?? m(msg("Try again."))) : fallback;
 
   const activeRoute = () => {
     const state = navigation.getState();

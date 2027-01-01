@@ -4,6 +4,7 @@ import {
   getMobileThemeColors,
   getMobileThemeVariables,
   themeColorToNativeColor,
+  type MobileThemeChoice,
   type MobileThemeId,
 } from "../../lib/mobileTheme";
 
@@ -97,12 +98,15 @@ function getPierreTerminalTheme(scheme: TerminalAppearanceScheme): TerminalTheme
 }
 
 export function getMobileTerminalTheme(
-  themeId: MobileThemeId,
+  themeId: MobileThemeChoice,
   scheme: TerminalAppearanceScheme,
   customThemes?: ReadonlyArray<ThemeDefinition>,
 ): TerminalTheme {
   const base = getPierreTerminalTheme(scheme);
-  const paletteId = themeId === "material-you" ? "t3-code" : themeId;
+  const paletteId = (themeId === "material-you" ? "t3-code" : themeId) as Exclude<
+    MobileThemeId,
+    "material-you"
+  >;
   const palette = getMobileThemeColors(paletteId, scheme, customThemes);
   const colors = getMobileThemeVariables(paletteId, scheme, customThemes);
   // The native terminals only read opaque hex, and an added theme can have translucent colors.

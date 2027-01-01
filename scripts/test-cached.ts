@@ -78,24 +78,56 @@ const request = JSON.stringify({
   groupSize,
   uncached: values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
 });
-function runCachedTests(requestFile: string) {
+const corruptCacheLookup =
+  /Cache lookup failed:[^\r\n]*(?:database disk image is malformed|SQLITE_CORRUPT)/i;
+
+function runTaskCache(env: NodeJS.ProcessEnv) {
+  return new Promise<{ status: number | null; corruptLookup: boolean }>((resolve, reject) => {
+    const child = NodeChildProcess.spawn(
+      NodePath.join(root, "node_modules/.bin/vp"),
+      ["run", "--concurrency-limit", String(concurrency), "test-cache"],
+      { cwd: root, env, stdio: ["inherit", "pipe", "pipe"] },
+    );
+    let corruptLookup = false;
+    for (const [source, target] of [
+      [child.stdout, process.stdout],
+      [child.stderr, process.stderr],
+    ] as const) {
+      let tail = "";
+      source.setEncoding("utf8");
+      source.on("data", (chunk: string) => {
+        const current = tail + chunk;
+        corruptLookup ||= corruptCacheLookup.test(current);
+        tail = current.slice(-2048);
+      });
+      source.pipe(target, { end: false });
+    }
+    child.once("error", reject);
+    child.once("close", (status) => resolve({ status, corruptLookup }));
+  });
+}
+
+async function runCachedTests(requestFile: string) {
   const env = { ...process.env, T3_CACHED_TESTS_FILE: requestFile };
   const started = performance.now();
-  const result = NodeChildProcess.spawnSync(
-    NodePath.join(root, "node_modules/.bin/vp"),
-    ["run", "--concurrency-limit", String(concurrency), "test-cache"],
-    {
-      cwd: root,
-      env,
-      stdio: "inherit",
-    },
-  );
-  if (result.error) throw result.error;
+  let activeEnv: NodeJS.ProcessEnv = env;
+  let result = await runTaskCache(activeEnv);
+  if (result.status !== 0 && result.corruptLookup) {
+    // Another runner may have the original cache open. Recover in this request's own directory.
+    console.error(
+      "Vite task cache lookup found a corrupt database. Retrying once with a fresh cache.",
+    );
+    activeEnv = {
+      ...env,
+      VITE_CACHE_PATH: NodePath.join(NodePath.dirname(requestFile), "task-cache"),
+    };
+    result = await runTaskCache(activeEnv);
+  }
   const cacheRunMs = performance.now() - started;
   process.exitCode = result.status ?? 1;
   if (verifyHits > 0) {
     const cacheRoot =
-      process.env.VITE_CACHE_PATH || NodePath.join(root, "node_modules/.vite/task-cache");
+      activeEnv.VITE_CACHE_PATH || NodePath.join(root, "node_modules/.vite/task-cache");
     const summary = readRunSummary(cacheRoot, run);
     if (!summary) {
       console.error(`No task summary from this run in ${cacheRoot}`);
@@ -121,7 +153,7 @@ function runCachedTests(requestFile: string) {
         const audit = NodeChildProcess.spawnSync(
           NodePath.join(root, "node_modules/.bin/vp"),
           ["run", "--no-cache", "--remote-cache", "off", task.task_name],
-          { cwd: root, env, stdio: "inherit" },
+          { cwd: root, env: activeEnv, stdio: "inherit" },
         );
         if (audit.error) throw audit.error;
         verification.push({
@@ -157,5 +189,5 @@ await Effect.gen(function* () {
     "request.json",
   );
   yield* fs.writeFileString(requestFile, request);
-  runCachedTests(requestFile);
+  yield* Effect.promise(() => runCachedTests(requestFile));
 }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);

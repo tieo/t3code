@@ -1,5 +1,6 @@
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -10,6 +11,8 @@ import { describe, expect } from "vite-plus/test";
 
 import {
   estimateSerializedBytes,
+  isLiveStreamBufferCause,
+  LiveStreamBufferError,
   makeLiveStreamBudget,
   replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
@@ -17,6 +20,16 @@ import {
 import { makeStreamingTextLinker } from "./streamingText.ts";
 
 describe("LiveStreamBudget", () => {
+  it.effect("recognizes its own overflow cause and no other failure", () =>
+    Effect.sync(() => {
+      expect(
+        isLiveStreamBufferCause(Cause.fail(new LiveStreamBufferError({ message: "full" }))),
+      ).toBe(true);
+      expect(isLiveStreamBufferCause(Cause.fail(new Error("boom")))).toBe(false);
+      expect(isLiveStreamBufferCause(Cause.die(new Error("boom")))).toBe(false);
+    }),
+  );
+
   it.effect("closes the source without releasing a batch still waiting for an ACK", () =>
     Effect.gen(function* () {
       const budget = yield* makeLiveStreamBudget({ maxItems: 3 });

@@ -172,28 +172,26 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
-  it.effect(
-    "continues a cut run ahead of queued follow-ups, leaving queued follow-ups held",
-    () => {
-      const t1 = Thread.ref("restart-queued");
-      return autoContinueStory(
-        Story.runningTurn(t1, "first task"),
-        Story.when(Thread.queue(t1, "queued follow-up")),
-        Story.runs(t1, ["running", "queued"]),
+  it.effect("continues a cut run before replaying its queued follow-ups", () => {
+    const t1 = Thread.ref("restart-queued");
+    return autoContinueStory(
+      Story.runningTurn(t1, "first task"),
+      Story.when(Thread.queue(t1, "queued follow-up")),
+      Story.runs(t1, ["running", "queued"]),
 
-        // Restart cancels run 1 and runs continuation FIRST while keeping the queued follow-up held.
-        Story.reconcile("startup"),
-        Story.turnStarts(t1),
-        Story.emit(Provider.turnCompleted(t1)),
-
-        Story.projection(t1, (p) => {
-          const queued = p.runs.find((r) => r.status === "queued");
-          assert.isDefined(queued);
-          assert.isTrue(queued.queueHeld);
-        }),
-      );
-    },
-  );
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.projection(t1, (p) => {
+        const queued = p.runs.find((r) => r.status === "queued");
+        assert.isDefined(queued);
+        assert.equal(queued.queueHoldReason, "restart");
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "queued follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "completed", "completed"]),
+    );
+  });
 
   it.effect.each([
     { sentBy: "the user", options: {} },
@@ -249,10 +247,12 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     );
   });
 
+  // state:restartQueueHold=terminal-continuation,explicit-stop
   it.effect(
-    "stops auto-continuing after 3 consecutive process losses even across 22+ minutes",
+    "releases the original queue once when a continuation reaches the process loss cap",
     () => {
       const t1 = Thread.ref("restart-process-loss-cap");
+      let queuedMessageId: string | undefined;
       return autoContinueStory(
         Story.runningTurn(t1, "long running job"),
 
@@ -266,10 +266,22 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
         Story.reconcile("startup"),
         Story.turnStarts(t1),
 
-        // The 4th process loss exceeds the continuation cap even outside the 5m loop window.
+        Story.when(Thread.queue(t1, "original queued follow-up")),
+        Story.projection(t1, (p) => {
+          queuedMessageId = p.runs.find((run) => run.status === "queued")?.userMessageId;
+          assert.isDefined(queuedMessageId);
+        }),
+        // The fourth process loss exceeds the continuation cap outside the five-minute loop window.
         Story.advance("8 minutes"),
         Story.reconcile("startup"),
-        Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled"]),
+        Story.turnStarts(t1, "original queued follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled", "completed"]),
+        Story.projection(t1, (p) => {
+          const deliveries = p.runs.filter((run) => run.userMessageId === queuedMessageId);
+          assert.lengthOf(deliveries, 1);
+          assert.equal(deliveries[0]?.status, "completed");
+        }),
       );
     },
   );
@@ -415,17 +427,37 @@ describe("Spec: Provider Runtime Recovery", () => {
     },
   );
 
-  it.effect("holds queued messages across process loss until explicitly resumed", () => {
+  it.effect(
+    "replays an unsent queued message after process loss without continuing the cut run",
+    () => {
+      const t1 = Thread.ref("recovery-queued-replay");
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "queued-after-crash")),
+        Story.runs(t1, ["running", "queued"]),
+
+        Story.reconcile("startup"),
+        Story.turnStarts(t1, "queued-after-crash"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["cancelled", "completed"]),
+      );
+    },
+  );
+
+  it.effect("keeps a queue held by Stop across process loss until explicitly resumed", () => {
     const t1 = Thread.ref("recovery-queued-hold");
     return story(
       Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "queued-after-crash")),
+      Story.when(Thread.queue(t1, "queued-before-stop")),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.runs(t1, ["running", "queued:held"]),
 
-      Story.reconcile("startup"),
+      Story.reconcile("startup", { abortInFlightCalls: true }),
       Story.runs(t1, ["cancelled", "queued:held"]),
 
       Story.when(Thread.resumeQueue(t1)),
-      Story.turnStarts(t1, "queued-after-crash"),
+      Story.turnStarts(t1, "queued-before-stop"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["cancelled", "completed"]),
     );

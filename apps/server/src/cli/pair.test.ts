@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises Node HTTP and filesystem boundaries.
 import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -431,6 +432,42 @@ describe("t3 pair", () => {
     ),
   );
 
+  // A loopback-bound server's 127.0.0.1 pairing URL is dead on a physical
+  // phone (the 2026-12-26 incident, bug my4cd9ar-61f76a0e); T3_PAIR_BASE_URL
+  // points pairing at the public origin instead. Unset keeps the old output.
+  it.effect("pairs through T3_PAIR_BASE_URL instead of the loopback address", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "t3-pair-override-test-"),
+        );
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+          }),
+        });
+
+        const output = yield* captureStdout(
+          runCli(["pair", "--base-dir", baseDir]).pipe(
+            Effect.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: { ...process.env, T3_PAIR_BASE_URL: "https://t3.example.com/" },
+                }),
+              ),
+            ),
+          ),
+        );
+
+        assert.include(output, "Pairing URL: https://t3.example.com/pair#token=");
+        assert.include(output, "Pairing through https://t3.example.com (T3_PAIR_BASE_URL)");
+        assert.isFalse(output.includes("only reachable from this machine. To reach it"));
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
@@ -812,7 +849,18 @@ describe("auth session revoke", () => {
           yield* captureStdout(
             runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]),
           ),
-        ) as ReadonlyArray<{ readonly sessionId: string }>;
+        ) as ReadonlyArray<{
+          readonly sessionId: string;
+          readonly subject: string;
+          readonly client: { readonly label?: string };
+        }>;
+        // Reaching a recorded server signs the CLI in with a session it keeps for the next
+        // command. It is a credential like any other, so it is listed under its own label.
+        const cliOwn = listed.filter((session) => session.client.label === "t3 cli");
+        assert.deepEqual(
+          cliOwn.map((session) => session.subject),
+          recorded ? ["cli"] : [],
+        );
 
         assert.deepEqual(
           requests,
@@ -825,12 +873,53 @@ describe("auth session revoke", () => {
         } else {
           assert.include(Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty), outcome);
         }
-        // The stub server revokes nothing, and the CLI's own session is gone either way.
+        // The stub server revokes nothing.
         assert.deepEqual(
-          listed.map((session) => session.sessionId),
+          listed.filter((session) => !cliOwn.includes(session)).map((session) => session.sessionId),
           outcome === "revoked locally" ? [] : [issued.sessionId],
         );
       }).pipe(Effect.scoped),
+    ),
+  );
+});
+
+describe("auth commands that change nothing", () => {
+  it.effect.each([
+    { label: "session revoke", args: ["session", "revoke", "no-such-session"] },
+    { label: "session access", args: ["session", "access", "no-such-session", "read-only"] },
+    { label: "pairing revoke", args: ["pairing", "revoke", "no-such-pairing"] },
+  ] as const)("$label of an unknown id fails", ({ args }) =>
+    provideCliTestLayers(
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-no-match-"));
+        const exit = yield* runCli(["auth", ...args, "--base-dir", baseDir]).pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(
+          Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty),
+          "AuthCommandNoMatchError",
+        );
+      }),
+    ),
+  );
+
+  it.effect("prints no listener warning for a CLI run that inherits the old cookie name", () =>
+    provideCliTestLayers(
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cli-cookie-env-"));
+        yield* runCli(["auth", "session", "list", "--base-dir", baseDir]).pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { T3CODE_PREVIOUS_SESSION_COOKIE_NAME: "t3_session_previous" },
+              }),
+            ),
+          ),
+        );
+        const printed = [...(yield* TestConsole.logLines), ...(yield* TestConsole.errorLines)];
+        assert.isFalse(
+          printed.some((line) => String(line).includes("T3CODE_PREVIOUS_SESSION_COOKIE_NAME")),
+        );
+      }),
     ),
   );
 });

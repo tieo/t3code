@@ -138,6 +138,7 @@ export interface ReorderActiveThreadInput extends ThreadCommandInput {
 
 export interface SnoozeThreadInput extends ThreadCommandInput {
   readonly snoozedUntil: string;
+  readonly snoozeReason: string;
 }
 
 export interface UnsnoozeThreadInput extends ThreadCommandInput {
@@ -154,6 +155,7 @@ export interface VisitThreadInput extends ThreadCommandInput {
 export type MarkThreadUnreadInput = ThreadCommandInput;
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
+  readonly attentionMove?: import("@t3tools/contracts/orchestrationV2").ThreadAttentionMove;
   readonly limitRecovery?:
     | import("@t3tools/contracts/orchestrationV2").OrchestrationV2LimitRecoveryUpdate
     | null;
@@ -230,12 +232,14 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
     readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   };
   readonly modelSelection?: ModelSelection;
+  /** The thread model the sender saw when it picked `modelSelection`; see `message.dispatch`. */
+  readonly modelPickBasis?: ModelSelection;
   readonly titleSeed?: string;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
-  readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
+  readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start" | "hold_backup";
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
@@ -259,6 +263,8 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly decision: ProviderApprovalDecision;
   readonly feedback?: string;
+  /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
+  readonly resendAfterSocketLoss?: boolean;
 }
 
 export interface RespondToThreadUserInputInput extends ThreadCommandInput {
@@ -266,6 +272,8 @@ export interface RespondToThreadUserInputInput extends ThreadCommandInput {
   readonly answers: ProviderUserInputAnswers;
   readonly modelSelection?: ModelSelection;
   readonly attachmentsByQuestionId?: import("@t3tools/contracts/providerPolicy").UserInputAttachments;
+  /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
+  readonly resendAfterSocketLoss?: boolean;
 }
 
 export interface DismissThreadUserInputInput extends ThreadCommandInput {
@@ -324,6 +332,8 @@ export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
 
 export interface EditQueuedRunInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
+  /** The thread model the editor saw when it picked `modelSelection`; see `queued-run.edit`. */
+  readonly modelPickBasis?: ModelSelection;
   readonly runId: RunId;
   readonly text: string;
   /**
@@ -442,11 +452,22 @@ export { resendAfterSocketLoss };
 // Checking a thread's items on every update costs too much for a send whose reply is on time.
 const LATE_REPLY_DELAY = "1 second";
 
-const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
-  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+/**
+ * A send the user waits on: it fails when the host never confirms it, and a socket lost before
+ * the reply resends it under its same command id, which the server replays from its receipt.
+ */
+const dispatchConfirmed = Effect.fn("EnvironmentCommands.dispatchConfirmed")(function* (
+  command: OrchestrationV2Command,
   resend: boolean,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const host = supervisor.target.label;
+  const unconfirmed =
+    command.type !== "runtime-request.respond"
+      ? msg`${{ host }} did not confirm the message within 60 seconds.`
+      : command.decision !== undefined
+        ? msg`${{ host }} did not confirm the decision within 60 seconds.`
+        : msg`${{ host }} did not confirm the answer within 60 seconds.`;
   const attempt = dispatch(command).pipe(
     Effect.timeoutOrElse({
       duration: MESSAGE_DISPATCH_TIMEOUT,
@@ -455,15 +476,17 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
           new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
             outcomeUnknown: true,
-            ...translatableMessage(
-              msg`${{ host: supervisor.target.label }} did not confirm the message within 60 seconds.`,
-            ),
+            ...translatableMessage(unconfirmed),
           }),
         ),
     }),
   );
   const send = resend ? resendAfterSocketLoss(attempt) : attempt;
-  if (command.deliveryIntent !== "steer" && command.deliveryIntent !== "auto") return yield* send;
+  if (
+    command.type !== "message.dispatch" ||
+    (command.deliveryIntent !== "steer" && command.deliveryIntent !== "auto")
+  )
+    return yield* send;
 
   // The host commits a native steer before the provider reads it. The run keeps
   // its original message ID. A restart has no provider turn on its steering item.
@@ -812,6 +835,7 @@ export const snoozeThread = Effect.fn("EnvironmentCommands.snoozeThread")(functi
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     snoozedUntil: input.snoozedUntil,
+    snoozeReason: input.snoozeReason,
   });
 });
 
@@ -859,10 +883,12 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
-      input.limitRecovery !== undefined
+      input.limitRecovery !== undefined ||
+      input.attentionMove !== undefined
     ) {
       result = yield* dispatch({
         type: "thread.metadata.update",
+        ...(input.attentionMove === undefined ? {} : { attentionMove: input.attentionMove }),
         ...(input.limitRecovery === undefined ? {} : { limitRecovery: input.limitRecovery }),
         commandId,
         threadId: input.threadId,
@@ -1019,7 +1045,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
 
   const requestedMode = input.dispatchMode ?? "auto";
   if (requestedMode === "start") {
-    return yield* dispatchMessage(
+    return yield* dispatchConfirmed(
       {
         type: "message.dispatch",
         commandId,
@@ -1042,7 +1068,14 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           : { idleCompaction: input.message.idleCompaction }),
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
-        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.modelSelection === undefined
+          ? {}
+          : {
+              modelSelection: input.modelSelection,
+              ...(input.modelPickBasis === undefined
+                ? {}
+                : { modelPickBasis: input.modelPickBasis }),
+            }),
         ...(input.sourceProposedPlan === undefined
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
@@ -1054,10 +1087,12 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   }
 
   const dispatchMode =
-    requestedMode === "queue"
-      ? ({ type: "queue_after_active" } as const)
-      : ({ type: "start_immediately" } as const);
-  return yield* dispatchMessage(
+    requestedMode === "hold_backup"
+      ? ({ type: "hold_in_queue", reason: "backup" } as const)
+      : requestedMode === "queue"
+        ? ({ type: "queue_after_active" } as const)
+        : ({ type: "start_immediately" } as const);
+  return yield* dispatchConfirmed(
     {
       type: "message.dispatch",
       commandId,
@@ -1072,12 +1107,19 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         : { idleCompaction: input.message.idleCompaction }),
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
-      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      ...(input.modelSelection === undefined
+        ? {}
+        : {
+            modelSelection: input.modelSelection,
+            ...(input.modelPickBasis === undefined ? {} : { modelPickBasis: input.modelPickBasis }),
+          }),
       ...(input.sourceProposedPlan === undefined
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+      ...(requestedMode !== "queue" && requestedMode !== "hold_backup"
+        ? { deliveryIntent: requestedMode }
+        : {}),
       dispatchMode,
     },
     resend,
@@ -1186,30 +1228,36 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
 
 export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToThreadApproval")(
   function* (input: RespondToThreadApprovalInput) {
-    return yield* dispatch({
-      type: "runtime-request.respond",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      requestId: input.requestId,
-      decision: input.decision,
-      ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-    });
+    return yield* dispatchConfirmed(
+      {
+        type: "runtime-request.respond",
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+        requestId: input.requestId,
+        decision: input.decision,
+        ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
+      },
+      input.resendAfterSocketLoss ?? true,
+    );
   },
 );
 
 export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondToThreadUserInput")(
   function* (input: RespondToThreadUserInputInput) {
-    return yield* dispatch({
-      type: "runtime-request.respond",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      requestId: input.requestId,
-      answers: input.answers,
-      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      ...(input.attachmentsByQuestionId === undefined
-        ? {}
-        : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
-    });
+    return yield* dispatchConfirmed(
+      {
+        type: "runtime-request.respond",
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+        requestId: input.requestId,
+        answers: input.answers,
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.attachmentsByQuestionId === undefined
+          ? {}
+          : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
+      },
+      input.resendAfterSocketLoss ?? true,
+    );
   },
 );
 
@@ -1353,6 +1401,18 @@ export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueu
   );
 });
 
+export const stopThreadQueueRetry = Effect.fn("EnvironmentCommands.stopThreadQueueRetry")(
+  function* (input: ThreadCommandInput) {
+    return yield* resendAfterSocketLoss(
+      dispatch({
+        type: "queue.retry.cancel",
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+      }),
+    );
+  },
+);
+
 export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun")(function* (
   input: PromoteQueuedRunInput,
 ) {
@@ -1375,6 +1435,25 @@ export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,
+  });
+});
+
+export interface CancelQueuedMessageInput extends ThreadCommandInput {
+  readonly messageId: MessageId;
+}
+
+/** Cancels a queued run by its user message id without requiring the thread detail to be open locally. */
+export const cancelQueuedMessage = Effect.fn("EnvironmentCommands.cancelQueuedMessage")(function* (
+  input: CancelQueuedMessageInput,
+) {
+  const projection = yield* getProjection(input.threadId, { fields: ["runs"] });
+  const queued = projection.runs.find(
+    (run) => run.userMessageId === input.messageId && run.status === "queued",
+  );
+  if (queued === undefined) return;
+  return yield* cancelQueuedRun({
+    threadId: input.threadId,
+    runId: queued.id,
   });
 });
 
@@ -1414,7 +1493,12 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
     threadId: input.threadId,
     runId: input.runId,
     text: input.text,
-    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+    ...(input.modelSelection
+      ? {
+          modelSelection: input.modelSelection,
+          ...(input.modelPickBasis ? { modelPickBasis: input.modelPickBasis } : {}),
+        }
+      : {}),
     ...(attachments === undefined ? {} : { attachments }),
     ...(input.edit?.context && attachments
       ? {

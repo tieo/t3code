@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
@@ -133,9 +134,7 @@ export async function ensureWorktreeLayoutApproved(input: {
     return {
       status: "blocked",
       message:
-        error instanceof Error
-          ? error.message
-          : m(msg("Could not approve the worktree layout command.")),
+        thrownErrorMessage(error) ?? m(msg("Could not approve the worktree layout command.")),
     };
   }
   return { status: "proceed" };

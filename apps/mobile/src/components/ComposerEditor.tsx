@@ -10,7 +10,7 @@ import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { useMessages, T, useGT, plural, part } from "gt-react-native";
+import { useMessages, T, useGT, plural, part, msg } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -194,7 +194,7 @@ export function ComposerEditor({
       Dialog.alert(
         gt`Could not paste context`,
         error instanceof Error
-          ? (errorDisplayMessage(error, m) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? m(msg("Try again.")))
           : gt`Try copying again.`,
       );
     }

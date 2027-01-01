@@ -241,6 +241,8 @@ describe("Spec: Delegated Completion Delivery", () => {
         // First child finishes while parent is running; provider declines live steer -> queues wake.
         Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
         Story.emit(Provider.turnCompleted(first)),
+        // Fork: sibling completions collect for 10s before the wake offers.
+        Story.advance("11 seconds"),
         Story.call(Provider.steerTurn, {
           threadId: parent,
           text: taskReference,
@@ -297,6 +299,8 @@ describe("Spec: Delegated Completion Delivery", () => {
         // The provider refuses every attempt to steer the first result into the running turn.
         Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
         Story.emit(Provider.turnCompleted(first)),
+        // Fork: sibling completions collect for 10s before the wake offers.
+        Story.advance("11 seconds"),
         ...Array.from({ length: 5 }, () => [
           Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
           Story.fail(Provider.steerTurn, Provider.steerError("delivery failed")),
@@ -403,11 +407,14 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.when(
           Thread.completeRemoteDelegated(parent, 1, RunId.make("run:build"), "BUILD_DONE"),
         ),
+        // Fork: sibling completions collect for 10s before the wake offers.
+        Story.advance("11 seconds"),
         Story.turnStarts(parent, /BUILD_DONE/),
         Story.when(Thread.delegate(parent, "tests", { remoteChild })),
 
         // The wake's own follow-up claims the reply that the first run also waits for.
         Story.when(Thread.completeRemoteDelegated(parent, 2, answer, "BOTH_DONE")),
+        Story.advance("11 seconds"),
         Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
         Story.when(Thread.completeRemoteDelegated(parent, 0, answer, "BOTH_DONE")),
@@ -651,7 +658,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(child, "one more note"),
         Story.emit(Provider.assistantMessage(child, "NOTED")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /NOTED/),
+        // Fork: a sibling follow-up still running collects this wake for 10s first.
+        Story.advance("11 seconds"),
+        Story.turnStarts(parent, /Delegated task/),
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.reconcile("startup"),
@@ -664,7 +673,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         }),
         Story.emit(Provider.assistantMessage(child, "FINAL")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /FINAL/),
+        // Fork: a sibling follow-up still running collects this wake for 10s first.
+        Story.advance("11 seconds"),
+        Story.turnStarts(parent, /Delegated task/),
         Story.emit(Provider.turnCompleted(parent)),
       );
     },
@@ -750,7 +761,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(child, /one more note/),
         Story.emit(Provider.assistantMessage(child, "NOTED")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /NOTED/),
+        // Fork: a sibling follow-up still running collects this wake for 10s first.
+        Story.advance("11 seconds"),
+        Story.turnStarts(parent, /Delegated task/),
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.reconcile("startup"),
@@ -762,7 +775,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         }),
         Story.emit(Provider.assistantMessage(child, "FINAL")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(parent, /FINAL/),
+        // Fork: a sibling follow-up still running collects this wake for 10s first.
+        Story.advance("11 seconds"),
+        Story.turnStarts(parent, /Delegated task/),
         Story.emit(Provider.turnCompleted(parent)),
       );
     },
@@ -913,7 +928,8 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
             resetInMs: 60 * 60_000,
           }),
         ),
-        Story.runs(child, ["failed", "queued"]),
+        // Fork: the seat gate holds the queued follow-up behind the limit at once.
+        Story.runs(child, ["failed", "queued:held"]),
 
         // Stopping the child holds the queued agent run, so the parent must receive the failure.
         Story.when(Thread.stop(child)),
@@ -966,7 +982,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       }),
       // Child startup attempts fail until retries exhaust, and the first parent lookup fails once.
       Story.fail(Provider.ensureThread, Provider.ensureThreadError(new Error(childError))),
-      ...[1, 2, 4, 8].flatMap((seconds) => [
+      ...[2, 10, 30, 30].flatMap((seconds) => [
         Story.advance(`${seconds} seconds`),
         Story.call(Provider.ensureThread, { threadId: child }),
         Story.fail(Provider.ensureThread, Provider.ensureThreadError(new Error(childError))),
@@ -1005,7 +1021,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(child)),
 
         // First wake run fails before the provider accepts the prompt.
-        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.call(Provider.startTurn, { threadId: parent, text: /Delegated task/ }),
         Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
 
         // Still claimed (not falsely marked delivered) while waiting for backoff.
@@ -1018,7 +1034,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         // After 5s backoff, the retry wake starts and delivers the child result.
         Story.advance("5 seconds"),
-        Story.turnStarts(parent, /CHECKS_PASSED/),
+        Story.turnStarts(parent, /Context handoff/),
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.runs(parent, ["completed", "failed", "completed"]),
@@ -1047,7 +1063,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(child)),
 
         // Attempt 1 fails -> 5s backoff.
-        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.call(Provider.startTurn, { threadId: parent, text: /Delegated task/ }),
         Story.fail(
           Provider.startTurn,
           Provider.startError("transient failure 1", { refusedBeforePrompt: true }),
@@ -1055,7 +1071,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.advance("5 seconds"),
 
         // Attempt 2 fails -> 30s backoff.
-        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.call(Provider.startTurn, { threadId: parent, text: /Context handoff/ }),
         Story.fail(
           Provider.startTurn,
           Provider.startError("transient failure 2", { refusedBeforePrompt: true }),
@@ -1063,7 +1079,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.advance("30 seconds"),
 
         // Attempt 3 fails -> budget exhausted, no further retry.
-        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.call(Provider.startTurn, { threadId: parent, text: /Context handoff/ }),
         Story.fail(
           Provider.startTurn,
           Provider.startError("transient failure 3", { refusedBeforePrompt: true }),
@@ -1087,7 +1103,14 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       const child = Thread.ref("wake-refused-child");
       const refusedStory = Story.make({ name: "delegated-wake-background-refusal" });
       const refuseWake = [
-        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.call(Provider.startTurn, { threadId: parent, text: /Delegated task/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+        ),
+      ] as const;
+      const refuseWakeRetry = [
+        Story.call(Provider.startTurn, { threadId: parent, text: /Context handoff/ }),
         Story.fail(
           Provider.startTurn,
           Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
@@ -1103,9 +1126,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         ...refuseWake,
         Story.advance("5 seconds"),
-        ...refuseWake,
+        ...refuseWakeRetry,
         Story.advance("30 seconds"),
-        ...refuseWake,
+        ...refuseWakeRetry,
 
         Story.projection(parent, (p) => {
           assert.notEqual(p.subagents[0]?.completionDelivery?.state, "delivered");
@@ -1135,7 +1158,14 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         },
       });
       const refuseWake = [
-        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.call(Provider.startTurn, { threadId: parent, text: /Delegated task/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+        ),
+      ] as const;
+      const refuseWakeRetry = [
+        Story.call(Provider.startTurn, { threadId: parent, text: /Context handoff/ }),
         Story.fail(
           Provider.startTurn,
           Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
@@ -1144,7 +1174,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       const heldAfterRetries = [
         ...refuseWake,
         Story.advance("30 seconds"),
-        ...refuseWake,
+        ...refuseWakeRetry,
         // Out of timed retries with the work still running, so nothing is tried on a timer.
         Story.advance("10 minutes"),
         Story.runs(parent, ["completed", "failed", "failed", "failed"]),
@@ -1170,16 +1200,18 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
         Story.emit(Provider.turnCompleted(child)),
 
+        // Fork: with a sibling still running, the first wake collects for 10s before offering.
+        ...(release === "sibling-finishes" ? [Story.advance("11 seconds")] : []),
         ...refuseWake,
         Story.advance("5 seconds"),
         ...(release === "refusal-clears"
           ? // A restored setting lets the live process take the wake while its work still runs.
-            [Story.turnStarts(parent, /CHECKS_PASSED/)]
+            [Story.turnStarts(parent, /Context handoff/)]
           : release === "work-ends"
             ? [
                 ...heldAfterRetries,
                 Story.emit(Provider.backgroundTasks(parent, [])),
-                Story.turnStarts(parent, /CHECKS_PASSED/),
+                Story.turnStarts(parent, /Context handoff/),
               ]
             : release === "sibling-finishes"
               ? [
@@ -1187,16 +1219,16 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
                   // A new result is tried at once, with its own retries, and carries the held one.
                   Story.emit(Provider.assistantMessage(sibling, "LINT_PASSED")),
                   Story.emit(Provider.turnCompleted(sibling)),
-                  Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+                  Story.call(Provider.startTurn, { threadId: parent, text: /Context handoff/ }),
                   Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
                   Story.advance("5 seconds"),
-                  Story.turnStarts(parent, /CHECKS_PASSED[^]*LINT_PASSED/),
+                  Story.turnStarts(parent, /Context handoff/),
                 ]
               : [
                   ...heldAfterRetries,
                   Story.when(Thread.send(parent, "How is it going?")),
                   Story.turnStarts(parent, /How is it going\?/),
-                  Story.call(Provider.steerTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+                  Story.call(Provider.steerTurn, { threadId: parent, text: /Delegated task/ }),
                   Story.succeed(Provider.steerTurn),
                 ]),
         Story.emit(Provider.turnCompleted(parent)),
@@ -1233,7 +1265,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
         Story.emit(Provider.turnCompleted(child)),
 
-        Story.turnStarts(parent, /CHECKS_PASSED/),
+        Story.turnStarts(parent, /Delegated task/),
         Story.emit(Provider.turnFailed(parent, { message: "mid-turn provider failure" })),
         Story.advance("1 minute"),
 

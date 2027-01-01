@@ -48,7 +48,123 @@ export type CustomMobileThemeId = `custom:${string}`;
 export type MobileThemeId = SharedMobileThemeId | "material-you" | CustomMobileThemeId;
 export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
-export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
+/** A built-in theme or the id of a custom palette from the person's synced theme library. */
+export type MobileThemeChoice = MobileThemeId | (string & {});
+export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeChoice>>;
+
+/** A palette from the synced theme library, with every role it lacks filled like the web app. */
+export interface MobileCustomTheme {
+  readonly id: string;
+  readonly label: string;
+  readonly appearance: MobileThemeAppearance;
+  readonly colors: Readonly<Partial<Record<MobileThemeAppearance, ThemeColors>>>;
+}
+
+const CUSTOM_THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
+const NATIVE_COLOR_PATTERN = /^(?:#[\da-f]{6}(?:[\da-f]{2})?|rgba?\([\d.,\s/]+\))$/i;
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isMobileThemeAppearance(value: unknown): value is MobileThemeAppearance {
+  return value === "light" || value === "dark";
+}
+
+function filledCustomThemeColors(
+  value: unknown,
+  appearance: MobileThemeAppearance,
+): ThemeColors | null {
+  if (!isRecord(value)) return null;
+  const colors: Record<string, string> = {
+    ...(appearance === "dark" ? T3_CHAT_THEME.variants!.dark! : T3_CHAT_THEME.colors),
+  };
+  for (const role of THEME_COLOR_ROLES) {
+    const color = value[role];
+    if (
+      typeof color === "string" &&
+      color.length <= 96 &&
+      NATIVE_COLOR_PATTERN.test(themeColorToNativeColor(color.trim()))
+    ) {
+      colors[role] = color.trim();
+    }
+  }
+  return colors as ThemeColors;
+}
+
+function parseMobileCustomTheme(value: unknown): MobileCustomTheme | null {
+  if (!isRecord(value)) return null;
+  const { id, label, appearance } = value;
+  if (typeof id !== "string" || !CUSTOM_THEME_ID_PATTERN.test(id) || RESERVED_THEME_IDS.has(id))
+    return null;
+  if (typeof label !== "string" || label.trim().length === 0) return null;
+  if (!isMobileThemeAppearance(appearance)) return null;
+  const base = filledCustomThemeColors(value.colors, appearance);
+  if (base === null) return null;
+  const colors: Partial<Record<MobileThemeAppearance, ThemeColors>> = { [appearance]: base };
+  if (isRecord(value.variants)) {
+    for (const [variant, variantColors] of Object.entries(value.variants)) {
+      if (!isMobileThemeAppearance(variant) || variant === appearance) continue;
+      const parsed = filledCustomThemeColors(variantColors, variant);
+      if (parsed !== null) colors[variant] = parsed;
+    }
+  }
+  return { id, label: label.trim(), appearance, colors };
+}
+
+const parsedCustomThemes = new WeakMap<object, ReadonlyArray<MobileCustomTheme>>();
+const NO_CUSTOM_THEMES: ReadonlyArray<never> = [];
+
+/**
+ * Reads the synced theme library (`theme.customThemes`, as the web app writes it). Entries this
+ * client cannot render are skipped rather than failing the library.
+ */
+export function parseMobileCustomThemes(value: unknown): ReadonlyArray<MobileCustomTheme> {
+  if (!Array.isArray(value)) return NO_CUSTOM_THEMES;
+  const cached = parsedCustomThemes.get(value);
+  if (cached) return cached;
+  const themes: MobileCustomTheme[] = [];
+  for (const entry of value) {
+    const theme = parseMobileCustomTheme(entry);
+    if (theme && !themes.some((existing) => existing.id === theme.id)) themes.push(theme);
+  }
+  parsedCustomThemes.set(value, themes);
+  return themes;
+}
+
+function findMobileCustomTheme(
+  themeId: MobileThemeChoice,
+  customThemes: ReadonlyArray<MobileCustomTheme>,
+): MobileCustomTheme | undefined {
+  return customThemes.find((theme) => theme.id === themeId);
+}
+
+/**
+ * The appearance a theme draws in. A custom palette made for one appearance only draws in that
+ * one whatever the device asks for, as it does on the web.
+ */
+export function resolveMobileThemeAppearance(
+  themeId: MobileThemeChoice,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<MobileCustomTheme>,
+): MobileThemeAppearance {
+  const custom = findMobileCustomTheme(themeId, customThemes);
+  return custom && !custom.colors[appearance] ? custom.appearance : appearance;
+}
+
+export function isMobileBuiltInThemeId(value: unknown): value is MobileThemeId {
+  return typeof value === "string" && (MOBILE_THEME_IDS as readonly string[]).includes(value);
+}
+
+/** Whether a stored choice may name a custom palette; the library decides whether it renders. */
+export function isMobileThemeChoice(value: unknown): value is MobileThemeChoice {
+  return (
+    isMobileThemeId(value) ||
+    (typeof value === "string" &&
+      CUSTOM_THEME_ID_PATTERN.test(value) &&
+      !RESERVED_THEME_IDS.has(value))
+  );
+}
 
 export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly id: MobileThemeId;
@@ -63,7 +179,6 @@ export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVaria
 export type MobileThemeVariables = Readonly<Record<MobileThemeVariable, string>>;
 
 type CustomThemes = ReadonlyArray<ThemeDefinition>;
-const NO_CUSTOM_THEMES: CustomThemes = [];
 
 export function customMobileThemeId(theme: { readonly id: string }): CustomMobileThemeId {
   return `custom:${theme.id}`;
@@ -169,23 +284,80 @@ export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
 
-export function resolveMobileThemeIds(preferences: {
-  readonly themeId?: unknown;
-  readonly lightThemeId?: unknown;
-  readonly darkThemeId?: unknown;
-  readonly customThemes?: CustomThemes;
-}): MobileThemeIds {
+export type AnyCustomMobileTheme = ThemeDefinition | MobileCustomTheme;
+
+function isThemeDefinition(theme: AnyCustomMobileTheme): theme is ThemeDefinition {
+  return typeof (theme.colors as ThemeColors).canvas === "string";
+}
+
+/** Colors for a custom id in either library, prefixed (`custom:...`) or bare, else null. */
+function mergedCustomThemeColors(
+  themeId: string,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<AnyCustomMobileTheme>,
+): ThemeColors | null {
+  for (const theme of customThemes) {
+    if (themeId !== theme.id && themeId !== `custom:${theme.id}`) continue;
+    if (isThemeDefinition(theme)) {
+      const colors =
+        getThemeColorsForAppearance(theme, appearance) ??
+        (themeId === `custom:${theme.id}`
+          ? null
+          : getThemeColorsForAppearance(theme, theme.appearance));
+      if (colors !== null) return colors;
+    } else {
+      const colors = theme.colors[appearance] ?? theme.colors[theme.appearance];
+      if (colors !== undefined) return colors;
+    }
+  }
+  return null;
+}
+
+/**
+ * The saved choice for one appearance, or the default when it is neither built in nor in either
+ * custom library with a palette for that appearance. A synced palette keeps its bare id and
+ * draws in its own appearance (see resolveMobileThemeAppearance).
+ */
+function availableMobileThemeChoice(
+  value: unknown,
+  appearance: MobileThemeAppearance,
+  customThemes: CustomThemes,
+  forkCustomThemes: ReadonlyArray<MobileCustomTheme>,
+): MobileThemeChoice {
+  if (isMobileBuiltInThemeId(value)) return value;
+  if (typeof value !== "string") return DEFAULT_MOBILE_THEME_ID;
+  if (isCustomMobileThemeId(value)) {
+    return availableMobileThemeId(value, appearance, customThemes);
+  }
+  if (findMobileCustomTheme(value, forkCustomThemes) !== undefined) return value;
+  const theme = customThemes.find((candidate) => candidate.id === value);
+  return theme !== undefined && getThemeColorsForAppearance(theme, appearance) !== null
+    ? value
+    : DEFAULT_MOBILE_THEME_ID;
+}
+
+export function resolveMobileThemeIds(
+  preferences: {
+    readonly themeId?: unknown;
+    readonly lightThemeId?: unknown;
+    readonly darkThemeId?: unknown;
+    readonly customThemes?: CustomThemes;
+  },
+  forkCustomThemes: ReadonlyArray<MobileCustomTheme> = NO_CUSTOM_THEMES,
+): MobileThemeIds {
   const customThemes = preferences.customThemes ?? NO_CUSTOM_THEMES;
   return {
-    light: availableMobileThemeId(
+    light: availableMobileThemeChoice(
       preferences.lightThemeId ?? preferences.themeId,
       "light",
       customThemes,
+      forkCustomThemes,
     ),
-    dark: availableMobileThemeId(
+    dark: availableMobileThemeChoice(
       preferences.darkThemeId ?? preferences.themeId,
       "dark",
       customThemes,
+      forkCustomThemes,
     ),
   };
 }
@@ -212,7 +384,7 @@ export function createMobileThemeSelectionPatch(
   themeIds: MobileThemeIds,
   activeAppearance: MobileThemeAppearance,
   selectedAppearance: MobileThemeAppearance,
-  value: MobileThemeId,
+  value: MobileThemeChoice,
 ) {
   const nextThemeIds: MobileThemeIds = {
     light: selectedAppearance === "light" ? value : themeIds.light,
@@ -225,7 +397,7 @@ export function createMobileThemeSelectionPatch(
   };
 }
 
-export function createMobileThemePairPatch(value: MobileThemeId) {
+export function createMobileThemePairPatch(value: MobileThemeChoice) {
   return {
     lightThemeId: value,
     darkThemeId: value,
@@ -777,15 +949,16 @@ export function createMobileThemeVariables(
 }
 
 export function getMobileThemeColors(
-  themeId: Exclude<MobileThemeId, "material-you">,
+  themeId: MobileThemeChoice,
   appearance: MobileThemeAppearance,
-  customThemes: CustomThemes = NO_CUSTOM_THEMES,
+  customThemes: ReadonlyArray<AnyCustomMobileTheme> = NO_CUSTOM_THEMES,
 ): ThemeColors {
+  const custom = mergedCustomThemeColors(themeId, appearance, customThemes);
+  if (custom !== null) return custom;
   if (isCustomMobileThemeId(themeId)) {
-    const custom = customThemeColors(themeId, appearance, customThemes);
-    return custom ?? getMobileThemeColors(DEFAULT_MOBILE_THEME_ID, appearance);
+    return getMobileThemeColors(DEFAULT_MOBILE_THEME_ID, appearance);
   }
-  if (themeId === DEFAULT_MOBILE_THEME_ID) {
+  if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you") {
     return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
   }
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
@@ -820,18 +993,36 @@ export function getCustomMobileThemeVariables(
   );
 }
 
+/**
+ * Variables for a built-in or custom theme. The third argument is either variable overrides
+ * (then the fourth is the synced custom library) or the added themes themselves.
+ */
 export function getMobileThemeVariables(
-  themeId: Exclude<MobileThemeId, "material-you">,
+  choice: MobileThemeChoice,
   appearance: MobileThemeAppearance,
-  customThemes: CustomThemes = NO_CUSTOM_THEMES,
+  overridesOrCustomThemes?:
+    | Partial<MobileThemeVariables>
+    | null
+    | ReadonlyArray<AnyCustomMobileTheme>,
+  forkCustomThemes: ReadonlyArray<MobileCustomTheme> = NO_CUSTOM_THEMES,
 ): MobileThemeVariables {
-  if (isCustomMobileThemeId(themeId)) {
-    const custom = customThemeColors(themeId, appearance, customThemes);
-    return custom === null
-      ? getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance)
-      : getCustomMobileThemeVariables(custom, appearance);
+  const addedThemes: ReadonlyArray<AnyCustomMobileTheme> = Array.isArray(overridesOrCustomThemes)
+    ? overridesOrCustomThemes
+    : NO_CUSTOM_THEMES;
+  const overrides =
+    overridesOrCustomThemes === undefined || Array.isArray(overridesOrCustomThemes)
+      ? null
+      : overridesOrCustomThemes;
+  if (isCustomMobileThemeId(choice)) {
+    const custom = customThemeColors(choice, appearance, addedThemes.filter(isThemeDefinition));
+    const variables =
+      custom === null
+        ? getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance)
+        : getCustomMobileThemeVariables(custom, appearance);
+    return overrides ? ({ ...variables, ...overrides } as MobileThemeVariables) : variables;
   }
-  const colors = getMobileThemeColors(themeId, appearance);
+  const themeId = choice === "material-you" ? DEFAULT_MOBILE_THEME_ID : choice;
+  const colors = getMobileThemeColors(themeId, appearance, [...addedThemes, ...forkCustomThemes]);
   const groupedCard =
     themeId === DEFAULT_MOBILE_THEME_ID
       ? appearance === "light"
@@ -855,7 +1046,7 @@ export function getMobileThemeVariables(
           ),
         }
       : colors;
-  return createMobileThemeVariables(
+  const variables = createMobileThemeVariables(
     mobileColors,
     appearance,
     groupedCard,
@@ -865,14 +1056,16 @@ export function getMobileThemeVariables(
         ? [colors.messageAction, colors.messageActionForeground]
         : undefined,
   );
+  return overrides ? ({ ...variables, ...overrides } as MobileThemeVariables) : variables;
 }
 
 export function getMobileThemePreviewColors(
-  themeId: MobileThemeId,
+  themeId: MobileThemeChoice,
   appearance: MobileThemeAppearance,
-  customThemes: CustomThemes = NO_CUSTOM_THEMES,
+  customThemes: ReadonlyArray<AnyCustomMobileTheme> = NO_CUSTOM_THEMES,
 ): ThemePreviewColors {
-  if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
+  const custom = mergedCustomThemeColors(themeId, appearance, customThemes);
+  if (!custom && (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you"))
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
   const colors = getMobileThemeColors(themeId, appearance, customThemes);
   return {

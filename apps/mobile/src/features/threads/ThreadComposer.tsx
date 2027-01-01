@@ -1,4 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { modelSelectionSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -140,6 +141,9 @@ import {
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { planNextUnsettledThread } from "./next-thread";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
@@ -151,6 +155,7 @@ import {
   ComposerDictationButton,
   ComposerDictationError,
   ComposerDictationLevelPill,
+  VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
@@ -158,6 +163,7 @@ import { useVoiceInputController } from "../voice-input/useVoiceInputController"
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import { useSpeechInstallProgress, useSpeechPreview } from "../voice-input/speechInstall";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
@@ -308,6 +314,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
+  const selectDetail = useSelectWorkspaceDetail();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const foregroundColor = useUniwindTheme()["--color-foreground"];
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
@@ -503,12 +511,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const prefix = leadingBoundary(target.text, target.start);
     insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
   };
+  const visibleThreadShells = useVisibleThreadShells(draftMessage.includes("@"));
   const composerMenu = useComposerCommandMenu({
     projects,
     draftMessage: draftMessage,
     ownerKey: composerDraftKey,
     environmentId: props.environmentId,
-    threadShells: useVisibleThreadShells(draftMessage.includes("@")),
+    threadShells: visibleThreadShells,
     environments: offersLinkedEnvironments(props.serverConfig)
       ? mentionableEnvironments
       : NO_MACHINES,
@@ -586,6 +595,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               },
             })
         : null,
+    environmentId: props.environmentId,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     waitForDraft: (signal) => waitForComposerContextImport(composerDraftKey, signal),
@@ -634,9 +644,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const isEditorLocked = composerLocked || voiceInput.freezesEditor;
   const isSubmissionLocked = composerLocked || voiceInput.blocksSubmission;
+  const speechInstall = useSpeechInstallProgress();
+  const speechPreview = useSpeechPreview();
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     messages,
+    speechInstall,
     voiceInput.rawAudio,
   );
   const isRecordingDictation = voiceInput.state.phase === "recording";
@@ -644,6 +657,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isRecordingDictation ||
     voiceInput.state.phase === "transcribing" ||
     voiceInput.state.phase === "post-processing";
+  const dictationCoversDraft = !voiceInput.draftHadText && showDictationLevel;
+  const firstLineHeight = Math.ceil(bodyText.lineHeight);
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
@@ -843,6 +858,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
+    // Snapshot the next thread now; sending moves this thread in the list.
+    const advanceToNextThreadAfterSend =
+      !props.isDraft &&
+      AsyncResult.isSuccess(preferencesResult) &&
+      !preferencesResult.waiting &&
+      preferencesResult.value.advanceToNextThreadAfterSend === true;
+    const nextThreadAfterSend = advanceToNextThreadAfterSend
+      ? planNextUnsettledThread({
+          threads: visibleThreadShells,
+          current: props.selectedThread,
+          now: new Date().toISOString(),
+          wrap: false,
+        })
+      : null;
     const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
@@ -850,6 +879,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     if (sent.value === null) return;
+    if (nextThreadAfterSend !== null && navigation.isFocused()) {
+      selectDetail({
+        name: "Thread",
+        params: {
+          environmentId: nextThreadAfterSend.environmentId,
+          threadId: nextThreadAfterSend.id,
+        },
+      });
+    }
     const skillRefresh = skillReloadRefresh({
       prompt: draftAtSend.text,
       environmentId: props.environmentId,
@@ -1090,7 +1128,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
         {modelUnavailable ? (
           <Button
-            label={gt`Model unavailable. Open model settings.`}
+            label={
+              modelSelectionSendBlockReason(workspaceConfig, currentModelSelection, messages) ??
+              gt`Model unavailable. Open model settings.`
+            }
             tone="text"
             onPress={openSettings}
           />
@@ -1338,6 +1379,35 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     color: foregroundColor,
                   }}
                 />
+                {dictationCoversDraft ? (
+                  <View
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
+                    pointerEvents="none"
+                    className="absolute inset-x-0 flex-row items-center"
+                    style={
+                      compactEditor.isExpanded
+                        ? {
+                            top: compactEditor.editorProps.contentInsetVertical,
+                            height: firstLineHeight,
+                          }
+                        : { top: 0, bottom: 0 }
+                    }
+                  >
+                    {speechPreview ? (
+                      // Batch models and Android stream their words while the recording runs.
+                      <Text numberOfLines={1} className="flex-1 text-foreground">
+                        {speechPreview.committed}
+                        <Text className="text-foreground-muted">{` ${speechPreview.tentative}`}</Text>
+                      </Text>
+                    ) : (
+                      <VoiceWaveform
+                        audioLevels={voiceInput.audioLevels}
+                        height={firstLineHeight}
+                      />
+                    )}
+                  </View>
+                ) : null}
               </Animated.View>
               {!showAttachmentStrip && stripAttachments.length > 0 ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
@@ -1382,6 +1452,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   statusLabel={voicePresentation.statusLabel}
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
+                  unavailableReason={voiceInput.unavailableReason}
                   disabled={isSubmissionLocked}
                   onStart={startVoiceInput}
                   onStop={voiceInput.stop}

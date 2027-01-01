@@ -1,3 +1,4 @@
+// provider-specific: the hub pools only the codex, claude and grok usage endpoints it can call; other providers' hub accounts are reported unread instead of read
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   UsageLimitSourceError,

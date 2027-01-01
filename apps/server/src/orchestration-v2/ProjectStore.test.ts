@@ -1,10 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as TextGenerationSessions from "../textGeneration/TextGenerationSessions.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
 it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)))(
@@ -34,6 +37,30 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
             updatedAt: at,
           },
         });
+        // An import names a project after its session, not its folder: that is a rename.
+        assert.strictEqual(Option.getOrNull(yield* projects.get(projectId))?.hasCustomTitle, true);
+        const folderTitled = ProjectId.make("project-folder-titled");
+        yield* projects.apply({
+          ...event,
+          ...meta,
+          aggregateId: folderTitled,
+          sequence: 1,
+          eventId: EventId.make("event-folder-titled-created"),
+          type: "project.created",
+          payload: {
+            projectId: folderTitled,
+            title: "cardiag",
+            workspaceRoot: "/work/cardiag/",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        assert.strictEqual(
+          Option.getOrNull(yield* projects.get(folderTitled))?.hasCustomTitle,
+          false,
+        );
         yield* projects.apply({
           ...event,
           ...meta,
@@ -54,6 +81,73 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
         assert.strictEqual(project?.pinnedAt, at);
         assert.strictEqual(project?.archivedAt, at);
         assert.deepStrictEqual(project?.trackedFolders, trackedFolders);
+      }),
+    );
+
+    it.effect("lists each provider session with its thread's project", () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectStore.ProjectStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const project = (id: string, title: string) =>
+          sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+            VALUES (${id}, ${title}, ${`/work/${id}`}, '[]', '2026-08-01', '2026-08-01')`;
+        const thread = (id: string, projectId: string) =>
+          sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+            VALUES (${id}, ${projectId}, ${id}, 'claudeAgent', 'full-access', 'default', '2026-08-01', '2026-08-01', '{}')`;
+        const binding = (id: string, threadId: string, nativeId: string | null) =>
+          sql`INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json)
+            VALUES (${id}, ${threadId}, 'claudeAgent', 'claudeAgent', 'idle', '2026-08-01', ${JSON.stringify(
+              { nativeThreadRef: nativeId === null ? null : { driver: "claudeAgent", nativeId } },
+            )})`;
+        const attempt = (
+          id: string,
+          threadId: string,
+          providerThreadId: string,
+          nativeThreadId?: string,
+        ) =>
+          sql`INSERT INTO orchestration_v2_projection_run_attempts (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+            VALUES (${id}, ${threadId}, ${id}, 1, ${id}, 'claudeAgent', ${providerThreadId}, 'completed', ${JSON.stringify(
+              { nativeThreadId },
+            )})`;
+
+        yield* project("p-app", "App");
+        yield* project("p-other", "Other");
+        yield* thread("t-main", "p-app");
+        yield* thread("t-worktree", "p-app");
+        yield* thread("t-other", "p-other");
+        yield* binding("pt-main", "t-main", "bound");
+        yield* binding("pt-worktree", "t-worktree", "worktree");
+        yield* binding("pt-ambiguous-app", "t-main", "ambiguous");
+        yield* binding("pt-ambiguous-other", "t-other", "ambiguous");
+        yield* binding("pt-forgotten", "t-worktree", null);
+        yield* attempt("a-old", "t-main", "pt-main", "before-recovery");
+        yield* attempt("a-old-again", "t-main", "pt-main", "before-recovery");
+        yield* attempt("a-current", "t-main", "pt-main", "bound");
+        yield* attempt("a-forgotten", "t-worktree", "pt-forgotten", "forgotten");
+        yield* attempt("a-no-native", "t-main", "pt-main");
+        yield* sql`UPDATE projection_projects SET deleted_at = '2026-08-02' WHERE project_id = 'p-app'`;
+
+        yield* Effect.flatMap(TextGenerationSessions.TextGenerationSessions, ({ record }) =>
+          record({
+            driver: ProviderDriverKind.make("muse"),
+            nativeId: "text-call",
+            projectId: ProjectId.make("p-app"),
+          }),
+        ).pipe(Effect.provide(TextGenerationSessions.layer));
+
+        const rows = yield* projects.listProviderSessionProjects();
+        assert.deepStrictEqual(
+          rows.map((row) => `${row.nativeId} ${row.projectId} ${row.title}`).sort(),
+          [
+            "ambiguous p-app App",
+            "ambiguous p-other Other",
+            "before-recovery p-app App",
+            "bound p-app App",
+            "forgotten p-app App",
+            "text-call p-app App",
+            "worktree p-app App",
+          ],
+        );
       }),
     );
 

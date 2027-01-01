@@ -118,6 +118,7 @@ import { keybindingSearchAnchorId, useSearchableSetting } from "./settingsSearch
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { msg } from "gt-react";
 
 function KeybindingPill({ shortcut }: { shortcut: KeybindingShortcut }) {
   const parts = formatShortcutKeyParts(shortcut);
@@ -1693,7 +1694,7 @@ export function KeybindingsSettingsPanel() {
         title: gt`Unable to open keybindings file`,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
             : gt`The keybindings file was not opened.`,
         type: "error",
       });
@@ -1734,7 +1735,7 @@ export function KeybindingsSettingsPanel() {
           title: gt`Unable to save keybinding`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
               : gt`The keybinding was not saved.`,
           type: "error",
         });
@@ -1758,7 +1759,7 @@ export function KeybindingsSettingsPanel() {
       title: gt`Unable to remove keybinding`,
       description:
         error instanceof Error
-          ? (thrownErrorMessage(error, m) ?? error.message)
+          ? (thrownErrorMessage(error, m) ?? m(msg("Try again.")))
           : gt`The keybinding was not removed.`,
       type: "error",
     });

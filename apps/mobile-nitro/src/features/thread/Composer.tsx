@@ -1,4 +1,6 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { CardsButton } from "./CardsButton.tsx";
+import { modelSelectionSendBlockReason } from "@t3tools/client-runtime/provider-status";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -26,8 +28,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
+  backupComposerMessage,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  resolveDeclaredBackupInboxes,
+  threadNeedsBackup,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -43,6 +48,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -152,7 +158,12 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { randomUUID } from "../../platform/native.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
@@ -170,7 +181,12 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -182,7 +198,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { notice, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
@@ -217,6 +233,9 @@ import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
+import type { VoiceUnavailableReason } from "../voice/voiceUnavailable.ts";
+import { useSpeechInstallProgress } from "../voice/speechInstall.ts";
+import { installLabel } from "../voice/voiceInputPresentation.ts";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -225,7 +244,7 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
-import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
+import { StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
@@ -395,6 +414,55 @@ function SendButton(props: {
             onPress={() => props.onSend()}
           />
         ) : null
+      }
+    />
+  );
+}
+
+const openVoiceSettings = () => openAppLink({ kind: "settings", screen: { name: "Voice" } });
+
+/**
+ * The microphone while dictation cannot record. A tap opens Voice settings; its menu, which a
+ * screen reader also announces, says why.
+ */
+function UnavailableMicButton(props: {
+  readonly reason: VoiceUnavailableReason;
+  readonly large: boolean;
+}) {
+  const m = useMessages();
+  const busy = props.reason === "busy";
+  const reason = m(
+    busy
+      ? msg("Voice input is recording in another draft.")
+      : props.reason === "destination-unreachable"
+        ? msg("The chosen environment cannot be reached.")
+        : msg("This device cannot transcribe."),
+  );
+  return (
+    <RoundButton
+      icon="mic.slash"
+      title={reason}
+      onPress={openVoiceSettings}
+      filled={false}
+      large={props.large}
+      enabled={!busy}
+      menu={
+        busy ? null : (
+          <MenuOverlay
+            accessibilityTitle={reason}
+            items={[
+              {
+                id: "voice-settings",
+                title: m(msg("Open voice settings")),
+                subtitle: reason,
+                group: "",
+                on: false,
+              },
+            ]}
+            onSelect={openVoiceSettings}
+            onPress={openVoiceSettings}
+          />
+        )
       }
     />
   );
@@ -1116,6 +1184,7 @@ export const Composer = memo(function Composer(props: {
               existingCount: keptAttachments.length,
             })
         : null,
+    environmentId,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     readDraft: () => {
       const loader = draftLoaders.get(composerKey);
@@ -1247,6 +1316,8 @@ export const Composer = memo(function Composer(props: {
       showingAudioHint.current = false;
     }
   };
+  const speechInstall = useSpeechInstallProgress();
+  const installText = installLabel(speechInstall, m);
   const phase = dictation.state.phase;
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
@@ -1568,6 +1639,88 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
+    let heldBackup: {
+      readonly environmentId: typeof environmentId;
+      readonly threadId: typeof props.threadRef.threadId;
+      readonly messageId: MessageId;
+      readonly destination: string;
+    } | null = null;
+    const threadShell = appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom(props.threadRef),
+    );
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    const sourcePresentation = presentations.get(environmentId);
+    if (
+      (!connected || threadNeedsBackup(threadShell)) &&
+      threadCommand &&
+      !freshContext &&
+      references.length === 0 &&
+      mergedRecords.length === 0 &&
+      !sourcePresentation?.connection.awaitingApproval
+    ) {
+      const backup = backupComposerMessage({
+        source: props.threadRef,
+        text: reviewComments.text,
+        inboxes: resolveDeclaredBackupInboxes(
+          picks.config?.settings.messageBackupInboxes,
+          Array.from(
+            presentations.values(),
+            (entry) => entry.serverConfig?.settings.messageBackupInboxes,
+          ),
+        ),
+        read: (ref) => {
+          const target = presentations.get(ref.environmentId);
+          if (
+            target?.connection.phase !== "connected" ||
+            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+          ) {
+            return null;
+          }
+          return {
+            shell: appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)),
+            label: target.entry.target.label,
+            inboxes: target.serverConfig?.settings.messageBackupInboxes,
+          };
+        },
+      });
+      if (backup) {
+        const heldMessageId = MessageId.make(randomUUID());
+        const heldResult = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.startTurn,
+          {
+            environmentId: backup.ref.environmentId,
+            input: {
+              threadId: backup.ref.threadId,
+              message: {
+                messageId: heldMessageId,
+                role: "user",
+                text: backup.text,
+                attachments: [],
+              },
+              runtimeMode: backup.shell.runtimeMode,
+              interactionMode: backup.shell.interactionMode,
+              dispatchMode: "hold_backup",
+            },
+          },
+          { reportFailure: false },
+        );
+        if (heldResult._tag !== "Failure") {
+          heldBackup = {
+            environmentId: backup.ref.environmentId,
+            threadId: backup.ref.threadId,
+            messageId: heldMessageId,
+            destination: backup.destination,
+          };
+          if (connected) {
+            notice(heldBackup.destination, m(msg("Held at backup inbox")));
+            reviewComments.commit();
+            settle(null);
+            return;
+          }
+        }
+      }
+    }
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
@@ -1580,6 +1733,7 @@ export const Composer = memo(function Composer(props: {
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
       onSent: messageSent,
+      ...(picks.unstartedModelBasis ? { unstartedModelBasis: picks.unstartedModelBasis } : {}),
     });
     const failure =
       result === null
@@ -1594,7 +1748,21 @@ export const Composer = memo(function Composer(props: {
     }
     if (failure !== null) {
       setSentOverSuggestion(composerKey, null);
+      if (heldBackup) {
+        notice(heldBackup.destination, m(msg("Held at backup inbox")));
+      }
     } else {
+      if (heldBackup) {
+        void runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.cancelQueuedMessage,
+          {
+            environmentId: heldBackup.environmentId,
+            input: { threadId: heldBackup.threadId, messageId: heldBackup.messageId },
+          },
+          { reportFailure: false },
+        );
+      }
       reviewComments.commit();
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.
@@ -1941,6 +2109,8 @@ export const Composer = memo(function Composer(props: {
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
         />
+      ) : dictation.unavailableReason ? (
+        <UnavailableMicButton reason={dictation.unavailableReason} large={usesLargeControls} />
       ) : null}
       {dictating ? (
         <SendButton
@@ -2052,16 +2222,7 @@ export const Composer = memo(function Composer(props: {
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
-      {props.run?.userInput ? (
-        <PendingUserInputCard
-          key={props.run.userInput.requestId}
-          threadRef={props.threadRef}
-          request={props.run.userInput}
-          canOperate={canOperate}
-          onStop={onStop}
-          composerShowsStop={showStop}
-        />
-      ) : null}
+      {props.run?.userInput ? <CardsButton scope={props.threadRef} /> : null}
       {queuedEdit === null ? null : (
         <View
           layout={{
@@ -2115,7 +2276,8 @@ export const Composer = memo(function Composer(props: {
           layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
         >
           <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
-            {m(msg("Model unavailable. Open model settings."))}
+            {modelSelectionSendBlockReason(picks.config, picks.selection, m) ??
+              m(msg("Model unavailable. Open model settings."))}
           </Text>
         </Pressable>
       ) : null}
@@ -2189,7 +2351,11 @@ export const Composer = memo(function Composer(props: {
             {expanded ? null : attachButton}
             <View layout={textLayout}>
               <ComposerEditor
-                placeholder={offeredPromptSuggestion ?? placeholder}
+                placeholder={
+                  transcribing
+                    ? (installText ?? m(msg("Transcribing")))
+                    : (offeredPromptSuggestion ?? placeholder)
+                }
                 placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
                 textColor={theme.foreground}
                 placeholderColor={theme.secondary}

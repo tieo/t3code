@@ -59,6 +59,7 @@ import {
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
+  sanitizeBranchFragment,
 } from "@t3tools/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -84,8 +85,9 @@ import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
-// The agent waits for its branch name; a rate-limited provider would hold it for minutes.
-const BRANCH_NAME_TIMEOUT = "20 seconds";
+// Generation spawns a provider CLI and waits for its reply; under load that cold start runs
+// well past 20s. It overlaps provisioning, so this bounds a hung provider more than latency.
+const BRANCH_NAME_TIMEOUT = "60 seconds";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -106,6 +108,7 @@ export type ThreadLaunchWorkspaceStrategy =
 export interface ThreadLaunchInitialMessage {
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly fixedModelSelection?: true;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
@@ -734,7 +737,7 @@ const make = Effect.gen(function* () {
     let workspaceRecorded = false;
     let workspaceReleased = false;
     // Stop background renames before forgetting worktrees; completed renames record them again.
-    let branchRename: Fiber.Fiber<unknown> | null = null;
+    let branchRename: Fiber.Fiber<unknown, ThreadLaunchError> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
     if (input.workspaceStrategy.type === "worktree") {
       yield* setupTracker.begin({
@@ -791,20 +794,42 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration.generateBranchName({
-            naming: {
-              mode: settings.branchNamingMode,
-              prefix: settings.branchNamePrefix,
-              instructions: settings.branchNameInstructions,
-            },
-            cwd,
-            message: message.text,
-            attachments: message.attachments,
-            ...(message.context ? { context: message.context } : {}),
-            modelSelection,
-            projectId: input.projectId,
-            responseTimeout: BRANCH_NAME_TIMEOUT,
-          });
+          const naming = {
+            mode: settings.branchNamingMode,
+            prefix: settings.branchNamePrefix,
+            instructions: settings.branchNameInstructions,
+          };
+          return yield* textGeneration
+            .generateBranchName({
+              naming,
+              cwd,
+              message: message.text,
+              attachments: message.attachments,
+              ...(message.context ? { context: message.context } : {}),
+              modelSelection,
+              projectId: input.projectId,
+              responseTimeout: BRANCH_NAME_TIMEOUT,
+            })
+            .pipe(
+              // Generation is best-effort: a name from the message itself keeps the launch on a
+              // branch the user chose the shape of, instead of the temporary one. Cancellation
+              // still stops the launch.
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logWarning(
+                    "Branch name generation failed; using a name from the message",
+                    { cause },
+                  ).pipe(
+                    Effect.as({
+                      branch: formatGeneratedBranchName(
+                        sanitizeBranchFragment(message.text),
+                        naming,
+                      ),
+                    }),
+                  ),
+              ),
+            );
         },
       );
 
@@ -1220,19 +1245,30 @@ const make = Effect.gen(function* () {
               }
             }).pipe(Effect.uninterruptible),
           ),
+          Effect.catchCauseIf(
+            (cause) => Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Thread worktree branch rename failed", {
+                commandId: input.commandId,
+                threadId,
+                oldBranch,
+                cause,
+              }).pipe(Effect.andThen(Effect.interrupt)),
+          ),
           Effect.catchCause((cause) =>
-            Effect.logWarning("Thread worktree branch rename failed", {
-              commandId: input.commandId,
-              threadId,
-              oldBranch,
-              cause,
-            }).pipe(
-              Effect.andThen(
-                runId === null || Cause.hasInterruptsOnly(cause)
-                  ? Effect.void
-                  : recordBranchRenameFailure(threadId, runId, oldBranch, cause),
-              ),
-            ),
+            Effect.gen(function* () {
+              yield* Effect.logWarning("Thread worktree branch rename failed", {
+                commandId: input.commandId,
+                threadId,
+                oldBranch,
+                cause,
+              });
+              if (runId !== null)
+                yield* recordBranchRenameFailure(threadId, runId, oldBranch, cause);
+              // Fail the preparation instead of carrying on for the thread's whole life on a
+              // temporary branch nobody asked for; the notice above says why, in the thread.
+              return yield* mapError(input, "provision-worktree", threadId)(Cause.squash(cause));
+            }),
           ),
           Effect.forkIn(preparationScope),
         );
@@ -1725,6 +1761,9 @@ const make = Effect.gen(function* () {
               ...(input.initialMessage.scheduledTaskId === undefined
                 ? {}
                 : { scheduledTaskId: input.initialMessage.scheduledTaskId }),
+              ...(input.initialMessage.fixedModelSelection === true
+                ? { fixedModelSelection: true as const }
+                : {}),
               ...(input.initialMessage.senderThreadId === undefined
                 ? {}
                 : { senderThreadId: input.initialMessage.senderThreadId }),

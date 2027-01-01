@@ -163,7 +163,7 @@ export function openSpeechStream(input: {
     }
   });
   socket.addEventListener("close", () =>
-    fail(translatableError(msg("The voice connection closed. Please record again."))),
+    fail(translatableError(msg("The voice connection closed."))),
   );
   socket.addEventListener("error", () =>
     fail(translatableError(msg("Could not connect to live transcription."))),

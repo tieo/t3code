@@ -1,3 +1,4 @@
+import { REASONING_EFFORT_OPTION_IDS as BASE_REASONING_EFFORT_OPTION_IDS } from "@t3tools/shared/reasoningDefault";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -41,7 +42,10 @@ import {
   resolveSelectableModel,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  unsentManualContinuationSource,
+  usageLimitRefusedContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -69,14 +73,43 @@ const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
 
 /** The startup a send to this instance waits on, or null when its session is live and idle. */
 export function pendingProviderStartup(
-  projection: Pick<ThreadStructure, "thread" | "providerSessions"> | null,
+  projection: Pick<
+    ThreadStructure,
+    "thread" | "providerSessions" | "runs" | "providerTurns"
+  > | null,
   instanceId: ProviderInstanceId,
-): { readonly phase: string | undefined } | null {
+): {
+  readonly phase: string | undefined;
+  readonly waitingToStart?: boolean;
+  readonly startDeferral?: OrchestrationV2ThreadProjection["runs"][number]["startDeferral"];
+} | null {
   const session = projection?.providerSessions.findLast(
     (candidate) => candidate.providerInstanceId === instanceId,
   );
   const phase = projection === null ? undefined : startupPhaseFor(projection, session);
-  return phase !== undefined || sessionNeedsLaunch(session) ? { phase } : null;
+  if (phase === undefined && !sessionNeedsLaunch(session)) return null;
+  // No phase and no provider turn for the starting run: the server has not begun the
+  // launch yet (paced or held), so the send is waiting to start, not starting.
+  const waitingRun =
+    phase === undefined && projection !== null
+      ? projection.runs.find(
+          (run) =>
+            run.providerInstanceId === instanceId &&
+            run.status === "starting" &&
+            !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId),
+        )
+      : undefined;
+  return {
+    phase,
+    ...(waitingRun === undefined
+      ? {}
+      : {
+          waitingToStart: true as const,
+          ...(waitingRun.startDeferral === undefined
+            ? {}
+            : { startDeferral: waitingRun.startDeferral }),
+        }),
+  };
 }
 
 function sessionNeedsLaunch(session: Pick<OrchestrationV2ProviderSession, "status"> | undefined) {
@@ -160,12 +193,35 @@ export type ProviderDrivers = ReadonlyArray<
   Pick<ServerProvider, "instanceId" | "driver" | "displayName">
 >;
 
+function startDeferralReasonText(
+  reason: NonNullable<OrchestrationV2ThreadProjection["runs"][number]["startDeferral"]>["reason"],
+): string {
+  switch (reason) {
+    case "pressure_hold":
+      return "host pressure";
+    case "local_turn_limit":
+      return "local turn limit";
+    case "capacity_unavailable":
+      return "capacity check";
+    case "sender_thread_cap":
+      return "wake pacing";
+    case "concurrency_cap":
+      return "wake concurrency";
+    case "rate_cap":
+      return "wake rate limit";
+  }
+}
+
 /** A provider that has not produced output yet: its logo, and the step it reports. */
 export function presentProviderStarting(input: {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind | undefined;
   readonly displayName?: string | undefined;
   readonly phase?: string | undefined;
+  /** The server has not begun the provider turn yet (paced, held, or queued behind capacity). */
+  readonly waitingToStart?: boolean;
+  /** Why the start waits and when it is next tried, when the server reported both. */
+  readonly startDeferral?: OrchestrationV2ThreadProjection["runs"][number]["startDeferral"];
 }): Pick<
   ThreadRunSummary,
   "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting"
@@ -173,10 +229,20 @@ export function presentProviderStarting(input: {
   const name =
     input.displayName?.trim() ||
     (input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver]);
+  // oxlint-disable-next-line effecttsgo/global-date -- The retry countdown is wall-clock time.
+  const nowMs = Date.now();
+  const deferralMinutes =
+    input.startDeferral === undefined
+      ? undefined
+      : Math.max(1, Math.ceil((input.startDeferral.retryAt.epochMilliseconds - nowMs) / 60_000));
   const label =
-    name === undefined
-      ? msg({ context: "a provider is launching" })`Starting`
-      : providerStartingPhase(input.phase, name);
+    input.waitingToStart === true
+      ? input.startDeferral === undefined
+        ? msg`Waiting to start`
+        : msg`Waiting to start: ${{ reason: startDeferralReasonText(input.startDeferral.reason) }} · retry in ${{ minutes: deferralMinutes }}m`
+      : name === undefined
+        ? msg({ context: "a provider is launching" })`Starting`
+        : providerStartingPhase(input.phase, name);
   return {
     providerStartingLabel: markedTextEnglish([label]),
     providerStartingLabelMsg: label,
@@ -202,6 +268,7 @@ function providerStarting(
   session: OrchestrationV2ProviderSession | undefined,
   phase: string | undefined,
   providers: ProviderDrivers | undefined,
+  waitingToStart = false,
 ) {
   const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
   return presentProviderStarting({
@@ -209,6 +276,8 @@ function providerStarting(
     driver: session?.driver ?? provider?.driver,
     displayName: provider?.displayName,
     phase,
+    waitingToStart,
+    ...(run.startDeferral === undefined ? {} : { startDeferral: run.startDeferral }),
   });
 }
 
@@ -247,7 +316,16 @@ function summarizeThreadRun(
     ...(turnStatus === undefined
       ? PROVIDER_STARTING_RUN_STATUSES.has(run.status) &&
         (phase !== undefined || sessionNeedsLaunch(session))
-        ? providerStarting(run, session, phase, providers)
+        ? providerStarting(
+            run,
+            session,
+            phase,
+            providers,
+            // No phase and no turn yet: the server has not begun the launch (a paced or
+            // held start), so naming the provider as starting would look hung.
+            phase === undefined &&
+              !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId),
+          )
         : {}
       : turnStatus === "pending" || turnStatus === "running"
         ? phase === undefined || runHasProviderOutput(projection, run.id)
@@ -333,16 +411,10 @@ export function deriveReportedModelSelection(
   return providerThread?.nativeMetadata?.modelSelection ?? null;
 }
 
-export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> = [
-  "reasoningEffort",
-  "effort",
-  "reasoning",
-  "variant",
-  "reasoning_effort",
-  "thinking_level",
-  "thought_level",
-  "thinking",
-];
+export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> =
+  BASE_REASONING_EFFORT_OPTION_IDS.includes("thinking")
+    ? BASE_REASONING_EFFORT_OPTION_IDS
+    : [...BASE_REASONING_EFFORT_OPTION_IDS, "thinking"];
 
 export function formatModelSelectionEffort(
   selection: ModelSelection,
@@ -474,10 +546,14 @@ export function deriveResumableRunId(
         // The provider never saw the message; once the folder is restored or moved, resend it.
         failure?.code === WORKSPACE_MISSING_ERROR_CODE));
   if (!resumable) return null;
-  // Without native resume the server can only resend a message the provider never received.
+  // Without native resume the server can only resend a message the provider never received or a
+  // usage limit refused.
   if (
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
-    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
+    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) ===
+      undefined &&
+    usageLimitRefusedContinuationSource({ manualContinuationOfRunId: run.id }, projection) ===
+      undefined
   ) {
     return null;
   }
@@ -680,6 +756,11 @@ export function withoutUsageLimitNoticeRows<
       item.type === "assistant_message" &&
       PROVIDER_LIMIT_NOTICE.test(item.text.trim()));
   return rows.some(hidden) ? rows.filter((row) => !hidden(row)) : rows;
+}
+
+/** A limit that resumes by itself is drawn quiet; one that needs the user keeps the warning colour. */
+export function limitRecoveryTone(resumesByItself: boolean): "quiet" | "warning" {
+  return resumesByItself ? "quiet" : "warning";
 }
 
 /** Whether a usage-limit recovery holds the thread's snooze, so its notice offers Wake now. */

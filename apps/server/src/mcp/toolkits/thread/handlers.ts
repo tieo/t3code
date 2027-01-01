@@ -1,28 +1,34 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
-  type CommandId,
+  CommandId,
   MessageId,
   type RuntimeRequestId,
   type RunId,
   ThreadId,
+  driverSupportsCompactWindow,
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2Command,
+  ThreadAttentionVote,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { modelSelectionCommandType } from "@t3tools/shared/model";
+import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
+import { configureSeatRefusal } from "@t3tools/shared/modelChain";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  assertLiveCaller,
   dispatchFailure,
   newCommandId,
   readCaller,
@@ -30,31 +36,102 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
+import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import * as ThreadTending from "../../../orchestration-v2/ThreadTending.ts";
 import { ThreadToolkit } from "./tools.ts";
+
+/** Whether the instance's driver applies a thread's compaction window; null for an unknown instance. */
+const compactWindowSupported = Effect.fn("mcp.compactWindowSupported")(function* (
+  instanceId: string,
+) {
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
+  return driver === undefined ? null : driverSupportsCompactWindow(driver);
+});
+const ATTENTION_SUMMARY_MAX_CHARS = 400;
+
+export function validateAttentionDeclaration(input: {
+  readonly vote: typeof ThreadAttentionVote.Type;
+  readonly summary?: string | undefined;
+  readonly hasPendingUserInputCard: boolean;
+}):
+  | { readonly ok: true; readonly summary?: string }
+  | { readonly ok: false; readonly message: string } {
+  if (input.vote === "nothing") return { ok: true };
+  const normalized = input.summary?.replace(/\s+/gu, " ").trim() ?? "";
+  if (normalized.length > ATTENTION_SUMMARY_MAX_CHARS) {
+    return {
+      ok: false,
+      message: `\`summary\` must be ${ATTENTION_SUMMARY_MAX_CHARS} characters or fewer (1-2 plain standalone sentences).`,
+    };
+  }
+  if (input.vote === "input") {
+    if (!normalized && !input.hasPendingUserInputCard) {
+      return {
+        ok: false,
+        message:
+          "vote 'input' requires a plain standalone `summary` stating the exact question or action needed from the user (prefer `ask_decision` for decisions). If waiting on another session or reporting status, vote 'nothing'.",
+      };
+    }
+    return normalized ? { ok: true, summary: normalized } : { ok: true };
+  }
+  if (!normalized) {
+    return {
+      ok: false,
+      message:
+        "vote 'result' requires a plain standalone `summary` stating what new answer, change, or deliverable is ready for the user to inspect. If this turn only answered an agent, relayed status, or waits on another session, vote 'nothing'.",
+    };
+  }
+  return { ok: true, summary: normalized };
+}
 
 function cutQueuedText(text: string, limit: number) {
   const kept = graphemePrefixByCodePoints(text, limit);
   return { text: kept, truncated: kept.length < text.length };
 }
 
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+// List pages averaged ~36k against a 20-item page of 1,000-char texts, so the whole result —
+// not just the item count — is bounded, at the same 20k default line as `t3_thread_read`.
+const DEFAULT_QUEUE_MAX_BYTES = 20_000;
+const QUEUE_PAGE_NOTE =
+  "This page reached the `maxBytes` bound, so some queued messages were left out. Continue with `cursor=nextCursor`, or raise `maxBytes`.";
+
 export function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   runId: RunId,
   limit: number,
+  position: number,
+  textOffset = 0,
 ) {
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
-  return { queuedRunId: run.id, ...cutQueuedText(message.text, limit) };
+  const remaining = Array.from(message.text).slice(textOffset).join("");
+  const cut = cutQueuedText(remaining, limit);
+  return {
+    queuedRunId: run.id,
+    position,
+    messageId: message.id,
+    ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    queuedAt: DateTime.formatIso(run.requestedAt),
+    ...(run.queueHeld === undefined ? {} : { queueHeld: run.queueHeld }),
+    ...(run.queueHoldReason === undefined ? {} : { queueHoldReason: run.queueHoldReason }),
+    source: message.creationSource,
+    createdBy: message.createdBy,
+    ...cut,
+    ...(cut.truncated ? { nextTextOffset: textOffset + Array.from(cut.text).length } : {}),
+  };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
@@ -168,6 +245,21 @@ const required = <A>(value: A | undefined, name: string) =>
         }),
       )
     : Effect.succeed(value);
+const checkModelPick = Effect.fn("thread.checkModelPick")(function* (
+  current: ModelSelection,
+  modelSelection: ModelSelection,
+) {
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  yield* refuseAgentModePick({
+    callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
+    picked: modelSelection.options,
+    descriptors: providerOptionDescriptors(
+      providers.find((provider) => provider.instanceId === modelSelection.instanceId),
+    ),
+    held: current.instanceId === modelSelection.instanceId ? current.options : undefined,
+  });
+});
+
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
@@ -300,8 +392,85 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }),
     ),
   ),
+  t3_thread_move_seat: writesThread((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (
+        scope.thread !== undefined ||
+        scope.client === undefined ||
+        scope.client.linked === true
+      ) {
+        return yield* unavailable();
+      }
+      const {
+        threads,
+        projection: { thread },
+      } = yield* readThread(input.threadId);
+      if (input.queueRecovery !== undefined) {
+        if (input.fromInstanceId !== undefined) return yield* unavailable();
+        const { runId, expectedModelSelection, clientRequestId } = input.queueRecovery;
+        yield* checkModelPick(expectedModelSelection, input.modelSelection);
+        const result = yield* threads
+          .dispatch({
+            type: "queued-run.recover-external",
+            threadId: thread.id,
+            runId,
+            commandId: CommandId.make(
+              `command:external-queue-recovery:${thread.id.length}:${thread.id}:${clientRequestId}`,
+            ),
+            expectedModelSelection,
+            modelSelection: input.modelSelection,
+          })
+          .pipe(Effect.mapError(dispatchFailure));
+        const started = result.storedEvents.find(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === runId &&
+            event.payload.status === "starting" &&
+            modelSelectionsEqual(event.payload.modelSelection, input.modelSelection),
+        )?.event;
+        if (started?.type !== "run.updated") {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The queue start receipt is missing.",
+          });
+        }
+        return {
+          sequence: result.sequence,
+          recovery: {
+            runId,
+            messageId: started.payload.userMessageId,
+            modelSelection: started.payload.modelSelection,
+            replayed: result.replayed === true,
+          },
+        };
+      }
+      if (
+        thread.modelSelection.instanceId !== input.fromInstanceId ||
+        input.modelSelection.instanceId === input.fromInstanceId ||
+        thread.pendingModelSelection != null
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The seat move no longer applies.",
+        });
+      }
+      yield* checkModelPick(thread.modelSelection, input.modelSelection);
+      const result = yield* threads
+        .dispatch({
+          type: "provider.switch",
+          threadId: thread.id,
+          commandId: yield* newCommandId(),
+          modelSelection: input.modelSelection,
+          expectedModelSelection: thread.modelSelection,
+          externalRecovery: true,
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
+  ),
   t3_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined,
+    (input) => input.modelSelection === undefined && input.compactWindowTokens === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -309,7 +478,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         } = yield* readThread(input.threadId);
         return {
           threadId: thread.id,
+          compactWindowTokens: thread.compactWindowTokens ?? null,
+          compactWindowSupported: yield* compactWindowSupported(thread.modelSelection.instanceId),
           modelSelection: thread.modelSelection,
+          pendingModelSelection: thread.pendingModelSelection ?? null,
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
         };
@@ -317,12 +489,70 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
-        const modelSelection = yield* required(input.modelSelection, "modelSelection");
+        const { modelSelection, compactWindowTokens } = input;
         const {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const targetInstanceId = modelSelection?.instanceId ?? thread.modelSelection.instanceId;
+        if (
+          typeof compactWindowTokens === "number" &&
+          (yield* compactWindowSupported(targetInstanceId)) === false
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `${targetInstanceId} has no compaction window T3 can set; it compacts at its own point.`,
+          });
+        }
+        const updateWindow = Effect.fnUntraced(function* () {
+          return yield* threads
+            .dispatch({
+              type: "thread.metadata.update",
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              compactWindowTokens,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+        });
+        if (modelSelection === undefined) {
+          const result = yield* updateWindow();
+          return {
+            sequence: result.sequence,
+            status: "applied" as const,
+            modelSelection: thread.modelSelection,
+            pendingModelSelection: thread.pendingModelSelection ?? null,
+            compactWindowTokens: compactWindowTokens ?? null,
+            compactWindowSupported: yield* compactWindowSupported(thread.modelSelection.instanceId),
+            message: "Compaction window saved.",
+          };
+        }
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        yield* OrchestrationMcp.refuseSignedOut(registry, modelSelection.instanceId);
+        const providers = yield* registry.getProviders;
+        // An explicit configure must not move a thread across seat groups or onto a
+        // model its seat does not offer; the chain walks refuse the same crossings.
+        const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (settings !== null) {
+          const refusal = configureSeatRefusal({
+            fromInstanceId: thread.modelSelection.instanceId,
+            toInstanceId: modelSelection.instanceId,
+            toModel: modelSelection.model,
+            seatGroupOf: (instanceId) =>
+              settings.providerInstances[instanceId as keyof typeof settings.providerInstances]
+                ?.seatGroup,
+            targetModels: providers.find(
+              (provider) => provider.instanceId === modelSelection.instanceId,
+            )?.models,
+          });
+          if (refusal !== null) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: refusal,
+            });
+          }
+        }
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
           picked: modelSelection.options,
@@ -338,7 +568,40 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
           .pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
+        const windowResult = compactWindowTokens === undefined ? undefined : yield* updateWindow();
+        const updatedEvent = (result.storedEvents ?? []).findLast(
+          (stored) =>
+            stored.event.type === "thread.model-selection-updated" ||
+            stored.event.type === "thread.provider-switched",
+        )?.event;
+        const updatedThread =
+          updatedEvent?.type === "thread.model-selection-updated" ||
+          updatedEvent?.type === "thread.provider-switched"
+            ? updatedEvent.payload
+            : undefined;
+        const pendingModelSelection = updatedThread?.pendingModelSelection ?? null;
+        const activeModelSelection = updatedThread?.modelSelection ?? modelSelection;
+        const pending = pendingModelSelection !== null;
+        const clearedPending =
+          !pending &&
+          thread.pendingModelSelection != null &&
+          modelSelectionsEqual(thread.modelSelection, activeModelSelection);
+        return {
+          sequence: windowResult?.sequence ?? result.sequence,
+          compactWindowTokens:
+            compactWindowTokens === undefined
+              ? (thread.compactWindowTokens ?? null)
+              : compactWindowTokens,
+          compactWindowSupported: yield* compactWindowSupported(activeModelSelection.instanceId),
+          status: pending ? ("pending" as const) : ("applied" as const),
+          modelSelection: activeModelSelection,
+          pendingModelSelection,
+          message: pending
+            ? "Model selection is pending while the thread is busy and will apply before the next turn."
+            : clearedPending
+              ? "Pending model selection cleared; keeping current selection."
+              : "Model selection applied.",
+        };
       }),
     ),
   ),
@@ -427,6 +690,39 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return { sequence: answered.sequence, ...(taskId === undefined ? {} : { taskId }) };
       }),
   ),
+  t3_thread_attention: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const context = yield* readCaller();
+      yield* assertLiveCaller(context);
+      const { caller, threads } = context;
+      if (!caller?.activeRunId) return yield* unavailable();
+      const runId = caller.activeRunId;
+      const validated = validateAttentionDeclaration({
+        vote: input.vote,
+        summary: input.summary,
+        hasPendingUserInputCard: caller.pendingRuntimeRequest?.kind === "user_input",
+      });
+      if (!validated.ok) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: validated.message,
+        });
+      }
+      yield* threads
+        .dispatch({
+          type: "thread.metadata.update",
+          threadId: caller.id,
+          commandId: yield* newCommandId(),
+          attentionDeclaration: {
+            runId,
+            vote: input.vote,
+            ...(validated.summary === undefined ? {} : { summary: validated.summary }),
+          },
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      return { runId };
+    }),
+  ),
   t3_submit_output: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
@@ -464,30 +760,112 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           )
           .pipe(Effect.mapError(unavailable));
         const projection = { runs: queued.runs, messages: [...messages.values()] };
+        const maxBytes = Math.min(input.maxBytes ?? DEFAULT_QUEUE_MAX_BYTES, 200_000);
         if (input.action === "list") {
           const runs = queuedRunsInDeliveryOrder(projection);
           const cursor = input.cursor ?? 0;
-          const end = cursor + (input.limit ?? 20);
-          return {
-            items: runs.slice(cursor, end).flatMap((run) => {
-              const entry = queueEntry(projection, run.id, 1000);
-              return entry === undefined ? [] : [entry];
-            }),
-            nextCursor: end < runs.length ? end : null,
-          };
+          const sliced = runs.slice(cursor, cursor + (input.limit ?? 20));
+          // Reserve the whole envelope, note included, so a cut page still fits the bound.
+          let bytes = jsonBytes({ items: [], nextCursor: null, note: QUEUE_PAGE_NOTE });
+          const items: Array<NonNullable<ReturnType<typeof queueEntry>>> = [];
+          let consumed = 0;
+          let cut = false;
+          for (const [index, run] of sliced.entries()) {
+            const entry = queueEntry(projection, run.id, 1000, cursor + index + 1);
+            if (entry === undefined) {
+              consumed++;
+              continue;
+            }
+            const entryBytes = jsonBytes(entry) + 1;
+            if (items.length > 0 && bytes + entryBytes > maxBytes) {
+              cut = true;
+              break;
+            }
+            items.push(entry);
+            bytes += entryBytes;
+            consumed++;
+          }
+          const nextCursor = cursor + consumed;
+          return cut
+            ? { items, nextCursor, note: QUEUE_PAGE_NOTE }
+            : { items, nextCursor: nextCursor < runs.length ? nextCursor : null };
         }
         const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
-        return (
-          queueEntry(projection, queuedRunId, 16000) ??
-          (yield* new OrchestratorMcpFailure({
+        const rank = queuedRunsInDeliveryOrder(projection).findIndex(
+          (run) => run.id === queuedRunId,
+        );
+        const textOffset = input.textOffset ?? 0;
+        let entry: ReturnType<typeof queueEntry> = queueEntry(
+          projection,
+          queuedRunId,
+          16000,
+          rank + 1,
+          textOffset,
+        );
+        if (entry === undefined) {
+          return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "The queued message was not found.",
-          }))
-        );
+          });
+        }
+        // Bytes, not chars: 16,000 CJK chars are ~48kB. Halving keeps a single-entry page bounded
+        // while `nextTextOffset` still walks the rest of the text without gaps.
+        while (jsonBytes(entry) > maxBytes) {
+          const characters = Array.from(entry.text);
+          if (characters.length <= 1) break;
+          const shown = Math.max(1, Math.floor(characters.length / 2));
+          Object.assign(entry, {
+            text: characters.slice(0, shown).join(""),
+            truncated: true,
+            nextTextOffset: textOffset + shown,
+          });
+        }
+        return entry;
       }),
     ),
     writesThread((input) =>
       Effect.gen(function* () {
+        if (input.action === "stop_retrying") {
+          const { threads, projection } = yield* readThread(input.threadId);
+          const result = yield* threads
+            .stopQueueRetry({ threadId: projection.thread.id, commandId: yield* newCommandId() })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }
+        if (input.action === "cancel_all") {
+          const { threads, projection: shell } = yield* readThread(input.threadId, ["runs"], {
+            runStatuses: ["queued"],
+          });
+          const messages = yield* threads
+            .getMessagesById(
+              shell.thread.id,
+              shell.runs.map((run) => run.userMessageId),
+            )
+            .pipe(Effect.mapError(unavailable));
+          const queued = queuedRunsInDeliveryOrder({
+            runs: shell.runs,
+            messages: [...messages.values()],
+          });
+          let sequence = 0;
+          for (const run of queued) {
+            const result = yield* threads
+              .dispatch({
+                type: "queued-run.cancel",
+                commandId: yield* newCommandId(),
+                threadId: shell.thread.id,
+                runId: run.id,
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            sequence = result.sequence;
+          }
+          return { sequence, cancelled: queued.length };
+        }
+        if (input.action === "resume") {
+          return yield* dispatch(input.threadId, (common) => ({
+            ...common,
+            type: "queue.resume",
+          }));
+        }
         const runId = yield* required(input.queuedRunId, "queuedRunId");
         switch (input.action) {
           case "edit": {
@@ -559,46 +937,173 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
-    Effect.gen(function* () {
-      const { threads, projection, caller } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      const byOwnAgent = caller?.id === projection.thread.id;
-      if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
-        return yield* threads
-          .closeThread({ ...common, action: input.action, byOwnAgent })
-          .pipe(Effect.mapError(dispatchFailure));
-      }
-      let command: OrchestrationV2Command;
-      switch (input.action) {
-        case "snooze":
-          command = {
-            ...common,
-            type: "thread.snooze",
-            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
-          };
-          break;
-        case "unsnooze":
-        case "unsettle":
-          command = { ...common, type: `thread.${input.action}`, reason: "user" };
-          break;
-        case "mark_unread":
-          command = { ...common, type: "thread.mark-unread" };
-          break;
-        case "pin": {
-          // Always send a key, as the client does: the reducer ignores it for a
-          // thread that is already pinned, and a projection read before this
-          // command can be stale if an unpin commits in between.
-          const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-          break;
+  t3_thread_tend: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const tending = yield* ThreadTending.ThreadTending;
+        return yield* tending
+          .run(input)
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "ThreadTendingError" || error._tag === "JobsError"
+                ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
+                : dispatchFailure(error),
+            ),
+          );
+      }),
+  ),
+  t3_thread_organize: McpToolAccess.writesThreads(
+    (input) => input.threadIds ?? [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const organizeOne = Effect.fn("mcp.threadOrganizeOne")(function* (
+          targetId: ThreadId | undefined,
+        ) {
+          const { threads, projection, caller } = yield* readThread(targetId);
+          const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+          const byOwnAgent = caller?.id === projection.thread.id;
+          if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
+            return yield* threads
+              .closeThread({
+                ...common,
+                action: input.action,
+                byOwnAgent,
+                ...(input.escalationRef === undefined
+                  ? {}
+                  : { escalationRef: input.escalationRef }),
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+          }
+          if (input.action === "delete" && caller?.id === projection.thread.id) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "A thread cannot delete itself from inside it. Delete it with `t3 thread delete` from another session.",
+            });
+          }
+          let command: OrchestrationV2Command;
+          switch (input.action) {
+            case "snooze":
+              const shell = yield* threads
+                .getThreadShell(projection.thread.id)
+                .pipe(Effect.mapError(dispatchFailure));
+              if (shell === null) return yield* unavailable();
+              if (
+                shell.pendingRuntimeRequest !== null ||
+                (shell.pendingGuestMessageCount ?? 0) > 0
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Thread has a pending request for the user; snooze refused so the question stays visible.",
+                });
+              }
+              // Agent-solvable work stays visible: a running agent or a failed
+              // status is work only an agent can clear, not an external wait.
+              // An escalationRef names the owner carrying that work instead.
+              if (
+                shell !== null &&
+                input.escalationRef === undefined &&
+                (shell.activeRunId !== null || shell.status === "failed")
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Thread has agent-solvable work (an active run or a failed status); snooze refused so the work stays visible. Pass escalationRef naming its owner to snooze anyway.",
+                });
+              }
+              const snoozeReason = input.snoozeReason?.trim();
+              if (!snoozeReason) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Snooze requires snoozeReason naming the external wait it sleeps on (quota reset, running job, user decision). Threads doing agent-solvable work stay visible.",
+                });
+              }
+              // A signal wake sleeps on its signal, not the clock; every other snooze must
+              // name its checkpoint, tied to the named event's ETA. No bare far-future wakes.
+              const signalSnooze = snoozeReason.startsWith("signal:");
+              if (
+                !signalSnooze &&
+                (input.snoozedUntil === undefined || input.snoozedUntil === INDEFINITE_SNOOZE_UNTIL)
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Snooze requires snoozedUntil naming the checkpoint tied to the event's ETA, or a signal: reason (for example signal:usage-limit-reset) for a signal wake with no clock checkpoint.",
+                });
+              }
+              command = {
+                ...common,
+                type: "thread.snooze",
+                snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+                snoozeReason,
+              };
+              break;
+            case "unsnooze":
+            case "unsettle":
+              command = { ...common, type: `thread.${input.action}`, reason: "user" };
+              break;
+            case "mark_unread":
+              command = { ...common, type: "thread.mark-unread" };
+              break;
+            case "pin": {
+              // Always send a key, as the client does: the reducer ignores it for a
+              // thread that is already pinned, and a projection read before this
+              // command can be stale if an unpin commits in between.
+              const orderKey = yield* topOfPinnedRunKey(threads);
+              command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+              break;
+            }
+            default:
+              command = { ...common, type: `thread.${input.action}` };
+          }
+          const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        });
+        if (input.threadIds === undefined) return yield* organizeOne(input.threadId);
+        // Refusing a shared clock expiry across multiple threads prevents bulk re-snooze sweeps
+        // from parking unrelated threads on one uniform timestamp instead of per-event ETAs.
+        if (
+          input.action === "snooze" &&
+          input.threadIds.length > 1 &&
+          !(input.snoozeReason?.trim() ?? "").startsWith("signal:")
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Bulk snooze with one shared snoozedUntil is refused. Snooze each thread individually with a checkpoint tied to its own event ETA, or use a signal: reason for a signal wake.",
+          });
         }
-        default:
-          command = { ...common, type: `thread.${input.action}` };
-      }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+        const results: Array<{
+          threadId: ThreadId;
+          ok: boolean;
+          sequence?: number;
+          error?: string;
+        }> = [];
+        for (const threadId of input.threadIds) {
+          const outcome = yield* Effect.result(organizeOne(threadId));
+          if (outcome._tag === "Success") {
+            const sequence = (outcome.success as { sequence?: number }).sequence;
+            results.push(
+              sequence === undefined ? { threadId, ok: true } : { threadId, ok: true, sequence },
+            );
+          } else {
+            // Formatting one failure must never fail the whole bulk call.
+            const message = yield* Effect.try({
+              try: () => {
+                const failure = (outcome as { failure?: { message?: unknown } }).failure;
+                return typeof failure?.message === "string" ? failure.message : "organize failed";
+              },
+              catch: () =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: "organize failed" }),
+            }).pipe(Effect.catch((failure) => Effect.succeed(failure.message)));
+            results.push({ threadId, ok: false, error: message });
+          }
+        }
+        return { results };
+      }),
   ),
   t3_thread_group: writesThread((input) =>
     Effect.gen(function* () {

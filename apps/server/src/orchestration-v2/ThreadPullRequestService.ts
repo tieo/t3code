@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderError } from "@t3tools/contracts/sourceControl";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
@@ -17,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -71,6 +73,41 @@ function pullRequestPredatesThread(
         : null;
   return terminalAt != null && Date.parse(terminalAt) < DateTime.toEpochMillis(createdAt);
 }
+
+const isSourceControlProviderError = Schema.is(SourceControlProviderError);
+
+/**
+ * A forge that cannot sign in, or whose CLI is missing, is server configuration state Settings
+ * already shows. Background discovery retries with backoff, so it logs at debug and stays out of
+ * the error intake; every other failure still logs at warning.
+ */
+export function forgeCredentialMissingCause(cause: Cause.Cause<unknown>): boolean {
+  const missing = (error: unknown, depth = 0): boolean => {
+    if (isSourceControlProviderError(error)) {
+      return error.reason === "unauthenticated" || error.reason === "missing-tool";
+    }
+    return depth < 4 && typeof error === "object" && error !== null && "cause" in error
+      ? missing(error.cause, depth + 1)
+      : false;
+  };
+  return cause.reasons.some((reason) => {
+    const error = Cause.isFailReason(reason)
+      ? reason.error
+      : Cause.isDieReason(reason)
+        ? reason.defect
+        : undefined;
+    return error !== undefined && missing(error);
+  });
+}
+
+const logDiscoveryFailure = (
+  message: string,
+  fields: Readonly<Record<string, unknown>>,
+  cause: Cause.Cause<unknown>,
+) =>
+  forgeCredentialMissingCause(cause)
+    ? Effect.logDebug(message, { ...fields, cause: Cause.pretty(cause) })
+    : Effect.logWarning(message, { ...fields, cause: Cause.pretty(cause) });
 
 function pullRequestMatchesProject(
   pullRequest: GitManager.GitBranchPullRequest,
@@ -229,11 +266,11 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("repository pull request lookup failed", {
-                threadId: thread.id,
-                cwd,
-                cause: Cause.pretty(cause),
-              }),
+              logDiscoveryFailure(
+                "repository pull request lookup failed",
+                { threadId: thread.id, cwd },
+                cause,
+              ),
           ),
         ),
       { concurrency: REPOSITORY_LOOKUP_CONCURRENCY, discard: true },
@@ -479,10 +516,11 @@ export const make = Effect.gen(function* () {
               Effect.catchCauseIf(
                 (cause) => !Cause.hasInterruptsOnly(cause),
                 (cause) =>
-                  Effect.logWarning("thread pull request discovery failed", {
-                    threadId: thread.id,
-                    cause: Cause.pretty(cause),
-                  }).pipe(
+                  logDiscoveryFailure(
+                    "thread pull request discovery failed",
+                    { threadId: thread.id },
+                    cause,
+                  ).pipe(
                     Effect.tap(() => Effect.sync(() => failBackfill([thread]))),
                     Effect.as(null),
                   ),
@@ -558,10 +596,11 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("thread branch pull request lookup failed", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+              logDiscoveryFailure(
+                "thread branch pull request lookup failed",
+                { threadIds: group.map((thread) => thread.id) },
+                cause,
+              ).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
           ),
         ),
       // Batch concurrent branch lookups into one GitHub GraphQL document.
@@ -575,10 +614,11 @@ export const make = Effect.gen(function* () {
         Effect.catchCauseIf(
           (cause) => !Cause.hasInterruptsOnly(cause),
           (cause) =>
-            Effect.logWarning("repository pull request discovery failed", {
-              threadId: requested.id,
-              cause: Cause.pretty(cause),
-            }),
+            logDiscoveryFailure(
+              "repository pull request discovery failed",
+              { threadId: requested.id },
+              cause,
+            ),
         ),
       );
     }
@@ -606,10 +646,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(VcsProcess.Background, true),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
-        (cause) =>
-          Effect.logWarning("thread pull request refresh failed", {
-            cause: Cause.pretty(cause),
-          }),
+        (cause) => logDiscoveryFailure("thread pull request refresh failed", {}, cause),
       ),
     ),
   );

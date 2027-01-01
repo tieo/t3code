@@ -37,6 +37,8 @@ export interface WorkspaceAppBarProps {
     readonly onOpen: () => void;
     readonly onClose: () => void;
   };
+  /** An extra action left of search; hidden while searching. */
+  readonly trailing?: ReactNode;
   /** Stays trailing while searching, so it never moves and still narrows the results. */
   readonly filter?: {
     readonly accessibilityLabel: string;
@@ -193,14 +195,21 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               <RNHostView matchContents={{ vertical: true }}>
                 <View
                   collapsable={false}
-                  className="justify-center"
+                  className="flex-row items-center gap-2"
                   style={{ height: ACTION_SIZE }}
                 >
-                  {props.titleContent ?? (
-                    <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
-                      {props.title}
-                    </AppText>
-                  )}
+                  <View className="h-full min-w-0 flex-1 justify-center">
+                    {props.titleContent ?? (
+                      <AppText
+                        textRole="title"
+                        numberOfLines={1}
+                        className="text-header-foreground"
+                      >
+                        {props.title}
+                      </AppText>
+                    )}
+                  </View>
+                  {props.trailing}
                 </View>
               </RNHostView>
             }

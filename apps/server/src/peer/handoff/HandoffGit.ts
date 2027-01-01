@@ -24,6 +24,7 @@ export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
 
 /** For each submodule, so a repository with many of them still arrives. */
 const SUBMODULE_CHECKOUT_TIMEOUT_MS = 120_000;
+const HANDOFF_CHECKOUT_TIMEOUT_MS = 10 * 60_000;
 const MAX_SUBMODULE_DEPTH = 16;
 
 const LFS_POINTER_MAX_BYTES = 1024;
@@ -103,7 +104,7 @@ export class HandoffTooLargeError extends Schema.TaggedError<HandoffTooLargeErro
 /** The checkout here lacks the commits the bundle builds on, even after fetching. */
 export class HandoffMissingBaseError extends Schema.TaggedError<HandoffMissingBaseError>()(
   "HandoffMissingBaseError",
-  {},
+  { base: Schema.optional(Schema.String) },
 ) {
   override get message(): string {
     return "This checkout lacks the commits the handoff builds on, even after fetching. Push the branch where it came from, then hand off again.";
@@ -165,6 +166,12 @@ export class HandoffGit extends Context.Service<
   {
     /** Whether `cwd` is a git checkout with a commit, which `pack` needs. */
     readonly canPack: (cwd: string) => Effect.Effect<boolean>;
+    readonly placementBlocker: (
+      cwd: string,
+    ) => Effect.Effect<
+      "workspace_not_checkout" | "workspace_incomplete" | undefined,
+      HandoffGitStepError
+    >;
     /**
      * Packages `cwd`'s branch and working tree into a bundle in `outDir`. Refuses when a
      * separate repository among `trackedFolders` has uncommitted changes the bundle leaves behind.
@@ -173,6 +180,9 @@ export class HandoffGit extends Context.Service<
       readonly cwd: string;
       readonly handoffId: string;
       readonly outDir: string;
+      readonly requireCompleteWorkspace?: boolean;
+      readonly receiverBase?: string;
+      readonly requiredFiles?: ReadonlySet<string>;
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
       /** A new subagent checkout, or a branch carried by a previous move. */
       readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
@@ -421,16 +431,24 @@ const make = Effect.gen(function* () {
           : { allowNonZeroExit: options.allowNonZeroExit }),
       })
       .pipe(
-        Effect.mapError(
-          (cause) =>
-            new HandoffGitStepError({
-              step: gitSubcommand(args),
-              cause,
-            }),
-        ),
-        // The caller sees only the step; git's own reason goes to the log.
+        Effect.mapError((cause) => {
+          const step = gitSubcommand(args);
+          const detail = isTimeoutError(cause)
+            ? `git ${step} timed out after ${Math.round(cause.timeoutMs / 1000)}s.`
+            : undefined;
+          return new HandoffGitStepError({
+            step,
+            ...(detail === undefined ? {} : { detail }),
+            cause,
+          });
+        }),
+        // The caller sees only the step (or timeout); git's own reason goes to the error log.
         Effect.tapError((error) =>
-          Effect.logWarning("handoff-git.step-failed", { step: error.step, cause: error.cause }),
+          Effect.logError("handoff-git.step-failed", {
+            step: error.step,
+            ...(error.detail === undefined ? {} : { detail: error.detail }),
+            cause: error.cause,
+          }),
         ),
       );
 
@@ -475,10 +493,13 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const listTreeGitlinks = (repoRoot: string, tree: string) =>
+  const listTreeGitlinks = (repoRoot: string, tree: string, missing?: Set<string>) =>
     Effect.suspend(() => {
       const gitlinks = new Map<string, string>();
       return streamNullRecords(repoRoot, ["ls-tree", "-r", "-z", "--full-tree", tree], (entry) => {
+        // Only regular blobs travel with their contents. Symlinks and gitlinks can point elsewhere.
+        if (missing?.size && entry.startsWith("100"))
+          missing.delete(entry.slice(entry.indexOf("\t") + 1));
         if (!entry.startsWith("160000 ")) return;
         const tab = entry.indexOf("\t");
         if (tab === -1) return;
@@ -1127,6 +1148,7 @@ const make = Effect.gen(function* () {
     readonly indexPath: string;
     readonly message: string;
     readonly extra?: boolean;
+    readonly requiredFiles?: ReadonlySet<string>;
     readonly env: NodeJS.ProcessEnv;
   }) {
     const { topLevel, tip, indexPath } = input;
@@ -1301,7 +1323,14 @@ const make = Effect.gen(function* () {
         );
       }
       const tree = (yield* git(topLevel, [...NO_HOOKS_ARGS, "write-tree"], { env })).stdout.trim();
-      const snapshotGitlinks = yield* listTreeGitlinks(topLevel, tree);
+      const missing = new Set(input.requiredFiles);
+      const snapshotGitlinks = yield* listTreeGitlinks(topLevel, tree, missing);
+      if (missing.size > 0) {
+        return yield* new HandoffGitStepError({
+          step: "placement",
+          detail: "A referenced file is missing from the Git snapshot or is not a regular file.",
+        });
+      }
       const tipGitlinks =
         snapshotGitlinks.size > 0 || indexGitlinks.staged.size > 0
           ? yield* listTreeGitlinks(topLevel, tip)
@@ -1458,13 +1487,52 @@ const make = Effect.gen(function* () {
   const canPack: HandoffGit["Service"]["canPack"] = (cwd) =>
     ok(cwd, ["rev-parse", "--verify", "HEAD"]).pipe(Effect.orElseSucceed(() => false));
 
+  const includesAllFiles = Effect.fn("HandoffGit.includesAllFiles")(function* (topLevel: string) {
+    // An ignored directory can hold local databases, secrets or generated inputs.
+    const ignored = yield* git(
+      topLevel,
+      ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+      { outputMode: "truncate" },
+    );
+    return ignored.stdout === "" && !ignored.stdoutTruncated;
+  });
+  const placementBlocker = Effect.fn("HandoffGit.placementBlocker")(function* (cwd: string) {
+    // A linked worktree has a .git file. A subfolder must never move its parent checkout.
+    const marker = yield* fileSystem
+      .exists(path.join(cwd, ".git"))
+      .pipe(Effect.mapError((cause) => new HandoffGitStepError({ step: "stat", cause })));
+    if (!marker) return "workspace_not_checkout" as const;
+    // A placement probe must never fail or report: a folder Git cannot prove is
+    // its checkout root (empty project folders, broken markers) simply stays local.
+    const probe = yield* git(cwd, ["rev-parse", "--show-toplevel"], { allowNonZeroExit: true });
+    if (probe.exitCode !== 0) return "workspace_not_checkout" as const;
+    const topLevel = probe.stdout.replace(/\r?\n$/, "");
+    if (path.resolve(cwd) !== topLevel) return "workspace_not_checkout" as const;
+    return (yield* includesAllFiles(topLevel)) ? undefined : ("workspace_incomplete" as const);
+  });
+
   const pack: HandoffGit["Service"]["pack"] = Effect.fn("HandoffGit.pack")(function* (input) {
     if (!(yield* canPack(input.cwd))) {
       return yield* new HandoffNotARepositoryError({ cwd: input.cwd });
     }
     // Resolve the repository root first so every whole-tree check covers sibling directories too.
     const topLevel = yield* outPath(input.cwd, ["rev-parse", "--show-toplevel"]);
+    if (input.requireCompleteWorkspace) {
+      if ((input.trackedFolders?.length ?? 0) > 0 || !(yield* includesAllFiles(topLevel)))
+        return yield* new HandoffGitStepError({
+          step: "placement",
+          detail: "The workspace includes files outside the Git snapshot.",
+        });
+    }
     const tip = yield* out(topLevel, ["rev-parse", "HEAD"]);
+    const receiverBase = input.receiverBase;
+    // A receiver base that is not a known ancestor cannot bound the bundle; fall back
+    // to a full bundle (below) rather than refusing a move the receiver could apply.
+    const receiverBaseUsable =
+      receiverBase !== undefined &&
+      receiverBase.length === tip.length &&
+      /^[0-9a-f]+$/.test(receiverBase) &&
+      (yield* ok(topLevel, ["merge-base", "--is-ancestor", receiverBase, tip]));
     for (const folder of input.trackedFolders ?? []) {
       yield* requireCleanTrackedRepository(folder, topLevel);
     }
@@ -1481,6 +1549,7 @@ const make = Effect.gen(function* () {
       indexPath,
       message: `T3 Code handoff ${input.handoffId}`,
       env: packNoHooksEnv,
+      ...(input.requiredFiles ? { requiredFiles: input.requiredFiles } : {}),
     });
     // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
     const baseRemote = yield* readFirstRemote(topLevel, [
@@ -1565,13 +1634,18 @@ const make = Effect.gen(function* () {
         { discard: true },
       ).pipe(
         Effect.andThen(
-          // Only what the base remote lacks: the peer fetches the rest from it.
+          // A lagging mirror can lack even published commits. Its verified base
+          // replaces the remote exclusions on the single recovery attempt.
           git(topLevel, [
             "bundle",
             "create",
             bundlePath,
             ...refs.map(({ ref }) => ref),
-            ...(remote === null ? [] : ["--not", `--remotes=${remote}`]),
+            ...(receiverBaseUsable
+              ? ["--not", receiverBase]
+              : receiverBase !== undefined || remote === null
+                ? []
+                : ["--not", `--remotes=${remote}`]),
           ]),
         ),
         Effect.ensuring(
@@ -2096,7 +2170,12 @@ const make = Effect.gen(function* () {
           if (verified) break;
         }
         if (!verified) {
-          return yield* new HandoffMissingBaseError();
+          const head = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
+            allowNonZeroExit: true,
+          });
+          return yield* new HandoffMissingBaseError(
+            head.exitCode === 0 ? { base: head.stdout.trim() } : {},
+          );
         }
       }
       // Older senders bundle no index; their moves reset the index to the tip as before.
@@ -2443,7 +2522,7 @@ const make = Effect.gen(function* () {
             "--",
             ".",
           ],
-          { env: worktreeNoHooksEnv },
+          { env: worktreeNoHooksEnv, timeoutMs: HANDOFF_CHECKOUT_TIMEOUT_MS },
         );
       }
       if (submoduleMode !== "none" && plannedSubmodules.length > 0) {
@@ -2489,7 +2568,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return HandoffGit.of({ canPack, pack, apply });
+  return HandoffGit.of({ canPack, placementBlocker, pack, apply });
 });
 
 export const layer = Layer.effect(HandoffGit, make);

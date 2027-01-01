@@ -1,3 +1,4 @@
+import { matchProviderProcessGroup, PROVIDER_PROCESS_GROUPS } from "@t3tools/contracts/model";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   HostPressureAgent,
@@ -17,25 +18,11 @@ import * as Option from "effect/Option";
 export const MAX_DELTA_INTERVAL_MS = 30_000;
 const ELECTRON_IDENTITY_TOLERANCE_MS = 2_000;
 const SCRIPT_RUNTIME = /^(?:node|bun|deno)(?:\.exe)?$/;
-const PROVIDER_GROUPS = [
-  [/codex/, "codex"],
-  [/claude/, "claude"],
-  [/cursor/, "cursor"],
-  [/opencode/, "opencode"],
-  [/grok/, "grok"],
-  [/copilot/, "copilot"],
-  [/antigravity|gemini/, "antigravity"],
-] as const;
-
-function matchProviderGroup(label: string) {
-  return PROVIDER_GROUPS.find(([pattern]) => pattern.test(label))?.[1];
-}
-
 export function providerProcessGroup(name: string, command: string) {
   const lowerName = name.toLowerCase();
   // A script provider has a runtime name. For other processes the name alone determines the group.
   const label = SCRIPT_RUNTIME.test(lowerName) ? command.toLowerCase() : lowerName;
-  return matchProviderGroup(label);
+  return matchProviderProcessGroup(label);
 }
 
 export function macAgentUsage(
@@ -463,17 +450,13 @@ function aggregate(
 // Older monitors include arguments in command. Expose only names and fixed provider labels.
 function processCommandLabel(name: string, command: string): string {
   return SCRIPT_RUNTIME.test(name.toLowerCase())
-    ? (matchProviderGroup(command.toLowerCase()) ?? name)
+    ? (matchProviderProcessGroup(command.toLowerCase()) ?? name)
     : name;
 }
 
-const FIXED_COMMAND_LABELS: ReadonlySet<string> = new Set(
-  PROVIDER_GROUPS.map(([, label]) => label),
-);
-
 /** Current monitors send the process name or a fixed provider label, never a command line. */
 export function isFixedCommandLabel(name: string, command: string): boolean {
-  return command === name || FIXED_COMMAND_LABELS.has(command);
+  return command === name || PROVIDER_PROCESS_GROUPS.has(command);
 }
 
 /** Counter deltas and the normalized row for one process whose tree placement is already known. */

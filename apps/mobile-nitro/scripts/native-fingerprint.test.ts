@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import androidDevelopmentAssets from "../bundler/androidDevelopmentAssets.ts";
 import { nativeFingerprint } from "./native-fingerprint.ts";
 
 it("changes only for the platform whose native inputs changed", () => {
@@ -53,6 +54,15 @@ it("changes only for the platform whose native inputs changed", () => {
     write("apps/mobile-nitro/src/ui/icons/send.svg", "<svg/>");
     assert.notStrictEqual(nativeFingerprint("android", repo), androidLinked, "an imported SVG");
 
+    const [beforeFontIOS, beforeFontAndroid] = both();
+    write("apps/mobile-nitro/src/assets/fonts/Body.ttf", "font bytes");
+    const [afterFontIOS, afterFontAndroid] = both();
+    assert.strictEqual(afterFontIOS, beforeFontIOS);
+    assert.notStrictEqual(
+      afterFontAndroid,
+      beforeFontAndroid,
+      "Android loads the packaged font by content hash",
+    );
     write("apps/mobile-nitro/Modules/Kit/src/Kit.nitro.ts", "two");
     write("pnpm-lock.yaml", "nitro-ui-core@0.4.0\neffect@4.3.0\n");
     assert.notStrictEqual(nativeFingerprint("ios", repo), iosEdited, "a spec and a Nitro UI bump");
@@ -109,5 +119,28 @@ it("ignores git-ignored files inside symlinked directories and follows nested li
     );
   } finally {
     NodeFS.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+it("uses the packaged font only in Android Fast Refresh and preserves each locale catalog", () => {
+  const name = "nitro_font_" + "a".repeat(64);
+  const id = "\0nitro-asset:" + name;
+  assert.isNull(androidDevelopmentAssets({ platform: "ios", mode: "development" }));
+  assert.isNull(androidDevelopmentAssets({ platform: "android", mode: "production" }));
+  const plugin = androidDevelopmentAssets({ platform: "android", mode: "development" })!;
+  plugin.options({});
+  assert.isNull(plugin.load(id));
+  plugin.options({ experimental: { devMode: {} } });
+  assert.isNull(plugin.load(id.slice(0, -1)));
+  assert.strictEqual(plugin.load(id)?.code, `export default "${name}";`);
+  assert.isNull(plugin.transform("{}", "settings.json"));
+  const catalog = NodePath.resolve(import.meta.dirname, "../../mobile/src/i18n/translations");
+  for (const file of NodeFS.readdirSync(catalog).filter((file) => file.endsWith(".json"))) {
+    const path = NodePath.join(catalog, file);
+    const text = NodeFS.readFileSync(path, "utf8");
+    const transformed = plugin.transform(text, path);
+    assert.ok(transformed);
+    const encoded = transformed.code.slice("export default JSON.parse(".length, -2);
+    assert.deepStrictEqual(JSON.parse(JSON.parse(encoded)), JSON.parse(text));
   }
 });

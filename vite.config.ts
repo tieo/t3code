@@ -536,6 +536,11 @@ export default defineConfig({
         rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
       },
       {
+        // The fork's sync, release and maintenance scripts are plain Node programs outside Effect.
+        files: ["fork/**", "apps/web/scripts/zen-mutations.ts"],
+        rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
+      },
+      {
         // The clients have no Effect platform layer to supply these.
         files: [
           "apps/web/**",
@@ -574,6 +579,14 @@ export default defineConfig({
         // Users still pick their own project icon from the full Lucide set.
         excludeFiles: ["apps/web/src/projectIconOptions.ts"],
         rules: { "t3code/no-sparkles-icon": "error" },
+      },
+      {
+        files: ["apps/web/src/**", "apps/mobile/src/**", "packages/client-runtime/src/**"],
+        excludeFiles: [
+          "**/*.{test,spec}.{ts,tsx}",
+          "packages/client-runtime/src/errors/interrupts.ts",
+        ],
+        rules: { "t3code/no-raw-error-text": "error" },
       },
       {
         files: ["apps/web/**/*.test.{ts,tsx}"],
@@ -906,6 +919,8 @@ export default defineConfig({
           "apps/mobile/src/features/threads/ThreadQueueControl.tsx",
           "apps/mobile/src/features/review/ReviewCommentCard.tsx",
           "apps/mobile/src/features/threads/thread-list-items.tsx",
+          "apps/mobile/src/features/threads/thread-list-v2-items.tsx",
+          "apps/mobile/src/features/views/LinkedViewRouteScreen.tsx",
           "apps/mobile/src/components/ui/SecretTextInput.android.tsx",
           "apps/mobile/src/lib/useMobileNavigationTheme.ts",
           "apps/mobile/src/native/T3ComposerEditor.ios.tsx",

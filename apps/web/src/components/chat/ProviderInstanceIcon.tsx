@@ -8,7 +8,10 @@ import {
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceBadgeIcon,
+} from "@t3tools/contracts/providerInstance";
 import {
   AnthropicIcon,
   AntigravityIcon,
@@ -27,6 +30,17 @@ import {
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
 } from "../settings/AcpRegistryIcon";
+import {
+  BotIcon,
+  BriefcaseIcon,
+  KeyRoundIcon,
+  type LucideIcon,
+  ServerIcon,
+  ShuffleIcon,
+  UserIcon,
+} from "lucide-react";
+import { normalizeProviderBadgeIcon } from "@t3tools/client-runtime/state/provider-instance-display";
+import { useSharedTooltip } from "../ui/shared-tooltip";
 
 const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,
@@ -37,6 +51,18 @@ const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("anthropic")]: AnthropicIcon,
   [ProviderDriverKind.make("openrouter")]: OpenRouterIcon,
   [ProviderDriverKind.make("ollama")]: OllamaIcon,
+};
+
+export const PROVIDER_INSTANCE_BADGE_ICON_COMPONENTS: Record<
+  ProviderInstanceBadgeIcon,
+  LucideIcon
+> = {
+  user: UserIcon,
+  briefcase: BriefcaseIcon,
+  shuffle: ShuffleIcon,
+  server: ServerIcon,
+  key: KeyRoundIcon,
+  bot: BotIcon,
 };
 
 const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
@@ -92,9 +118,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
   accentColor?: string | undefined;
+  badgeIcon?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean;
+  nameTooltip?: boolean;
   badgeText?: string | undefined;
   badgeContent?: "initials" | "none";
   /**
@@ -120,6 +148,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       } as CSSProperties)
     : undefined;
   const badgeContent = props.badgeContent ?? "initials";
+  const badgeIconName = normalizeProviderBadgeIcon(props.badgeIcon);
+  const BadgeIcon = badgeIconName ? PROVIDER_INSTANCE_BADGE_ICON_COMPONENTS[badgeIconName] : null;
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
@@ -132,6 +162,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     agentId: props.acpRegistryAgentId,
     iconUrl: props.acpRegistryIconUrl,
   });
+  // A badge alone does not say which account it marks, so the icon names it.
+  const namesInstance = Boolean(props.showBadge) && !isCustomEndpoint;
+  const showsNameTooltip = namesInstance && props.nameTooltip !== false;
+  const nameTooltip = useSharedTooltip(
+    { render: () => props.displayName, contentKey: props.displayName },
+    showsNameTooltip,
+  );
 
   const compact = props.size === "compact";
   const tab = providerInstanceTabMetrics(compact ? 14 : 20);
@@ -171,7 +208,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         }}
         aria-hidden
       >
-        {props.badgeText ?? providerInstanceInitials(props.displayName)}
+        {BadgeIcon ? (
+          <BadgeIcon className="size-[1.2em] shrink-0" strokeWidth={2.5} data-badge-icon />
+        ) : (
+          (props.badgeText ?? providerInstanceInitials(props.displayName))
+        )}
       </span>
     ) : null;
 
@@ -183,6 +224,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       )}
       style={accentStyle}
       data-provider-accent-color={accentColor}
+      {...(namesInstance
+        ? {
+            role: "img",
+            "aria-label": props.displayName,
+            ...(showsNameTooltip ? (nameTooltip ?? { title: props.displayName }) : {}),
+          }
+        : {})}
     >
       {isAcpRegistry ? (
         <AcpRegistryAgentIcon

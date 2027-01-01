@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
+import { useProject, useThreadWorkspace } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -118,6 +119,9 @@ import {
   writeVideoSize,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { CardAnswerQuote } from "./CardAnswerQuote";
+import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
+import { FullPickRow } from "./V2LifecycleRow";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -431,7 +435,12 @@ function UserVideoAttachment({
 export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
-  const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
+  const fullPick = item?.type === "user_message" ? item.fullPick : undefined;
+  // The full-pick row names both models when the switch is the one it explains.
+  const modelSwitch =
+    item?.type === "user_message" && !sameModelSwitch(item.modelSwitch, fullPick)
+      ? item.modelSwitch
+      : undefined;
   const note = useModelSwitchNote(ctx.activeThreadEnvironmentId, modelSwitch);
   const specialRow =
     ctx.workflowOpening?.messageId === row.message.id ? (
@@ -452,6 +461,9 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
+      {fullPick ? (
+        <FullPickRow environmentId={ctx.activeThreadEnvironmentId} fullPick={fullPick} />
+      ) : null}
       {specialRow ? (
         <>
           {specialRow}
@@ -1282,6 +1294,7 @@ function UserTimelineRow({
                 folded && !ctx.findActive && "max-h-96 overflow-auto",
               )}
             >
+              {userMessage.cardAnswer ? <CardAnswerQuote context={userMessage.cardAnswer} /> : null}
               {!mediaAboveText && mediaBlock}
               {userAudio.length > 0 ? (
                 <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
@@ -1410,6 +1423,7 @@ function UserTimelineRow({
                     quotes={body.quotes}
                     renderContextReference={renderContextReference}
                     skills={ctx.skills}
+                    linkedSender={row.message.linkedSender}
                     markdownCwd={ctx.markdownCwd}
                     collapsible={!folded}
                   />
@@ -1533,6 +1547,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   quotes: ReturnType<typeof splitUserMessageFileQuotes>["quotes"];
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
+  linkedSender?: OrchestrationV2LinkedSender | undefined;
   markdownCwd: string | undefined;
   collapsible?: boolean;
 }) {
@@ -1575,6 +1590,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               text={props.text}
               renderContextReference={props.renderContextReference}
               skills={props.skills}
+              linkedSender={props.linkedSender}
               markdownCwd={props.markdownCwd}
             />
             {props.quotes.map(({ record, start }) => (
@@ -1612,9 +1628,17 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
+  linkedSender?: OrchestrationV2LinkedSender | undefined;
   markdownCwd: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
+  const sender = props.linkedSender;
+  const workspace = useThreadWorkspace(sender ?? null);
+  const project = useProject(
+    sender && workspace
+      ? { environmentId: sender.environmentId, projectId: workspace.projectId }
+      : null,
+  );
   if (props.text.length === 0) {
     return null;
   }
@@ -1637,8 +1661,11 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   return (
     <ChatMarkdown
       text={text}
-      cwd={props.markdownCwd}
-      threadRef={ctx.threadRef ?? undefined}
+      cwd={sender ? (workspace?.worktreePath ?? project?.workspaceRoot) : props.markdownCwd}
+      threadRef={sender ?? ctx.threadRef ?? undefined}
+      onOpenFilePanel={
+        sender ? () => ctx.onOpenThread(sender.threadId, sender.environmentId) : undefined
+      }
       skills={props.skills}
       className="text-message-foreground user-message-markdown"
       lineBreaks

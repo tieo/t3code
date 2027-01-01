@@ -19,7 +19,7 @@ import {
   EnvironmentAuthorizationError,
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -152,7 +152,8 @@ export class ThreadSnoozeBlockedError extends Schema.TaggedError<ThreadSnoozeBlo
   }
 }
 
-function topOfPinnedRunOrderKey(): string | undefined {
+/** An order key above every pinned thread, so a new pin shows first. */
+export function topOfPinnedRunOrderKey(): string | undefined {
   let firstKey: string | null = null;
   for (const shell of readThreadShells()) {
     if (shell.pinnedAt == null || shell.pinOrderKey == null) continue;
@@ -964,7 +965,10 @@ export function useThreadActions() {
     });
   };
 
-  const sendPin = async (target: ScopedThreadRef, opts: { orderKey?: string | null } = {}) => {
+  const sendPin = async (
+    target: ScopedThreadRef,
+    opts: { orderKey?: string | null; commandId?: CommandId } = {},
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -986,11 +990,15 @@ export function useThreadActions() {
       input: {
         threadId: target.threadId,
         ...(orderKey !== undefined ? { orderKey } : {}),
+        ...(opts.commandId !== undefined ? { commandId: opts.commandId } : {}),
       },
     });
   };
 
-  const pinThread = async (target: ScopedThreadRef, opts: { orderKey?: string } = {}) => {
+  const pinThread = async (
+    target: ScopedThreadRef,
+    opts: { orderKey?: string; commandId?: CommandId } = {},
+  ) => {
     const result = await sendPin(target, opts);
     if (result._tag === "Success") announce(m(msg("Pinned 1 thread")));
     return result;
@@ -1176,7 +1184,11 @@ export function useThreadActions() {
     });
   };
 
-  const snoozeThread = async (target: ScopedThreadRef, snoozedUntil: string) => {
+  const snoozeThread = async (
+    target: ScopedThreadRef,
+    snoozedUntil: string,
+    opts: { commandId?: CommandId } = {},
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -1203,7 +1215,12 @@ export function useThreadActions() {
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
     const result = await snoozeThreadMutation({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
+      input: {
+        threadId: target.threadId,
+        snoozedUntil,
+        snoozeReason: "user",
+        ...(opts.commandId !== undefined ? { commandId: opts.commandId } : {}),
+      },
     });
     if (result._tag !== "Success") {
       action.finish();
@@ -1212,6 +1229,7 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Snoozed",
       claim: action,
+      target,
       undo: () => runUndoPlan(target, undoPlan),
       failureTitle:
         undoPlan[0].action === "snooze"
@@ -1249,7 +1267,11 @@ export function useThreadActions() {
             const result = await ThreadUndo.restoreSnooze(plan, step, () =>
               snoozeThreadMutation({
                 environmentId: target.environmentId,
-                input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
+                input: {
+                  threadId: target.threadId,
+                  snoozedUntil: step.snoozedUntil,
+                  snoozeReason: "user",
+                },
               }),
             );
             if (result === "wake") return unsnoozeThread(target);

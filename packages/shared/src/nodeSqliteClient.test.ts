@@ -82,6 +82,24 @@ const countEntries = (sql: SqlClient.SqlClient) =>
     (rows) => rows[0]?.count,
   );
 
+it.effect("rotates reader claims instead of always taking the lowest slot", () =>
+  Effect.sync(() => {
+    const claimed = [false, false, false, false];
+    let cursor = 0;
+    const picks: Array<number> = [];
+    for (let index = 0; index < 6; index++) {
+      const picked = SqliteClient.nextReaderSlot(claimed, cursor);
+      picks.push(picked);
+      cursor = picked + 1;
+    }
+    assert.equal(picks.join(","), "0,1,2,3,0,1");
+    assert.equal(SqliteClient.nextReaderSlot([true, true, false, true], 0), 2);
+    assert.equal(SqliteClient.nextReaderSlot([false, true, true, true], 3), 0);
+    assert.equal(SqliteClient.nextReaderSlot([true, true], 0), -1);
+    assert.equal(SqliteClient.nextReaderSlot([], 0), -1);
+  }),
+);
+
 const layer = it.layer(SqliteClient.layer({ filename: ":memory:" }));
 
 layer("NodeSqliteClient", (it) => {
@@ -128,14 +146,23 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
       const route = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         reader ? effect.pipe(SqliteClient.readOnly) : effect;
       yield* route(sql`SELECT 1`);
-      const worker = startedWorkers
-        .filter((candidate) => !checkpointWorkers.includes(candidate))
-        .at(-1)!;
+      if (reader) {
+        // Start the remaining pool readers so every worker that can serve the query is listening.
+        yield* route(sql`SELECT 1`);
+        yield* route(sql`SELECT 1`);
+        yield* route(sql`SELECT 1`);
+      }
+      // Readers rotate per claim, so listen on every started worker instead of the last one.
       const batches: Array<ReadonlyArray<unknown>> = [];
       const record = (reply: { rows?: ReadonlyArray<unknown> }) => {
         if (Array.isArray(reply.rows) && reply.rows.length > 0) batches.push(reply.rows);
       };
-      worker.prependListener("message", record);
+      const listenedWorkers = startedWorkers.filter(
+        (candidate) => !checkpointWorkers.includes(candidate),
+      );
+      for (const worker of listenedWorkers) {
+        worker.prependListener("message", record);
+      }
       yield* Effect.gen(function* () {
         const text = "x".repeat(16 * 1024);
         const query = sql<{ n: number; text: string }>`
@@ -176,7 +203,13 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
           ]);
           assert.deepEqual(lengths, [[{ size: 70_000 }], [], [{ size: 70_001 }]]);
         }
-      }).pipe(Effect.ensuring(Effect.sync(() => worker.off("message", record))));
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            for (const worker of listenedWorkers) worker.off("message", record);
+          }),
+        ),
+      );
     }).pipe(
       Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
     );

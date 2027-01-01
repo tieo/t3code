@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
+  IDLE_COMPACTION_MIN_TOKENS,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -15,10 +16,10 @@ import * as DateTime from "effect/DateTime";
 import { isActiveRun } from "./CommandPolicy.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
 
-// Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
-// that a cold re-read is cheap, so compacting mostly loses context for little
-// saving.
-const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
+// Automated idle compaction never runs below 400K, even though a compaction
+// can be suggested from 200K. Below that a cold re-read is cheap, so
+// compacting mostly loses context for little saving.
+const MIN_CONTEXT_TOKENS = IDLE_COMPACTION_MIN_TOKENS;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
@@ -206,7 +207,9 @@ export function isStaleReturnCompaction(
       undefined,
     );
   if (usage === undefined) return false;
-  if (usage.usedTokens < MIN_CONTEXT_TOKENS) return true;
+  // The client's suggestion floor, not the automated idle floor above: a return
+  // compaction the client offered at 200K is current, not stale.
+  if (usage.usedTokens < COMPACTION_SUGGESTION_MIN_TOKENS) return true;
   const availableAt = resumeCompactionAvailableAtMs({ provider: "claudeAgent", ...usage });
   return availableAt !== null && nowMs < availableAt;
 }

@@ -1,4 +1,4 @@
-import { T, useGT, useLocale, Var, plural, part } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
 
@@ -6,6 +6,9 @@ import {
   mergeAnsweredUsage,
   type EnvironmentUsageStatus,
 } from "@t3tools/client-runtime/state/usage-selection";
+import { buildUsageChart, type UsageMeasure } from "@t3tools/client-runtime/state/usage-chart";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import {
@@ -17,7 +20,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { UsageProviderChart, type UsageChartMetric } from "./UsageProviderChart";
+import { UsageChart, type UsageChartColumn } from "./UsageChart";
 import { UsageShareBar } from "./UsageShareBar";
 import {
   cacheHitRate,
@@ -27,14 +30,11 @@ import {
   tokenTypeSegments,
 } from "./usageBreakdown";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
+import type { RequestTimingStat } from "@t3tools/contracts/usage";
 
 export interface UsageChartWindow {
-  readonly days: readonly string[];
-  readonly hours: readonly string[];
-  readonly resolution: "day" | "hour";
-  readonly timeZone: string;
-  readonly referenceTime: string | undefined;
-  readonly hour12: boolean;
+  readonly columns: readonly UsageChartColumn[];
+  readonly hourly: boolean;
 }
 
 export function UsageModelDialog({
@@ -42,13 +42,16 @@ export function UsageModelDialog({
   environments,
   metric,
   chartWindow,
+  formatCost,
   onSetPrice,
   onClose,
 }: {
   readonly model: ModelTotals;
   readonly environments: readonly EnvironmentUsageStatus[];
-  readonly metric: UsageChartMetric;
+  readonly metric: UsageMeasure;
   readonly chartWindow: UsageChartWindow;
+  /** API prices in dollars, or the paid share in euros. */
+  readonly formatCost: (value: number) => string;
   readonly onSetPrice: () => void;
   readonly onClose: () => void;
 }) {
@@ -58,15 +61,23 @@ export function UsageModelDialog({
     environments,
     (bucket) => bucket.provider === model.provider && bucket.model === model.model,
   );
-  const providers = [model.provider];
   const presentation = PROVIDER_PRESENTATION[model.provider];
   const costUnknown = isModelCostUnknown(model);
+  const measure = costUnknown ? "tokens" : metric;
+  const chart = buildUsageChart({
+    merged: usage,
+    periods: chartWindow.columns.map(({ key }) => key),
+    hourly: chartWindow.hourly,
+    groupBy: "model",
+    measure,
+    slots: {},
+  });
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
   const stats = [
-    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatUsd(model.costUsd, locale) },
+    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatCost(model.costUsd) },
     { label: gt`Tokens`, value: formatTokens(model.totalTokens, locale) },
-    perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatUsd(perMillion, locale) },
+    perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatCost(perMillion) },
     hitRate === null
       ? null
       : { label: gt`Cache hit`, value: formatPercent(hitRate, undefined, locale) },
@@ -107,18 +118,16 @@ export function UsageModelDialog({
               ))}
             </dl>
 
+            <ModelRequestTimingStats model={model} environments={environments} />
+
             {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
-            <UsageProviderChart
-              providers={providers}
-              days={chartWindow.days}
-              daily={usage.daily}
-              hours={chartWindow.hours}
-              hourly={usage.hourly}
-              metric={costUnknown ? "tokens" : metric}
-              referenceTime={chartWindow.referenceTime}
-              resolution={chartWindow.resolution}
-              timeZone={chartWindow.timeZone}
-              hour12={chartWindow.hour12}
+            <UsageChart
+              columns={chartWindow.columns}
+              series={chart.series}
+              format={(value) =>
+                measure === "tokens" ? formatTokens(value, locale) : formatCost(value)
+              }
+              minStep={measure === "tokens" ? 1 : 0.01}
             />
 
             <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
@@ -126,7 +135,7 @@ export function UsageModelDialog({
                 <UsageShareBar
                   label={gt`Cost by type`}
                   segments={costTypeSegments(usage.categoryCost)}
-                  format={(value: number) => formatUsd(value, locale)}
+                  format={formatCost}
                 />
               )}
               <UsageShareBar
@@ -138,7 +147,7 @@ export function UsageModelDialog({
                 <UsageShareBar
                   label={gt`Cost by speed`}
                   segments={speedCostSegments(usage.speedCost)}
-                  format={(value: number) => formatUsd(value, locale)}
+                  format={formatCost}
                   aside={<SpeedPremium premiumUsd={usage.speedCost.premium} />}
                 />
               ) : null}
@@ -177,5 +186,69 @@ export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
         </span>
       </T>
     </span>
+  );
+}
+
+const TIMING_FRACTION_DIGITS = { maximumFractionDigits: 1 } as const;
+
+function formatStartup(ms: number, locale: string): string {
+  return ms < 1000
+    ? `${Math.round(ms).toLocaleString(locale)} ms`
+    : `${(ms / 1000).toLocaleString(locale, TIMING_FRACTION_DIGITS)} s`;
+}
+
+/** Startup time and tokens per second over the model's latest completed turns, from one environment. */
+function ModelRequestTimingStats({
+  model,
+  environments,
+}: {
+  readonly model: ModelTotals;
+  readonly environments: readonly EnvironmentUsageStatus[];
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useLocale();
+  const source = environments.find((env) => env.isConnected && env.canReadDiagnostics);
+  const { data } = useEnvironmentQuery(
+    source === undefined
+      ? null
+      : serverEnvironment.requestTiming({ environmentId: source.environmentId, input: {} }),
+    m,
+  );
+  const driver = PROVIDER_PRESENTATION[model.provider].driverKind;
+  const timing = data?.models.find(
+    (entry) => entry.driver === driver && entry.model === model.model,
+  );
+  if (timing === undefined || timing.turns === 0) return null;
+
+  const row = (stat: RequestTimingStat | null, format: (value: number) => string) =>
+    stat === null
+      ? { value: gt`Unknown`, detail: null }
+      : {
+          value: format(stat.median),
+          detail: gt`90% under ${{ value: format(stat.p90) }}`,
+        };
+  const startup = row(timing.startupMs, (value) => formatStartup(value, locale));
+  const speed = row(
+    timing.tokensPerSecond,
+    (value) => gt`${{ rate: Math.round(value).toLocaleString(locale) }} tokens/s`,
+  );
+  const stats = [
+    { label: gt`Startup time`, ...startup },
+    { label: gt`Speed`, ...speed },
+  ];
+
+  return (
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4" data-model-request-timing>
+      {stats.map((stat) => (
+        <div key={stat.label} className="flex min-w-0 flex-col gap-0.5">
+          <dt className="text-xs text-muted-foreground">{stat.label}</dt>
+          <dd className="text-2xl font-semibold text-foreground">{stat.value}</dd>
+          {stat.detail === null ? null : (
+            <dd className="text-xs text-muted-foreground">{stat.detail}</dd>
+          )}
+        </div>
+      ))}
+    </dl>
   );
 }

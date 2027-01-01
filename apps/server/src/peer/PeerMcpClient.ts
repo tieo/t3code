@@ -19,6 +19,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import type * as Stream from "effect/Stream";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 
 /** The only MCP protocol version a T3 Code `/mcp` registers. */
 const PROTOCOL_VERSION = "2025-06-18";
@@ -49,8 +51,20 @@ export class PeerMcpClient extends Context.Service<
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** How long this side waits for the answer, sent as `T3-Answer-Within`. */
+      readonly answerWithinMs?: number;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
+    /**
+     * Posts the exact bytes of a pending upload to the signed `relativeUrl` the peer issued. The
+     * URL itself is the credential, so no link token travels.
+     */
+    readonly upload: (input: {
+      readonly environmentId: EnvironmentId;
+      readonly relativeUrl: string;
+      readonly bytes: Stream.Stream<Uint8Array, unknown>;
+      readonly sizeBytes: number;
+    }) => Effect.Effect<void, OrchestratorMcpFailure>;
   }
 >()("t3/peer/PeerMcpClient") {}
 
@@ -69,7 +83,11 @@ const ToolCallResponse = Schema.Struct({
 const decodeToolCallResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolCallResponse));
 const decodeFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ code: OrchestratorMcpFailure.fields.code, message: Schema.String }),
+    Schema.Struct({
+      code: OrchestratorMcpFailure.fields.code,
+      message: Schema.String,
+      handoffBase: OrchestratorMcpFailure.fields.handoffBase,
+    }),
   ),
 );
 
@@ -201,6 +219,8 @@ const responseJson = (contentType: string | undefined, text: string) =>
         .join("")
     : text;
 
+const isAccessLevel = Schema.is(AuthMcpClientAccess);
+
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
@@ -237,6 +257,22 @@ const make = Effect.gen(function* () {
       {
         onNone: () => Effect.void,
         onSome: (expiresAt) => links.recordExpiry(link.environmentId, expiresAt),
+      },
+    );
+
+  // A peer whose Settings changed what the link may do says so on every answer.
+  const recordLinkAccess = (
+    link: PeerLinks.ResolvedPeerLink["link"],
+    headers: Readonly<Record<string, string>>,
+  ) =>
+    Option.match(
+      Option.filter(
+        Option.fromNullishOr(headers[McpInvocationContext.LINK_ACCESS_HEADER]),
+        (access): access is AuthMcpClientAccess => access !== link.access && isAccessLevel(access),
+      ),
+      {
+        onNone: () => Effect.void,
+        onSome: (access) => links.recordAccess(link.environmentId, access),
       },
     );
 
@@ -278,6 +314,7 @@ const make = Effect.gen(function* () {
         );
       }
       yield* recordLinkExpiry(link, initialized.headers);
+      yield* recordLinkAccess(link, initialized.headers);
       const notified = yield* post(
         url,
         token,
@@ -344,6 +381,13 @@ const make = Effect.gen(function* () {
               ? {}
               : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
             ...labelHeader,
+            ...(input.answerWithinMs === undefined
+              ? {}
+              : {
+                  [McpInvocationContext.ANSWER_WITHIN_HEADER]: String(
+                    Math.round(input.answerWithinMs),
+                  ),
+                }),
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,
           },
@@ -378,6 +422,7 @@ const make = Effect.gen(function* () {
         );
       }
       yield* recordLinkExpiry(resolved.link, response.headers);
+      yield* recordLinkAccess(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
       ).pipe(
@@ -405,13 +450,7 @@ const make = Effect.gen(function* () {
         const refused = decodeFailure(text);
         return Result.fail(
           refused._tag === "Some"
-            ? ToolFailures.atStage(
-                new OrchestratorMcpFailure({
-                  code: refused.value.code,
-                  message: refused.value.message,
-                }),
-                "peer_refusal",
-              )
+            ? ToolFailures.atStage(new OrchestratorMcpFailure(refused.value), "peer_refusal")
             : ToolFailures.orchestrationFailure(
                 "peer_refusal",
                 text || "The linked environment refused the call.",
@@ -458,7 +497,42 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return PeerMcpClient.of({ call });
+  const upload: PeerMcpClient["Service"]["upload"] = Effect.fn("PeerMcpClient.upload")(
+    function* (input) {
+      const resolved = yield* links
+        .resolve(input.environmentId)
+        .pipe(Effect.mapError(fromLinkError));
+      const response = yield* httpClient
+        .execute(
+          HttpClientRequest.post(`${resolved.url}${input.relativeUrl}`).pipe(
+            HttpClientRequest.setBody(
+              HttpBody.stream(input.bytes, "application/octet-stream", input.sizeBytes),
+            ),
+          ),
+        )
+        .pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Upload to a linked environment failed.", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message:
+                  "The connection to the linked environment dropped while the file went over, so the message was not sent. The upload can be tried again.",
+              }),
+          ),
+        );
+      if (response.status >= 200 && response.status < 300) return;
+      const detail = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+      return yield* new OrchestratorMcpFailure({
+        code: response.status >= 500 ? "orchestration_error" : "invalid_request",
+        message: `The linked environment refused the file (HTTP ${response.status}${detail === "" ? "" : `: ${detail.slice(0, 200)}`}), so the message was not sent.`,
+      });
+    },
+  );
+
+  return PeerMcpClient.of({ call, upload });
 });
 
 export const layer = Layer.effect(PeerMcpClient, make);

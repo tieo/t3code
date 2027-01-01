@@ -252,6 +252,8 @@ class FullScreenModalFragment : DialogFragment() {
   var owner: HybridModalScreen? = null
   private lateinit var contentContainer: FragmentContainerView
 
+  // A ComponentDialog gives its window an OnBackPressedDispatcherOwner, which a navigation stack
+  // inside the modal requires when it starts.
   override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
     // A navigation stack inside the modal takes Back from the dialog's dispatcher, which a plain
     // Dialog does not have.

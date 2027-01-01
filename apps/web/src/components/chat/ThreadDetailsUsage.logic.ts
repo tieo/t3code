@@ -55,19 +55,30 @@ export function resolveThreadDetailsLimits(
 export function resolveThreadHttpQuotas(
   providerInstanceId: ProviderInstanceId | null,
   sources: UsageLimitSourceSnapshots,
+  provider?: Pick<ServerProvider, "driver" | "auth">,
 ) {
   if (providerInstanceId === null) return [];
+  const email = provider?.auth.email?.toLowerCase();
   return sources.flatMap((source) =>
     source.kind === "http"
-      ? (source.quotaAccounts ?? []).flatMap((account) =>
-          account.providerInstanceId === providerInstanceId
+      ? (source.quotaAccounts ?? []).flatMap((account) => {
+          // An account binds by its instance id, else by driver + signed-in email:
+          // a source that cannot name the instance still keys to the thread's seat.
+          const bound =
+            account.providerInstanceId !== undefined
+              ? account.providerInstanceId === providerInstanceId
+              : provider !== undefined &&
+                account.driver === provider.driver &&
+                email !== undefined &&
+                account.email?.toLowerCase() === email;
+          return bound
             ? account.windows.map((window) => ({
                 key: JSON.stringify([source.id, account.id, window.id]),
                 accountLabel: account.label,
                 window,
               }))
-            : [],
-        )
+            : [];
+        })
       : [],
   );
 }

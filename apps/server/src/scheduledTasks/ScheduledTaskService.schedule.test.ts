@@ -47,6 +47,121 @@ import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
+it.effect(
+  "fixed bound runs queue with their saved selection while legacy runs follow the thread",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:fixed-schedule");
+      const threadId = ThreadId.make("thread:fixed-schedule");
+      const savedSelection = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-haiku-4-5",
+        options: [{ id: "effort", value: "high" }],
+      };
+      const threadSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const sends: Array<ThreadManagementService.ThreadManagementSendInput> = [];
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void },
+        decorateThreadManagement: (real) => ({
+          ...real,
+          sendToThread: (input) =>
+            Effect.sync(() => sends.push(input)).pipe(Effect.andThen(real.sendToThread(input))),
+        }),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:fixed-schedule:thread"),
+              type: "thread.created",
+              threadId,
+              occurredAt: now,
+              payload: makeThread(threadId, now, {
+                projectId,
+                providerInstanceId: threadSelection.instanceId,
+                modelSelection: threadSelection,
+              }),
+            },
+          ],
+        });
+        const input = {
+          title: "Periodic audit",
+          prompt: "Check the project",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId,
+          threadId,
+          threadMode: "continue",
+          sendMode: "auto",
+          workspaceStrategy: { type: "root" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        } as const;
+
+        const { task: legacy } = yield* service.upsert({
+          ...input,
+          modelSelection: savedSelection,
+        });
+        expect(legacy.fixedModelSelection).toBe(false);
+        yield* service.runNow({ id: legacy.id });
+        expect(sends[0]?.mode).toBe("auto");
+        expect(sends[0]).not.toHaveProperty("modelSelection");
+        expect(sends[0]).not.toHaveProperty("fixedModelSelection");
+
+        const commandId = CommandId.make("schedule:fixed");
+        const { task: fixed } = yield* service.upsert({
+          ...input,
+          commandId,
+          modelSelection: savedSelection,
+          fixedModelSelection: true,
+        });
+        const { task: replayed } = yield* service.upsert({
+          ...input,
+          commandId,
+          modelSelection: threadSelection,
+        });
+        expect(replayed).toMatchObject({
+          modelSelection: savedSelection,
+          fixedModelSelection: true,
+        });
+        yield* service.upsert({
+          ...input,
+          id: fixed.id,
+          requireExisting: true,
+          title: "Edited audit",
+          modelSelection: savedSelection,
+        });
+        const { tasks } = yield* service.list();
+        expect(tasks.find((task) => task.id === fixed.id)).toMatchObject({
+          title: "Edited audit",
+          modelSelection: savedSelection,
+          fixedModelSelection: true,
+        });
+        yield* service.runNow({ id: fixed.id });
+        expect(sends[1]).toMatchObject({
+          mode: "queue",
+          modelSelection: savedSelection,
+          fixedModelSelection: true,
+        });
+
+        const { task: cleared } = yield* service.upsert({
+          ...input,
+          id: fixed.id,
+          requireExisting: true,
+          modelSelection: savedSelection,
+          fixedModelSelection: false,
+        });
+        expect(cleared.fixedModelSelection).toBe(false);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("keeps one queued occurrence of a recurring task while its bound thread is busy", () =>
   Effect.gen(function* () {
     const startIso = "2026-07-01T09:00:00.000Z";

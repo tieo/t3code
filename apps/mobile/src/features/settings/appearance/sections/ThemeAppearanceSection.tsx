@@ -15,6 +15,7 @@ import {
   MOBILE_THEME_OPTIONS,
   mobileThemeAppearances,
   type MobileThemeAppearance,
+  type MobileThemeChoice,
   type MobileThemeId,
   type MobileThemeIds,
   type MobileThemeMode,
@@ -55,7 +56,7 @@ const previewPercentage = (value: number) => `${value * 100}%`;
 const PreviewOrb = memo(function PreviewOrb(props: {
   readonly appearance: MobileThemeAppearance;
   readonly compact?: boolean;
-  readonly themeId: MobileThemeId;
+  readonly themeId: MobileThemeChoice;
 }) {
   const idPrefix = useId().replaceAll(":", "");
   const accentGradientId = `${idPrefix}-accent-glow`;
@@ -301,6 +302,7 @@ export function ThemeAppearanceSection() {
   const gt = useGT();
   const m = useMessages();
   const {
+    customThemes,
     isReady,
     setThemeIdForAppearance,
     setThemeIdForBothAppearances,
@@ -308,7 +310,6 @@ export function ThemeAppearanceSection() {
     themeIds,
     themeMode,
     systemColorsAvailable,
-    customThemes,
   } = useAppearancePreferences();
   // What the open editor changes: a theme, or null for a new one.
   const [editing, setEditing] = useState<{ readonly theme: ThemeDefinition | null } | null>(null);

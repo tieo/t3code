@@ -66,6 +66,7 @@ interface ComposerPrimaryActionsProps {
   isSendHeld?: boolean;
   sendDisabledReason: string | null;
   isEnvironmentUnavailable: boolean;
+  offlineDraft?: boolean | undefined;
   isPreparingWorktree: boolean;
   hasSendableContent: boolean;
   canResume?: boolean;
@@ -316,6 +317,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   isSendHeld = false,
   sendDisabledReason,
   isEnvironmentUnavailable,
+  offlineDraft,
   isPreparingWorktree,
   hasSendableContent,
   canResume = false,
@@ -384,7 +386,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       alternateModifier: pointer ?? keyboard,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
-  const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
+  const isSendDisabled = (!canOperateThread && !offlineDraft) || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (

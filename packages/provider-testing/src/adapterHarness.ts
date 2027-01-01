@@ -218,6 +218,7 @@ export interface StartTurnOptions {
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
   readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
+  readonly compactWindowTokens?: number | null;
 }
 
 export interface TurnHandle {
@@ -320,6 +321,7 @@ export interface AdapterHarness {
     readonly modelSelection?: ModelSelection;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly existingProviderThread?: OrchestrationV2ProviderThread;
+    readonly compactWindowTokens?: number;
     readonly forceNewNativeThread?: boolean;
   }) => Effect.Effect<ThreadHandle, ProviderAdapter.ProviderAdapterError>;
   readonly events: () => ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
@@ -669,6 +671,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         modelSelection,
         runtimePolicy: policy,
         providerSessionId,
+        compactWindowTokens: threadOptions.compactWindowTokens,
         ...(threadOptions.title === undefined ? {} : { title: threadOptions.title }),
         ...(threadOptions.existingProviderThread === undefined
           ? {}
@@ -735,7 +738,10 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         const turnModel = turnOptions.modelSelection ?? modelSelection;
         const turnPolicy = runtimePolicy({ ...policy, ...turnOptions.runtimePolicy });
         const input: ProviderAdapter.ProviderAdapterTurnInput = {
-          appThread: thread,
+          appThread:
+            turnOptions.compactWindowTokens === undefined
+              ? thread
+              : { ...thread, compactWindowTokens: turnOptions.compactWindowTokens },
           threadId,
           runId,
           runOrdinal: ordinal,

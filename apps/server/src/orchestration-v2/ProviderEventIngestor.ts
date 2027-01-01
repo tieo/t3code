@@ -20,6 +20,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
@@ -32,6 +33,7 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
@@ -51,6 +53,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { capToolItemForStorage } from "./toolItemStorage.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
+import { makeTurnOutputTracker, timingOfEndedTurn } from "./turnTiming.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
   "ProviderEventNormalizeError",
@@ -268,6 +271,17 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
 const sameProviderTurn = Schema.toEquivalence(OrchestrationV2ProviderTurn);
 
+const TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
+
+// Runtime request dismissal owns approval and question rows.
+const zombieSweepExcludedItemTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "user_message",
+  "notification",
+  "approval_request",
+  "user_input_request",
+  "subagent",
+]);
+
 const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
   status === "completed" ||
   status === "interrupted" ||
@@ -322,6 +336,38 @@ export const layer: Layer.Layer<
     }
     const toolItems = new Map<string, Map<string, CountedTool>>();
     const MAX_COUNTED_TOOL_ITEMS = 10_000;
+    const lastUsageRefreshAttemptAt = new Map<ProviderInstanceId, number>();
+    const turnOutput = makeTurnOutputTracker();
+
+    // The model the run asked for, for a provider that does not name the one it ran.
+    const requestedModel = Effect.fn("ProviderEventIngestor.requestedModel")(
+      function* (input: ProviderEventIngestInput) {
+        const { runs } =
+          input.runId === undefined
+            ? { runs: [] }
+            : yield* projections.getThreadRecords(input.threadId, ["runs"], {
+                runIds: [input.runId],
+              });
+        return (
+          runs[0]?.modelSelection ?? (yield* projections.getThread(input.threadId)).modelSelection
+        ).model;
+      },
+      Effect.orElseSucceed(() => undefined),
+    );
+
+    const withTurnTiming = Effect.fn("ProviderEventIngestor.withTurnTiming")(function* (
+      input: ProviderEventIngestInput,
+      providerTurn: OrchestrationV2ProviderTurn,
+    ) {
+      const span = turnOutput.get(providerTurn.id);
+      if (span === undefined) return providerTurn;
+      const timing = timingOfEndedTurn({
+        turn: providerTurn,
+        span,
+        model: providerTurn.model ?? (yield* requestedModel(input)),
+      });
+      return timing === undefined ? providerTurn : { ...providerTurn, timing };
+    });
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -404,6 +450,64 @@ export const layer: Layer.Layer<
       },
     );
 
+    /** Terminalize open items whose exec session died with no terminal event.
+     * `match` picks zombies (turn ended, or run terminal on resume); queued
+     * user input and live questions are never swept. */
+    const sweepZombieTurnItems = Effect.fn("ProviderEventIngestor.sweepZombieTurnItems")(function* (
+      input: ProviderEventIngestInput,
+      threadId: ThreadId,
+      match: (item: OrchestrationV2TurnItem, runId: RunId | null, runTerminal: boolean) => boolean,
+      preserveBackgroundTools = false,
+    ) {
+      const records = yield* projections
+        .getThreadRecords(threadId, ["turnItems", "runs"], {
+          turnItemStatuses: ["idle", "pending", "running", "waiting"],
+          runStatuses: ["completed", "interrupted", "failed", "cancelled", "rolled_back"],
+        })
+        .pipe(
+          Effect.catchTags({
+            ProjectionStoreThreadNotFoundError: () => Effect.succeed({ turnItems: [], runs: [] }),
+          }),
+        );
+      const terminalRunIds = new Set(records.runs.map((run) => run.id));
+      const zombies = records.turnItems.filter(
+        (item) =>
+          !zombieSweepExcludedItemTypes.has(item.type) &&
+          // At a turn's end, background tools legitimately outlive it (the provider
+          // session keeps running them); on resume they are zombies like anything else.
+          !(
+            preserveBackgroundTools &&
+            (item.type === "command_execution" || item.type === "dynamic_tool")
+          ) &&
+          match(item, item.runId, item.runId !== null && terminalRunIds.has(item.runId)),
+      );
+      if (zombies.length === 0) return [];
+      const now = yield* DateTime.now;
+      return yield* Effect.forEach(zombies, (item) =>
+        makeDomainEvent(input, {
+          type: "turn-item.updated",
+          threadId,
+          nodeId: item.nodeId,
+          runId: item.runId,
+          payload: { ...item, status: "interrupted", completedAt: now, updatedAt: now },
+          occurredAt: now,
+        }),
+      );
+    });
+
+    const itemBelongsToTurn = (
+      item: OrchestrationV2TurnItem,
+      runId: RunId | null,
+      providerTurnId: ProviderTurnId,
+      ingestRunId: RunId | undefined,
+    ) => {
+      const own = "providerTurnId" in item ? item.providerTurnId : null;
+      return (
+        own === providerTurnId ||
+        (own === null && ingestRunId !== undefined && runId === ingestRunId)
+      );
+    };
+
     const storedProviderTurn = (threadId: ThreadId, providerTurnId: ProviderTurnId) =>
       projections
         .getThreadRecords(threadId, ["providerTurns"], { providerTurnIds: [providerTurnId] })
@@ -466,6 +570,43 @@ export const layer: Layer.Layer<
         !isOrchestrationV2WorkActive(stored.status) &&
         stored.completedAt !== null &&
         DateTime.isGreaterThan(stored.completedAt, takenAt)
+      );
+    });
+
+    const steeringReplacementOwnsRun = Effect.fnUntraced(function* (
+      input: ProviderEventIngestInput,
+      turn: OrchestrationV2ProviderTurn | undefined,
+    ) {
+      if (turn?.runAttemptId == null || input.runId === undefined) return false;
+      const { attempts, runs } = yield* projections.getThreadRecords(
+        input.threadId,
+        ["attempts", "runs"],
+        { attemptIds: [turn.runAttemptId], runIds: [input.runId] },
+      );
+      const [attempt] = attempts;
+      const [run] = runs;
+      return (
+        attempt?.status === "superseded" &&
+        attempt.runId === run?.id &&
+        run.activeAttemptId !== turn.runAttemptId &&
+        (run.status === "starting" || run.status === "running")
+      );
+    });
+
+    const sweepEndedTurnItems = Effect.fnUntraced(function* (
+      input: ProviderEventIngestInput,
+      threadId: ThreadId,
+      providerTurnId: ProviderTurnId,
+      preservesSteeringWork: boolean,
+    ) {
+      return yield* sweepZombieTurnItems(
+        input,
+        threadId,
+        (item, runId) =>
+          itemBelongsToTurn(item, runId, providerTurnId, input.runId) &&
+          (!preservesSteeringWork ||
+            pendingBackgroundTurnItems({ turnItems: [item] }).length === 0),
+        true,
       );
     });
 
@@ -771,35 +912,57 @@ export const layer: Layer.Layer<
                 threadId,
                 payload: input.event.providerThread,
               });
-              return input.event.retainedNativeTurnIds === undefined
-                ? [updated]
-                : [
-                    updated,
-                    ...(yield* rollBackRewoundRuns(input, {
+              const resumed =
+                input.event.providerThread.status === "idle"
+                  ? yield* sweepZombieTurnItems(input, threadId, (_item, runId, runTerminal) =>
+                      runId === null ? true : runTerminal,
+                    )
+                  : [];
+              return [
+                updated,
+                ...resumed,
+                ...(input.event.retainedNativeTurnIds === undefined
+                  ? []
+                  : yield* rollBackRewoundRuns(input, {
                       threadId,
                       providerThreadId: input.event.providerThread.id,
                       retainedNativeTurnIds: new Set(input.event.retainedNativeTurnIds),
                     })),
-                  ];
+              ];
             }
-            case "provider_turn.updated":
+            case "provider_turn.updated": {
               if (yield* repeatsEndedRootTurn(input, input.event)) return [];
+              const providerTurn = yield* withTurnTiming(input, input.event.providerTurn);
+              const endedTurnId = input.event.providerTurn.id;
               return [
                 ...(isEndedProviderTurn(input.event.providerTurn.status)
-                  ? yield* dismissNativeRequests(
-                      input,
-                      input.event.providerTurn.id,
-                      input.event.threadId,
-                      input.event.retainedRuntimeRequestIds,
-                    )
+                  ? [
+                      ...(yield* dismissNativeRequests(
+                        input,
+                        input.event.providerTurn.id,
+                        input.event.threadId,
+                        input.event.retainedRuntimeRequestIds,
+                      )),
+                      // The root terminal carries the provider's continuation decision.
+                      ...(input.event.threadId === undefined || providerTurn.runAttemptId !== null
+                        ? []
+                        : yield* sweepEndedTurnItems(
+                            input,
+                            input.event.threadId,
+                            endedTurnId,
+                            providerTurn.status === "interrupted" &&
+                              (yield* steeringReplacementOwnsRun(input, providerTurn)),
+                          )),
+                    ]
                   : []),
                 yield* makeDomainEvent(input, {
                   type: "provider-turn.updated",
                   ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                  payload: input.event.providerTurn,
-                  nodeId: input.event.providerTurn.nodeId,
+                  payload: providerTurn,
+                  nodeId: providerTurn.nodeId,
                 }),
               ];
+            }
             case "node.updated":
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.
@@ -835,6 +998,7 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "turn_item.updated": {
+              turnOutput.observe(input.event.turnItem, DateTime.formatIso(yield* DateTime.now));
               const { type, providerTurnId } = input.event.turnItem;
               const outputKey = `${input.providerInstanceId}:${providerTurnId}`;
               // A late update of a turn already reported must not start its entries again.
@@ -866,17 +1030,51 @@ export const layer: Layer.Layer<
                 toolItems.set(outputKey, items);
                 if (toolItems.size > 4096) toolItems.delete(toolItems.keys().next().value!);
               }
+              const incoming = input.event.turnItem;
+              // A late publish for an already-ended turn/run (its exec session
+              // died after the adapter's finish pass) must not resurrect the
+              // item as running in the projection.
+              const itemOpen = ["idle", "pending", "running", "waiting"].includes(incoming.status);
+              const ownTurnId = "providerTurnId" in incoming ? incoming.providerTurnId : null;
+              const storedTurn =
+                ownTurnId === null
+                  ? undefined
+                  : yield* storedProviderTurn(incoming.threadId, ownTurnId);
+              const ownRun =
+                incoming.runId === null
+                  ? undefined
+                  : (yield* projections
+                      .getThreadRecords(incoming.threadId, ["runs"], {
+                        runIds: [incoming.runId],
+                      })
+                      .pipe(
+                        Effect.catchTags({
+                          ProjectionStoreThreadNotFoundError: () => Effect.succeed({ runs: [] }),
+                        }),
+                      )).runs[0];
+              const runEnded =
+                ownRun !== undefined &&
+                ["completed", "interrupted", "failed", "cancelled", "rolled_back"].includes(
+                  ownRun.status,
+                );
+              const zombie =
+                itemOpen &&
+                !zombieSweepExcludedItemTypes.has(incoming.type) &&
+                !(incoming.type === "command_execution" || incoming.type === "dynamic_tool") &&
+                ((storedTurn !== undefined && isEndedProviderTurn(storedTurn.status)) || runEnded);
+              const now = yield* DateTime.now;
+              const settled = zombie
+                ? { ...incoming, status: "interrupted" as const, completedAt: now, updatedAt: now }
+                : incoming;
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
-                  threadId: input.event.turnItem.threadId,
+                  threadId: settled.threadId,
                   payload: capToolItemForStorage(
-                    boundFileChangeForStorage(
-                      stripUnservedToolOutputImageBytes(input.event.turnItem),
-                    ),
+                    boundFileChangeForStorage(stripUnservedToolOutputImageBytes(settled)),
                   ),
-                  runId: input.event.turnItem.runId,
-                  nodeId: input.event.turnItem.nodeId,
+                  runId: settled.runId,
+                  nodeId: settled.nodeId,
                 }),
               ];
             }
@@ -960,10 +1158,23 @@ export const layer: Layer.Layer<
               return [];
             case "background_work.lost":
             case "command_output.delta":
+            case "model_request.recorded":
             case "prompt_suggestion.updated":
               // The session manager handles these before ingestion.
               return [];
             case "turn.terminal":
+              const terminalTurnId = input.event.providerTurnId;
+              // A reusable runtime can keep background work across a steering restart.
+              const preservesSteeringWork =
+                input.event.status === "interrupted" &&
+                input.event.threadDisposition === "reusable" &&
+                (yield* steeringReplacementOwnsRun(
+                  input,
+                  yield* storedProviderTurn(input.threadId, terminalTurnId),
+                ));
+              const backgroundContinues =
+                (input.event.status === "failed" || input.event.status === "interrupted") &&
+                input.event.childTurnsContinue === true;
               const ended = [
                 ...(yield* dismissNativeRequests(
                   input,
@@ -972,8 +1183,17 @@ export const layer: Layer.Layer<
                   input.event.retainedRuntimeRequestIds,
                 )),
                 ...(yield* endRootProviderTurn(input, input.event)),
+                ...(backgroundContinues
+                  ? []
+                  : yield* sweepEndedTurnItems(
+                      input,
+                      input.threadId,
+                      terminalTurnId,
+                      preservesSteeringWork,
+                    )),
               ];
-              if (input.event.status !== "failed") {
+              // Run execution owns the failure row for a provider that never started.
+              if (input.event.status !== "failed" || input.event.startFailed === true) {
                 return ended;
               }
               const occurredAt = yield* DateTime.now;
@@ -1139,10 +1359,47 @@ export const layer: Layer.Layer<
                       : event.type === "turn.terminal"
                         ? event
                         : undefined;
-                  if (terminal?.status !== "failed" || terminal.failure.class !== "usage_limit")
-                    return;
+                  const isUsageLimitFailure =
+                    terminal?.status === "failed" && terminal.failure.class === "usage_limit";
+                  // ACP and Codex persist the ended provider_turn.updated before turn.terminal,
+                  // leaving turn.terminal with no stored events on normal completion.
+                  const endedTurn =
+                    event.type === "turn.terminal" ||
+                    (event.type === "provider_turn.updated" &&
+                      storedEvents.some(
+                        ({ event: stored }) =>
+                          stored.type === "provider-turn.updated" &&
+                          isEndedProviderTurn(stored.payload.status),
+                      ));
+                  if (!endedTurn && !isUsageLimitFailure) return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   if (!instance?.snapshot.refreshUsage) return;
+                  const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+                  if (!isUsageLimitFailure) {
+                    const attemptedRecently = () => {
+                      const at = lastUsageRefreshAttemptAt.get(input.providerInstanceId);
+                      return (
+                        at !== undefined && nowMs - at < TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS
+                      );
+                    };
+                    if (attemptedRecently()) return;
+                    const { usageLimits } = yield* instance.snapshot.getSnapshot;
+                    if (usageLimits === undefined) return;
+                    // A failed read may succeed later; a missing capability or access will not.
+                    if (
+                      usageLimits.unavailable !== undefined &&
+                      usageLimits.unavailable.reason !== "probeFailed"
+                    )
+                      return;
+                    const checkedAtMs = Date.parse(usageLimits.checkedAt);
+                    if (
+                      !Number.isFinite(checkedAtMs) ||
+                      nowMs - checkedAtMs < TERMINAL_TURN_USAGE_REFRESH_INTERVAL_MS
+                    )
+                      return;
+                    if (attemptedRecently()) return;
+                  }
+                  lastUsageRefreshAttemptAt.set(input.providerInstanceId, nowMs);
                   yield* instance.snapshot
                     .refreshUsage()
                     .pipe(

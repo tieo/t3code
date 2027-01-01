@@ -137,7 +137,7 @@ export function createThemeSearch(
           shownKey = null;
           view.setError(
             cause instanceof Error
-              ? (thrownErrorMessage(cause, m) ?? cause.message)
+              ? (thrownErrorMessage(cause, m) ?? m(msg("Try again.")))
               : m(msg("Open VSX search failed.")),
           );
         },
@@ -276,7 +276,7 @@ export function ThemeSearchSection({
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (thrownErrorMessage(cause, messages) ?? cause.message)
+          ? (thrownErrorMessage(cause, messages) ?? messages(msg("Try again.")))
           : gt`Installed themes could not be read.`,
       );
       return;
@@ -302,7 +302,7 @@ export function ThemeSearchSection({
       if (!installSignal.aborted) {
         setError(
           cause instanceof Error
-            ? (thrownErrorMessage(cause, m) ?? cause.message)
+            ? (thrownErrorMessage(cause, m) ?? m(msg("Try again.")))
             : m(msg("That theme could not be added.")),
         );
       }

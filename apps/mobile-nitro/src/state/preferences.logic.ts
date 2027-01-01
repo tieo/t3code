@@ -235,8 +235,12 @@ export type IssueSavedView = typeof IssueSavedView.Type;
 
 /** The Chats list's environment and project filters, as apps/mobile saves them. */
 const ThreadListFilters = Schema.Struct({
+  /** One host to show, saved before the filter kept hidden hosts; migrated once hosts load. */
   environmentId: Schema.NullOr(EnvironmentId),
+  /** One project to show, saved before hidden projects; migrated once projects load. */
   projectKey: Schema.NullOr(Schema.String),
+  hiddenEnvironmentIds: Schema.optional(Schema.Array(Schema.String)),
+  hiddenProjectKeys: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const ThreadProjectRef = Schema.Struct({
@@ -251,6 +255,7 @@ const ThreadRowLayoutSchema = Schema.Record(Schema.String, Schema.Array(Schema.S
 
 const Preferences = Schema.Struct({
   /** The client `language` setting: a locale code or "system", as apps/mobile saves it. */
+  personalBaseline: Schema.optionalKey(Schema.String),
   language: Schema.String,
   theme: ThemePreference,
   lightThemeId: ThemeId,
@@ -306,6 +311,7 @@ const Preferences = Schema.Struct({
   threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
+  threadListMaybeShelfExpanded: Schema.Boolean,
   threadListCollapsedProjectFolders: Schema.Array(Schema.String),
   /** Thread groups collapsed or expanded away from how their section starts. */
   threadListToggledGroups: Schema.Array(Schema.String),
@@ -386,6 +392,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
+  threadListMaybeShelfExpanded: false,
   threadListCollapsedProjectFolders: [],
   threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
@@ -484,12 +491,26 @@ export function decodePreferences(raw: string | undefined): Preferences {
     typeof rawCodeSize === "number" && Number.isFinite(rawCodeSize)
       ? normalizeCodeFontSize(rawCodeSize)
       : null;
+  const customThemes = readSavedMobileThemes(record.customThemes);
+  // Choices saved before custom ids were prefixed name the added theme by its plain id.
+  const themeIdOr = (value: unknown, fallback: ThemeId): ThemeId => {
+    const migrated =
+      typeof value === "string" &&
+      !value.startsWith("custom:") &&
+      customThemes.some((theme) => theme.id === value)
+        ? `custom:${value}`
+        : value;
+    return fieldOr(ThemeId, migrated, fallback);
+  };
   return {
+    ...(typeof record.personalBaseline === "string"
+      ? { personalBaseline: record.personalBaseline }
+      : {}),
     language: stringOr(record.language, DEFAULT_PREFERENCES.language),
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
-    lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
-    darkThemeId: fieldOr(ThemeId, record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
-    customThemes: readSavedMobileThemes(record.customThemes),
+    lightThemeId: themeIdOr(record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
+    darkThemeId: themeIdOr(record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
+    customThemes,
     toolCallVisibility: fieldOr(
       ToolCallVisibility,
       record.toolCallVisibility,
@@ -616,6 +637,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     threadListWorkingShelfExpanded: boolOr(
       record.threadListWorkingShelfExpanded,
       DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,
+    ),
+    threadListMaybeShelfExpanded: boolOr(
+      record.threadListMaybeShelfExpanded,
+      DEFAULT_PREFERENCES.threadListMaybeShelfExpanded,
     ),
     threadListCollapsedProjectFolders: decodeUniqueKeys(
       record.threadListCollapsedProjectFolders,

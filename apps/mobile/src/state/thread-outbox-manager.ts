@@ -9,6 +9,7 @@ import {
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
 import type { ThreadOutboxStorage } from "./thread-outbox-storage";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 
 export class ThreadOutboxManagerError extends Schema.TaggedError<ThreadOutboxManagerError>()(
   "ThreadOutboxManagerError",
@@ -120,7 +121,16 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
         if (!currentMessages().some((candidate) => candidate.messageId === message.messageId)) {
           try {
             await options.storage.remove(message);
-          } catch {}
+          } catch (cause) {
+            reportClientError(
+              {
+                kind: "thread-outbox-compensation-failed",
+                error: cause,
+                tags: { operation: "enqueue-remove" },
+              },
+              message.environmentId,
+            );
+          }
         }
         throw new ThreadOutboxManagerError({
           operation: "enqueue",
@@ -165,7 +175,16 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
         if (winner !== undefined) {
           try {
             await options.storage.write(winner);
-          } catch {}
+          } catch (cause) {
+            reportClientError(
+              {
+                kind: "thread-outbox-compensation-failed",
+                error: cause,
+                tags: { operation: "update-rewrite-winner" },
+              },
+              message.environmentId,
+            );
+          }
         }
         return false;
       }
@@ -208,7 +227,16 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
         if (winner !== undefined) {
           try {
             await options.storage.write(winner);
-          } catch {}
+          } catch (cause) {
+            reportClientError(
+              {
+                kind: "thread-outbox-compensation-failed",
+                error: cause,
+                tags: { operation: "modify-rewrite-winner" },
+              },
+              next.environmentId,
+            );
+          }
         }
         return false;
       }

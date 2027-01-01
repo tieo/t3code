@@ -66,7 +66,9 @@ function sameFilter(a: NavigationFilter, b: NavigationFilter): boolean {
 }
 
 function sameAction(a: NavigationAction, b: NavigationAction): boolean {
-  return a.id === b.id && a.title === b.title && a.systemImage === b.systemImage;
+  return (
+    a.id === b.id && a.title === b.title && a.systemImage === b.systemImage && a.badge === b.badge
+  );
 }
 
 function sameMenuItem(a: NavigationMenuItem, b: NavigationMenuItem): boolean {
@@ -494,6 +496,8 @@ export function useSearchField(): SearchField {
 /** One exclusive section of a filter menu, typed by its values. */
 export type FilterGroup = {
   readonly items: ReadonlyArray<NavigationFilter>;
+  /** The chip's text where it is not the one selected item's title, as for a multi-select. */
+  readonly label?: string;
   readonly select: (id: string) => boolean;
 };
 

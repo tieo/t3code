@@ -13,6 +13,7 @@ import {
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -80,6 +81,8 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 const driver = ProviderDriverKind.make("codex");
 const codexInstanceId = ProviderInstanceId.make("codex");
@@ -101,6 +104,7 @@ const makeLayer = (options?: {
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
+  readonly registry?: Layer.Layer<ProviderRegistry.ProviderRegistry>;
 }) => {
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.layerTest(options?.settings);
@@ -117,6 +121,7 @@ const makeLayer = (options?: {
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
   const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
+    Layer.provide(options?.registry ?? Layer.empty),
     Layer.provide(
       options?.worktreeRestore === undefined
         ? Layer.mergeAll(layerCore, layerReceipts, layerSettings)
@@ -758,6 +763,7 @@ const promotedMessage = Effect.gen(function* () {
     sink,
     now,
     active,
+    original,
     steer,
     wait,
     retry,
@@ -767,6 +773,73 @@ const promotedMessage = Effect.gen(function* () {
     sawUnread: Deferred.await(sawUnread),
   };
 });
+
+it.effect.each(["delivered", "unknown"] as const)(
+  "restart recovery keeps a promoted steer's delivery and queue position ($0)",
+  (delivery) =>
+    Effect.gen(function* () {
+      const { sink, now, active, original, steer } = yield* promotedMessage;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const providerThread = makeProviderThread(
+        active.threadId,
+        ProviderThreadId.make("provider-thread:cut"),
+        now,
+      );
+      const requestedAt = DateTime.makeUnsafe("2020-01-01T00:00:00Z");
+      const queuePosition = 37;
+      yield* sink.write({
+        events: [
+          providerThreadUpdatedEvent("cut-provider-thread", providerThread),
+          runEvent("promoted-position", "run.updated", { ...original, queuePosition, requestedAt }),
+          turnItemUpdatedEvent("cut-steer", {
+            ...steer,
+            providerThreadId: providerThread.id,
+            providerTurnId: ProviderTurnId.make("turn:cut"),
+          }),
+          runEvent("cut", "run.updated", {
+            ...active,
+            providerThreadId: providerThread.id,
+            status: "cancelled",
+            completedAt: now,
+          }),
+        ],
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+
+      const { runs, turnItems } = yield* orchestrator.getThreadProjection(active.threadId);
+      const retries = runs.filter(
+        (run) => run.userMessageId === original.userMessageId && run.id !== original.id,
+      );
+      const item = turnItems.find((candidate) => candidate.id === steer.id);
+      if (delivery === "delivered") {
+        expect(retries).toHaveLength(0);
+        expect(item).toMatchObject({ runId: active.id, status: "completed" });
+      } else {
+        expect(retries).toHaveLength(1);
+        const retry = retries[0]!;
+        const created = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+          Stream.filter((event) => event.type === "run.created" && event.payload.id === retry.id),
+          Stream.runHead,
+        );
+        expect(Option.getOrUndefined(created)).toMatchObject({
+          payload: { queuePosition, requestedAt },
+        });
+        expect(item).toMatchObject({ inputIntent: "queued_turn" });
+      }
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          adapters: [
+            {
+              ...makeStubAdapter(codexInstanceId),
+              messageDelivery: ({ providerTurnId }) =>
+                Effect.succeed(providerTurnId === "turn:cut" ? delivery : "unknown"),
+            },
+          ],
+        }),
+      ),
+    ),
+);
 
 it.effect.each([
   { label: "", options: {} },
@@ -890,7 +963,7 @@ it.effect.each([{ read: true }, { read: false }])(
   "a restart holds a steer for resending only when its provider has no record of it ($read)",
   ({ read }) =>
     Effect.gen(function* () {
-      const { sink, now, active, steer } = yield* promotedMessage;
+      const { sink, now, active, original, steer } = yield* promotedMessage;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const providerThread = makeProviderThread(
         active.threadId,
@@ -915,26 +988,39 @@ it.effect.each([{ read: true }, { read: false }])(
         ],
       });
 
-      yield* orchestrator.recoverDelegatedTasks;
+      const recovery = yield* orchestrator.recoverDelegatedTasks.pipe(Effect.forkChild);
+      if (!read) yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(recovery);
 
       const { runs, turnItems } = yield* orchestrator.getThreadProjection(active.threadId);
-      expect(runs.filter((run) => run.queueHeld === true)).toHaveLength(read ? 0 : 1);
+      const retries = runs.filter(
+        (run) => run.userMessageId === original.userMessageId && run.id !== original.id,
+      );
+      expect(retries).toHaveLength(read ? 0 : 1);
       expect(turnItems.find((item) => item.id === steer.id)).toMatchObject(
         read ? { runId: active.id, status: "completed" } : { inputIntent: "queued_turn" },
       );
+      if (!read) {
+        const created = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+          Stream.filter(
+            (event) => event.type === "run.created" && event.payload.id === retries[0]!.id,
+          ),
+          Stream.runHead,
+        );
+        // Recovery can release the hold before the projection is read.
+        expect(Option.getOrUndefined(created)).toMatchObject({
+          payload: { queueHeld: true, queueHoldReason: "restart" },
+        });
+      }
     }).pipe(
       Effect.provide(
         makeLayer({
           adapters: [
             {
               ...makeStubAdapter(codexInstanceId),
-              readSteers: ({ steers }) =>
+              messageDelivery: ({ providerTurnId }) =>
                 Effect.succeed(
-                  read
-                    ? steers.flatMap((steer) =>
-                        steer.providerTurnId === "turn:cut" ? [steer.messageId] : [],
-                      )
-                    : [],
+                  read && providerTurnId === "turn:cut" ? "delivered" : "notDelivered",
                 ),
             },
           ],
@@ -1140,6 +1226,205 @@ it.effect("waitForThread leaves a cut run when its answer was steered into anoth
       timeoutMs: 15_000,
     });
     expect(waited).toMatchObject({ timedOut: false, run: { id: cut.id, status: "cancelled" } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+/** A caller thread blocked waiting on a target thread's running run. state:svc.concurrency=alone,out-of-order */
+const callerYieldWait = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const sink = yield* EventSink.EventSinkV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  const caller = makeThread(ThreadId.make("thread:caller-yield-caller"), now);
+  const target = makeThread(ThreadId.make("thread:caller-yield-target"), now);
+  const callerRun = makeRun(caller.id, RunId.make("caller-running"), now, { status: "running" });
+  const targetRun = makeRun(target.id, RunId.make("target-running"), now, { status: "running" });
+  yield* sink.write({
+    events: [
+      threadCreatedEvent("caller-thread", caller),
+      threadCreatedEvent("target-thread", target),
+      runEvent("caller-run", "run.created", callerRun),
+      runEvent("target-run", "run.created", targetRun),
+      messageUpdatedEvent(
+        "caller-opening",
+        makeMessage(caller.id, callerRun.userMessageId, now, {
+          role: "user",
+          runId: callerRun.id,
+        }),
+      ),
+      messageUpdatedEvent(
+        "target-opening",
+        makeMessage(target.id, targetRun.userMessageId, now, {
+          role: "user",
+          runId: targetRun.id,
+        }),
+      ),
+    ],
+  });
+  const startWait = Effect.fnUntraced(function* (timeoutMs = 15_000) {
+    // The opening message and the wait intentionally share a timestamp.
+    const waiter = yield* threads
+      .waitForThread({
+        projectId: target.projectId,
+        threadId: target.id,
+        runId: targetRun.id,
+        timeoutMs,
+        callerThreadId: caller.id,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    return waiter;
+  });
+  const writeCallerMessage = Effect.fnUntraced(function* (
+    id: string,
+    overrides: Parameters<typeof makeMessage>[3] = {},
+  ) {
+    const at = yield* DateTime.now;
+    const message = makeMessage(caller.id, MessageId.make(`caller:${id}`), at, {
+      role: "user",
+      text: `Caller instruction ${id}`,
+      ...overrides,
+    });
+    yield* sink.write({ events: [messageUpdatedEvent(`caller:${id}`, message)] });
+    return message;
+  });
+  const completeTarget = Effect.fnUntraced(function* (id: string) {
+    const at = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        runEvent(id, "run.updated", {
+          ...targetRun,
+          status: "completed",
+          completedAt: at,
+        }),
+      ],
+    });
+  });
+  return {
+    threads,
+    sink,
+    orchestrator,
+    caller,
+    target,
+    callerRun,
+    targetRun,
+    startWait,
+    writeCallerMessage,
+    completeTarget,
+  };
+});
+
+it.effect("waitForThread yields to a new caller instruction and leaves the target running", () =>
+  Effect.gen(function* () {
+    const fixture = yield* callerYieldWait;
+    const waiter = yield* fixture.startWait();
+    expect(waiter.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust(1_000);
+    const instruction = yield* fixture.writeCallerMessage("instruction", {
+      creationSource: "mobile",
+    });
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.timedOut).toBe(true);
+    expect(waited.yieldedToCallerMessageId).toBe(instruction.id);
+    expect(waited.run).toMatchObject({ id: fixture.targetRun.id, status: "running" });
+    const targetProjection = yield* fixture.orchestrator.getThreadProjection(fixture.target.id);
+    expect(targetProjection.runs.find((run) => run.id === fixture.targetRun.id)?.status).toBe(
+      "running",
+    );
+    // The target then completes on its own; a fresh wait reports that once,
+    // without yielding again to the instruction that already ended the first wait.
+    yield* TestClock.adjust(1_000);
+    yield* fixture.completeTarget("target-done");
+    const second = yield* fixture.startWait();
+    const settled = yield* Fiber.join(second);
+    expect(settled.timedOut).toBe(false);
+    expect(settled.yieldedToCallerMessageId).toBeUndefined();
+    expect(settled.run).toMatchObject({ id: fixture.targetRun.id, status: "completed" });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread with a caller still times out on idle", () =>
+  Effect.gen(function* () {
+    const fixture = yield* callerYieldWait;
+    const waiter = yield* fixture.startWait(1_000);
+    yield* TestClock.adjust(1_000);
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.timedOut).toBe(true);
+    expect(waited.yieldedToCallerMessageId).toBeUndefined();
+    expect(waited.run).toMatchObject({ id: fixture.targetRun.id, status: "running" });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread does not yield to unrelated input", () =>
+  Effect.gen(function* () {
+    const fixture = yield* callerYieldWait;
+    const waiter = yield* fixture.startWait();
+    yield* TestClock.adjust(1_000);
+    yield* fixture.writeCallerMessage("notification", {
+      notification: {
+        source: { kind: "background_task" },
+        outcome: "updated",
+        summary: "Background activity updated",
+      },
+    });
+    yield* fixture.writeCallerMessage("completion-wake", {
+      delegatedCompletion: {
+        parentRunId: fixture.callerRun.id,
+        generation: 1,
+        taskIds: [],
+      },
+    });
+    yield* fixture.writeCallerMessage("scheduled", {
+      scheduledTaskId: ScheduledTaskId.make("task"),
+    });
+    yield* fixture.writeCallerMessage("provider-wake", { creationSource: "provider" });
+    yield* fixture.writeCallerMessage("assistant-progress", { role: "assistant" });
+    const at = yield* DateTime.now;
+    yield* fixture.sink.write({
+      events: [
+        messageUpdatedEvent(
+          "target-input",
+          makeMessage(fixture.target.id, MessageId.make("target:other-input"), at, {
+            role: "user",
+            text: "Sent to the target, not the caller",
+          }),
+        ),
+      ],
+    });
+    yield* TestClock.adjust(0);
+    expect(waiter.pollUnsafe()).toBeUndefined();
+    yield* fixture.completeTarget("target-done-after-unrelated");
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.timedOut).toBe(false);
+    expect(waited.yieldedToCallerMessageId).toBeUndefined();
+    expect(waited.run).toMatchObject({ id: fixture.targetRun.id, status: "completed" });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread reports a simultaneous target completion instead of yielding", () =>
+  Effect.gen(function* () {
+    const fixture = yield* callerYieldWait;
+    const waiter = yield* fixture.startWait();
+    yield* TestClock.adjust(1_000);
+    const at = yield* DateTime.now;
+    const instruction = makeMessage(fixture.caller.id, MessageId.make("caller:simultaneous"), at, {
+      role: "user",
+      text: "Instruction at the same moment as completion",
+    });
+    yield* fixture.sink.write({
+      events: [
+        runEvent("target-done-simultaneous", "run.updated", {
+          ...fixture.targetRun,
+          status: "completed",
+          completedAt: at,
+        }),
+        messageUpdatedEvent("caller:simultaneous", instruction),
+      ],
+    });
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.timedOut).toBe(false);
+    expect(waited.yieldedToCallerMessageId).toBeUndefined();
+    expect(waited.run).toMatchObject({ id: fixture.targetRun.id, status: "completed" });
   }).pipe(Effect.provide(makeLayer())),
 );
 
@@ -2457,4 +2742,377 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
       getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:live-output")),
     }),
   );
+});
+
+const roomyInstanceId = ProviderInstanceId.make("codex-b");
+const configuredSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+
+// The configured seat reads full and the other one shows room, so a send routed by the readings
+// would land on the other seat and undo the configure.
+const makeLimitRoutingLayer = () =>
+  makeLayer({
+    settings: {
+      continueLimitedThreadsDownModelChain: true,
+      providerInstances: { [roomyInstanceId]: { driver: "codex", enabled: true } },
+      modelChain: [
+        { driver, model: "gpt-5.4" },
+        { driver, model: "gpt-5.3" },
+      ],
+    },
+    adapters: [makeStubAdapter(codexInstanceId), makeStubAdapter(roomyInstanceId)],
+    registry: Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.gen(function* () {
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        return {
+          ...registry,
+          getProviders: Effect.map(
+            DateTime.now,
+            (now) =>
+              [codexInstanceId, roomyInstanceId].map((instanceId) => ({
+                instanceId,
+                driver,
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                models: [],
+                usageLimits: {
+                  checkedAt: DateTime.formatIso(now),
+                  windows: [
+                    {
+                      id: "session",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: instanceId === codexInstanceId ? 100 : 10,
+                      windowDurationMins: 300,
+                    },
+                  ],
+                },
+              })) as unknown as ReadonlyArray<ServerProvider>,
+          ),
+        };
+      }).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
+    ),
+  });
+
+const createThreadOnRoomySeat = (threadId: ThreadId, projectId: ProjectId) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Limit routing",
+      modelSelection: { instanceId: roomyInstanceId, model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${threadId}:first`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:first`),
+      text: "First",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+  });
+
+it.effect(
+  "a send with no model starts on the configured model, never on a seat that refused the thread",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:refused-pick");
+    const threadId = ThreadId.make("thread:thread-management:refused-pick");
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* createThreadOnRoomySeat(threadId, projectId);
+      const [refused] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("refused-pick:error"),
+            type: "turn-item.updated",
+            threadId,
+            runId: refused!.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("refused-pick:error"),
+              threadId,
+              runId: refused!.id,
+              nodeId: refused!.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Seat unavailable",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error",
+              failure: {
+                class: "seat_unavailable",
+                code: null,
+                message: "Claude Code can't use your Claude subscription.",
+                resetAt: null,
+                retryable: false,
+              },
+            },
+          },
+          {
+            id: EventId.make("refused-pick:failed"),
+            type: "run.updated",
+            threadId,
+            runId: refused!.id,
+            occurredAt: now,
+            payload: { ...refused!, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* threads.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("refused-pick:configure"),
+        threadId,
+        modelSelection: configuredSelection,
+      });
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("refused-pick:cli-send"),
+        threadId,
+        messageId: MessageId.make("refused-pick:cli-send"),
+        text: "From t3 thread send",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      expect(projection.runs.at(-1)?.modelSelection).toEqual(configuredSelection);
+      expect(projection.thread.modelSelection).toEqual(configuredSelection);
+    }).pipe(Effect.provide(makeLimitRoutingLayer()));
+  },
+);
+
+it.effect(
+  "a send queued behind a run starts on the model the thread was configured to meanwhile",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:queued-pick");
+    const threadId = ThreadId.make("thread:thread-management:queued-pick");
+    const layer = makeLimitRoutingLayer();
+
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const configured = configuredSelection;
+      yield* createThreadOnRoomySeat(threadId, projectId);
+      yield* threads.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("queued-pick:configure"),
+        threadId,
+        modelSelection: configured,
+      });
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queued-pick:agent-send"),
+        threadId,
+        messageId: MessageId.make("queued-pick:agent-send"),
+        text: "From another session",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const [first, queued] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      expect(queued?.status).toBe("queued");
+      expect(queued?.fullModelPick).toBeUndefined();
+
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("queued-pick:first-complete"),
+            type: "run.updated",
+            threadId,
+            runId: first!.id,
+            occurredAt: now,
+            payload: { ...first!, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make("queued-pick:start"),
+        threadId,
+      });
+      const started = yield* orchestrator.getThreadProjection(threadId);
+      expect(started.runs.find((run) => run.id === queued!.id)?.modelSelection).toEqual(configured);
+      expect(started.thread.modelSelection).toEqual(configured);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+const pinnedPickInstanceId = ProviderInstanceId.make("claude_pinned");
+const pinnedPickDriver = ProviderDriverKind.make("claudeAgent");
+const pinnedPick = { instanceId: pinnedPickInstanceId, model: "claude-sonnet-medium" };
+const routedPick = { instanceId: codexInstanceId, model: "gpt-sol" };
+
+const makePinnedPickLayer = (pinnedUsedPercent: number) =>
+  makeLayer({
+    settings: {
+      continueLimitedThreadsDownModelChain: true,
+      providerInstances: {
+        [codexInstanceId]: { driver: "codex", enabled: true },
+        [pinnedPickInstanceId]: { driver: pinnedPickDriver, enabled: true },
+      },
+    },
+    adapters: [
+      makeStubAdapter(codexInstanceId),
+      { ...makeStubAdapter(pinnedPickInstanceId), driver: pinnedPickDriver },
+    ],
+    registry: Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.gen(function* () {
+        const registry = yield* ProviderRegistry.ProviderRegistry;
+        return {
+          ...registry,
+          getProviders: Effect.map(
+            DateTime.now,
+            (now) =>
+              [
+                {
+                  instanceId: pinnedPickInstanceId,
+                  driver: pinnedPickDriver,
+                  used: pinnedUsedPercent,
+                },
+                { instanceId: codexInstanceId, driver, used: 10 },
+              ].map(({ instanceId, driver: seatDriver, used }) => ({
+                instanceId,
+                driver: seatDriver,
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                models: [],
+                usageLimits: {
+                  checkedAt: DateTime.formatIso(now),
+                  windows: [
+                    {
+                      id: "session",
+                      kind: "session",
+                      label: "Session",
+                      usedPercent: used,
+                      windowDurationMins: 300,
+                    },
+                  ],
+                },
+              })) as unknown as ReadonlyArray<ServerProvider>,
+          ),
+        };
+      }).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
+    ),
+  });
+
+const seedRoutedPinThread = (threadId: ThreadId, projectId: ProjectId) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Pinned pick",
+      modelSelection: routedPick,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${threadId}:routed`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:routed`),
+      text: "routed",
+      attachments: [],
+      modelSelection: routedPick,
+      fullModelPick: pinnedPick,
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+  });
+
+const dispatchPinnedPick = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${threadId}:pin`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:pin`),
+      text: "audit",
+      attachments: [],
+      modelSelection: pinnedPick,
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+  });
+
+it.effect(
+  "a re-asserted cross-brand pin holds on its full seat instead of the fallback brand",
+  () => {
+    const projectId = ProjectId.make("project:thread-management:pinned-hold");
+    const threadId = ThreadId.make("thread:thread-management:pinned-hold");
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* seedRoutedPinThread(threadId, projectId);
+      yield* dispatchPinnedPick(threadId);
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const held = projection.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:pin`),
+      );
+      expect(held?.status).toBe("queued");
+      expect(held?.modelSelection).toEqual(pinnedPick);
+      expect(held?.providerInstanceId).toBe(pinnedPickInstanceId);
+      expect(held?.fullModelPick).toBeUndefined();
+      const notice =
+        projection.messages.some((message) =>
+          JSON.stringify(message).includes("pinned model claude-sonnet-medium"),
+        ) || projection.turnItems.some((item) => JSON.stringify(item).includes("pinned model"));
+      expect(notice).toBe(true);
+    }).pipe(Effect.provide(makePinnedPickLayer(100)));
+  },
+);
+
+it.effect("a re-asserted cross-brand pin restores on its exact seat when it has room", () => {
+  const projectId = ProjectId.make("project:thread-management:pinned-restore");
+  const threadId = ThreadId.make("thread:thread-management:pinned-restore");
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* seedRoutedPinThread(threadId, projectId);
+    yield* dispatchPinnedPick(threadId);
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const restored = projection.runs.find(
+      (run) => run.userMessageId === MessageId.make(`${threadId}:pin`),
+    );
+    expect(restored?.providerInstanceId).toBe(pinnedPickInstanceId);
+    expect(restored?.modelSelection).toEqual(pinnedPick);
+    expect(restored?.fullModelPick).toBeUndefined();
+  }).pipe(Effect.provide(makePinnedPickLayer(10)));
 });

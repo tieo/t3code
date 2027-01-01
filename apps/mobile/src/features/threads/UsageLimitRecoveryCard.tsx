@@ -5,6 +5,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
+  limitRecoveryTone,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -51,14 +52,20 @@ export function UsageLimitRecoveryCard({
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
+  // A continuation the server planned resumes the run on the seat that frees first.
+  const continuesAt =
+    runId !== undefined && thread.limitContinuation?.runId === runId
+      ? thread.limitContinuation.at
+      : null;
   const displayAt =
-    canSchedule &&
+    continuesAt ??
+    (canSchedule &&
     scheduled &&
     resetAt &&
     thread.snoozedUntil &&
     Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
       ? thread.snoozedUntil
-      : resetAt;
+      : resetAt);
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
@@ -73,10 +80,11 @@ export function UsageLimitRecoveryCard({
     !runId
   )
     return null;
-  const resumes = canSchedule && scheduled;
+  const resumes = (canSchedule && scheduled) || continuesAt !== null;
   const resumesUpcoming = resumes && !displayPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
+  const quiet = limitRecoveryTone(resumesUpcoming) === "quiet";
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
     ? new Date(shownAt).toLocaleString(undefined, {
@@ -160,7 +168,7 @@ export function UsageLimitRecoveryCard({
   return (
     <View
       accessibilityRole={chatGptLimit ? "alert" : undefined}
-      className="mx-3 mb-2 flex-row gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3"
+      className={`mx-3 mb-2 flex-row gap-2 rounded-xl border bg-screen p-3 ${quiet ? "border-border" : "border-warning-foreground/25"}`}
     >
       {chatGptLimit ? (
         <View className="pt-0.5">
@@ -175,7 +183,9 @@ export function UsageLimitRecoveryCard({
         ) : null}
         <Text
           className={
-            chatGptLimit ? "text-sm text-foreground-muted" : "text-sm text-warning-foreground"
+            chatGptLimit || quiet
+              ? "text-sm text-foreground-muted"
+              : "text-sm text-warning-foreground"
           }
         >
           {workspaceLimit
@@ -188,7 +198,9 @@ export function UsageLimitRecoveryCard({
                 ? gt`Usage limit reached. Waiting to retry.`
                 : resetDate !== null
                   ? resumesUpcoming
-                    ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
+                    ? continuesAt !== null
+                      ? gt`Every seat is out of usage. Resumes ${{ date: resetDate }}.`
+                      : gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
                     : resetPassed
                       ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
                       : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
@@ -210,17 +222,20 @@ export function UsageLimitRecoveryCard({
             ) : null}
             {canSchedule ? (
               <>
-                <RecoveryAction
-                  label={
-                    scheduled
-                      ? gt`Cancel auto-resume`
-                      : resetPassed
-                        ? gt`Resume now`
-                        : gt`Resume at reset`
-                  }
-                  disabled={pending}
-                  onPress={() => void toggle("resume")}
-                />
+                {/* A thread the server continues by itself needs no resume of its own. */}
+                {continuesAt === null ? (
+                  <RecoveryAction
+                    label={
+                      scheduled
+                        ? gt`Cancel auto-resume`
+                        : resetPassed
+                          ? gt`Resume now`
+                          : gt`Resume at reset`
+                    }
+                    disabled={pending}
+                    onPress={() => void toggle("resume")}
+                  />
+                ) : null}
                 <RecoveryAction
                   label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
                   disabled={pending || (!snoozed && resetPassed)}

@@ -27,6 +27,7 @@ import {
 } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { isEffectInterruptError } from "@t3tools/client-runtime/errors";
 
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
 function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
@@ -58,7 +59,9 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
       toastManager.add({
         type: "error",
         title: gt`Could not save usage access`,
-        ...(failure.cause instanceof Error ? { description: failure.cause.message } : {}),
+        ...(failure.cause instanceof Error && !isEffectInterruptError(failure.cause)
+          ? { description: failure.cause.message }
+          : {}),
       });
       return;
     }

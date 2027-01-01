@@ -1,4 +1,7 @@
-import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import {
+  pendingTurnQuestion,
+  type ProjectThreadAwarenessV2Input,
+} from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
   GuestShareId,
@@ -78,8 +81,9 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2QueueHoldReason,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
@@ -132,7 +136,11 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import {
+  parseThreadSegmentFromAttachmentId,
+  threadHtmlRenderAttachmentIds,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -188,6 +196,10 @@ import {
 } from "./threadHistoryPaging.ts";
 import { resumingMessageCondition } from "./resumingMessage.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import { usageLimitRefusedContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import type { ThreadJobHold } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { makeSnapshotWindowCache, snapshotWindowCacheKey } from "./ThreadSnapshotWindowCache.ts";
+import { MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -266,11 +278,86 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "latestRunCompletedAt"
   | "updatedAt"
   | "limitRecovery"
+  | "limitContinuation"
   | "snoozedUntil"
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
+  /** The thread's seat is no longer the one its failed run used: the user picked another. */
+  readonly seatChanged?: boolean;
+  /** A delegated child, whose parent waits on it. */
+  readonly delegate?: boolean;
 };
+
+/** What a seat move reads beside the readings: where the run failed and where else the thread is limited. */
+/** Command ids of the usage-limit worker's switches, so a later sweep knows a move was its own. */
+export const SEAT_MOVE_COMMAND_PREFIX = "seat-move:";
+export const LIMIT_CHAIN_COMMAND_PREFIX = "limit-chain:";
+
+/**
+ * How long a usage-limit failure that reports no reset time counts: it can send its thread to
+ * another seat and keeps that seat off the thread's later picks, but a failure this old says
+ * nothing about the seat now.
+ */
+export const UNKNOWN_RESET_HOLD_MS = 30 * 60_000;
+
+/** Command id prefix of the continue that follows a seat failure's move, so a later sweep knows it was its own. */
+export const SEAT_FAILURE_COMMAND_PREFIX = "seat-failure:";
+
+/**
+ * How long a seat-unavailable failure keeps its seat off the thread's later picks. An older
+ * failure says nothing about the seat now; the thread itself stays a candidate until it continues.
+ */
+export const SEAT_FAILURE_WINDOW_MS = 6 * 60 * 60_000;
+
+export interface ProjectionSeatMoveContext {
+  readonly failedInstanceId: ProviderInstanceId;
+  /** Instances a seat-unavailable failure of this thread named within {@link SEAT_FAILURE_WINDOW_MS}. */
+  readonly deadInstances?: ReadonlyArray<ProviderInstanceId>;
+  /** Every instance the thread has run on, to name the group of a seat that no longer exists. */
+  readonly threadInstances?: ReadonlyArray<ProviderInstanceId>;
+  /** The model the failed run used, when its run records one. */
+  readonly failedModel?: string;
+  readonly currentModelSelection: OrchestrationV2ThreadShell["modelSelection"];
+  /** Instances a usage-limit failure of this thread reported limited until a reset still ahead. */
+  readonly limitedInstances: ReadonlyArray<{
+    readonly instanceId: ProviderInstanceId;
+    readonly resetAt: string;
+    readonly model?: string;
+    readonly failedAt?: string;
+  }>;
+  /** The thread's latest model or seat change was a usage-limit move of the server, not a pick. */
+  readonly movedByServer?: boolean;
+  readonly projectId?: ProjectId;
+  /** The mode the thread runs in; a seat that lacks it would clamp the thread to approval-required. */
+  readonly runtimeMode?: OrchestrationV2ThreadShell["runtimeMode"];
+}
+
+/**
+ * Drivers whose instances are different agents, so a session id names a session only within
+ * its instance. Every other driver's instances are accounts or homes of one agent.
+ */
+const INSTANCE_SCOPED_SESSION_DRIVERS: ReadonlyArray<string> = ["acpRegistry"];
+export const isSessionScopedToInstance = (driver: ProviderDriverKind) =>
+  INSTANCE_SCOPED_SESSION_DRIVERS.includes(driver);
+
+/** A live thread that holds a native session, read to keep one thread per session. */
+export interface ProjectionNativeSessionThread {
+  readonly threadId: ThreadId;
+  readonly driver: ProviderDriverKind;
+  /** The instance that scopes the session, only for drivers scoped to their instance. */
+  readonly scopeInstanceId: ProviderInstanceId | null;
+  readonly sessionId: string;
+  readonly title: string;
+  /** The instance the thread runs on now. */
+  readonly providerInstanceId: ProviderInstanceId;
+  /** Its history came from the native session, not from a thread T3 started. */
+  readonly imported: boolean;
+  readonly archived: boolean;
+  readonly runCount: number;
+  readonly lastRunAt: string | null;
+  readonly createdAt: string;
+}
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
 
@@ -297,10 +384,15 @@ export type ProjectionSettlementCandidate = Pick<
   | "autoSettleDisabledAt"
   | "snoozedUntil"
   | "snoozedAt"
+  | "snoozeReason"
+  | "snoozeWakesOnRequest"
   | "latestRunId"
   | "latestRunRequestedAt"
   | "latestRunStartedAt"
   | "latestRunCompletedAt"
+  | "attention"
+  | "unansweredMessageIds"
+  | "unansweredMessagePreviews"
   | "latestRunQuiet"
   | "latestUserMessageAt"
   | "status"
@@ -309,48 +401,84 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
+  | "usageLimitResetAt"
+  | "lastErrorClass"
+  | "limitRecovery"
+  | "historyOrigin"
+  | "delegatedFrom"
 > &
-  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "settleOnMerge"> & {
+  Pick<
+    OrchestrationV2AppThread,
+    "lastSnoozeWakeAt" | "attentionDeclaration" | "attentionFeedback" | "settleOnMerge"
+  > & {
+    readonly lastVisitedAt?: OrchestrationV2AppThread["lastVisitedAt"] | undefined;
+    readonly opens?: OrchestrationV2AppThread["opens"] | undefined;
+    readonly hasActionableProposedPlan?: boolean;
+    readonly humanPrompt?: boolean;
+    /**
+     * Whether a human participated: the thread was created by a user, a user-authored message
+     * exists, or a user_input request was resolved. Missing or unknown creator counts as human,
+     * so an actual human is never classified agent-only. Agent MCP prompts do not count.
+     */
+    readonly hasHumanParticipation?: boolean;
+    readonly hasReviewOutput?: boolean;
+    readonly hasQueuedRun?: boolean;
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
     readonly hasUnseenPermissionDenial?: boolean;
+    /** The latest run sits held in the queue (failure retry, restart, usage limit, or stop). */
+    readonly latestRunQueueHeld?: boolean;
+    readonly latestRunQueueHoldReason?: OrchestrationV2QueueHoldReason;
+    readonly latestRunQueueRetryAt?: DateTime.Utc | null;
+    /** Tail of the latest run's final assistant text; only the actionable-next-step scan reads it. */
+    readonly latestAssistantTextTail?: string;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
   value == null ? null : DateTime.toEpochMillis(value);
 
-/** Match client effectiveSnoozed so agents and sidebar agree. */
+/**
+ * The client's effectiveSnoozed rule, so agents and the sidebar agree. `childAsks`: a subagent or
+ * side chat under the thread asks (pendingSubagentRequestsByThread). The snooze stays stored, so
+ * the thread hides again once the request is answered.
+ */
 export function isSnoozed(
   thread: Pick<
     ProjectionSettlementCandidate,
+    | "attention"
+    | "latestRunId"
+    | "latestRunCompletedAt"
+    | "settledOverride"
+    | "status"
     | "snoozedUntil"
     | "snoozedAt"
-    | "latestRunCompletedAt"
-    | "status"
+    | "snoozeWakesOnRequest"
     | "pendingRuntimeRequest"
     | "pendingGuestMessageCount"
   >,
   nowMs: number,
+  childAsks = false,
 ): boolean {
   const snoozedUntilMs = epochMillis(thread.snoozedUntil);
   if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
-  // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  if (thread.snoozeWakesOnRequest === false) return true;
+  if (childAsks || (thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = epochMillis(thread.snoozedAt);
+  const question = pendingTurnQuestion(thread);
   if (
+    question &&
+    (snoozedAtMs === null ||
+      question.createdAt === null ||
+      DateTime.toEpochMillis(question.createdAt) > snoozedAtMs)
+  )
+    return false;
+  return !(
     thread.pendingRuntimeRequest !== null &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
-  ) {
-    return false;
-  }
-  const completedAtMs = epochMillis(thread.latestRunCompletedAt);
-  const wokeOnError =
-    thread.status === "failed" &&
-    (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
-  return !wokeOnError;
+  );
 }
 
 const ProjectionCheckpointContext = Schema.Struct({
@@ -653,6 +781,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "restartContinuationsOnly",
   "forkSource",
   "delegatedDeliveriesOnly",
+  "delegatedTaskRunsOnly",
   "mailboxDelivery",
   "turnItemRunId",
   "turnItemRunIds",
@@ -681,6 +810,7 @@ export interface ProjectionRecordFilter {
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
   readonly delegatedTaskMessagesOnly?: true;
   readonly delegatedDeliveriesOnly?: true;
+  readonly delegatedTaskRunsOnly?: true;
   readonly mailboxDelivery?: { readonly messageId: MessageId; readonly parentRunId: RunId };
   readonly fullHandoffOmittingItemId?: TurnItemId;
   readonly turnItemId?: TurnItemId;
@@ -814,6 +944,12 @@ export interface ProjectionTimelinePageOptions {
   readonly afterPosition?: number;
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
+  /**
+   * Only this run's own items, the newest `limit` of them; the position bounds do not apply.
+   * Positions follow item ordinals, which a long turn can carry past the next run's, so a read
+   * back from the end cannot tell where a run starts.
+   */
+  readonly runId?: RunId;
   readonly attachmentId?: string;
   readonly view?: "messages" | "activity";
   readonly limit: number;
@@ -873,6 +1009,7 @@ export type ActiveThreadListEntry = Pick<
   | "settledOverride"
   | "settledAt"
   | "snoozedUntil"
+  | "snoozeReason"
   | "updatedAt"
 > & {
   /** The shell's status when no live work can change it. Absent when only the shell can tell. */
@@ -960,9 +1097,18 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
     ProjectionStoreV2Error
   >;
+  readonly shouldBatchDelegatedCompletion: (
+    threadId: ThreadId,
+    runId: RunId,
+    taskId: NodeId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** The thread's T3 jobs that still run, or whose wake is owed or was given up. */
+  readonly getThreadJobHolds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadJobHold>, ProjectionStoreV2Error>;
   readonly getNextTurnItemOrdinal: (
     threadId: ThreadId,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
@@ -1045,6 +1191,17 @@ export interface ProjectionStoreV2Shape {
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
+  /**
+   * Live threads that hold a native session, across every instance of its driver (or within its
+   * instance, for drivers scoped to theirs). With a session, only its threads; without, only the
+   * sessions more than one live thread holds.
+   */
+  readonly listNativeSessionThreads: (session?: {
+    readonly driver: ProviderDriverKind;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly sessionId: string;
+    readonly nativeId: string;
+  }) => Effect.Effect<ReadonlyArray<ProjectionNativeSessionThread>, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -1103,6 +1260,10 @@ export interface ProjectionStoreV2Shape {
   readonly findThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
+  /**
+   * Usage-limited threads, and with them threads whose latest run failed on the seat, not the
+   * request (`lastErrorClass: "seat_unavailable"`), however long ago.
+   */
   readonly getLimitRecoveryCandidates: (options: {
     readonly threadId?: ThreadId;
     readonly includePendingResumes?: boolean;
@@ -1110,11 +1271,34 @@ export interface ProjectionStoreV2Shape {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
+    /** Also every failure whose reset is still ahead, armed or not, so a seat move or the fallback model can take it. */
+    readonly move?: boolean;
+    readonly includeSeatFailures?: boolean;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
+  readonly getSeatMoveContext: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly now: DateTime.Utc;
+  }) => Effect.Effect<ProjectionSeatMoveContext | null, ProjectionStoreV2Error>;
+  /** Seats and models the thread cannot use yet: a usage limit with a reset ahead, or a seat that refused it lately. */
+  readonly getThreadUsageLimits: (input: {
+    readonly threadId: ThreadId;
+    readonly now: DateTime.Utc;
+  }) => Effect.Effect<ProjectionSeatMoveContext["limitedInstances"], ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
+  /**
+   * Threads whose latest executed run failed worktree preparation before starting, have no
+   * worktree bound, and hold queued messages behind that failure.
+   */
+  readonly getWorkspacePreparationRetryCandidates: (options: {
+    readonly limit: number;
+  }) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
@@ -1166,6 +1350,11 @@ export interface ProjectionStoreV2Shape {
       readonly omittedCompletedRuns: boolean;
       readonly hasConversation: boolean;
       readonly routableSubagents: ReadonlyArray<ProjectionRoutableSubagent>;
+      /** The run whose message a usage limit refused, and whether it did work before that. */
+      readonly usageLimitRefused?: {
+        readonly run: OrchestrationV2Run;
+        readonly didWork: boolean;
+      };
     },
     ProjectionStoreV2Error
   >;
@@ -1296,6 +1485,14 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     target: ProjectionProviderControlTarget,
   ) => Effect.Effect<ProjectionProviderControlContext, ProjectionStoreV2Error>;
+  readonly getRunningRunIds: () => Effect.Effect<ReadonlyArray<RunId>, ProjectionStoreV2Error>;
+  readonly listRunningRunRefs: (input: {
+    readonly startedBeforeIso: string;
+    readonly limit?: number;
+  }) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getRunningTurnContext: (
     threadId: ThreadId,
   ) => Effect.Effect<
@@ -1386,6 +1583,10 @@ export interface ProjectionStoreV2Shape {
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
+  readonly getLastPromptRun: (
+    threadId: ThreadId,
+    providerThreadId: ProviderThreadId,
+  ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
   readonly getRecoveryThreadIds: (
     kind: ProjectionRecoveryKind,
     projects?: {
@@ -1651,6 +1852,40 @@ export function emptyProjection<
   };
 }
 
+const isSnoozeBlockingRun = (
+  run: Pick<OrchestrationV2Run, "status" | "queueHoldReason">,
+): boolean =>
+  run.status === "preparing" ||
+  run.status === "starting" ||
+  run.status === "running" ||
+  (run.status === "queued" && run.queueHoldReason !== "backup");
+
+const clearThreadSnooze = (
+  thread: OrchestrationV2AppThread,
+  wakeAt: DateTime.Utc,
+): OrchestrationV2AppThread => {
+  const { snoozeWakesOnRequest: _clearedWake, ...rest } = thread;
+  return {
+    ...rest,
+    snoozedUntil: null,
+    snoozedAt: null,
+    snoozeReason: null,
+    lastSnoozeWakeAt: thread.snoozedUntil != null ? wakeAt : thread.lastSnoozeWakeAt,
+  };
+};
+
+const normalizeDepartedThread = (
+  thread: OrchestrationV2AppThread,
+  occurredAt: DateTime.Utc,
+): OrchestrationV2AppThread => ({
+  ...clearThreadSnooze(thread, occurredAt),
+  settledOverride: "settled",
+  settledAt: thread.settledAt ?? occurredAt,
+  archivedAt: thread.archivedAt ?? occurredAt,
+  pinnedAt: null,
+  pinOrderKey: null,
+});
+
 export function applyToProjection(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,
@@ -1685,7 +1920,6 @@ export function applyToProjection(
     case "thread.pinned":
     case "thread.unpinned":
     case "thread.pin-reordered":
-    case "thread.metadata-updated":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
     case "thread.model-selection-updated":
@@ -1717,18 +1951,32 @@ export function applyToProjection(
         ...projection,
         thread: applyOrchestrationV2ThreadVisit(projection.thread, event.payload),
       };
+    case "thread.metadata-updated": {
+      // Inv-3: A departed handoff source stub must never stay snoozed, pinned, unsettled, or active.
+      const departed = event.payload.handoff?.state === "departed";
+      return {
+        ...base,
+        thread: departed ? normalizeDepartedThread(event.payload, event.occurredAt) : event.payload,
+      };
+    }
     case "run.created":
-    case "run.updated":
+    case "run.updated": {
+      const previousRun = base.runs.find((run) => run.id === event.payload.id);
+      // Inv-1: Any preparing, starting, running, or non-backup queued run atomically clears snooze.
+      // The thread's first run is exempt: a thread created snoozed with its group keeps
+      // that snooze through the initial message that created it.
+      const clearsSnooze =
+        isSnoozeBlockingRun(event.payload) &&
+        base.runs.some((run) => run.id !== event.payload.id) &&
+        (base.thread.snoozedUntil != null ||
+          base.thread.snoozedAt != null ||
+          base.thread.snoozeWakesOnRequest !== undefined);
       return withLocalVisibleTurnItems({
         ...base,
-        runs: upsertById(
-          base.runs,
-          preserveRunRecordedFields(
-            base.runs.find((run) => run.id === event.payload.id),
-            event.payload,
-          ),
-        ),
+        thread: clearsSnooze ? clearThreadSnooze(base.thread, event.occurredAt) : base.thread,
+        runs: upsertById(base.runs, preserveRunRecordedFields(previousRun, event.payload)),
       });
+    }
     case "run.background-work-cancelled":
       return {
         ...base,
@@ -1828,6 +2076,15 @@ export function applyToProjection(
         ...base,
         turnItems: upsertById(base.turnItems, event.payload),
       });
+    case "transcript.edited": {
+      const goneItems = new Set<string>(event.payload.deletedTurnItemIds);
+      const goneMessages = new Set<string>(event.payload.deletedMessageIds);
+      return withLocalVisibleTurnItems({
+        ...base,
+        messages: base.messages.filter((message) => !goneMessages.has(message.id)),
+        turnItems: base.turnItems.filter((item) => !goneItems.has(item.id)),
+      });
+    }
     case "plan.updated":
       return {
         ...base,
@@ -1893,6 +2150,8 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "archivedAt"
     | "snoozedUntil"
     | "snoozedAt"
+    | "snoozeReason"
+    | "snoozeWakesOnRequest"
     | "pendingGuestMessageCount"
     | "activeRunId"
     | "latestRunId"
@@ -1913,6 +2172,8 @@ type ShellThreadRow = {
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
+  readonly carries_attention_after_failure: number;
+  readonly unanswered_json: string;
   readonly latest_run_quiet_tools_json: string | null;
   readonly latest_run_permission_denied: number;
   readonly active_run_id: string | null;
@@ -1932,6 +2193,7 @@ type ShellThreadRow = {
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
+  readonly pending_request_item_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
@@ -1966,11 +2228,25 @@ type SettlementThreadRow = Pick<
   | "latest_run_requested_at"
   | "latest_run_started_at"
   | "latest_run_completed_at"
+  | "unanswered_json"
   | "latest_run_quiet_tools_json"
   | "latest_user_message_at"
+  | "has_actionable_proposed_plan"
 > & {
   readonly unseen_permission_denial: number | null;
   readonly latest_resuming_message_at: string | null;
+  readonly latest_run_queue_held: number | null;
+  readonly latest_run_queue_hold_reason: string | null;
+  readonly latest_run_queue_retry_at: string | null;
+  readonly pending_request_id: string | null;
+  readonly pending_request_kind: string | null;
+  readonly pending_request_created_at: string | null;
+  readonly pending_request_blocking: number | null;
+  readonly latest_assistant_text_tail: string | null;
+  readonly has_human_participation: number;
+  readonly has_review_output: number;
+  readonly human_prompt: number;
+  readonly has_queued_run: number;
 };
 
 type ShellItemCountRow = {
@@ -2018,7 +2294,7 @@ const encodeRowIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Sch
 const ORDINAL_FINE_BUCKET_SIZE = 1024;
 const ORDINAL_FINE_BUCKETS_PER_COARSE = 65_536;
 
-// Must match orchestration_v2_projection_provider_turns_usage_idx (165_ProviderTurnUsageIndex.ts).
+// Must match orchestration_v2_projection_provider_turns_usage_idx (175_ProviderTurnUsageIndex.ts).
 // An index rejects julianday('now'), so that value sorts as NULL.
 const PROVIDER_TURN_USAGE_UPDATED_AT = `(CASE
   WHEN lower(json_extract(payload_json, '$.tokenUsage.updatedAt')) = 'now' THEN NULL
@@ -2133,10 +2409,18 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   delegatedFrom: fields.delegatedFrom,
   guestShare: fields.guestShare,
   pinnedAt: fields.pinnedAt,
+  attention: fields.attention,
+  attentionDeclaration: fields.attentionDeclaration,
+  attentionFeedback: fields.attentionFeedback,
   autoSettleDisabledAt: fields.autoSettleDisabledAt,
   snoozedUntil: fields.snoozedUntil,
   snoozedAt: fields.snoozedAt,
+  snoozeReason: fields.snoozeReason,
+  historyOrigin: fields.historyOrigin,
+  snoozeWakesOnRequest: fields.snoozeWakesOnRequest,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
+  lastVisitedAt: fields.lastVisitedAt,
+  opens: fields.opens,
   settleOnMerge: fields.settleOnMerge,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
@@ -2537,15 +2821,70 @@ function buildVisibleTurnItems(input: {
   );
 }
 
+// Lists show one line of what a waiting thread asks; the request's own card shows all of it.
+const PENDING_PROMPT_MAX_LENGTH = 200;
+
+function pendingRequestPrompt(text: string | null | undefined): string | undefined {
+  const line = text
+    ?.split("\n")
+    .map((part) => part.trim())
+    .find((part) => part.length > 0);
+  if (line === undefined) return undefined;
+  return line.length > PENDING_PROMPT_MAX_LENGTH
+    ? `${line.slice(0, PENDING_PROMPT_MAX_LENGTH - 1).trimEnd()}…`
+    : line;
+}
+
+function turnItemRequestPrompt(item: OrchestrationV2TurnItem): string | undefined {
+  if (item.type === "user_input_request") return pendingRequestPrompt(item.questions[0]?.question);
+  if (item.type === "approval_request") return pendingRequestPrompt(item.prompt ?? item.reason);
+  return undefined;
+}
+
+function inlineAnswerOf(
+  request: OrchestrationV2ThreadProjection["runtimeRequests"][number],
+  item: OrchestrationV2TurnItem | null,
+): OrchestrationV2PendingRuntimeRequestSummary["inlineAnswer"] {
+  const live = request.responseCapability.type === "live";
+  if (item?.type === "approval_request") {
+    return {
+      kind: "approval",
+      live,
+      ...(item.options === undefined ? {} : { options: item.options }),
+    };
+  }
+  if (item?.type !== "user_input_request" || item.responseMode === "message") return undefined;
+  const question = item.questions.length === 1 ? item.questions[0]! : undefined;
+  if (question === undefined || question.multiSelect === true || question.options.length === 0) {
+    return undefined;
+  }
+  return {
+    kind: "pick",
+    live,
+    questionId: question.id,
+    options: question.options.map((option) => ({
+      label: option.label,
+      description: option.description,
+      ...(option.value === undefined ? {} : { value: option.value }),
+    })),
+  };
+}
+
+/** The request a thread waits on, with the card that names it when there is one. */
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
+  item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
   if (request === null) return null;
+  const line = item === null ? undefined : turnItemRequestPrompt(item);
+  const inlineAnswer = inlineAnswerOf(request, item);
   return {
     id: request.id,
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message",
+    ...(line === undefined ? {} : { prompt: line }),
+    ...(inlineAnswer === undefined ? {} : { inlineAnswer }),
   };
 }
 
@@ -2592,6 +2931,66 @@ const runlessWorkActivityStatus = (
 ): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
   status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
 
+function carriesAttentionAfterFailure(
+  projection: OrchestrationV2ThreadProjection,
+  latestRun: OrchestrationV2Run | null,
+): boolean {
+  const attention = projection.thread.attention;
+  if (
+    latestRun?.status !== "failed" ||
+    (attention?.kind !== "input" && attention?.kind !== "result")
+  ) {
+    return false;
+  }
+  const prompt = (messageId: MessageId | null | undefined) =>
+    projection.messages.find((message) => message.id === messageId && message.role === "user");
+  const author = prompt(latestRun.userMessageId)?.createdBy;
+  if (author !== "agent" && author !== "system") return false;
+  const source = projection.runs.find(
+    (run) => run.id === (attention.sourceRunId ?? attention.runId),
+  );
+  return prompt(source?.userMessageId)?.createdBy === "user";
+}
+
+// Terminal events reach subscribers before the settlement worker writes its decision.
+// An acknowledgement must not briefly announce Done during that interval.
+function shellAttention(
+  thread: OrchestrationV2AppThread,
+  runId: RunId | null,
+  status: string | undefined,
+  carriesAttentionAfterFailure: boolean,
+): OrchestrationV2ThreadShell["attention"] {
+  const attention = thread.attention;
+  if (
+    runId !== null &&
+    status === "failed" &&
+    carriesAttentionAfterFailure &&
+    attention !== undefined &&
+    attention.runId !== runId &&
+    (attention.kind === "input" || attention.kind === "result") &&
+    attention.sourceCompletedAtMs !== undefined &&
+    attention.summary?.trim()
+  ) {
+    return { ...attention, runId };
+  }
+  const declaration = thread.attentionDeclaration;
+  if (
+    !runId ||
+    status !== "completed" ||
+    thread.attention?.runId === runId ||
+    declaration?.runId !== runId ||
+    declaration.vote === "result"
+  )
+    return thread.attention;
+  const inputWithSummary = declaration.vote === "input" && declaration.summary?.trim();
+  return {
+    runId,
+    sourceRunId: runId,
+    kind: inputWithSummary ? "input" : "unclassified",
+    ...(inputWithSummary ? { summary: inputWithSummary } : {}),
+  };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2625,14 +3024,27 @@ export function threadShellFromProjection(
         null)
       : null;
   const runlessWorkStatus = runlessWorkActivityStatus(runlessWork?.status ?? null);
-  let pendingRuntimeRequest = pendingRuntimeRequestSummary(
+  const pendingRequest =
     projection.runtimeRequests
       .filter((request) => request.status === "pending")
+      // Same order as the SQL shell's pending request, its id last, so both name one request.
       .toSorted(
         (left, right) =>
           Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
-          DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
-      )[0] ?? null,
+          DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt) ||
+          (right.id < left.id ? -1 : right.id > left.id ? 1 : 0),
+      )[0] ?? null;
+  const pendingRequestItem =
+    pendingRequest === null
+      ? undefined
+      : projection.turnItems.find(
+          (item) =>
+            (item.type === "user_input_request" || item.type === "approval_request") &&
+            item.requestId === pendingRequest.id,
+        );
+  let pendingRuntimeRequest = pendingRuntimeRequestSummary(
+    pendingRequest,
+    pendingRequestItem ?? null,
   );
 
   const userMessages = projection.messages
@@ -2695,6 +3107,10 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
+  const errorSummary = threadErrorSummary(
+    latestRootProviderFailure(latestRun, projection.turnItems),
+    providerSession?.lastError ?? null,
+  );
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2703,6 +3119,7 @@ export function threadShellFromProjection(
     title: projection.thread.title,
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
+    pendingModelSelection: projection.thread.pendingModelSelection ?? null,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     branch: projection.thread.branch,
@@ -2773,10 +3190,7 @@ export function threadShellFromProjection(
           ? null
           : (runlessWork?.startedAt ?? null),
     status: latestRun?.status ?? "idle",
-    ...threadErrorSummary(
-      latestRootProviderFailure(latestRun, projection.turnItems),
-      providerSession?.lastError ?? null,
-    ),
+    ...errorSummary,
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
@@ -2809,8 +3223,18 @@ export function threadShellFromProjection(
     unsettledAt: projection.thread.unsettledAt ?? null,
     snoozedUntil: projection.thread.snoozedUntil ?? null,
     snoozedAt: projection.thread.snoozedAt ?? null,
+    ...(projection.thread.snoozeReason == null
+      ? {}
+      : { snoozeReason: projection.thread.snoozeReason }),
+    ...(projection.thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     pinnedAt: projection.thread.pinnedAt ?? null,
 
+    attention: shellAttention(
+      projection.thread,
+      latestRun?.id ?? null,
+      latestRun?.status,
+      carriesAttentionAfterFailure(projection, latestRun),
+    ),
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
@@ -2824,6 +3248,7 @@ export function threadShellFromProjection(
     titleRegeneration: projection.thread.titleRegeneration ?? null,
     lastTitleRegeneration: projection.thread.lastTitleRegeneration ?? null,
     limitRecovery: projection.thread.limitRecovery ?? null,
+    limitContinuation: projection.thread.limitContinuation ?? null,
     deletedAt: projection.thread.deletedAt,
   };
 }
@@ -2925,6 +3350,36 @@ function isToolReply(item: { readonly toolName: string | null; readonly output?:
   return sentMessageFromToolItem(item) !== undefined || htmlRenderFromToolItem(item) !== undefined;
 }
 
+// Ordering inside json_group_array allocates a temporary B-tree for every thread in the sweep.
+const decodeFailedPrompts = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Tuple([
+        Schema.Int,
+        MessageId,
+        Schema.NullOr(Schema.String),
+        Schema.NullOr(Schema.String),
+      ]),
+    ),
+  ),
+);
+const decodeUnanswered = (json: string) =>
+  decodeFailedPrompts(json).pipe(
+    Effect.map((rows) => {
+      const sorted = rows.toSorted(([a], [b]) => a - b);
+      const unansweredMessageIds = sorted.map(([, id]) => id);
+      const previews: Record<MessageId, string> = {};
+      for (const [, id, text, attachmentName] of sorted) {
+        const preview = text?.trim() || attachmentName?.trim();
+        if (preview) previews[id] = preview;
+      }
+      return {
+        unansweredMessageIds,
+        unansweredMessagePreviews: Object.keys(previews).length > 0 ? previews : undefined,
+      };
+    }),
+  );
+
 const decodeQuietRunTools = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Array(Schema.Struct({ toolName: Schema.NullOr(Schema.String), output: Schema.Unknown })),
@@ -2965,6 +3420,9 @@ type ShellThreadState = {
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
+  readonly carriesAttentionAfterFailure: boolean;
+  readonly unansweredMessageIds?: ReadonlyArray<MessageId> | undefined;
+  readonly unansweredMessagePreviews?: Readonly<Record<MessageId, string>> | undefined;
   readonly latestRunQuiet: boolean;
   readonly latestRunPermissionDenied: boolean;
   readonly activeRunId: RunId | null;
@@ -3020,6 +3478,7 @@ function shellFromState(input: {
     title: input.state.thread.title,
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
+    pendingModelSelection: input.state.thread.pendingModelSelection ?? null,
     runtimeMode: input.state.thread.runtimeMode,
     interactionMode: input.state.thread.interactionMode,
     branch: input.state.thread.branch,
@@ -3063,6 +3522,8 @@ function shellFromState(input: {
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
+    unansweredMessageIds: input.state.unansweredMessageIds,
+    unansweredMessagePreviews: input.state.unansweredMessagePreviews,
     latestRunQuiet: input.state.latestRunQuiet,
     latestRunPermissionDenied: input.state.latestRunPermissionDenied,
     activeRunId: input.state.activeRunId,
@@ -3098,8 +3559,18 @@ function shellFromState(input: {
     unsettledAt: input.state.thread.unsettledAt ?? null,
     snoozedUntil: input.state.thread.snoozedUntil ?? null,
     snoozedAt: input.state.thread.snoozedAt ?? null,
+    ...(input.state.thread.snoozeReason == null
+      ? {}
+      : { snoozeReason: input.state.thread.snoozeReason }),
+    ...(input.state.thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
+    attention: shellAttention(
+      input.state.thread,
+      input.state.latestRunId,
+      input.state.latestRunStatus,
+      input.state.carriesAttentionAfterFailure,
+    ),
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
@@ -3113,6 +3584,7 @@ function shellFromState(input: {
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
     lastTitleRegeneration: input.state.thread.lastTitleRegeneration ?? null,
     limitRecovery: input.state.thread.limitRecovery ?? null,
+    limitContinuation: input.state.thread.limitContinuation ?? null,
     deletedAt: input.state.thread.deletedAt,
   };
 }
@@ -3209,11 +3681,95 @@ const withStepNodes = (
   return rebuilt.length === 0 ? nodes : [...nodes, ...rebuilt];
 };
 
+/** Tests that edit projection rows without events turn the window cache off; it keys on events. */
+export const SnapshotWindowCacheEnabled = Context.Reference<boolean>(
+  "t3/orchestration-v2/ProjectionStore/SnapshotWindowCacheEnabled",
+  { defaultValue: () => true },
+);
+
 export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreServices> = Layer.effect(
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const windowCacheEnabled = yield* SnapshotWindowCacheEnabled;
     const digests = yield* Digest.Digest;
+    // The fork's own index, kept out of the numbered migrations so upstream's numbering never
+    // collides: an import looks up the thread of each transcript's session by its native id.
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_threads_native_id_idx
+      ON orchestration_v2_projection_provider_threads (
+        driver,
+        json_extract(payload_json, '$.nativeThreadRef.nativeId')
+      )
+    `.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not create the native session index", { cause }),
+      ),
+    );
+
+    // Startup repair for Inv-1 and Inv-3: settle/archive ghost departed rows and clear snooze
+    // on any thread that currently holds a running or queued run.
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET
+        archived_at = COALESCE(archived_at, updated_at),
+        payload_json = json_remove(
+          json_set(
+            payload_json,
+            '$.snoozedUntil', NULL,
+            '$.snoozedAt', NULL,
+            '$.snoozeReason', NULL,
+            '$.settledOverride', 'settled',
+            '$.settledAt', COALESCE(json_extract(payload_json, '$.settledAt'), updated_at),
+            '$.archivedAt', COALESCE(archived_at, updated_at),
+            '$.pinnedAt', NULL,
+            '$.pinOrderKey', NULL
+          ),
+          '$.snoozeWakesOnRequest'
+        )
+      WHERE json_valid(payload_json)
+        AND json_extract(payload_json, '$.handoff.state') = 'departed'
+        AND (
+          archived_at IS NULL
+          OR json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+          OR json_extract(payload_json, '$.snoozedAt') IS NOT NULL
+          OR json_extract(payload_json, '$.snoozeWakesOnRequest') IS NOT NULL
+          OR json_extract(payload_json, '$.settledOverride') IS NOT 'settled'
+          OR json_extract(payload_json, '$.pinnedAt') IS NOT NULL
+        )
+    `.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not repair departed ghost threads on startup", { cause }),
+      ),
+    );
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_remove(
+        json_set(
+          payload_json,
+          '$.snoozedUntil', NULL,
+          '$.snoozedAt', NULL,
+          '$.snoozeReason', NULL,
+          '$.lastSnoozeWakeAt', COALESCE(json_extract(payload_json, '$.lastSnoozeWakeAt'), updated_at)
+        ),
+        '$.snoozeWakesOnRequest'
+      )
+      WHERE json_valid(payload_json)
+        AND (
+          json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+          OR json_extract(payload_json, '$.snoozedAt') IS NOT NULL
+          OR json_extract(payload_json, '$.snoozeWakesOnRequest') IS NOT NULL
+        )
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+          WHERE r.thread_id = orchestration_v2_projection_threads.thread_id
+            AND r.status IN ('preparing', 'queued', 'starting', 'running')
+        )
+    `.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not clear stale snooze on active threads on startup", { cause }),
+      ),
+    );
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -3609,7 +4165,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
-              const payloadJson = yield* encodeThreadPayload(event.payload);
+              // Inv-3: Departed source stub is persisted unsnoozed, settled, archived, and unpinned.
+              const threadPayload =
+                event.type === "thread.metadata-updated" &&
+                event.payload.handoff?.state === "departed"
+                  ? normalizeDepartedThread(event.payload, event.occurredAt)
+                  : event.payload;
+              const payloadJson = yield* encodeThreadPayload(threadPayload);
               const payload = parseEncodedPayload(payloadJson);
               const settledAt = nullableStringField(payload, "settledAt");
               if (
@@ -3714,6 +4276,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "run.updated": {
               const payloadJson = yield* encodeRunPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
+              // Inv-1: Any preparing, starting, running, or non-backup queued run atomically clears snooze.
+              if (isSnoozeBlockingRun(event.payload)) {
+                const wakeAt = DateTime.formatIso(event.occurredAt);
+                writes.push(sql`
+              UPDATE orchestration_v2_projection_threads
+              SET payload_json = json_remove(
+                json_set(
+                  payload_json,
+                  '$.snoozedUntil', NULL,
+                  '$.snoozedAt', NULL,
+                  '$.snoozeReason', NULL,
+                  '$.lastSnoozeWakeAt', CASE
+                    WHEN json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+                    THEN ${wakeAt}
+                    ELSE json_extract(payload_json, '$.lastSnoozeWakeAt')
+                  END
+                ),
+                '$.snoozeWakesOnRequest'
+              )
+              WHERE thread_id = ${event.threadId}
+                AND (
+                  json_extract(payload_json, '$.snoozedUntil') IS NOT NULL
+                  OR json_extract(payload_json, '$.snoozedAt') IS NOT NULL
+                  OR json_extract(payload_json, '$.snoozeWakesOnRequest') IS NOT NULL
+                )
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs r
+                  WHERE r.thread_id = ${event.threadId} AND r.run_id <> ${String(event.payload.id)}
+                )
+            `);
+              }
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_runs (
                 run_id,
@@ -4313,6 +4906,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 );
               } else {
                 writes.push(sql`${insert} VALUES (${row}) ${full}`);
+              }
+              break;
+            }
+            case "transcript.edited": {
+              for (const id of event.payload.deletedTurnItemIds) {
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_turn_items
+                  WHERE thread_id = ${event.payload.threadId} AND turn_item_id = ${id}
+                `;
+              }
+              for (const id of event.payload.deletedMessageIds) {
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_messages
+                  WHERE thread_id = ${event.payload.threadId} AND message_id = ${id}
+                `;
               }
               break;
             }
@@ -5120,14 +5728,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE run_id = candidate.run_id AND status = 'superseded'
             ))
             AND EXISTS (
+              -- Unary plus keeps the lookup on the run's own items: with in_window
+              -- materialized, SQLite otherwise picks the (thread_id, type, status) index,
+              -- which reads every matching item of the thread.
               SELECT 1 FROM orchestration_v2_projection_turn_items AS anchor
                 -- The type index scans other runs again for each candidate.
                 INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
               WHERE anchor.thread_id = ${threadId}
                 AND anchor.run_id = candidate.run_id
-                AND anchor.status = 'completed'
+                AND +anchor.status = 'completed'
                 AND anchor.inline_work_output = 0
-                AND anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
+                AND +anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
             )
         `;
         // Only superseded attempts in unfinished runs still need SQL grouping.
@@ -6289,7 +6900,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               filter.includeLatestExecutedRun !== true &&
               !(filter.runStatuses !== undefined && filter.includeLatestRun === true)
                 ? sql`INDEXED BY orchestration_v2_projection_runs_delegated_delivery_idx`
-                : sql``
+                : filter?.delegatedTaskRunsOnly
+                  ? sql`INDEXED BY orchestration_v2_projection_runs_delegated_task_idx`
+                  : sql``
             }
             WHERE ${threadColumn(
               completedRunFloor === undefined &&
@@ -6332,6 +6945,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       FROM orchestration_v2_projection_runs
                       WHERE thread_id = ${threadId} AND run_id = ${filter.throughRunId}
                     )`
+              }
+              ${
+                filter?.delegatedTaskRunsOnly
+                  ? sql`AND json_valid(payload_json)
+                    AND json_extract(payload_json, '$.delegatedTaskId') IS NOT NULL`
+                  : sql``
               }
               ${
                 filter?.delegatedDeliveriesOnly
@@ -7022,6 +7641,60 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE run.thread_id = ${threadId}
                     AND run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     AND message.thread_id = ${threadId}
+                  ${
+                    thread.attention?.sourceRunId !== undefined ||
+                    thread.attention?.runId !== undefined
+                      ? sql`
+                  UNION
+                  SELECT message.payload_json, message.created_at, message.message_id
+                  FROM json_each(${encodeIdList([
+                    ...new Set(
+                      [thread.attention.sourceRunId, thread.attention.runId].filter(
+                        (id): id is RunId => id !== undefined,
+                      ),
+                    ),
+                  ])}) AS target_run
+                  CROSS JOIN orchestration_v2_projection_messages AS message
+                    ON message.message_id = (
+                      SELECT candidate.message_id
+                      FROM orchestration_v2_projection_messages AS candidate
+                        INDEXED BY orchestration_v2_projection_messages_run_idx
+                      WHERE candidate.run_id = target_run.value
+                        AND candidate.thread_id = ${threadId}
+                        AND candidate.role = 'assistant'
+                        AND candidate.streaming = 0
+                      ORDER BY candidate.created_at DESC, candidate.message_id DESC
+                      LIMIT 1
+                    )
+                  WHERE message.thread_id = ${threadId}`
+                      : sql``
+                  }
+                  ${
+                    thread.settledOverride !== "settled"
+                      ? sql`
+                  UNION
+                  SELECT message.payload_json, message.created_at, message.message_id
+                  FROM orchestration_v2_projection_runs AS f
+                    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                  CROSS JOIN orchestration_v2_projection_messages AS message
+                    ON message.message_id = json_extract(f.payload_json, '$.userMessageId')
+                    AND message.run_id = f.run_id
+                  WHERE f.thread_id = ${threadId}
+                    AND f.status = 'failed'
+                    AND COALESCE(f.completed_at, f.requested_at) > COALESCE(${thread.dismissedFailuresThrough ?? null}, '')
+                    AND message.thread_id = ${threadId}
+                    AND message.role = 'user'
+                    AND message.streaming = 0
+                    AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                    AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+                    AND (trim(json_extract(message.payload_json, '$.text')) <> '' OR json_array_length(message.payload_json, '$.attachments') > 0)
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_messages a
+                      WHERE a.run_id = f.run_id AND a.role = 'assistant' AND a.streaming = 0
+                        AND (trim(json_extract(a.payload_json, '$.text')) <> '' OR json_array_length(a.payload_json, '$.attachments') > 0)
+                    )`
+                      : sql``
+                  }
                 )
                 ORDER BY created_at ASC, message_id ASC
               `,
@@ -7260,6 +7933,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
           }
           if (latestRun !== undefined) latestAssistantRunIds.add(latestRun.id);
+          if (thread.attention?.sourceRunId !== undefined) {
+            latestAssistantRunIds.add(thread.attention.sourceRunId);
+          }
+          if (thread.attention?.runId !== undefined) {
+            latestAssistantRunIds.add(thread.attention.runId);
+          }
           const extraRunIdsForUserMessage = new Set<string>();
           for (const providerThread of providerThreads) {
             for (const task of providerThread.pendingBackgroundTasks ?? []) {
@@ -7336,6 +8015,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ORDER BY message.created_at ASC, message.message_id ASC
                     LIMIT 1
                   )
+                `);
+          }
+          if (thread.settledOverride !== "settled") {
+            branches.push(sql`
+                  SELECT message.payload_json, message.created_at, message.message_id
+                  FROM orchestration_v2_projection_runs AS f
+                    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                  CROSS JOIN orchestration_v2_projection_messages AS message
+                    ON message.message_id = json_extract(f.payload_json, '$.userMessageId')
+                    AND message.run_id = f.run_id
+                  WHERE f.thread_id = ${threadId}
+                    AND f.status = 'failed'
+                    AND COALESCE(f.completed_at, f.requested_at) > COALESCE(${thread.dismissedFailuresThrough ?? null}, '')
+                    AND message.thread_id = ${threadId}
+                    AND message.role = 'user'
+                    AND message.streaming = 0
+                    AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                    AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+                    AND (trim(json_extract(message.payload_json, '$.text')) <> '' OR json_array_length(message.payload_json, '$.attachments') > 0)
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_messages a
+                      WHERE a.run_id = f.run_id AND a.role = 'assistant' AND a.streaming = 0
+                        AND (trim(json_extract(a.payload_json, '$.text')) <> '' OR json_array_length(a.payload_json, '$.attachments') > 0)
+                    )
                 `);
           }
           // Drive all per-run latest-assistant lookups through the run index so queued runs
@@ -7694,7 +8397,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
-    const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
+    const getUsageLimitCandidates = Effect.fn("ProjectionStore.getUsageLimitCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
           readonly thread_id: string;
@@ -7708,15 +8411,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly refusals: number;
           readonly run_model: string;
           readonly last_error: string | null;
+          readonly seat_changed: number;
         }>`
           SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
             CASE WHEN ${refusedContinuation}
-              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
+              THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL) + (c3.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
+            (
+              json_extract(r.payload_json, '$.providerInstanceId') IS NOT NULL
+              AND json_extract(t.payload_json, '$.modelSelection.instanceId')
+                IS NOT json_extract(r.payload_json, '$.providerInstanceId')
+            ) AS seat_changed,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -7775,7 +8484,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
-                : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
+                : sql`(
+              -- No reset time reported: waiting for one cannot be armed, but a move needs none.
+              (
+                json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                AND julianday(r.completed_at) + ${UNKNOWN_RESET_HOLD_MS / 86_400_000} > julianday(${DateTime.formatIso(options.now)})
+                -- An exhausted refused chain gave up; it is no longer a candidate for anything.
+                AND NOT (${refusedContinuation} AND c3.run_id IS NOT NULL)
+              )
+              OR (${refusedContinuation} AND c3.run_id IS NULL)
+              OR (
+                json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                AND (
+                  ${laterReset}
+                  -- A delegate the provider refused past the reported reset retries for a while.
+                  OR (
+                    json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                    AND julianday(${DateTime.formatIso(options.now)}) - julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= 2
+                  )
+                )
+              )
+            )
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
@@ -7800,6 +8529,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
               OR (
                 (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                  -- A refused continuation retries on its backoff deadline, with no reset of its own.
+                  OR ${refusedContinuation}
+                )
+                AND (
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
                   OR (
                     json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
@@ -7815,8 +8549,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                   )
+                  -- A delegate holds its task for up to a day past the reset; the worker ends it then.
+                  OR (
+                    json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                    AND julianday(${DateTime.formatIso(options.now)}) - julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= 2
+                  )
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads parent
+                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                    AND (
+                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                      OR parent.deleted_at IS NOT NULL
+                    )
+                )
+              )
+              OR (
+                (
+                  ${booleanInt(options.move ?? false)}
+                  -- A seat the user picked takes the thread whatever the settings.
+                  OR (
+                    json_extract(r.payload_json, '$.providerInstanceId') IS NOT NULL
+                    AND json_extract(t.payload_json, '$.modelSelection.instanceId')
+                      IS NOT json_extract(r.payload_json, '$.providerInstanceId')
+                  )
+                )
+                -- A reset that passed is still a move's: the worker continues the thread on the
+                -- seat it waited for, as an armed resume would.
+                AND (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                  OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) + ${MAX_OVERDUE_ARM_MS / 86_400_000} > julianday(${DateTime.formatIso(options.now)})
+                )
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
                   WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
@@ -7887,10 +8653,335 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             settledOverride: thread.settledOverride,
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
+            limitContinuation: thread.limitContinuation ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
+            seatChanged: row.seat_changed === 1,
+            ...(thread.lineage.relationshipToParent === "subagent" ? { delegate: true } : {}),
           });
         }
         return candidates;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    const getSeatFailureCandidates = Effect.fn("ProjectionStore.getSeatFailureCandidates")(
+      function* () {
+        const rows = yield* sql<{
+          readonly payload_json: string;
+          readonly run_id: string;
+          readonly completed_at: string | null;
+          readonly run_model: string;
+          readonly failure_payload_json: string;
+        }>`
+          SELECT t.payload_json, r.run_id, r.completed_at,
+            json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
+            item.payload_json AS failure_payload_json
+          FROM orchestration_v2_projection_threads t
+          INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
+            SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+            WHERE latest.thread_id = t.thread_id
+              AND latest.status <> 'queued'
+              AND NOT (
+                latest.status = 'cancelled'
+                AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+              )
+            -- latestExecutedRun: the run that ended last (runRanAfter).
+            ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+              latest.ordinal DESC, latest.run_id DESC
+            LIMIT 1
+          ) AND r.status = 'failed'
+          INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
+            SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
+            WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
+              AND error.type = 'error' AND error.status = 'failed'
+              AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+            ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+            LIMIT 1
+          )
+          WHERE t.deleted_at IS NULL
+            -- Spelled as in 145_SeatFailureIndexByCode so the partial index serves the scan.
+            AND t.thread_id IN (
+              SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
+              WHERE failure.type = 'error' AND failure.status = 'failed'
+                AND CASE WHEN json_valid(failure.payload_json) THEN
+                  json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
+                  OR (json_extract(failure.payload_json, '$.failure.class') = 'permission_error'
+                    AND json_extract(failure.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
+                  ELSE 0 END
+            )
+            AND t.archived_at IS NULL
+            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            -- The parent can already have retried this launch on another host.
+            AND (r.ordinal <> 1 OR json_extract(t.payload_json, '$.delegatedFrom.parentRetriesStart') IS NOT 1)
+            -- isStoredSeatFailure. No age limit: a thread no seat could take waits for one.
+            AND CASE WHEN json_valid(item.payload_json) THEN
+              json_extract(item.payload_json, '$.failure.class') = 'seat_unavailable'
+              OR (json_extract(item.payload_json, '$.failure.class') = 'permission_error'
+                AND json_extract(item.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
+              ELSE 0 END
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+            )
+            -- A subagent of a settled, archived or deleted parent is abandoned work.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads parent
+              WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                AND (
+                  json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                  OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                  OR parent.deleted_at IS NOT NULL
+                )
+            )
+          ORDER BY t.thread_id
+        `;
+        const candidates: Array<LimitRecoveryRow> = [];
+        for (const row of rows) {
+          const thread = yield* decodeThreadPayload(row.payload_json);
+          candidates.push({
+            id: thread.id,
+            providerInstanceId: thread.providerInstanceId,
+            status: "failed",
+            lastErrorClass: "seat_unavailable",
+            usageLimitResetAt: null,
+            latestRunId: RunId.make(row.run_id),
+            latestRunModel: row.run_model,
+            latestRunCompletedAt:
+              row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
+            updatedAt: thread.updatedAt,
+            archivedAt: thread.archivedAt,
+            settledOverride: thread.settledOverride,
+            pendingRuntimeRequest: null,
+            limitRecovery: thread.limitRecovery ?? null,
+            limitContinuation: thread.limitContinuation ?? null,
+            snoozedUntil: thread.snoozedUntil ?? null,
+            ...(thread.lineage.relationshipToParent === "subagent" ? { delegate: true } : {}),
+          });
+        }
+        return candidates;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
+      function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        const limited = yield* getUsageLimitCandidates(options);
+        if (options.includeSeatFailures === false) return limited;
+        const seatFailed = yield* getSeatFailureCandidates();
+        return [...limited, ...seatFailed];
+      },
+    );
+
+    const getWorkspacePreparationRetryCandidates = Effect.fn(
+      "ProjectionStore.getWorkspacePreparationRetryCandidates",
+    )(function* (
+      options: Parameters<ProjectionStoreV2Shape["getWorkspacePreparationRetryCandidates"]>[0],
+    ) {
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly run_id: string;
+      }>`
+        SELECT t.thread_id, r.run_id
+        FROM orchestration_v2_projection_threads t
+        INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
+          SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+          WHERE latest.thread_id = t.thread_id
+            AND latest.status <> 'queued'
+            AND NOT (
+              latest.status = 'cancelled'
+              AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+            )
+          ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+            latest.ordinal DESC, latest.run_id DESC
+          LIMIT 1
+        )
+        WHERE t.deleted_at IS NULL
+          AND t.archived_at IS NULL
+          AND json_extract(t.payload_json, '$.worktreePath') IS NULL
+          AND r.status = 'failed'
+          AND json_extract(r.payload_json, '$.startedAt') IS NULL
+          AND json_extract(r.payload_json, '$.workspacePreparation.type') = 'worktree'
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs held
+            WHERE held.thread_id = t.thread_id
+              AND held.status = 'queued'
+              AND json_extract(held.payload_json, '$.queueHeld') IS 1
+          )
+        ORDER BY r.requested_at DESC
+        LIMIT ${options.limit}
+      `.pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
+      return rows.map((row) => ({
+        threadId: ThreadId.make(row.thread_id),
+        runId: RunId.make(row.run_id),
+      }));
+    });
+    /** Seats that refused the thread within the seat-failure window and ran none of its turns since, each with its latest refusal. */
+    const readThreadSeatFailures = Effect.fn("ProjectionStore.readThreadSeatFailures")(
+      function* (input: { readonly threadId: ThreadId; readonly now: DateTime.Utc }) {
+        return yield* sql<{
+          readonly instance_id: string | null;
+          readonly completed_at: string | null;
+        }>`
+          SELECT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id,
+            MAX(run.completed_at) AS completed_at
+          FROM orchestration_v2_projection_turn_items failure
+          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
+          -- Spelled as in 145_SeatFailureIndexByCode so the partial index serves it.
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
+              OR (json_extract(failure.payload_json, '$.failure.class') = 'permission_error'
+                AND json_extract(failure.payload_json, '$.failure.code') = 'VALIDATION_REQUIRED')
+              ELSE 0 END
+            AND failure.thread_id = ${input.threadId}
+            AND julianday(run.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})
+            -- A turn the seat completed for the thread afterwards shows it takes the thread again.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs later
+              WHERE later.thread_id = failure.thread_id
+                AND later.status = 'completed'
+                AND later.completed_at > run.completed_at
+                AND json_extract(later.payload_json, '$.providerInstanceId')
+                  = json_extract(run.payload_json, '$.providerInstanceId')
+            )
+          GROUP BY instance_id
+        `;
+      },
+    );
+
+    const getSeatMoveContext = Effect.fn("ProjectionStore.getSeatMoveContext")(
+      function* (input: Parameters<ProjectionStoreV2Shape["getSeatMoveContext"]>[0]) {
+        const threadRows = yield* sql<{
+          readonly payload_json: string;
+          readonly failed_instance_id: string | null;
+          readonly failed_model: string | null;
+        }>`
+          SELECT t.payload_json,
+            json_extract(r.payload_json, '$.providerInstanceId') AS failed_instance_id,
+            json_extract(r.payload_json, '$.modelSelection.model') AS failed_model
+          FROM orchestration_v2_projection_threads t
+          INNER JOIN orchestration_v2_projection_runs r
+            ON r.run_id = ${input.runId} AND r.thread_id = t.thread_id
+          WHERE t.thread_id = ${input.threadId} AND t.deleted_at IS NULL
+        `;
+        const row = threadRows[0];
+        if (row === undefined || row.failed_instance_id === null) return null;
+        const thread = yield* decodeThreadPayload(row.payload_json);
+        const limitedInstances = yield* readThreadUsageLimits(input);
+        const deadRows = yield* readThreadSeatFailures(input);
+        const instanceRows = yield* sql<{ readonly instance_id: string | null }>`
+          SELECT DISTINCT json_extract(payload_json, '$.providerInstanceId') AS instance_id
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${input.threadId}
+        `;
+        const instanceIds = (rows: ReadonlyArray<{ readonly instance_id: string | null }>) =>
+          rows.flatMap((entry) =>
+            entry.instance_id === null ? [] : [ProviderInstanceId.make(entry.instance_id)],
+          );
+        const lastChange = yield* sql<{ readonly command_id: string | null }>`
+          -- V2 events live in orchestration_events at application_event_version 2.
+          SELECT command_id FROM orchestration_events
+          WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+            AND stream_id = ${input.threadId}
+            AND event_type IN ('thread.provider-switched', 'thread.model-selection-updated')
+          ORDER BY sequence DESC
+          LIMIT 1
+        `;
+        const lastCommandId = lastChange[0]?.command_id ?? "";
+        return {
+          failedInstanceId: ProviderInstanceId.make(row.failed_instance_id),
+          ...(row.failed_model === null ? {} : { failedModel: row.failed_model }),
+          currentModelSelection: thread.modelSelection,
+          limitedInstances,
+          deadInstances: instanceIds(deadRows),
+          threadInstances: instanceIds(instanceRows),
+          ...(thread.projectId === undefined ? {} : { projectId: thread.projectId }),
+          runtimeMode: thread.runtimeMode,
+          movedByServer:
+            lastCommandId.startsWith(SEAT_MOVE_COMMAND_PREFIX) ||
+            lastCommandId.startsWith(LIMIT_CHAIN_COMMAND_PREFIX) ||
+            lastCommandId.startsWith(SEAT_FAILURE_COMMAND_PREFIX),
+        } satisfies ProjectionSeatMoveContext;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    /** Seats and models a usage-limit failure of the thread reported limited until a reset ahead. */
+    const readThreadUsageLimits = Effect.fn("ProjectionStore.readThreadUsageLimits")(
+      function* (input: { readonly threadId: ThreadId; readonly now: DateTime.Utc }) {
+        const limitedRows = yield* sql<{
+          readonly instance_id: string | null;
+          readonly reset_at: string | null;
+          readonly completed_at: string | null;
+          readonly model: string | null;
+        }>`
+          SELECT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id,
+            json_extract(failure.payload_json, '$.failure.resetAt') AS reset_at,
+            run.completed_at AS completed_at,
+            json_extract(run.payload_json, '$.modelSelection.model') AS model
+          FROM orchestration_v2_projection_turn_items failure
+          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
+          -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+              ELSE 0 END
+            AND failure.thread_id = ${input.threadId}
+            AND (
+              julianday(json_extract(failure.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(input.now)})
+              -- No reset time reported: the failure holds its seat off for a while after it ended.
+              OR (
+                json_extract(failure.payload_json, '$.failure.resetAt') IS NULL
+                AND julianday(run.completed_at) + ${UNKNOWN_RESET_HOLD_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})
+              )
+            )
+        `;
+        return limitedRows.flatMap((limited) => {
+          const resetAt =
+            limited.reset_at ??
+            (limited.completed_at === null
+              ? null
+              : DateTime.formatIso(
+                  DateTime.makeUnsafe(Date.parse(limited.completed_at) + UNKNOWN_RESET_HOLD_MS),
+                ));
+          return limited.instance_id === null || resetAt === null
+            ? []
+            : [
+                {
+                  instanceId: ProviderInstanceId.make(limited.instance_id),
+                  resetAt,
+                  ...(limited.model === null ? {} : { model: limited.model }),
+                  ...(limited.reset_at === null || limited.completed_at === null
+                    ? {}
+                    : { failedAt: limited.completed_at }),
+                },
+              ];
+        });
+      },
+    );
+
+    // A seat that refused the thread has no room for it whatever its readings show, so a send
+    // routed by the thread's limits never lands on it while the refusal stands.
+    const getThreadUsageLimits = Effect.fn("ProjectionStore.getThreadUsageLimits")(
+      function* (input: Parameters<ProjectionStoreV2Shape["getThreadUsageLimits"]>[0]) {
+        const limited = yield* readThreadUsageLimits(input);
+        const refused = yield* readThreadSeatFailures(input);
+        return [
+          ...limited,
+          ...refused.flatMap((row) =>
+            row.instance_id === null || row.completed_at === null
+              ? []
+              : [
+                  {
+                    instanceId: ProviderInstanceId.make(row.instance_id),
+                    resetAt: DateTime.formatIso(
+                      DateTime.makeUnsafe(Date.parse(row.completed_at) + SEAT_FAILURE_WINDOW_MS),
+                    ),
+                  },
+                ],
+          ),
+        ];
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
@@ -8673,7 +9764,42 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               attempts,
               providerTurns,
             });
-            const messageIds = [run, unsentSource].flatMap((source) =>
+            const continuedRunIds: Array<RunId> = [];
+            for (
+              let id = run?.manualContinuationOfRunId;
+              id !== undefined && !continuedRunIds.includes(id);
+              id = runs.find((source) => source.id === id)?.manualContinuationOfRunId
+            ) {
+              continuedRunIds.push(id);
+            }
+            const continuedErrors =
+              unsentSource !== undefined || continuedRunIds.length === 0
+                ? []
+                : yield* sql<PayloadRow>`
+                    SELECT payload_json FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId} AND run_id IN ${sql.in(continuedRunIds)} AND type = 'error'
+                    ORDER BY ordinal ASC, turn_item_id ASC
+                  `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+            // Only the kinds of the continued runs' items: whether a run did work, not what.
+            const continuedKinds =
+              continuedErrors.length === 0
+                ? []
+                : yield* sql<{ readonly run_id: string; readonly type: string }>`
+                    SELECT DISTINCT run_id, type FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId} AND run_id IN ${sql.in(continuedRunIds)} AND type <> 'error'
+                  `;
+            const usageLimitRefused = usageLimitRefusedContinuationSource(run, {
+              runs,
+              turnItems: [
+                ...continuedErrors,
+                ...continuedKinds.map(
+                  (kind) =>
+                    ({ type: kind.type, runId: kind.run_id }) as unknown as OrchestrationV2TurnItem,
+                ),
+              ],
+            });
+            const usageLimitRefusedSource = usageLimitRefused?.run;
+            const messageIds = [run, unsentSource, usageLimitRefusedSource].flatMap((source) =>
               source === undefined ? [] : [source.userMessageId],
             );
             const messages = yield* sql<PayloadRow>`
@@ -8713,6 +9839,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               contextHandoffs,
               contextTransfers,
               turnItems,
+              ...(usageLimitRefused === undefined ? {} : { usageLimitRefused }),
             };
           }),
         )
@@ -9663,6 +10790,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const getRunningRunIds: ProjectionStoreV2Shape["getRunningRunIds"] = () =>
+      sql<{ readonly run_id: RunId }>`SELECT run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND status = 'running'`.pipe(
+        Effect.map((rows) => rows.map((row) => row.run_id)),
+        Effect.mapError(shellSnapshotReadError),
+      );
+
+    const listRunningRunRefs: ProjectionStoreV2Shape["listRunningRunRefs"] = ({
+      startedBeforeIso,
+      limit,
+    }) =>
+      sql<{ readonly thread_id: ThreadId; readonly run_id: RunId }>`
+        SELECT thread_id, run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        -- SQLite needs the full predicate of the partial index even for a single status.
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND status = 'running'
+          AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+          AND json_extract(payload_json, '$.startedAt') <= ${startedBeforeIso}
+        ORDER BY json_extract(payload_json, '$.startedAt') ASC
+        LIMIT ${limit ?? 50}`.pipe(
+        Effect.map((rows) => rows.map((row) => ({ threadId: row.thread_id, runId: row.run_id }))),
+        Effect.mapError(shellSnapshotReadError),
+      );
+
     const getRunningTurnContext: ProjectionStoreV2Shape["getRunningTurnContext"] = (threadId) =>
       sql
         .withTransaction(
@@ -10322,7 +11476,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread.thread_id = ${threadId} AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status = 'queued'
-                AND json_extract(payload_json, '$.queueHeld') IS NOT 1)
+                AND (
+                  json_extract(payload_json, '$.queueHeld') IS NOT 1
+                  OR json_extract(payload_json, '$.queueHoldReason') IN ('usageLimit', 'restart')
+                ))
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
                 AND status IN ('preparing', 'starting', 'running', 'waiting'))`;
@@ -10340,6 +11497,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ORDER BY ordinal ASC
       `.pipe(
         Effect.flatMap(decodeRows(decodeRunPayload, threadId)),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
+    const getLastPromptRun: ProjectionStoreV2Shape["getLastPromptRun"] = (
+      threadId,
+      providerThreadId,
+    ) =>
+      sql<PayloadRow>`
+        SELECT run.payload_json
+        FROM orchestration_v2_projection_runs AS run
+        LEFT JOIN orchestration_v2_projection_messages AS message
+          ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+        WHERE run.thread_id = ${threadId} AND run.provider_thread_id = ${providerThreadId}
+          AND run.status IN ('completed', 'failed', 'interrupted')
+          AND NOT (
+            json_extract(message.payload_json, '$.createdBy') IS 'agent'
+            AND json_extract(message.payload_json, '$.creationSource') IS 'provider'
+            AND json_type(message.payload_json, '$.notification') IS 'object'
+            AND json_type(message.payload_json, '$.delegatedCompletion') IS NULL
+          )
+        ORDER BY run.ordinal DESC
+        LIMIT 1
+      `.pipe(
+        Effect.flatMap(decodeRows(decodeRunPayload, threadId)),
+        Effect.map((runs) => runs[0]),
         Effect.mapError(controlReadError(threadId)),
       );
 
@@ -10507,6 +11689,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
         Effect.mapError(controlReadError(threadId)),
       );
+    const shouldBatchDelegatedCompletion: ProjectionStoreV2Shape["shouldBatchDelegatedCompletion"] =
+      Effect.fn("ProjectionStore.shouldBatchDelegatedCompletion")((threadId, runId, taskId) =>
+        sql`SELECT 1
+        WHERE EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+          WHERE subagent_id = ${taskId} AND thread_id = ${threadId} AND run_id = ${runId}
+            AND status = 'completed' AND json_extract(payload_json, '$.completionWake') = 'always'
+        ) AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents
+            INDEXED BY orchestration_v2_projection_subagents_settled_idx
+          WHERE thread_id = ${threadId} AND run_id = ${runId} AND origin = 'app_owned'
+            AND status IN ('idle', 'pending', 'running', 'waiting')
+        )`.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(controlReadError(threadId)),
+        ),
+      );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -10521,6 +11720,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.mapError(controlReadError(childThreadId)),
         ),
       );
+    // The jobs service creates t3_jobs when it starts; a store without it has no jobs.
+    let jobsTableSeen = false;
+    const getThreadJobHolds: ProjectionStoreV2Shape["getThreadJobHolds"] = Effect.fn(
+      "ProjectionStore.getThreadJobHolds",
+    )(function* (threadId) {
+      if (!jobsTableSeen) {
+        const table = yield* sql`SELECT 1 FROM sqlite_master
+          WHERE type = 'table' AND name = 't3_jobs'`.pipe(
+          Effect.mapError(controlReadError(threadId)),
+        );
+        if (table.length === 0) return [];
+        jobsTableSeen = true;
+      }
+      const rows = yield* sql<{
+        readonly job_id: string;
+        readonly label: string | null;
+        readonly state: string;
+        readonly wake: ThreadJobHold["wake"];
+        readonly ended_at: string | null;
+      }>`SELECT job_id, label, state, wake, ended_at FROM t3_jobs
+        WHERE thread_id = ${threadId} AND (state = 'running' OR wake IN ('pending', 'failed'))`.pipe(
+        Effect.mapError(controlReadError(threadId)),
+      );
+      return rows.map((row): ThreadJobHold => ({
+        jobId: row.job_id,
+        label: row.label,
+        running: row.state === "running",
+        wake: row.wake,
+        endedAtMs: row.ended_at === null ? null : Date.parse(row.ended_at),
+      }));
+    });
     const getNextTurnItemOrdinal: ProjectionStoreV2Shape["getNextTurnItemOrdinal"] = (threadId) =>
       sql<{ ordinal: number | null }>`SELECT MAX(ordinal) AS ordinal
         FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}`.pipe(
@@ -10640,7 +11870,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         from <= -1
           ? sql`${hasRenderMarker} AND ${itemInRuns}`
           : sql`CASE WHEN ${itemInRuns} THEN ${hasRenderMarker} ELSE 0 END`;
-      const [messages, answerFiles] = yield* Effect.all([
+      const [messages, answerFiles, visuals] = yield* Effect.all([
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_messages AS message,
@@ -10656,6 +11886,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE item.thread_id = ${threadId}
         AND item.type = 'user_input_request'
         AND ${runOrdinalBetween("item.run_id", from, through)}
+    `,
+        sql<{ id: string }>`
+      SELECT DISTINCT json_extract(question.value, '$.decision.htmlRender.attachmentId') AS id
+      FROM orchestration_v2_projection_turn_items AS item,
+        json_each(item.payload_json, '$.questions') AS question
+      WHERE item.thread_id = ${threadId}
+        AND item.type = 'user_input_request'
+        AND ${runOrdinalBetween("item.run_id", from, through)}
+        AND json_type(question.value, '$.decision.htmlRender.attachmentId') = 'text'
     `,
       ]);
       // Any output that quotes a marker matches, such as source code an agent read, so the
@@ -10683,7 +11922,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           );
         }),
       );
-      return [...messages.map((row) => row.id), ...answerFiles.map((row) => row.id), ...renders];
+      const segment = toSafeThreadAttachmentSegment(threadId);
+      return [
+        ...visuals
+          .filter(
+            (row) => segment !== null && parseThreadSegmentFromAttachmentId(row.id) === segment,
+          )
+          .map((row) => row.id),
+        ...messages.map((row) => row.id),
+        ...answerFiles.map((row) => row.id),
+        ...renders,
+      ];
     });
 
     const unshownRunAttachmentIds = Effect.fn("ProjectionStore.unshownRunAttachmentIds")(function* (
@@ -12935,6 +14184,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       };
     });
 
+    const readRunTimelinePage = Effect.fn("ProjectionStore.readRunTimelinePage")(function* (
+      local: LocalTimeline,
+      options: ProjectionTimelinePageOptions & { readonly runId: RunId },
+    ) {
+      const totals = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${local.records.thread.id}`;
+      const totalItems = (totals[0]?.count ?? 0) - local.hidden.length;
+      const found = (yield* local.read(
+        options.view === "activity"
+          ? sql`AND item.run_id = ${options.runId}`
+          : sql`AND item.run_id = ${options.runId}
+              AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`,
+        sql`LIMIT ${options.limit + 1 + local.hidden.length}`,
+        "DESC",
+      )).filter(local.isVisible);
+      const newest = found.slice(Math.max(0, found.length - options.limit));
+      const page = yield* Effect.forEach(newest, (item) =>
+        local
+          .visibleBefore(item.ordinal, item.id)
+          .pipe(Effect.map((position) => ({ ...localTimelineRow(item), position }))),
+      );
+      return { page, totalItems, hasMore: false, hasEarlier: found.length > newest.length };
+    });
+
     const getTimelinePage: ProjectionStoreV2Shape["getTimelinePage"] = (threadId, options) =>
       sql
         .withTransaction(
@@ -12980,18 +14254,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
                 .filter(
                   (row) =>
+                    options.runId === undefined ||
+                    (row.sourceThreadId === threadId && row.item.runId === options.runId),
+                )
+                .filter(
+                  (row) =>
                     attachmentOwners?.has(`${row.sourceThreadId}:${row.sourceItemId}`) ?? true,
                 );
               const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
               const matching =
-                options.itemId === undefined
+                options.itemId === undefined && options.runId === undefined
                   ? inView.filter(
                       (row) =>
                         row.position > (options.afterPosition ?? -1) && row.position < before,
                     )
                   : inView;
               const page =
-                options.beforePosition === undefined
+                options.beforePosition === undefined && options.runId === undefined
                   ? matching.slice(0, options.limit)
                   : matching.slice(Math.max(0, matching.length - options.limit));
               const pageStart = page[0]?.position ?? (options.afterPosition ?? -1) + 1;
@@ -12999,14 +14278,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 page,
                 totalItems: index.visible.length,
                 hasMore:
-                  options.beforePosition === undefined
-                    ? matching.length > page.length
-                    : (inView.at(-1)?.position ?? -1) >= before,
+                  options.runId !== undefined
+                    ? false
+                    : options.beforePosition === undefined
+                      ? matching.length > page.length
+                      : (inView.at(-1)?.position ?? -1) >= before,
                 hasEarlier: (inView[0]?.position ?? Number.POSITIVE_INFINITY) < pageStart,
               };
             });
             const { page, totalItems, hasMore, hasEarlier } =
-              local === null ? yield* whole : yield* readLocalTimelinePage(local, options);
+              local === null
+                ? yield* whole
+                : options.runId !== undefined && options.itemId === undefined
+                  ? yield* readRunTimelinePage(local, { ...options, runId: options.runId })
+                  : yield* readLocalTimelinePage(local, options);
             const sources = yield* encodeTimelineSources(
               page
                 .filter((row) => row.synthetic === undefined)
@@ -13373,6 +14658,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    // A later successful turn may be unrelated. Only a response on this run or a
+    // replacement human request with the same content retires the failed prompt.
+    const unansweredMessages = sql`(
+      SELECT json_group_array(json_array(
+        f.ordinal,
+        m.message_id,
+        substr(trim(json_extract(m.payload_json, '$.text')), 1, 500),
+        json_extract(m.payload_json, '$.attachments[0].name')
+      ))
+      FROM orchestration_v2_projection_runs f
+      CROSS JOIN orchestration_v2_projection_messages m
+        ON m.message_id = json_extract(f.payload_json, '$.userMessageId')
+        AND m.run_id = f.run_id
+      WHERE f.thread_id = t.thread_id AND f.status = 'failed'
+        AND COALESCE(f.completed_at, f.requested_at) > COALESCE(json_extract(t.payload_json, '$.dismissedFailuresThrough'), '')
+        AND m.role = 'user' AND m.streaming = 0
+        AND json_extract(m.payload_json, '$.createdBy') = 'user'
+        AND json_extract(m.payload_json, '$.creationSource') IN ('web', 'mobile')
+        AND (trim(json_extract(m.payload_json, '$.text')) <> '' OR json_array_length(m.payload_json, '$.attachments') > 0)
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages a
+          WHERE a.run_id = f.run_id AND a.role = 'assistant' AND a.streaming = 0
+            AND (trim(json_extract(a.payload_json, '$.text')) <> '' OR json_array_length(a.payload_json, '$.attachments') > 0)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages n
+          WHERE n.thread_id = m.thread_id AND n.created_at > m.created_at AND n.role = 'user'
+            AND n.streaming = 0 AND json_extract(n.payload_json, '$.createdBy') = 'user'
+            AND json_extract(n.payload_json, '$.creationSource') IN ('web', 'mobile')
+            AND lower(trim(json_extract(n.payload_json, '$.text'))) = lower(trim(json_extract(m.payload_json, '$.text')))
+            AND json_extract(n.payload_json, '$.attachments') IS json_extract(m.payload_json, '$.attachments')
+        )
+    )`;
+
     // Mirrors isQuietRunForShell up to the tool check, which quietRunFromToolsJson finishes.
     // NULL when the run is not a quiet candidate, else a JSON array of its possible tool replies.
     // A sent message or rendered page always sets inline_work_output, and the markers keep
@@ -13458,6 +14777,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const latestUserMessage = (authored: boolean) => sql`(
       SELECT message.updated_at
       FROM orchestration_v2_projection_messages message
+      ${authored ? sql`INDEXED BY orchestration_v2_projection_messages_latest_authored_idx` : sql``}
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
         ${
@@ -13517,8 +14837,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
               ) AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
+              CASE WHEN presented.status = 'failed' AND
+                json_extract(t.payload_json, '$.attention.kind') IN ('input', 'result')
+              THEN EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_messages latest_prompt
+                WHERE latest_prompt.message_id = json_extract(presented.payload_json, '$.userMessageId')
+                  AND latest_prompt.thread_id = t.thread_id AND latest_prompt.role = 'user'
+                  AND json_extract(latest_prompt.payload_json, '$.createdBy') IN ('agent', 'system')
+              ) AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs source_run
+                -- Resolve the source run first. With statistics SQLite can otherwise scan
+                -- the thread's user messages before it knows the exact prompt ID.
+                CROSS JOIN orchestration_v2_projection_messages source_prompt
+                  ON source_prompt.message_id = json_extract(source_run.payload_json, '$.userMessageId')
+                 AND +source_prompt.thread_id = t.thread_id AND source_prompt.role = 'user'
+                WHERE source_run.run_id = COALESCE(
+                  json_extract(t.payload_json, '$.attention.sourceRunId'),
+                  json_extract(t.payload_json, '$.attention.runId')
+                ) AND source_run.thread_id = t.thread_id
+                  AND json_extract(source_prompt.payload_json, '$.createdBy') = 'user'
+              ) ELSE 0 END AS carries_attention_after_failure,
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
               ${permissionDeniedShellRun("presented")} AS latest_run_permission_denied,
+              ${awarenessOnly ? sql`'[]'` : unansweredMessages} AS unanswered_json,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
@@ -13589,6 +14930,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   request.created_at DESC, request.runtime_request_id DESC
                 LIMIT 1
               ) AS pending_request_payload_json,
+              -- The card of the request pending_request_payload_json names, never another one.
+              (
+                SELECT item.payload_json
+                FROM orchestration_v2_projection_turn_items item
+                WHERE item.thread_id = t.thread_id
+                  AND item.type IN ('user_input_request', 'approval_request')
+                  AND json_extract(item.payload_json, '$.requestId') = (
+                    SELECT request.runtime_request_id
+                    FROM orchestration_v2_projection_runtime_requests request
+                    WHERE request.thread_id = t.thread_id
+                      AND request.status = 'pending'
+                    ORDER BY (request.kind = 'user_input') ASC,
+                      request.created_at DESC, request.runtime_request_id DESC
+                    LIMIT 1
+                  )
+                LIMIT 1
+              ) AS pending_request_item_payload_json,
               (
                 SELECT secret.payload_json
                 -- Keep runs outermost and read only live items, so a running run's settled
@@ -13670,10 +15028,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : sql``
             }${
               location === "active"
-                ? sql` AND t.archived_at IS NULL`
+                ? sql` AND t.archived_at IS NULL AND ${indexedField("$.handoff.state")} IS NOT 'departed'`
                 : location === "archive"
                   ? sql` AND t.archived_at IS NOT NULL`
-                  : sql``
+                  : threadId === undefined && threadIds === undefined
+                    ? sql` AND (t.archived_at IS NOT NULL OR ${indexedField("$.handoff.state")} IS NOT 'departed')`
+                    : sql``
             }${
               unsettledOnly
                 ? sql` AND ${indexedField("$.settledAt")} IS NULL AND ${indexedField("$.settledOverride")} IS NOT 'settled'`
@@ -13823,6 +15183,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE i.type IN ('command_execution', 'dynamic_tool', 'subagent')
         AND i.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
         AND (i.run_id IS NULL OR r.status <> 'rolled_back')
+        ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
+      -- Harness-backgrounded commands complete their items while still running; their polls
+      -- report background_running in the output. Recent ones only: older polls carry no wake.
+      -- Spelled as in BackgroundCommandIndex so its sparse partial index serves this branch.
+      UNION ALL
+      SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id,
+        0 AS owed_delivery
+      FROM orchestration_v2_projection_turn_items i
+        INDEXED BY orchestration_v2_projection_turn_items_background_command_idx
+        LEFT JOIN orchestration_v2_projection_runs r
+          ON r.run_id = i.run_id
+      WHERE i.type = 'command_execution'
+        AND i.status = 'completed'
+        AND (i.run_id IS NULL OR r.status <> 'rolled_back')
+        AND i.updated_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours')
+        AND CASE WHEN json_valid(json_extract(i.payload_json, '$.output'))
+          THEN json_extract(json_extract(i.payload_json, '$.output'), '$.execution_state')
+        END = 'background_running'
         ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
       -- A finished delegate's result commits before its wake run exists, and a delivery run ends
       -- before the next delivery is claimed, so an owed task holds the parent while its open
@@ -13974,6 +15352,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
               ${quietShellRunTools("r")} AS latest_run_quiet_tools_json,
+              ${unansweredMessages} AS unanswered_json,
+              json_extract(r.payload_json, '$.queueHeld') AS latest_run_queue_held,
+              json_extract(r.payload_json, '$.queueHoldReason') AS latest_run_queue_hold_reason,
+              json_extract(r.payload_json, '$.queueRetryAt') AS latest_run_queue_retry_at,
+              pending.runtime_request_id AS pending_request_id,
+              pending.kind AS pending_request_kind,
+              pending.created_at AS pending_request_created_at,
+              CASE WHEN json_extract(pending.payload_json, '$.responseCapability.type') = 'message'
+                THEN 0 ELSE 1 END AS pending_request_blocking,
+              (
+                SELECT substr(json_extract(item.payload_json, '$.text'), -2000)
+                FROM orchestration_v2_projection_turn_items item
+                WHERE item.thread_id = t.thread_id AND item.run_id = r.run_id
+                  AND item.type = 'assistant_message'
+                ORDER BY item.ordinal DESC
+                LIMIT 1
+              ) AS latest_assistant_text_tail,
               (
                 ${unseenPermissionDenial("r")}
                 -- The sidebar shows the run before a held or never-started one. Only those look it up.
@@ -14002,7 +15397,54 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND ${sql.literal(resumingMessageCondition("message.payload_json"))}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
-              ) AS latest_resuming_message_at
+              ) AS latest_resuming_message_at,
+              -- A creator that is neither agent nor system (user, missing, or unknown) counts
+              -- as human; an agent MCP prompt is not a user-authored message, so it never counts.
+              CASE
+                WHEN json_extract(t.payload_json, '$.createdBy') IS NOT 'agent'
+                  AND json_extract(t.payload_json, '$.createdBy') IS NOT 'system'
+                  THEN 1
+                WHEN ${latestUserAuthoredMessageAt} IS NOT NULL THEN 1
+                WHEN EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runtime_requests resolved
+                  WHERE resolved.thread_id = t.thread_id
+                    AND resolved.kind = 'user_input'
+                    AND resolved.status = 'resolved'
+                ) THEN 1
+                ELSE 0
+              END AS has_human_participation,
+              EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_plans plan
+                WHERE plan.thread_id = t.thread_id
+                  AND plan.kind = 'proposed_plan'
+                  AND plan.status = 'active'
+              ) AS has_actionable_proposed_plan,
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs queued
+                WHERE queued.thread_id = t.thread_id AND queued.status = 'queued'
+              ) AS has_queued_run,
+              CASE WHEN r.status = 'completed' AND (
+                json_extract(r.payload_json, '$.output') IS NOT NULL
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_messages reply
+                  WHERE reply.run_id = r.run_id AND reply.role = 'assistant'
+                    AND json_array_length(reply.payload_json, '$.attachments') > 0
+                )
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items shown
+                  WHERE shown.run_id = r.run_id AND shown.inline_work_output = 1
+                    AND shown.type = 'dynamic_tool' AND shown.status = 'completed'
+                    AND (shown.payload_json LIKE '%htmlRender%' OR shown.payload_json LIKE '%sentMessage%')
+                )
+              ) THEN 1 ELSE 0 END AS has_review_output,
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_messages prompt
+                WHERE prompt.message_id = json_extract(r.payload_json, '$.userMessageId')
+                  AND prompt.thread_id = t.thread_id AND prompt.role = 'user'
+                  AND json_extract(prompt.payload_json, '$.scheduledTaskId') IS NULL
+                  AND json_extract(prompt.payload_json, '$.createdBy') = 'user'
+              ) AS human_prompt
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -14011,8 +15453,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY latest.ordinal DESC, latest.run_id DESC
               LIMIT 1
             )
+            -- Any pending request keeps the thread visible. Its fields must come from one row.
+            LEFT JOIN orchestration_v2_projection_runtime_requests pending ON pending.runtime_request_id = (
+              SELECT request.runtime_request_id
+              FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+              LIMIT 1
+            )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND t.archived_at IS NULL
+              AND ${indexedField("$.handoff.state")} IS NOT 'departed'
               AND (
                 ${indexedField("$.settledOverride")} IS NULL
                 OR (
@@ -14065,11 +15515,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs active
                 WHERE active.thread_id = t.thread_id
-                  AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+                  AND active.status IN ('preparing', 'starting', 'running')
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs waiting
+                WHERE waiting.thread_id = t.thread_id
+                  AND waiting.status = 'waiting' AND pending.runtime_request_id IS NULL
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs held
+                LEFT JOIN orchestration_v2_projection_messages held_msg
+                  ON held_msg.message_id = json_extract(held.payload_json, '$.userMessageId')
+                WHERE held.thread_id = t.thread_id
+                  AND held.status = 'queued'
+                  AND json_valid(held.payload_json)
+                  AND json_extract(held.payload_json, '$.queueHeld') IS 1
+                  AND (
+                    held_msg.message_id IS NULL OR (
+                      json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NULL
+                      AND json_extract(held_msg.payload_json, '$.notification') IS NULL
+                    )
+                  )
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                  AND request.kind != 'user_input'
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
@@ -14115,13 +15586,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
+                const { snoozeReason, historyOrigin, ...sweepThread } = thread;
                 return {
-                  ...thread,
+                  ...sweepThread,
                   pinnedAt: thread.pinnedAt ?? null,
 
                   autoSettleDisabledAt: thread.autoSettleDisabledAt ?? null,
                   snoozedUntil: thread.snoozedUntil ?? null,
                   snoozedAt: thread.snoozedAt ?? null,
+                  ...(snoozeReason == null ? {} : { snoozeReason }),
+                  ...(historyOrigin === undefined ? {} : { historyOrigin }),
+                  humanPrompt: row.human_prompt === 1,
+                  hasReviewOutput: row.has_review_output === 1,
+                  hasQueuedRun: row.has_queued_run === 1,
+                  hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
+                  hasHumanParticipation: row.has_human_participation === 1,
+                  ...(thread.snoozeWakesOnRequest === false ? { snoozeWakesOnRequest: false } : {}),
                   status,
                   latestRunId,
                   latestRunRequestedAt:
@@ -14136,8 +15616,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_run_completed_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
+                  ...(row.unanswered_json === "[]"
+                    ? { unansweredMessageIds: undefined, unansweredMessagePreviews: undefined }
+                    : yield* decodeUnanswered(row.unanswered_json)),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
                   hasUnseenPermissionDenial: row.unseen_permission_denial === 1,
+                  ...(row.latest_run_queue_held === 1 ? { latestRunQueueHeld: true } : {}),
+                  ...(row.latest_run_queue_hold_reason === "restart" ||
+                  row.latest_run_queue_hold_reason === "stop" ||
+                  row.latest_run_queue_hold_reason === "failure" ||
+                  row.latest_run_queue_hold_reason === "usageLimit"
+                    ? { latestRunQueueHoldReason: row.latest_run_queue_hold_reason }
+                    : {}),
+                  latestRunQueueRetryAt:
+                    row.latest_run_queue_retry_at === null
+                      ? null
+                      : DateTime.makeUnsafe(row.latest_run_queue_retry_at),
+                  ...(row.latest_assistant_text_tail === null
+                    ? {}
+                    : { latestAssistantTextTail: row.latest_assistant_text_tail }),
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null
@@ -14148,7 +15645,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       : DateTime.makeUnsafe(row.latest_resuming_message_at),
                   activityRunStatus: null,
                   activityRunStartedAt: null,
-                  pendingRuntimeRequest: null,
+                  pendingRuntimeRequest:
+                    row.pending_request_id !== null &&
+                    row.pending_request_kind === "user_input" &&
+                    row.pending_request_created_at !== null
+                      ? {
+                          id: RuntimeRequestId.make(row.pending_request_id),
+                          kind: "user_input" as const,
+                          createdAt: DateTime.makeUnsafe(row.pending_request_created_at),
+                          blocking: row.pending_request_blocking !== 0,
+                        }
+                      : null,
                   pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:
@@ -14328,6 +15835,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
                 yield* decodeRuntimeRequestPayload(row.pending_request_payload_json),
+                row.pending_request_item_payload_json === null
+                  ? null
+                  : yield* decodeTurnItemPayload(row.pending_request_item_payload_json),
               )
             : null;
         if (
@@ -14428,6 +15938,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           turnItems: pendingTurnItems.filter((item) => item.owedDelivery !== true),
           activeProviderThreadId: thread.activeProviderThreadId,
         });
+        const errorSummary = threadErrorSummary(
+          terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
+          row.last_error,
+        );
         return {
           thread,
           latestRunId,
@@ -14437,6 +15951,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
+          carriesAttentionAfterFailure:
+            row.carries_attention_after_failure === 1 && latestRunId === row.latest_run_id,
+          ...(row.unanswered_json === "[]"
+            ? { unansweredMessageIds: undefined, unansweredMessagePreviews: undefined }
+            : yield* decodeUnanswered(row.unanswered_json)),
           latestRunQuiet,
           latestRunPermissionDenied,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
@@ -14449,10 +15968,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
           handoffBlocked: row.handoff_blocked === 1,
           ...shellActivity(row),
-          ...threadErrorSummary(
-            terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
-            row.last_error,
-          ),
+          ...errorSummary,
           pendingRuntimeRequest,
           latestUserMessageAt:
             row.latest_user_message_at === null
@@ -14602,7 +16118,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return {
         schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
         snapshotSequence,
-        threads: shells.filter((thread) => thread.archivedAt === null),
+        threads: shells.filter(
+          (thread) => thread.archivedAt === null && thread.handoff?.state !== "departed",
+        ),
         archivedThreads: shells.filter((thread) => thread.archivedAt !== null),
       };
     }, Effect.mapError(shellSnapshotReadError));
@@ -14789,6 +16307,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const activeListedShellSql = sql`
       t.deleted_at IS NULL
       AND t.archived_at IS NULL
+      AND ${indexedField("$.handoff.state")} IS NOT 'departed'
       AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
       AND ${indexedField("$.lineage.sideChat")} IS NOT 1
       AND ${indexedField("$.lineage.workflowStep")} IS NOT 1
@@ -14817,6 +16336,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   INDEXED BY orchestration_v2_projection_threads_active_shell_idx
                 WHERE t.deleted_at IS NULL
                   AND t.archived_at IS NULL
+                  AND ${indexedField("$.handoff.state")} IS NOT 'departed'
                   AND (
                     (
                       (
@@ -14919,9 +16439,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               archivedAt: state.thread.archivedAt,
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
+              ...(state.thread.snoozeReason == null
+                ? {}
+                : { snoozeReason: state.thread.snoozeReason }),
+              ...(state.thread.snoozeWakesOnRequest === false
+                ? { snoozeWakesOnRequest: false }
+                : {}),
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
+              attention: shellAttention(
+                state.thread,
+                state.latestRunId,
+                state.latestRunStatus,
+                state.carriesAttentionAfterFailure,
+              ),
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,
@@ -14987,6 +16519,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_threads t
             WHERE deleted_at IS NULL
               AND archived_at IS NULL
+              AND ${indexedField("$.handoff.state")} IS NOT 'departed'
               AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
             ORDER BY updated_at
           )
@@ -15029,6 +16562,123 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       `;
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
     }, Effect.mapError(shellSnapshotReadError));
+
+    // A provider thread's native ref names its session; Pi's names the session file, so a Pi
+    // session found under another home is matched by the import id that names its session.
+    const listNativeSessionThreads = Effect.fn("ProjectionStore.listNativeSessionThreads")(
+      function* (session?: Parameters<ProjectionStoreV2Shape["listNativeSessionThreads"]>[0]) {
+        const scoped = sql.in(INSTANCE_SCOPED_SESSION_DRIVERS);
+        const held =
+          session === undefined
+            ? sql`
+                SELECT DISTINCT
+                  provider.thread_id,
+                  provider.driver,
+                  CASE WHEN provider.driver IN ${scoped} THEN provider.provider_instance_id END
+                    AS scope_instance_id,
+                  CASE
+                    WHEN substr(provider.thread_id, 1, length(provider.provider_instance_id) + 8) =
+                      'import:' || provider.provider_instance_id || ':'
+                    THEN substr(provider.thread_id, length(provider.provider_instance_id) + 9)
+                    ELSE json_extract(provider.payload_json, '$.nativeThreadRef.nativeId')
+                  END AS session_id
+                FROM orchestration_v2_projection_provider_threads AS provider
+              `
+            : sql`
+                SELECT provider.thread_id, provider.driver,
+                  ${isSessionScopedToInstance(session.driver) ? session.providerInstanceId : null}
+                    AS scope_instance_id,
+                  ${session.sessionId} AS session_id
+                FROM orchestration_v2_projection_provider_threads AS provider
+                WHERE provider.driver = ${session.driver}
+                  AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') =
+                    ${session.nativeId}
+                  ${
+                    isSessionScopedToInstance(session.driver)
+                      ? sql`AND provider.provider_instance_id = ${session.providerInstanceId}`
+                      : sql``
+                  }
+                ${
+                  session.nativeId === session.sessionId
+                    ? sql``
+                    : sql`
+                      UNION
+                      SELECT provider.thread_id, provider.driver, NULL, ${session.sessionId}
+                      FROM orchestration_v2_projection_threads AS thread
+                      JOIN orchestration_v2_projection_provider_threads AS provider
+                        ON provider.thread_id = thread.thread_id
+                      WHERE thread.thread_id GLOB ${`import:*:${session.sessionId}`}
+                        AND provider.driver = ${session.driver}
+                        AND thread.thread_id =
+                          'import:' || provider.provider_instance_id || ':' || ${session.sessionId}
+                    `
+                }
+              `;
+        const rows = yield* sql<{
+          readonly thread_id: string;
+          readonly driver: string;
+          readonly scope_instance_id: string | null;
+          readonly session_id: string;
+          readonly title: string;
+          readonly provider_instance_id: string;
+          readonly imported: number;
+          readonly archived: number;
+          readonly run_count: number;
+          readonly last_run_at: string | null;
+          readonly created_at: string;
+        }>`
+          WITH held AS (${held}),
+          live AS (
+            SELECT DISTINCT held.thread_id, held.driver, held.scope_instance_id, held.session_id
+            FROM held
+            JOIN orchestration_v2_projection_threads AS thread
+              ON thread.thread_id = held.thread_id
+            WHERE thread.deleted_at IS NULL AND held.session_id IS NOT NULL
+          )
+          SELECT
+            live.thread_id,
+            live.driver,
+            live.scope_instance_id,
+            live.session_id,
+            thread.title,
+            thread.provider_instance_id,
+            json_extract(thread.payload_json, '$.historyOrigin') IS 'v1_import' AS imported,
+            thread.archived_at IS NOT NULL AS archived,
+            (SELECT COUNT(*) FROM orchestration_v2_projection_runs AS run
+              WHERE run.thread_id = live.thread_id) AS run_count,
+            (SELECT MAX(run.requested_at) FROM orchestration_v2_projection_runs AS run
+              WHERE run.thread_id = live.thread_id) AS last_run_at,
+            thread.created_at
+          FROM live
+          JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = live.thread_id
+          ${
+            session === undefined
+              ? sql`WHERE (live.driver, IFNULL(live.scope_instance_id, ''), live.session_id) IN (
+                  SELECT driver, IFNULL(scope_instance_id, ''), session_id FROM live
+                  GROUP BY driver, IFNULL(scope_instance_id, ''), session_id
+                  HAVING COUNT(DISTINCT thread_id) > 1
+                )`
+              : sql``
+          }
+          ORDER BY live.driver, live.scope_instance_id, live.session_id, live.thread_id
+        `;
+        return rows.map((row): ProjectionNativeSessionThread => ({
+          threadId: ThreadId.make(row.thread_id),
+          driver: ProviderDriverKind.make(row.driver),
+          scopeInstanceId:
+            row.scope_instance_id === null ? null : ProviderInstanceId.make(row.scope_instance_id),
+          sessionId: row.session_id,
+          title: row.title,
+          providerInstanceId: ProviderInstanceId.make(row.provider_instance_id),
+          imported: row.imported === 1,
+          archived: row.archived === 1,
+          runCount: row.run_count,
+          lastRunAt: row.last_run_at,
+          createdAt: row.created_at,
+        }));
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
 
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
       const rows = yield* sql<{
@@ -15082,6 +16732,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_threads_active_shell_idx
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
+          AND ${indexedField("$.handoff.state")} IS NOT 'departed'
         ORDER BY t.updated_at ASC, t.thread_id ASC
       `;
       return rows.map((row): ActiveShellIndexEntry => ({
@@ -15242,6 +16893,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly may_be_live?: number;
         readonly presented_status?: string | null;
         readonly last_executed_status?: string | null;
+        readonly snooze_reason: string | null;
       }>`
         SELECT
           t.thread_id,
@@ -15258,11 +16910,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.delegatedFrom.title")} AS delegated_from_title,
           ${indexedField("$.settledOverride")} AS settled_override,
           ${indexedField("$.settledAt")} AS settled_at,
-          ${indexedField("$.snoozedUntil")} AS snoozed_until
+          ${indexedField("$.snoozedUntil")} AS snoozed_until,
+          ${indexedField("$.snoozeReason")} AS snooze_reason
           ${statuses === undefined ? sql`` : knownStatusColumns(archived === true)}
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           ${archived ? sql`AND t.archived_at IS NOT NULL` : sql`AND t.archived_at IS NULL`}
+          ${!archived && threadId === undefined ? sql`AND ${indexedField("$.handoff.state")} IS NOT 'departed'` : sql``}
           ${projectId === undefined ? sql`` : sql`AND t.project_id = ${projectId}`}
           ${threadId === undefined ? sql`` : sql`AND t.thread_id = ${threadId}`}
           ${liveCandidatesOnly ? sql`AND (${mayBeLiveSql})` : sql``}
@@ -15296,6 +16950,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : null,
         settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+        ...(row.snooze_reason === null ? {} : { snoozeReason: row.snooze_reason }),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
         // A usage-limited run can present as failed over a newer one, which only the shell decides.
         ...(row.may_be_live !== 0 ||
@@ -15510,6 +17165,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (...args: Args): Effect.Effect<A, E, R> =>
         method(...args).pipe(NodeSqliteClient.readOnly);
 
+    const snapshotWindowCache = makeSnapshotWindowCache<
+      Effect.Success<ReturnType<ProjectionStoreV2Shape["getThreadSnapshotWindow"]>>,
+      ProjectionStoreV2Error
+    >({});
+    // Source threads count: a fork's window reads their rows, and their events change it.
+    const readThreadWindowVersion = (threadId: ThreadId) =>
+      sql<{ readonly thread_id: string; readonly sequence: number | null }>`
+        WITH RECURSIVE lineage(thread_id, depth) AS (
+          SELECT ${threadId}, 0
+          UNION
+          SELECT json_extract(source.payload_json, '$.forkedFrom.threadId'), lineage.depth + 1
+          FROM lineage
+          JOIN orchestration_v2_projection_threads AS source ON source.thread_id = lineage.thread_id
+          WHERE json_extract(source.payload_json, '$.forkedFrom.type') = 'run'
+            AND lineage.depth < 16
+        )
+        SELECT DISTINCT lineage.thread_id AS thread_id, (
+          SELECT MAX(sequence)
+          FROM orchestration_events
+          WHERE application_event_version = 2
+            AND aggregate_kind = 'thread'
+            AND stream_id = lineage.thread_id
+        ) AS sequence
+        FROM lineage
+        ORDER BY lineage.thread_id
+      `.pipe(
+        Effect.map((rows) =>
+          rows.find((row) => row.thread_id === threadId)?.sequence == null
+            ? null
+            : rows.map((row) => `${row.thread_id}:${row.sequence ?? 0}`).join("|"),
+        ),
+        NodeSqliteClient.readOnly,
+        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+      );
+    const getThreadSnapshotWindowCached: ProjectionStoreV2Shape["getThreadSnapshotWindow"] = (
+      threadId,
+      options,
+    ) =>
+      !windowCacheEnabled
+        ? readOnReader(getThreadSnapshotWindow)(threadId, options)
+        : snapshotWindowCache.get(
+            snapshotWindowCacheKey(threadId, options),
+            readThreadWindowVersion(threadId),
+            readOnReader(getThreadSnapshotWindow)(threadId, options),
+          );
+
     return {
       apply: (event) => apply(event),
       prepareProgress: Effect.fnUntraced(function* (event, payloadJson, ordinal) {
@@ -15527,6 +17228,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
+      listNativeSessionThreads: readOnReader(listNativeSessionThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       listActiveThreadPage: readOnReader(listActiveThreadPage),
@@ -15556,6 +17258,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getTurnItemTail: readOnReader(getTurnItemTail),
       getInheritedBackgroundTurnItems: readOnReader(getInheritedBackgroundTurnItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
+      getRunningRunIds: readOnReader(getRunningRunIds),
+      listRunningRunRefs: readOnReader(listRunningRunRefs),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getThreadProviderContext: readOnReader(getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
@@ -15572,6 +17276,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeRequests: readOnReader(getPendingNativeRequests),
+      getLastPromptRun: readOnReader(getLastPromptRun),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
       getRunProviderRecords: readOnReader(getRunProviderRecords),
@@ -15585,7 +17290,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listIdleAppOwnedChildThreadIds: readOnReader(listIdleAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
+      shouldBatchDelegatedCompletion: readOnReader(shouldBatchDelegatedCompletion),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
+      getThreadJobHolds: readOnReader(getThreadJobHolds),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),
@@ -15597,11 +17304,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      getWorkspacePreparationRetryCandidates: readOnReader(getWorkspacePreparationRetryCandidates),
+      getSeatMoveContext: readOnReader(getSeatMoveContext),
+      getThreadUsageLimits: readOnReader(getThreadUsageLimits),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       endDeletedThreadProviderWork,
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),
-      getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
+      getThreadSnapshotWindow: getThreadSnapshotWindowCached,
       getTimelinePage: readOnReader(getTimelinePage),
       getThreadHistoryPage: readOnReader(getThreadHistoryPage),
       searchThread: readOnReader(searchThread),

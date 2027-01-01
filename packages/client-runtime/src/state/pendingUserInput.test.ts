@@ -2,7 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  formatUnsentPendingUserInputAnswer,
   isPendingUserInputOptionSelected,
+  pendingQuestionPage,
   resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
@@ -18,6 +20,33 @@ const singleSelectQuestion = {
   ],
   multiSelect: false,
 } as const;
+
+it("shows one decision at a time and leaves ordinary provider forms together", () => {
+  const form = [singleSelectQuestion, { ...singleSelectQuestion, id: "region" }];
+  const decisions = form.map((q) => ({ ...q, decision: { context: "Choose the deployment." } }));
+  expect(pendingQuestionPage(form, 0)).toEqual({ visible: form, page: null });
+  expect(pendingQuestionPage(decisions, 1)).toEqual({
+    visible: [decisions[1]],
+    page: { index: 1, count: 2 },
+  });
+  expect(pendingQuestionPage(decisions, 9).visible).toEqual([decisions[0]]);
+  expect(pendingQuestionPage(decisions.slice(0, 1), 0).page).toBeNull();
+});
+
+it("keeps notes on a decision while changing or clearing the choice", () => {
+  const q = { ...singleSelectQuestion, decision: { context: "Select the release scope." } };
+  const choice = togglePendingUserInputOptionSelection(q, undefined, "Node.js");
+  const typed = setPendingUserInputCustomAnswer(q, choice, "Only on staging");
+  expect(isPendingUserInputOptionSelected(q, typed, "Node.js")).toBe(true);
+  expect(buildPendingUserInputAnswers([q], { scope: typed })).toEqual({
+    scope: "Node.js\nOnly on staging",
+  });
+  const changed = togglePendingUserInputOptionSelection(q, typed, "Orchestration-first");
+  expect(resolvePendingUserInputAnswer(q, changed)).toBe("Orchestration-first\nOnly on staging");
+  const cleared = togglePendingUserInputOptionSelection(q, changed, "Orchestration-first");
+  expect(resolvePendingUserInputAnswer(q, cleared)).toBe("Only on staging");
+  expect(resolvePendingUserInputAnswer(singleSelectQuestion, typed)).toBe("Only on staging");
+});
 
 const nativeChoiceQuestion = {
   id: "result",
@@ -106,6 +135,19 @@ describe("setPendingUserInputCustomAnswer", () => {
       }),
     ).toEqual({ result: "second" });
   });
+
+  it("captures the question text so a rescued answer keeps its question", () => {
+    const draft = setPendingUserInputCustomAnswer(singleSelectQuestion, undefined, "  Node.js  ");
+    expect(draft).toEqual({
+      customAnswer: "  Node.js  ",
+      questionText: "What should the plan target first?",
+    });
+    expect(formatUnsentPendingUserInputAnswer(draft)).toBe(
+      "What should the plan target first?\nNode.js",
+    );
+    expect(formatUnsentPendingUserInputAnswer({ customAnswer: "Node.js" })).toBe("Node.js");
+    expect(formatUnsentPendingUserInputAnswer({ customAnswer: "  " })).toBeNull();
+  });
 });
 
 const compatQuestion = {
@@ -162,4 +204,18 @@ describe("buildPendingUserInputAnswers", () => {
       }),
     ).toBeNull();
   });
+});
+
+it("keeps missing and malformed selections unanswered after a JSON round trip", () => {
+  const questions = ["path", "guide"].map((id) => ({
+    id,
+    options: [{ label: "Rear" }, { label: "Front" }],
+  }));
+  const drafts = JSON.parse(
+    JSON.stringify({
+      path: { selectedOptionValues: ["Rear"] },
+      guide: { selectedOptionValues: [undefined, 0, "missing"] },
+    }),
+  );
+  expect(buildPendingUserInputAnswers(questions, drafts)).toBeNull();
 });

@@ -282,6 +282,8 @@ interface ChatMarkdownProps {
   renderInsights?: boolean;
   speechOffsets?: boolean;
   previewMarkdownFences?: boolean;
+  onOpenHtmlFile?: ((path: string, title: string) => void) | undefined;
+  onOpenFilePanel?: (() => void) | undefined;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -774,6 +776,8 @@ function useChatMarkdownState(
     onTaskListChange,
     isStreaming = false,
     previewMarkdownFences = false,
+    onOpenHtmlFile,
+    onOpenFilePanel,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1214,10 +1218,13 @@ function useChatMarkdownState(
       useRightPanelStore
         .getState()
         .openFile(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd));
+      onOpenFilePanel?.();
       return;
     }
-    const openAt = (path: string) =>
+    const openAt = (path: string) => {
       openFileLink(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
+      onOpenFilePanel?.();
+    };
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -1335,7 +1342,16 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path, isDirectory) => openFileInPanel(fileLinkMeta, path, isDirectory)}
+        onOpenInPanel={(path, isDirectory) => {
+          if (!isDirectory && onOpenHtmlFile && /\.html?$/i.test(fileLinkMeta.basename)) {
+            onOpenHtmlFile(
+              cwd ? resolveWorkspaceFilePath(path, cwd) : path,
+              typeof linkLabel === "string" ? linkLabel : fileLinkMeta.basename,
+            );
+          } else {
+            openFileInPanel(fileLinkMeta, path, isDirectory);
+          }
+        }}
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia

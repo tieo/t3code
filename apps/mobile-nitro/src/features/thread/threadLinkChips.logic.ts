@@ -97,7 +97,9 @@ export function liveThreadLinkMarkdown(
       if ("machine" in title) {
         return label?.trim() || resolve(msg`Thread on ${{ label: title.machine }}`);
       }
-      return resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
+      return (
+        label?.trim() || resolve(msg({ context: "fallback title of a linked thread" })`Thread`)
+      );
     },
     resolve,
   );

@@ -110,6 +110,8 @@ export {
   type ServerConfigSubscriptionOptions,
 } from "./environmentServers.ts";
 export * as EnvironmentServers from "./environmentServers.ts";
+import { squashCause } from "../errors/interrupts.ts";
+import { environmentConnectionAtom } from "./runtime.ts";
 
 function mapLifecycleResult<A, E>(
   result: AsyncResult.AsyncResult<EnvironmentServerLifecycleState, E>,
@@ -591,7 +593,7 @@ function serverUpdateStateForServerVersion(
 
 function serverUpdateFailureMessage(error: unknown, resolve: M = mSource): string {
   return error instanceof Error
-    ? (thrownErrorMessage(error, resolve) ?? error.message)
+    ? (thrownErrorMessage(error, resolve) ?? resolve(msg("Try again.")))
     : resolve(msg("Server update failed."));
 }
 
@@ -1003,11 +1005,45 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
         stage: currentStage,
         fromVersion,
         targetVersion,
-        ...serverUpdateFailure(Cause.squash(exit.cause)),
+        ...serverUpdateFailure(squashCause(exit.cause)),
       });
     }),
   );
 });
+
+/**
+ * A provider's readings are current only while the environment's session is live. Otherwise each
+ * reads as unknown since that session ended, or since the reading itself when none ran here.
+ * `disconnectedAt` is null while connected.
+ */
+export function withReadingsUnknownWhileDisconnected(
+  config: ServerConfig,
+  disconnectedAt: number | null | undefined,
+): ServerConfig {
+  if (disconnectedAt === null || config.providers.length === 0) return config;
+  const since =
+    disconnectedAt === undefined
+      ? undefined
+      : DateTime.formatIso(DateTime.makeUnsafe(disconnectedAt));
+  return {
+    ...config,
+    providers: config.providers.map((provider) => {
+      const unknownSince = provider.unknownSince ?? since ?? provider.checkedAt;
+      return {
+        ...provider,
+        unknownSince,
+        ...(provider.accessRecovery === undefined
+          ? {}
+          : {
+              accessRecovery: {
+                ...provider.accessRecovery,
+                unknownSince: provider.accessRecovery.unknownSince ?? unknownSince,
+              },
+            }),
+      };
+    }),
+  };
+}
 
 const USAGE_STALE_TIME_MS = 2 * 60_000;
 const USAGE_IDLE_TTL_MS = 30 * 60_000;
@@ -1175,18 +1211,31 @@ export function createServerEnvironmentAtoms<R, E>(
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
+  // A primitive, so connection attempts that keep the same answer do not rebuild the config.
+  const disconnectedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): number | null | undefined => {
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      if (connection === null) return undefined;
+      return connection[0].phase === "connected" ? null : connection[0].disconnectedAt;
+    }).pipe(Atom.withLabel(`environment-data:server:disconnected-at:${environmentId}`)),
+  );
   const configValueAtom = Atom.family((environmentId: EnvironmentId | null) => {
     if (environmentId === null) {
       return emptyConfigAtom;
     }
     const resolve = makeServerConfigValueResolver();
-    return Atom.make((get): ServerConfig | null =>
-      resolve(
+    return Atom.make((get): ServerConfig | null => {
+      const config = resolve(
         AsyncResult.getOrElse(get(configProjection({ environmentId, input: {} })), () => null),
         get(options.initialConfigValueAtom(environmentId)),
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
-      ),
-    ).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
+      );
+      if (config === null) return null;
+      return withReadingsUnknownWhileDisconnected(config, get(disconnectedAtAtom(environmentId)));
+    }).pipe(Atom.withLabel(`environment-data:server:config:${environmentId}`));
   });
   const updateStateValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) =>
@@ -1395,6 +1444,10 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
+  // Bumped after this device subscribes or unsubscribes, so the subscription list reads again.
+  const webPushRevision = Atom.family((_environmentId: EnvironmentId) => Atom.make(0));
+  const bumpWebPush = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Effect.sync(() => registry.update(webPushRevision(environmentId), (count) => count + 1));
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(
@@ -1586,6 +1639,17 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    /** The client-owned part of the person's synced settings, as this environment holds it. */
+    getPersonalSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:get-personal-settings",
+      tag: WS_METHODS.serverGetPersonalSettings,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    recordPersonalSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:record-personal-settings",
+      tag: WS_METHODS.serverRecordPersonalSettings,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
@@ -1932,6 +1996,12 @@ export function createServerEnvironmentAtoms<R, E>(
                 orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
               }),
             ),
+    }),
+    /** Per-model startup time and tokens per second over each model's latest completed turns. */
+    requestTiming: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:request-timing",
+      tag: WS_METHODS.serverGetRequestTiming,
+      staleTimeMs: 30_000,
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
@@ -2373,6 +2443,26 @@ export function createServerEnvironmentAtoms<R, E>(
     reportClientError: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:report-client-error",
       tag: WS_METHODS.serverReportClientError,
+    }),
+    webPushPublicKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-public-key",
+      tag: WS_METHODS.webPushGetPublicKey,
+    }),
+    /** The devices this environment pushes thread alerts to. */
+    webPushSubscriptions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:web-push-subscriptions",
+      tag: WS_METHODS.webPushList,
+      refreshTrigger: ({ environmentId }) => webPushRevision(environmentId),
+    }),
+    webPushSubscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-subscribe",
+      tag: WS_METHODS.webPushSubscribe,
+      onSettled: ({ environmentId }, registry) => bumpWebPush(registry, environmentId),
+    }),
+    webPushUnsubscribe: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:web-push-unsubscribe",
+      tag: WS_METHODS.webPushUnsubscribe,
+      onSettled: ({ environmentId }, registry) => bumpWebPush(registry, environmentId),
     }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",

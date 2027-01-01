@@ -57,6 +57,9 @@ function scopedWindow(
     id: claudeScopedWindowId(displayName),
     kind: "weekly",
     label: displayName,
+    // The window meters only its named model; declared here so generic
+    // metering (usageWindowMeters) needs no Claude id parsing for it.
+    modelIds: [displayName],
     windowDurationMins: WEEK_MINS,
     usedPercent: clampPercent(usedPercent),
     ...(resetsAt ? { resetsAt } : {}),

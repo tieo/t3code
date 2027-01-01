@@ -15,7 +15,7 @@ import {
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
-import { useNavigationState } from "@react-navigation/native";
+import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -35,6 +35,8 @@ import { useHiddenSettingsState, useOpenHiddenSettings } from "./useHiddenSettin
 import { hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
+import { useServerConfigs } from "../../state/entities";
+import { openSettings } from "./settings-navigation";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
 
@@ -161,6 +163,17 @@ function LocalSettingsRouteScreen() {
       connections={[
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
+        // Android takes server pushes through a UnifiedPush app, without T3 Connect.
+        ...(Platform.OS === "android"
+          ? [
+              {
+                id: "SettingsNotifications",
+                icon: "bell.badge",
+                label: gt`Notifications`,
+                target: "SettingsNotifications",
+              } satisfies SettingsListRow,
+            ]
+          : []),
       ]}
     />
   );
@@ -200,9 +213,14 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const workspace = useWorkspaceTabControls();
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
+  const linkedViewRows = useLinkedViewRows();
   const indexSections = useSettingsIndexSections();
   const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
+    [
+      { rows: [...overflowRows, ...linkedViewRows] },
+      { title: gt`Connections`, rows: props.connections },
+      ...indexSections,
+    ],
     query,
     m,
   );
@@ -349,4 +367,23 @@ function useOverflowRows(): SettingsListRow[] {
     label: m(WORKSPACE_TAB_LABELS[tab]),
     onPress: () => selectTab(tab),
   }));
+}
+
+/** Each environment's linked views, beside the tabs the bar has no room for, as on web. */
+function useLinkedViewRows(): SettingsListRow[] {
+  const navigation = useNavigation();
+  const configs = [...useServerConfigs()].filter(
+    ([, config]) => config.settings.linkedViews.length > 0,
+  );
+  return configs.flatMap(([environmentId, config]) =>
+    config.settings.linkedViews.map((view) => ({
+      id: `linked-view:${environmentId}:${view.id}`,
+      icon: "square.grid.2x2",
+      label: view.label,
+      // Two environments can each have a view of the same name.
+      value: configs.length > 1 ? config.environment.label : undefined,
+      onPress: () =>
+        openSettings(navigation, "SettingsLinkedView", { environmentId, viewId: view.id }),
+    })),
+  );
 }

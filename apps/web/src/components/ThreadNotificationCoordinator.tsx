@@ -1,3 +1,4 @@
+import { suppressesCompletionAnnouncement } from "@t3tools/shared/agentAwareness";
 import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -43,9 +44,9 @@ import {
   hasNotificationSound,
   playNotificationSound,
   setNotificationBadge,
-  threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
+import { threadNotificationTag } from "@t3tools/shared/threadNotificationTag";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
@@ -625,6 +626,7 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
+          suppressesCompletionAnnouncement(state.raw) ||
           !inSidebarScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
@@ -759,7 +761,11 @@ export function startThreadNotifications(
   };
 
   const syncSidebarScope = () => {
-    const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } = useUiStateStore.getState();
+    const {
+      sidebarExcludedEnvironmentIds,
+      sidebarHiddenProjectKeys,
+      sidebarProjectScopeKeysToMigrate,
+    } = useUiStateStore.getState();
     excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
     const settings = selectProjectGroupingSettings(getClientSettings());
     const groups = buildSidebarProjectSnapshots(
@@ -775,7 +781,8 @@ export function startThreadNotifications(
     );
     const scope = resolveSidebarProjectScope({
       groups,
-      keys: sidebarProjectScopeKeys,
+      hidden: sidebarHiddenProjectKeys,
+      toMigrate: sidebarProjectScopeKeysToMigrate,
       settings,
     });
     scopedProjectKeys = scope.scopedProjectKeys;
@@ -783,7 +790,8 @@ export function startThreadNotifications(
   };
   const unsubscribeSidebarScope = useUiStateStore.subscribe((state, previous) => {
     if (
-      state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys ||
+      state.sidebarHiddenProjectKeys !== previous.sidebarHiddenProjectKeys ||
+      state.sidebarProjectScopeKeysToMigrate !== previous.sidebarProjectScopeKeysToMigrate ||
       state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds
     ) {
       syncSidebarScope();

@@ -8,6 +8,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
+  cancelQueuedMessage: { sentinel: "cancelQueuedMessage" },
   cleanup: vi.fn(),
   clearDraft: vi.fn<typeof import("./use-composer-drafts").clearComposerDraft>(),
   flushDrafts: vi.fn<typeof import("./use-composer-drafts").flushComposerDrafts>(async () => {}),
@@ -17,6 +18,16 @@ const harness = vi.hoisted(() => ({
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
   >,
+  runAtomCommand: vi.fn(),
+}));
+
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>();
+  return { ...original, runAtomCommand: harness.runAtomCommand };
+});
+
+vi.mock("./threads", () => ({
+  threadEnvironment: { cancelQueuedMessage: harness.cancelQueuedMessage },
 }));
 
 vi.mock("./thread-outbox", async () => {
@@ -54,6 +65,7 @@ function queuedMessage(input: {
   readonly messageId: string;
   readonly fileUri: string;
   readonly creation?: true;
+  readonly heldBackup?: QueuedThreadMessage["heldBackup"];
 }): QueuedThreadMessage {
   return {
     environmentId: EnvironmentId.make(input.environmentId),
@@ -81,6 +93,7 @@ function queuedMessage(input: {
           },
         }
       : {}),
+    ...(input.heldBackup ? { heldBackup: input.heldBackup } : {}),
     createdAt: "2026-08-24T12:00:00.000Z",
   };
 }
@@ -89,6 +102,7 @@ afterEach(() => {
   appAtomRegistry.set(harness.manager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(composerDraftsAtom, {});
   harness.cleanup.mockClear();
+  harness.runAtomCommand.mockClear();
   harness.clearDraft.mockClear();
   harness.flushDrafts.mockReset();
   harness.flushDrafts.mockResolvedValue(undefined);
@@ -118,5 +132,31 @@ describe("thread outbox removal", () => {
       appAtomRegistry.get(harness.manager.queuedMessagesByThreadKeyAtom),
     ).flat();
     expect(remaining.map((message) => message.messageId)).toEqual([kept.messageId]);
+  });
+
+  it("cancels the held backup queued message when its message is removed", async () => {
+    const held = queuedMessage({
+      environmentId: "environment-1",
+      messageId: "message-held",
+      fileUri: "file:///documents/t3-composer-attachments/held.pdf",
+      heldBackup: {
+        environmentId: EnvironmentId.make("environment-1"),
+        threadId: ThreadId.make("thread-held-backup"),
+        messageId: MessageId.make("message-held-backup"),
+      },
+    });
+    await harness.manager.enqueue(held);
+
+    await clearThreadOutboxEnvironment(held.environmentId);
+
+    expect(harness.runAtomCommand).toHaveBeenCalledExactlyOnceWith(
+      appAtomRegistry,
+      harness.cancelQueuedMessage,
+      {
+        environmentId: held.heldBackup?.environmentId,
+        input: { threadId: held.heldBackup?.threadId, messageId: held.heldBackup?.messageId },
+      },
+      { reportFailure: false },
+    );
   });
 });

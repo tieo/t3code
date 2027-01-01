@@ -4,6 +4,7 @@ import {
   ServerSettingsError,
 } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -28,6 +29,24 @@ import {
   usageProbeTime,
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
+import { DEFAULT_REASONING_LEVEL, type DefaultReasoningLevel } from "@t3tools/contracts/model";
+import { withDefaultReasoningLevelModels } from "@t3tools/shared/reasoningDefault";
+import { readDefaultReasoningLevel } from "./defaultReasoningLevel.ts";
+
+/**
+ * Like `Effect.ignoreCause({ log: true })`, but an interrupts-only cause is
+ * not logged: at shutdown every long-running subscription fiber dies
+ * interrupted, and reporting each one buries real failures in noise.
+ */
+export const ignoreCauseUnlessInterrupted = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<void, never, R> =>
+  effect.pipe(
+    Effect.asVoid,
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError(cause).pipe(Effect.asVoid),
+    ),
+  );
 
 interface ProviderSnapshotState {
   readonly snapshot: ServerProvider;
@@ -63,6 +82,16 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
     known.currentVersion === currentVersion
     ? { ...probed, versionAdvisory: known }
     : probed;
+}
+
+// The server-wide default reasoning level decides which level each model marks as its default,
+// whatever the driver's own catalog says; the stored snapshot stays as the driver reported it.
+function withReasoningLevel(
+  snapshot: ServerProvider,
+  level: DefaultReasoningLevel,
+): ServerProvider {
+  const models = withDefaultReasoningLevelModels(snapshot.models, level);
+  return models === snapshot.models ? snapshot : { ...snapshot, models: [...models] };
 }
 
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
@@ -156,6 +185,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     published: true,
   });
   const settingsRef = yield* Ref.make(initialSettings);
+  const reasoningLevelRef = yield* Ref.make<DefaultReasoningLevel>(
+    yield* readDefaultReasoningLevel(host),
+  );
+  const decorate = (snapshot: ServerProvider) =>
+    Ref.get(reasoningLevelRef).pipe(Effect.map((level) => withReasoningLevel(snapshot, level)));
+  const publish = (snapshot: ServerProvider) =>
+    decorate(snapshot).pipe(
+      Effect.flatMap((decorated) => PubSub.publish(changesPubSub, decorated)),
+    );
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const firstCheck = yield* Deferred.make<void>();
@@ -173,11 +211,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       state.enrichmentGeneration === generation && !state.published
         ? ([state.snapshot, { ...state, published: true }] as const)
         : ([null, state] as const),
-    ).pipe(
-      Effect.flatMap((snapshot) =>
-        snapshot === null ? Effect.void : PubSub.publish(changesPubSub, snapshot),
-      ),
-    );
+    ).pipe(Effect.flatMap((snapshot) => (snapshot === null ? Effect.void : publish(snapshot))));
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
@@ -187,7 +221,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (state.enrichmentGeneration !== generation) {
         return [null, state] as const;
       }
-      // Enrichment must not revert usage updates newer than its input snapshot.
+      // Enrichment must not revert usage updates newer than its input snapshot, but readings
+      // it took itself (an ACP agent reports them while being probed) are newer still.
+      const published = state.snapshot.usageLimits;
+      const enriched = nextSnapshot.usageLimits;
+      const usageLimits =
+        enriched !== undefined &&
+        (published === undefined ||
+          Date.parse(enriched.checkedAt) > Date.parse(published.checkedAt))
+          ? enriched
+          : published;
       const merged = withUsageLimits(
         state.usageAuthLabel === undefined
           ? nextSnapshot
@@ -195,7 +238,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ...nextSnapshot,
               auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
             },
-        state.snapshot.usageLimits,
+        usageLimits,
       );
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
@@ -205,7 +248,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     if (snapshotToPublish === null) {
       return;
     }
-    yield* PubSub.publish(changesPubSub, snapshotToPublish);
+    yield* publish(snapshotToPublish);
   });
 
   const restartSnapshotEnrichment = Effect.fn("restartSnapshotEnrichment")(function* (
@@ -260,7 +303,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               Effect.ensuring(Deferred.succeed(barrier.done, undefined)),
             ),
           ),
-          Effect.ignoreCause({ log: true }),
+          ignoreCauseUnlessInterrupted,
           Effect.forkIn(scope),
         );
 
@@ -415,7 +458,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           }
         }
         if (!deferPublish) {
-          yield* PubSub.publish(changesPubSub, snapshot);
+          yield* publish(snapshot);
         }
         yield* restore(restartSnapshotEnrichment(nextSettings, snapshot, generation)).pipe(
           Effect.onInterrupt(() => publishPendingSnapshot(generation)),
@@ -465,7 +508,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ] as const;
       });
       if (snapshotToPublish !== null) {
-        yield* PubSub.publish(changesPubSub, snapshotToPublish);
+        yield* publish(snapshotToPublish);
       }
     },
   );
@@ -593,7 +636,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ] as const;
     });
     if (next !== null) {
-      yield* PubSub.publish(changesPubSub, next);
+      yield* publish(next);
     }
   });
 
@@ -702,7 +745,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   // A failed check must not end this subscription: the next settings change
   // retries, like the periodic and initial checks below.
   yield* Stream.runForEach(input.streamSettings, (nextSettings) =>
-    Effect.asVoid(applySnapshot(nextSettings)).pipe(Effect.ignoreCause({ log: true })),
+    Effect.asVoid(applySnapshot(nextSettings)).pipe(ignoreCauseUnlessInterrupted),
   ).pipe(Effect.forkScoped);
 
   yield* Effect.forever(
@@ -738,7 +781,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           ),
         );
       }),
-      Effect.ignoreCause({ log: true }),
+      ignoreCauseUnlessInterrupted,
     ),
   ).pipe(
     (loop) => (input.delayFirstInterval ? Effect.andThen(Deferred.await(firstCheck), loop) : loop),
@@ -757,14 +800,37 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ),
       ),
     ),
-    Effect.ignoreCause({ log: true }),
+    ignoreCauseUnlessInterrupted,
     Effect.ensuring(Deferred.succeed(firstCheck, undefined)),
+    Effect.forkScoped,
+  );
+
+  // A changed default republishes the current snapshot, once its first check has published one.
+  const settingsLevelChanges = yield* host.settings.subscribe;
+  yield* settingsLevelChanges.pipe(
+    Stream.map((settings) => settings.defaultReasoningLevel ?? DEFAULT_REASONING_LEVEL),
+    Stream.changes,
+    Stream.runForEach((level) =>
+      Ref.getAndSet(reasoningLevelRef, level).pipe(
+        Effect.flatMap((previous) =>
+          previous === level
+            ? Effect.void
+            : Ref.get(snapshotStateRef).pipe(
+                Effect.flatMap((state) =>
+                  state.published ? publish(state.snapshot) : Effect.void,
+                ),
+              ),
+        ),
+      ),
+    ),
     Effect.forkScoped,
   );
 
   return {
     resolveMaintenance: input.resolveMaintenance,
-    getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
+    getSnapshot: Ref.get(snapshotStateRef).pipe(
+      Effect.flatMap((state) => decorate(state.snapshot)),
+    ),
     isAwaitingFirstCheck: Ref.get(snapshotStateRef).pipe(Effect.map((state) => !state.checked)),
     refresh: Ref.get(snapshotStateRef).pipe(
       // Resolving can contact the vendor or spawn its CLI, which a disabled instance must not do.
@@ -772,6 +838,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         snapshot.enabled ? input.resolveMaintenance({ fresh: true }) : Effect.void,
       ),
       Effect.andThen(refreshSnapshot),
+      Effect.flatMap(decorate),
       Effect.tapError(Effect.logError),
       Effect.orDie,
     ),

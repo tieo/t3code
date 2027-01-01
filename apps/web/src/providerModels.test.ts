@@ -3,7 +3,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getProviderModelCapabilities } from "./providerModels";
+import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "./providerModels";
 
 const PROVIDER = ProviderDriverKind.make("claudeAgent");
 
@@ -89,4 +89,10 @@ describe("getProviderModelCapabilities", () => {
 
     expect(descriptor?.currentValue).toBe("writer");
   });
+});
+
+it("keeps a Muse selection when its runtime catalog omits it", () => {
+  expect(keepsUnavailableModelOptions(ProviderDriverKind.make("muse"), "muse-spark")).toBe(true);
+  expect(keepsUnavailableModelOptions(ProviderDriverKind.make("muse"), "default")).toBe(false);
+  expect(keepsUnavailableModelOptions(PROVIDER, "claude-sonnet")).toBe(false);
 });

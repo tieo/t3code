@@ -1,5 +1,7 @@
 import * as NodeUtil from "node:util";
 
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
+import { makeFailureReports } from "./FailureReporting.ts";
 import {
   CommandId,
   ProviderThreadId,
@@ -23,8 +25,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { isUnheldQueuedRun, makeQueuedMessageIntake } from "./QueuedMessageIntake.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
+import { scrubEvents } from "../redact/secretGuard.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -305,6 +310,7 @@ export interface EventSinkV2Shape {
     /** Skips streaming progress that background reactors never read. */
     readonly reactor?: ReactorEventStream;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventSinkV2Error>;
+  readonly takeQueuedMessageIntake?: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<RunId>>;
   readonly latestSequence: (input?: {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<number, EventSinkV2Error>;
@@ -445,12 +451,51 @@ const layerBase: Layer.Layer<
           }),
         );
       });
+    const errorReporting = Option.getOrElse(
+      yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+      () => ErrorReporting.disabled,
+    );
+    const failureReports = makeFailureReports();
+    const reportFailures = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
+      errorReporting.enabled
+        ? Clock.currentTimeMillis.pipe(
+            Effect.map((now) => {
+              for (const report of failureReports(
+                events.map((stored) => stored.event),
+                now,
+              )) {
+                errorReporting.report(report);
+              }
+            }),
+          )
+        : Effect.void;
     const runOutcomes = makeRunOutcomeRecorder((threadId) =>
       // One payload row; unlike the shell, it still resolves a deleted child thread.
       projectionStore
         .getThread(threadId)
         .pipe(Effect.map((thread) => thread.lineage.relationshipToParent === "subagent")),
     );
+    const queuedMessageIntake = makeQueuedMessageIntake();
+    const takeQueuedMessageIntake = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const ids = queuedMessageIntake.take(threadId);
+      if (ids.length === 0) return [];
+      return yield* Effect.gen(function* () {
+        const shell = yield* projectionStore.getThreadShell(threadId);
+        if (shell?.activeRunId == null) return [];
+        const runs = yield* Effect.forEach(ids, (id) => projectionStore.getRun(threadId, id));
+        return runs.flatMap((run) =>
+          run !== undefined && run.id !== shell.activeRunId && isUnheldQueuedRun(run)
+            ? [run.id]
+            : [],
+        );
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logDebug("Queued message intake could not read current runs", { cause }).pipe(
+            Effect.as([]),
+          ),
+        ),
+      );
+    });
     const linkStreamingText = makeStreamingTextLinker();
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
@@ -460,11 +505,19 @@ const layerBase: Layer.Layer<
       runOutcomes.record(outcomes).pipe(
         Effect.andThen(
           Effect.sync(() => {
+            if (
+              events.some(
+                ({ event }) => event.type === "run.created" || event.type === "run.updated",
+              )
+            ) {
+              queuedMessageIntake.observe(events.map((stored) => stored.event));
+            }
             // Links hold on to text, so a thread nobody is subscribed to gets none.
             for (const { event } of events)
               if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
           }),
         ),
+        Effect.andThen(reportFailures(events)),
         Effect.andThen(eventStore.publishCommitted(events)),
         Effect.andThen(publishLiveEvents(events)),
       );
@@ -771,7 +824,6 @@ const layerBase: Layer.Layer<
         { concurrency: 1 },
       );
     };
-
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
@@ -921,6 +973,12 @@ const layerBase: Layer.Layer<
         batch === undefined &&
         event !== undefined &&
         input.events.length === 1 &&
+        !(event.type === "message.updated" && !event.payload.streaming) &&
+        !(
+          event.type === "turn-item.updated" &&
+          event.payload.type === "dynamic_tool" &&
+          event.payload.status === "completed"
+        ) &&
         input.effects.length === 0 &&
         input.onlyIf === undefined &&
         input.replaceProviderSessionSequences === undefined &&
@@ -985,14 +1043,20 @@ const layerBase: Layer.Layer<
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
-          // Check ownership in the same transaction that claims the native session.
+          // Check ownership in the same transaction that claims the native session. Every
+          // instance of a driver counts (seat homes can share one projects folder), except for
+          // drivers whose instances are different agents.
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {
             const owners = yield* sql`
               SELECT 1
               FROM orchestration_v2_projection_provider_threads
               WHERE driver = ${imported.driver}
-                AND provider_instance_id = ${imported.providerInstanceId}
+                ${
+                  ProjectionStore.isSessionScopedToInstance(imported.driver)
+                    ? sql`AND provider_instance_id = ${imported.providerInstanceId}`
+                    : sql``
+                }
                 AND thread_id IS NOT ${imported.appThreadId}
                 AND (
                   CASE
@@ -1868,11 +1932,17 @@ const layerBase: Layer.Layer<
       threadViewers.isViewed,
     );
 
+    // Tool records lose token-shaped strings before anything stores or publishes them.
+    const guarded = <A extends { readonly events: ReadonlyArray<OrchestrationV2DomainEvent> }>(
+      input: A,
+    ): A => ({ ...input, events: scrubEvents(input.events) });
+
     return EventSinkV2.of({
+      takeQueuedMessageIntake,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
-        writeEffect({ ...input, effects: [] }).pipe(
+        writeEffect({ ...guarded(input), effects: [] }).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1883,7 +1953,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeWithEffects: (input) =>
-        writeEffect(input).pipe(
+        writeEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1894,7 +1964,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfRunCurrent: (input) =>
-        writeIfRunCurrentEffect(input).pipe(
+        writeIfRunCurrentEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1905,7 +1975,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfProviderThreadOwner: (input) =>
-        writeIfProviderThreadOwnerEffect(input).pipe(
+        writeIfProviderThreadOwnerEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({
@@ -1916,25 +1986,25 @@ const layerBase: Layer.Layer<
           ),
         ),
       writeIfProviderThreadUnchanged: (input) =>
-        writeIfProviderThreadUnchangedEffect(input).pipe(
+        writeIfProviderThreadUnchangedEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
       writeIfTurnItemUnchanged: (input) =>
-        writeIfTurnItemUnchangedEffect(input).pipe(
+        writeIfTurnItemUnchangedEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
       writeIfSubagentUnchanged: (input) =>
-        writeIfSubagentUnchangedEffect(input).pipe(
+        writeIfSubagentUnchangedEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
       commitCommand: (input) =>
-        commitCommandEffect(input).pipe(
+        commitCommandEffect(guarded(input)).pipe(
           Effect.mapError(
             (cause) =>
               new EventSinkWriteError({

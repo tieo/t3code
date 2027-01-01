@@ -58,7 +58,7 @@ import {
   showThemeInspectorHover,
   type ThemeElementInspection,
 } from "./themeInspector";
-import { mSource, T, useGT, useMessages, plural, part } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 function getThemeEditorColorFamily(role: ThemeColorRole): ThemeEditorColorFamily | null {
@@ -765,7 +765,7 @@ export function ThemeEditorPanel({
     } catch (cause) {
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
           : isEditing
             ? gt`Could not save the theme.`
             : gt`Could not create the theme.`,

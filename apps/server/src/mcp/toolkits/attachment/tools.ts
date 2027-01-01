@@ -8,6 +8,7 @@ import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpClientRequestId,
+  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts/orchestratorMcp";
 import * as Digest from "effect/crypto/Digest";
@@ -37,17 +38,27 @@ const shared = {
 const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
   ...shared,
   description:
-    "POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send or launch with `attachmentId`.",
-  parameters: Schema.Struct({ upload: AgentAttachmentCreateUploadUrlInput }),
+    "Get an upload URL. POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send or launch with the returned `attachmentId`.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    upload: AgentAttachmentCreateUploadUrlInput,
+  }),
   success: Schema.Struct({
     ...AttachmentCreateUploadUrlResult.fields,
+    relativeUrl: Schema.String.check(
+      Schema.isMaxLength(4096),
+      Schema.isPattern(/^(?:\/peers\/[^/?#]+)?\/api\/attachments\/upload\/(?!\.{1,2}$)[\w.-]+$/u),
+    ),
     uploadUrl: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
 const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
   ...shared,
   description: "Discard a pending upload (not a sent attachment).",
-  parameters: AttachmentDeleteInput,
+  parameters: Schema.Struct({
+    ...AttachmentDeleteInput.fields,
+    environmentId: OrchestratorMcpEnvironmentTarget,
+  }),
   success: Schema.Struct({}),
 }).annotate(Tool.Destructive, true);
 const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
@@ -56,6 +67,7 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   description:
     "Send attachments within your mode limits. Retry with the same `clientRequestId`. Success: T3 accepted it.",
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     message: Schema.optional(Schema.String.check(Schema.isMaxLength(120000))),

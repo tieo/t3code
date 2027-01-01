@@ -40,3 +40,26 @@ export function writeVoiceGrant(grant: VoiceGrant | null) {
     if (grant) throw cause;
   }
 }
+
+const chosenKey = "t3code.voice.destination-chosen.v1";
+
+/**
+ * Whether the person ever picked a destination, on-device included. An unreadable store counts
+ * as chosen, so an environment is never adopted over a choice that could not be read.
+ */
+export async function readVoiceDestinationChosen() {
+  await whenProtectedDataAvailable();
+  try {
+    return (await SecureStore.getItemAsync(chosenKey, deviceOnly)) === "1";
+  } catch {
+    return true;
+  }
+}
+
+export function writeVoiceDestinationChosen() {
+  try {
+    SecureStore.setItem(chosenKey, "1", deviceOnly);
+  } catch {
+    // The grant itself is stored separately; losing this marker only lets the host default apply once more.
+  }
+}

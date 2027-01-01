@@ -23,6 +23,11 @@ export interface ProviderAuthController {
     stopSessions: Effect.Effect<void, ProviderSetupError>,
   ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
   readonly isChangingCredentials?: Effect.Effect<boolean>;
+  /**
+   * The account the provider's own tooling reports signed in, read on demand and whether or not
+   * the instance is enabled. Undefined when it reports no email.
+   */
+  readonly accountEmail?: Effect.Effect<string | undefined>;
   readonly invalidate?: Effect.Effect<void>;
   readonly refreshMethods?: Effect.Effect<void>;
   readonly removeMethod?: (

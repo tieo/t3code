@@ -18,6 +18,8 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
+
 import { isPageInView, subscribePageInView } from "./documentActivity";
 import { randomUUID } from "./utils";
 
@@ -79,7 +81,9 @@ function notifyRetainedScopesChanged(): void {
   for (const listener of retainedScopeListeners) {
     try {
       listener();
-    } catch {}
+    } catch (error) {
+      reportClientError({ kind: "background-activity-listener-failed", error });
+    }
   }
 }
 

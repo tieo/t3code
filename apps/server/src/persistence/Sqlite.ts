@@ -1,5 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -19,6 +20,7 @@ import {
   runMigrations,
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
+import { CLI_BUSY_TIMEOUT } from "./cliLockTimeout.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -98,7 +100,7 @@ let openStartedAtMs: number | undefined;
 
 const makeLayerSetup = <E, R>(
   migrate: Effect.Effect<unknown, E, R>,
-  options?: { readonly cli?: boolean },
+  options?: { readonly cli?: boolean; readonly busyTimeout?: Duration.Duration },
 ) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -107,7 +109,8 @@ const makeLayerSetup = <E, R>(
       const startedAtMs = openStartedAtMs ?? (yield* Clock.currentTimeMillis);
       openStartedAtMs = undefined;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
-      yield* sql`PRAGMA busy_timeout = 5000;`;
+      const busyTimeout = options?.busyTimeout ?? Duration.seconds(5);
+      yield* sql.unsafe(`PRAGMA busy_timeout = ${Duration.toMillis(busyTimeout)};`);
       const { latest } = yield* checkMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
       // FULL fsyncs every event commit; NORMAL syncs only at WAL checkpoints.
@@ -230,7 +233,16 @@ export const layerConfig = makeLayerConfig(layerFromPath);
 
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(
-  makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner(), { cli: true }), {
-    workers: false,
-  }),
+  makeLayerFromPath(
+    () => makeLayerSetup(runMigrationsAsOwner(), { cli: true, busyTimeout: CLI_BUSY_TIMEOUT }),
+    { workers: false },
+  ),
+);
+
+/** For CLI commands that already hold the server ownership lock. */
+export const layerCliOwnerConfig = makeLayerConfig(
+  makeLayerFromPath(
+    () => makeLayerSetup(runMigrations(), { cli: true, busyTimeout: CLI_BUSY_TIMEOUT }),
+    { workers: false },
+  ),
 );

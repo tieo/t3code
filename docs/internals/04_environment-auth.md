@@ -10,7 +10,7 @@ login nor a socket handshake authorizes an RPC. Check each method in
   a link and never expand stored grants on upgrade. Preserve legacy scopes alongside exact permissions.
 - Issuing credentials requires `access:write` **and every delegated scope**, including guest reads.
   Revocation and Connect device approval need only `access:write`. Execution scopes already confer
-  OS-user authority. Return raw credentials only on creation.
+  OS-user authority. Return raw credentials only on creation. Changing an agent client's access level is held to the same bar, lowering included.
 - Device keys group listings across environments but prove nothing about another host.
   Revoke only on confirmed hosts, covering all sessions bound to that key there.
 - Invalid DPoP proofs never fall back to bearer. Keep RPC tickets proof-bound. Never put
@@ -21,6 +21,14 @@ login nor a socket handshake authorizes an RPC. Check each method in
   Hide the picker without it. Plain typed answers need only the method grant.
 - Saving project scripts requires both `settings:write` and
   `orchestration:operate` on every path. Keep gate scripts out of MCP scheduling.
+
+- **CLI sessions are kept, not issued per command.** Issuing writes a session row, and a busy
+  server can hold the database's write lock longer than a command should wait. So `t3` keeps one
+  session per kind (scope set, or MCP label) in the secret store, owner-only like the signing key
+  beside it, and checks it with a read. It is listed in Sharing & access; once revoked, or with
+  less than half its day left, the next command issues another and revokes the one it replaced.
+  Per-request names (an agent's thread answering a workflow question) travel in
+  `T3-Client-Label`, not in a session each.
 
 ## Non-standard principals
 

@@ -718,9 +718,11 @@ export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(f
   readonly html: string;
   readonly widths: ReadonlyArray<number>;
   readonly onHeight: (width: number, height: number) => void;
+  readonly onPhase?: (phase: "starting browser" | "loading pages" | "reading text") => void;
   readonly urlFragment: string;
 }) {
   const path = yield* Path.Path;
+  input.onPhase?.("starting browser");
   const directory = yield* scratchDirectory;
   const browser = yield* launchBrowser({
     executable: input.executable,
@@ -729,6 +731,7 @@ export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(f
   });
   const body = pageBody(input.html);
   let text = "";
+  input.onPhase?.("loading pages");
   yield* Effect.forEach(
     input.widths,
     (width) =>
@@ -737,7 +740,10 @@ export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(f
           Effect.gen(function* () {
             const height = yield* page.load(body, input.urlFragment);
             input.onHeight(width, height);
-            if (width === HTML_RENDER_COLUMN_WIDTH) text = yield* page.readText;
+            if (width === HTML_RENDER_COLUMN_WIDTH) {
+              input.onPhase?.("reading text");
+              text = yield* page.readText;
+            }
           }).pipe(Effect.ensuring(page.close)),
         ),
       ),

@@ -231,6 +231,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
+  --text-reading: 0.9375rem;
+  --text-reading--line-height: 1.625;
+  --text-question: 1.3125rem;
+  --text-question--line-height: 1.3;
+  /* Between text-2xl (24px) and text-3xl (30px) for a question that heads a screen of its own. */
+  --text-display: 1.75rem;
+  --text-display--line-height: 1.36;
   /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
      (composer context, pills). */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
@@ -1292,6 +1299,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    to the safe area. */
 @utility pt-safe {
   padding-top: max(env(safe-area-inset-top), 0px);
+}
+@utility mb-safe {
+  margin-bottom: env(safe-area-inset-bottom);
 }
 @utility pb-safe {
   padding-bottom: max(env(safe-area-inset-bottom), 0px);
@@ -2664,6 +2674,52 @@ code {
   --diff-deletion: var(--destructive);
   --diff-addition-foreground: light-dark(var(--color-emerald-700), var(--color-emerald-400));
   --diff-deletion-foreground: light-dark(var(--color-red-700), var(--color-red-400));
+}
+
+.conversation-orb {
+  display: inline-block;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 68% 46%, #5eebce 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #12768a 0%, #14294b 56%, #0c1831 82%);
+  box-shadow:
+    inset 0 0 0 1px #91e8e43b,
+    0 0 1.4em #158f9859;
+  transition: transform 280ms ease-out;
+}
+
+.conversation-orb[data-phase="speaking"] {
+  background:
+    radial-gradient(ellipse at 63% 41%, #d2a6ff 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #5d50cd 0%, #25214e 58%, #13182b 82%);
+  box-shadow:
+    inset 0 0 0 1px #cbadff69,
+    0 0 1.4em #7554ca63;
+  transform: scale(1.05);
+}
+
+.conversation-orb:is(
+  [data-phase="starting"],
+  [data-phase="transcribing"],
+  [data-phase="waiting"],
+  [data-phase="sending"]
+) {
+  background:
+    radial-gradient(ellipse at 63% 41%, #a4d5ff 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #415cb9 0%, #232b56 58%, #13182b 82%);
+  box-shadow:
+    inset 0 0 0 1px #a4cbfe59,
+    0 0 1.4em #466bbc61;
+}
+
+.conversation-orb[data-phase="paused"] {
+  filter: saturate(0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-orb {
+    transition: none;
+  }
 }
 
 /* Chat width setting. Comfortable keeps the default --chat-content-max-width,

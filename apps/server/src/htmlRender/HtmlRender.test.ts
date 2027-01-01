@@ -5,6 +5,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { HTML_RENDER_MEASURE_WIDTHS } from "@t3tools/shared/htmlRender";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
@@ -627,6 +628,59 @@ describe("HtmlRender", () => {
       }).pipe(Effect.provide(layerHtmlRender(executable)));
       expect(requests).toEqual([]);
       expect(datagrams).toEqual([]);
+    }),
+  );
+
+  // state:html-measurement=partial,complete
+  it.live("keeps partial heights when measuring times out", (ctx) =>
+    Effect.gen(function* () {
+      const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
+      if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
+      yield* Effect.gen(function* () {
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const threadId = ThreadId.make("thread-html-measure-timeout");
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("html-measure-environment"),
+          threadId,
+          providerSessionId: "measure-session",
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          endpoint: "http://localhost:8311/mcp",
+          authorizationHeader: "Bearer [REDACTED]",
+          browserToolsAvailable: false,
+        });
+
+        // Warm the browser path so the stall publish measures widths, not a cold start.
+        yield* htmlRender.publish({
+          localImages: true,
+          threadId,
+          html: "<!doctype html><html><body><p>Warmup.</p></body></html>",
+          title: "Warmup",
+          height: 200,
+        });
+        const stalled = yield* htmlRender.publish({
+          localImages: true,
+          threadId,
+          html: `<!doctype html><html><head><script>if (window.innerWidth >= 860) { while (true) {} }</script></head><body><p>Wide pages never load.</p></body></html>`,
+          title: "Stalled",
+          height: 300,
+        });
+        const widths = stalled.heights?.map(([width]) => width) ?? [];
+        expect(widths.length).toBeGreaterThan(0);
+        expect(widths.length).toBeLessThan(HTML_RENDER_MEASURE_WIDTHS.length);
+        expect(widths).toEqual([...widths].sort((left, right) => left - right));
+
+        const measured = yield* htmlRender.publish({
+          localImages: true,
+          threadId,
+          html: "<!doctype html><html><body><p>Measured at every width.</p></body></html>",
+          title: "Measured",
+          height: 300,
+        });
+        expect(measured.heights?.map(([width]) => width)).toEqual(
+          [...HTML_RENDER_MEASURE_WIDTHS].sort((left, right) => left - right),
+        );
+      }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),
   );
 

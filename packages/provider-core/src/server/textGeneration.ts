@@ -82,6 +82,8 @@ export interface ThreadTitleGenerationResult {
   needsRefinement?: boolean | undefined;
   /** The model would not title the thread, so `title` is not one. */
   declined?: boolean | undefined;
+  /** Regeneration judgment: "fit" keeps the previous title verbatim, "unfit" renames to title. */
+  verdict?: "fit" | "unfit" | undefined;
 }
 
 export interface ReviewGuideStackLayer {
@@ -121,6 +123,8 @@ export interface TranscriptionPostProcessingInput {
 
 export interface TranscriptionPostProcessingResult {
   transcription: string;
+  /** The model that answered, which differs from the one asked for after a fallback. */
+  ranOn?: ModelSelection;
 }
 
 export interface ProviderTextGeneration {

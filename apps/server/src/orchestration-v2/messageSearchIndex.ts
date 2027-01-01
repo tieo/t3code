@@ -1,4 +1,7 @@
-import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+import {
+  assistantCitationsToPlainText,
+  collectAssistantCitations,
+} from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
   inlineCodeRanges,
@@ -112,13 +115,16 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
   return runs;
 };
 
-const decodeSearchText = (base: string) => {
+const decodeSearchText = (text: string) => {
+  // Every citation starts with this literal, so text without it cannot change
+  // under the transform and skips the regex scan over the whole message.
+  const base = text.includes("[Assistant quote](") ? assistantCitationsToPlainText(text) : text;
   if (
     !base.includes("\\") &&
     !base.includes("&#9") &&
     (!base.includes("[") || !base.includes("]("))
   ) {
-    return { plain: base, stored: null };
+    return { plain: base, stored: base !== text ? base : null };
   }
 
   // Quoted passages and comments are plain text, even when they contain Markdown escapes.

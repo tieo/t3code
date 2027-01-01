@@ -13,6 +13,7 @@ import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
 import {
   canEditRouteAddress,
+  canSavePairingAddress,
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabelText,
@@ -21,6 +22,8 @@ import {
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
+  repairForwardedRouteUrls,
+  routeForwarder,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -87,6 +90,19 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(RELAY)).toBe(false);
   });
 
+  it("keeps temporary loopback pairing off production phones", () => {
+    const phone = {
+      metadata: { surface: "mobile", label: "Phone", deviceType: "mobile" },
+    } as const;
+    for (const host of ["127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", "0.0.0.0"]) {
+      const url = `http://${host}:16644/peers/desktop/`;
+      expect(canSavePairingAddress(phone, url)).toBe(false);
+      expect(canSavePairingAddress({ ...phone, allowDevelopmentLoopback: true }, url)).toBe(true);
+    }
+    expect(canSavePairingAddress(phone, "https://hub.example/peers/desktop/")).toBe(true);
+    expect(canSavePairingAddress(phone, "http://desktop.local:3000/")).toBe(true);
+  });
+
   it("takes large uploads on direct loopback, LAN and Tailscale routes", () => {
     const connection = (route: ConnectionRoute, httpBaseUrl: string) => ({
       target: route.target,
@@ -126,7 +142,85 @@ describe("connection routes", () => {
     expect(canEditRouteAddress(entryWithRoutes(entry, [LAN, RELAY]), "lan")).toBe(false);
   });
 
+  it("names a forwarded route after the environment forwarding it, never its address", () => {
+    // A browser on the hub's own page through a tunnel: the hub, a laptop, and desktop forwarded.
+    const entry = (route: ConnectionRoute): ConnectionCatalogEntry => ({
+      target: route.target,
+      profile: route.profile,
+      enabled: true,
+    });
+    const saved = [
+      { label: "staging", entry: entry(direct("hub", "http://localhost:3773/")) },
+      {
+        label: "work-laptop WSL",
+        entry: { ...entry(direct("lw", "http://localhost:3774/")), alternateRoutes: [PUBLIC] },
+      },
+    ];
+    const forwarded = direct("desktop", "http://localhost:3773/peers/desktop/");
+    expect(routeForwarder(forwarded, saved)).toEqual({ via: "staging" });
+    expect(connectionRouteLabelText(forwarded, mSource, "staging")).toBe("Through staging");
+    expect(
+      routeForwarder(direct("desktop", "https://desk.example.com/peers/desktop/"), saved),
+    ).toEqual({
+      via: "work-laptop WSL",
+    });
+    // A forward from an origin no saved environment sits at, or from another forward's path.
+    const unknown = direct("desktop", "http://localhost:9999/peers/desktop/");
+    expect(routeForwarder(unknown, saved)).toEqual({ via: null });
+    expect(
+      routeForwarder(forwarded, [
+        { label: "other", entry: entry(direct("o", "http://localhost:3773/peers/other/")) },
+      ]),
+    ).toEqual({ via: null });
+    expect(connectionRouteLabelText(unknown)).toBe("Forwarded");
+    // A route straight to its machine keeps the name of its kind.
+    expect(routeForwarder(direct("hub", "http://localhost:3773/"), saved)).toBeNull();
+    expect(routeForwarder(RELAY, saved)).toBeNull();
+    expect(connectionRouteLabelText(LAN, mSource, "staging")).toBe("LAN");
+  });
+
+  it("restores the peer prefix on a forwarded route saved at the forwarder's root", () => {
+    const hubId = EnvironmentId.make("env-hub");
+    const desktopId = EnvironmentId.make("env-desktop");
+    const entry = (route: ConnectionRoute): ConnectionCatalogEntry => ({
+      target: route.target,
+      profile: route.profile,
+      enabled: true,
+    });
+    const bearer = (environmentId: typeof hubId, id: string, httpBaseUrl: string) => ({
+      target: new BearerConnectionTarget({ environmentId, label: "Desk", connectionId: id }),
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: id,
+          environmentId,
+          label: "Desk",
+          httpBaseUrl,
+          wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+        }),
+      ),
+    });
+    const hub = { entry: entry(bearer(hubId, "hub", "http://localhost:3773/")) };
+    const lost = bearer(desktopId, "desktop", "http://localhost:3773/");
+    const repaired = repairForwardedRouteUrls(lost, [hub]);
+    const profile = Option.getOrThrow(repaired.profile);
+    expect(profile._tag).toBe("BearerConnectionProfile");
+    if (profile._tag === "BearerConnectionProfile") {
+      expect(profile.httpBaseUrl).toBe("http://localhost:3773/peers/env-desktop/");
+      expect(profile.wsBaseUrl).toBe("ws://localhost:3773/peers/env-desktop/");
+    }
+    // Already prefixed, own-root, and relay routes are untouched.
+    const prefixed = bearer(desktopId, "desktop", "http://localhost:3773/peers/env-desktop/");
+    expect(repairForwardedRouteUrls(prefixed, [hub])).toBe(prefixed);
+    expect(repairForwardedRouteUrls(bearer(hubId, "hub", "http://localhost:3773/"), [hub])).toEqual(
+      bearer(hubId, "hub", "http://localhost:3773/"),
+    );
+    expect(repairForwardedRouteUrls(lost, [])).toBe(lost);
+  });
+
   it("places a new route after faster kinds and ahead of T3 Connect", () => {
+    const forwarded = direct("forward", "http://localhost:3773/peers/desktop/");
+    expect(insertRoute([PUBLIC, RELAY], forwarded)).toEqual([PUBLIC, forwarded, RELAY]);
+    expect(insertRoute([forwarded, RELAY], PUBLIC)).toEqual([PUBLIC, forwarded, RELAY]);
     expect(insertRoute([RELAY], LAN)).toEqual([LAN, RELAY]);
     expect(insertRoute([LAN, RELAY], TAILNET)).toEqual([LAN, TAILNET, RELAY]);
     expect(insertRoute([TAILNET], LAN)).toEqual([LAN, TAILNET]);

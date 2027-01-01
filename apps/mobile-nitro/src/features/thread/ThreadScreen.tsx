@@ -1,4 +1,7 @@
-import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import {
+  activeThreadAttentionSummary,
+  resolveThreadRequest,
+} from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -47,6 +50,7 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
+import { useThreadSyncStatus } from "./threadSyncStatus.ts";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
@@ -182,7 +186,7 @@ import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
-import { PendingApprovalCard } from "./RequestCards.tsx";
+import { CardsButton } from "./CardsButton.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
@@ -545,7 +549,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (missingWorkspace !== null) return;
     const result = await resumeThreadRun(
       threadRef,
-      appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
+      appAtomRegistry.get(composerSettingsAtom(threadRef)),
     );
     if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();
@@ -1134,6 +1138,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
+  const syncStatus = useThreadSyncStatus(threadRef, m);
+  const canRetrySync = syncStatus?.view.kind === "failed" && syncStatus.view.retryable;
   const headerActions = [
     ...(inspectorPreview?.onBackToAgents === undefined
       ? []
@@ -1144,6 +1150,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "chevron.left",
           },
         ]),
+    ...(canRetrySync
+      ? [{ id: "sync-retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }]
+      : []),
     ...(inspectorPreview === undefined
       ? []
       : [
@@ -1347,14 +1356,41 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
-        {approval ? (
-          <PendingApprovalCard
-            key={approval.requestId}
-            threadRef={threadRef}
-            approval={approval}
-            canOperate={canOperate}
-          />
-        ) : null}
+        {approval === null && userInput === null
+          ? (() => {
+              const attentionSummary = activeThreadAttentionSummary(shell);
+              if (attentionSummary === null) return null;
+              return (
+                <View
+                  layout={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    gap: 4,
+                    marginHorizontal: 12,
+                    marginBottom: 8,
+                    borderWidth: 1,
+                  }}
+                  style={{
+                    background: theme.card,
+                    cornerRadius: 14,
+                    borderColor: theme.border,
+                  }}
+                >
+                  <Text
+                    fontSize={11}
+                    fontWeight="semibold"
+                    color={attentionSummary.kind === "input" ? theme.input : theme.muted}
+                  >
+                    {m(attentionSummary.label)}
+                  </Text>
+                  <Text fontSize={13} color={theme.foreground}>
+                    {attentionSummary.summary}
+                  </Text>
+                </View>
+              );
+            })()
+          : null}
+        {approval ? <CardsButton scope={threadRef} /> : null}
       </>
     ),
     [
@@ -1374,6 +1410,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,
+      theme.border,
+      theme.card,
+      theme.foreground,
+      theme.input,
+      theme.muted,
+      userInput,
+      m,
     ],
   );
 
@@ -1388,7 +1431,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           minimization="automatic"
           title={{
             text: header.title,
-            subtitle: header.subtitle,
+            subtitle: syncStatus?.label ?? header.subtitle,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
           {...(inspectorPreview !== undefined
@@ -1421,6 +1464,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   onSelect: (id) => {
                     if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
+                    } else if (id === "sync-retry") {
+                      void runAtomCommand(appAtomRegistry, threadEnvironment.retrySync, {
+                        environmentId,
+                        input: { threadId },
+                      });
                     } else if (id === "maximize") {
                       inspectorPreview?.onMaximize();
                     } else if (id === "host-pressure" && hostPressure !== null) {

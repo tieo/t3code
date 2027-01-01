@@ -4,17 +4,11 @@ import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contra
 import {
   idleCompactionOf,
   isCompactionCommandMessage,
-  isOrchestrationV2WorkActive,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type {
-  ProjectionRecordField,
-  ProjectionRecordFilter,
-  ProjectionRecords,
-  ProjectionRuntimeRecoveryState,
-} from "./ProjectionStore.ts";
+import type { ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
@@ -22,6 +16,7 @@ import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
+  CHECK_BEFORE_REPEAT_PROMPT,
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
@@ -30,14 +25,17 @@ import {
   isRestartContinuationSource,
   cancelledBeforeStart,
   isRestartNoteSource,
+  lastTurnOf,
   neverStarted,
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
   restartContinuationNote,
+  restartStopRequested,
+  shellsKeptRunning,
+  type WaitContext,
 } from "./RestartBackgroundNote.ts";
 
-const CONTINUE_PROMPT =
-  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
+export { restartStopRequested } from "./RestartBackgroundNote.ts";
 
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
@@ -48,58 +46,10 @@ export function restartContinuationBlocked(
   return restartContinuationBlockReason(...args) !== undefined;
 }
 
-/** A Stop from the user, or from the parent that delegated the task, that a restart cut short. */
-export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRequested")(
-  function* <E>(
-    getThreadRecords: <K extends ProjectionRecordField>(
-      threadId: ThreadId,
-      fields: ReadonlyArray<K>,
-      filter: ProjectionRecordFilter,
-    ) => Effect.Effect<ProjectionRecords<K>, E>,
-    thread: Pick<ProjectionRuntimeRecoveryState["thread"], "id" | "lineage" | "forkedFrom">,
-    source: Pick<OrchestrationV2Run, "id" | "delegatedTaskId">,
-  ) {
-    const { turnItems } = yield* getThreadRecords(thread.id, ["turnItems"], {
-      turnItemRunIds: [source.id],
-      turnItemTypes: ["run_interrupt_request"],
-      turnItemStatuses: ["completed"],
-    });
-    if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
-      return true;
-    const { lineage, forkedFrom } = thread;
-    const taskId =
-      source.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
-    if (
-      lineage.relationshipToParent !== "subagent" ||
-      lineage.parentThreadId === null ||
-      taskId === undefined
-    )
-      return false;
-    const task = (yield* getThreadRecords(lineage.parentThreadId, ["subagents"], {
-      subagentIds: [taskId],
-    })).subagents.find((candidate) => candidate.id === taskId);
-    // A settled task no longer owns later work in its thread.
-    if (
-      task === undefined ||
-      task.runId === null ||
-      task.result !== null ||
-      !isOrchestrationV2WorkActive(task.status)
-    )
-      return false;
-    return (
-      (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [task.runId],
-      })).turnItems.length > 0
-    );
-  },
-);
-
-/** App-owned delegations continue in their own threads and report back. */
 function hasOpenAwaitedWork(
   projection: Pick<ProjectionRuntimeRecoveryState, "runs" | "turnItems">,
   providerThread: ProjectionRuntimeRecoveryState["providerThreads"][number],
+  wait: WaitContext,
 ): boolean {
   const openItem = projection.turnItems.some((item) => {
     if (item.status !== "pending" && item.status !== "running" && item.status !== "waiting")
@@ -110,7 +60,7 @@ function hasOpenAwaitedWork(
       (item.childThreadId !== null || item.remoteChild !== undefined)
     )
       return false;
-    const work = cancelledTurnItemWork(item);
+    const work = cancelledTurnItemWork(item, undefined, wait);
     return (
       work !== undefined &&
       isAwaitedWork(work) &&
@@ -121,7 +71,7 @@ function hasOpenAwaitedWork(
     openItem ||
     (providerThread.ownerNodeId === null &&
       (providerThread.pendingBackgroundTasks ?? []).some((task) =>
-        isAwaitedWork(cancelledRosterTaskWork(task)),
+        isAwaitedWork(cancelledRosterTaskWork(task, wait)),
       ))
   );
 }
@@ -184,7 +134,13 @@ export function restartContinuationRun(
     (!preparedContinuation && (session.status === "stopped" || session.status === "error"))
   )
     return;
-  if (settled) return hasOpenAwaitedWork(projection, providerThread) ? run : undefined;
+  if (settled)
+    return hasOpenAwaitedWork(projection, providerThread, {
+      lastTurn: lastTurnOf(run),
+      nowMs: DateTime.toEpochMillis(now),
+    })
+      ? run
+      : undefined;
   if (
     liveTurnRequired &&
     !projection.providerTurns.some(
@@ -300,16 +256,17 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection.providerTurns,
       projection.attempts,
     );
+    const kept = input.cause !== "provider_exit" && (yield* shellsKeptRunning(input.threadId));
     const noteText =
       note.work.length === 0
         ? undefined
-        : restartCancelledBackgroundWorkNote(note.work, input.cause);
+        : restartCancelledBackgroundWorkNote(note.work, input.cause, kept);
     const text =
       noteText === undefined
-        ? CONTINUE_PROMPT
+        ? CHECK_BEFORE_REPEAT_PROMPT
         : note.settled
           ? noteText
-          : `${noteText}\n\n${CONTINUE_PROMPT}`;
+          : `${noteText}\n\n${CHECK_BEFORE_REPEAT_PROMPT}`;
     yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -327,12 +284,15 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
                 input.cause === "provider_exit"
                   ? "The agent runtime exited and stopped background work"
                   : note.settled
-                    ? "T3 Code restarted and stopped background work"
+                    ? kept
+                      ? "T3 Code restarted; background shells kept running"
+                      : "T3 Code restarted and stopped background work"
                     : "T3 Code restarted and resumed this turn",
               detail: text,
             },
         attachments: [],
         modelSelection: source.modelSelection,
+        ...(source.fixedModelSelection === true ? { fixedModelSelection: true as const } : {}),
         dispatchMode: { type: "start_immediately" },
         createdBy: compact?.createdBy ?? "agent",
         // A client send would release all holds. An agent's source distinguishes manual and idle compactions.

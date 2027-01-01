@@ -41,6 +41,11 @@ import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { selectedSettingsRowId } from "./selectedSettingsRow.ts";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+
+const PROVIDER_SEARCH_TERMS: ReadonlyArray<string> = Object.entries(PROVIDER_DISPLAY_NAMES).flatMap(
+  ([driver, label]) => (label === undefined ? [driver] : [driver, label]),
+);
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -231,7 +236,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`light mode`,
             msg({ context: "settings search keyword" })`colors`,
             msg({ context: "settings search keyword" })`tool calls`,
-            msg({ context: "settings search keyword" })`zen`,
+            msg({ context: "settings search keyword" })`final answers only`,
             msg({ context: "settings search keyword" })`font`,
             msg({ context: "settings search keyword" })`text size`,
             msg({ context: "settings search keyword" })`code size`,
@@ -360,11 +365,7 @@ function settingsSections(input: {
             msg("Status checks"),
             msg("Compact idle threads"),
             msg({ context: "settings search keyword" })`provider accounts`,
-            "codex",
-            "claude",
-            "cursor",
-            "opencode",
-            "copilot",
+            ...PROVIDER_SEARCH_TERMS,
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
             msg({ context: "settings search keyword" })`environment variables`,

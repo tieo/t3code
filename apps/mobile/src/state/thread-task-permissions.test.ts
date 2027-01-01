@@ -156,6 +156,10 @@ vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
+vi.mock("./presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentPresentations: { presentationAtom: () => Atom.make(null) } };
+});
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
@@ -292,7 +296,16 @@ beforeEach(() => {
   state.thread.latestRun = null;
   state.projection = null;
   state.serverConfig = {
-    providers: [{ instanceId: "codex", driver: "codex", enabled: true }],
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+      },
+    ],
     environment: { capabilities: {} },
   } as unknown as ServerConfig;
   state.pendingRequests = {
@@ -584,6 +597,7 @@ describe("mobile task permissions", () => {
     expect(state.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
         modelSelection: expect.objectContaining({ instanceId: claude }),
+        modelPickBasis: state.thread.modelSelection,
       }),
     );
   });
@@ -604,9 +618,12 @@ describe("mobile task permissions", () => {
         text: "/goal clear",
         restoreToDraft: false,
         attachments: [],
-        modelSelection: state.thread.modelSelection,
         runtimeMode: state.thread.runtimeMode,
       }),
+    );
+    // Without a model the command runs on whatever the thread is on when it is delivered.
+    expect(state.enqueue).not.toHaveBeenCalledWith(
+      expect.objectContaining({ modelSelection: expect.anything() }),
     );
     expect(state.clearDraft).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Keep my draft");
@@ -631,6 +648,52 @@ describe("mobile task permissions", () => {
     expect(state.approve).toHaveBeenCalledWith({
       environmentId: "secondary",
       input: { threadId: "thread", requestId: "approval", decision: "accept" },
+    });
+  });
+
+  it("keeps a decision note with the chosen option across closing and reopening a thread", async () => {
+    state.grantedEnvironments.add("secondary");
+    const requestId = RuntimeRequestId.make("decision");
+    const question = {
+      ...state.question,
+      options: [
+        ...state.question.options,
+        { label: "Go", description: "Start a separate service" },
+      ],
+      decision: { context: "Choose the service language." },
+    };
+    const pending: PendingThreadRequests = {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-09-05T00:00:00.000Z",
+          responseCapability: "message",
+          responseMode: "message",
+          dismissible: true,
+          questions: [question],
+        },
+      ],
+    };
+    state.pendingRequests = pending;
+    useSelectedThreadRequests().onChangeUserInputCustomAnswer(
+      requestId,
+      question.id,
+      "Keep the CLI",
+    );
+    useSelectedThreadRequests().onSelectUserInputOption(requestId, question, "TypeScript");
+    state.pendingRequests = { approvals: [], userInputs: [] };
+    useSelectedThreadRequests();
+    state.pendingRequests = pending;
+    expect(state.answer).not.toHaveBeenCalled();
+    await useSelectedThreadRequests().onSubmitUserInput();
+    expect(state.answer).toHaveBeenCalledWith({
+      environmentId: "secondary",
+      input: expect.objectContaining({
+        threadId: "thread",
+        requestId,
+        answers: { language: "TypeScript\nKeep the CLI" },
+      }),
     });
   });
 
@@ -760,12 +823,12 @@ describe("mobile task permissions", () => {
   );
 
   it.each([
-    { closed: "cancelled", status: "cancelled" },
-    { closed: "expired", status: "expired" },
-    { closed: "dismissed", status: "resolved" },
+    { closed: "cancelled", status: "cancelled", rescued: true },
+    { closed: "expired", status: "expired", rescued: true },
+    { closed: "dismissed", status: "resolved", rescued: false },
   ] as const)(
-    "returns a typed custom answer to the thread draft when its question is $closed",
-    async ({ closed, status }) => {
+    "a typed custom answer reaches the thread draft ($rescued) when its question is $closed",
+    async ({ closed, status, rescued }) => {
       const requestId = RuntimeRequestId.make(`unsent-${closed}`);
       const environmentId = EnvironmentId.make("secondary");
       const threadId = ThreadId.make("thread");
@@ -803,7 +866,8 @@ describe("mobile task permissions", () => {
         ...vi.mocked(appendComposerDraftText).mock.calls,
         ...state.mergeDraft.mock.calls,
       ].filter((write) => JSON.stringify(write).includes(typed));
-      expect(threadDraftWrites).not.toEqual([]);
+      // A deliberate dismiss declines the question, so its typed draft goes with it.
+      expect(threadDraftWrites.length > 0).toBe(rescued);
     },
   );
 
@@ -936,6 +1000,24 @@ describe("mobile handoff submission", () => {
 
     provider.availability = "available";
     const available = useThreadComposerState(NO_SIDE_CHATS);
+    expect(available.pendingHandoff).toEqual({ from: [source], to: selection });
+
+    // A server-stored pending selection (e.g. from MCP t3_thread_configure while busy)
+    // shows the same pending handoff when the composer has no draft pick of its own.
+    state.draft.modelSelection = undefined;
+    state.projection = {
+      ...state.projection!,
+      thread: {
+        ...state.projection!.thread,
+        pendingModelSelection: selection,
+      },
+    };
+    expect(useThreadComposerState(NO_SIDE_CHATS).pendingHandoff).toEqual({
+      from: [source],
+      to: selection,
+    });
+    state.draft.modelSelection = selection;
+
     expect(await available.onSendMessage()).toBe("message");
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({

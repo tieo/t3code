@@ -1,6 +1,8 @@
+import { codexInstructionSources } from "@t3tools/provider-core/server/userInstructions";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { CodexSettings } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -51,7 +53,10 @@ import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
 } from "../../watchDirectoryReplacements.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  ignoreCauseUnlessInterrupted,
+  makeManagedServerProvider,
+} from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -198,9 +203,16 @@ export const CodexDriver: ProviderDriver<
   Path.Path | CodexUsageHistory.CodexUsageHistory | ServerConfig.ServerConfig
 > = {
   driverKind: DRIVER_KIND,
+  globalRules: (config, environment) =>
+    codexInstructionSources(
+      config?.homePath?.trim() || environment.CODEX_HOME?.trim() || "~/.codex",
+    ).globalFiles,
+  localStorage: { defaults: [".codex"], locations: [{ variable: "CODEX_HOME" }] },
   metadata: {
     displayName: "Codex",
     supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-home",
   },
   configSchema: CodexSettings,
   defaultConfig: (): CodexSettings => decodeCodexSettings({}),
@@ -307,6 +319,7 @@ export const CodexDriver: ProviderDriver<
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       hasNeedsOwnTurn: true,
+      hasMessageDelivery: true,
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
       create: ({ createCodexAdapter }) =>
         createCodexAdapter(
@@ -416,7 +429,7 @@ export const CodexDriver: ProviderDriver<
       },
       onChanged: codexHelper.invalidateAll.pipe(
         Effect.andThen(snapshot.refresh),
-        Effect.ignoreCause({ log: true }),
+        ignoreCauseUnlessInterrupted,
       ),
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const textGeneration = yield* makeCodexTextGeneration(
@@ -553,7 +566,13 @@ export const CodexDriver: ProviderDriver<
       Stream.suspend(() => {
         const replaced = homeWatched;
         homeWatched = true;
-        return homeFileChanges(replaced).pipe(Stream.ignoreCause({ log: true }));
+        return homeFileChanges(replaced).pipe(
+          Stream.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Stream.empty
+              : Stream.fromEffect(Effect.logError(cause).pipe(Effect.asVoid)),
+          ),
+        );
       }),
     );
     if (effectiveConfig.enabled) {
@@ -583,9 +602,9 @@ export const CodexDriver: ProviderDriver<
             if (helperLogin === login) return snapshot.refresh;
             helperLogin = login;
             return codexHelper.invalidateAll.pipe(Effect.andThen(snapshot.refresh));
-          }).pipe(Effect.ignoreCause({ log: true })),
+          }).pipe(ignoreCauseUnlessInterrupted),
         ),
-        Effect.ignoreCause({ log: true }),
+        ignoreCauseUnlessInterrupted,
         Effect.forkScoped,
       );
     }
@@ -596,6 +615,8 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
+      // The home that holds the sign-in; a shadow home only overlays it.
+      homePath: homeLayout.sharedHomePath,
       snapshot,
       snapshotForCwd,
       consumeResetCredit,

@@ -13,6 +13,8 @@ import * as Semaphore from "effect/Semaphore";
 
 import { setBackgroundUse } from "../connection/backgroundUse.ts";
 import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
+import type { ErrorReport } from "@t3tools/shared/errorReporting";
+import { reportClientError } from "../errorReporting.ts";
 
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
@@ -87,6 +89,11 @@ export function createAttachmentUploadRegistry<Request>(options: {
     request: Request,
     reportProgress: (progress: number) => void,
   ) => Effect.Effect<string, AttachmentUploadError>;
+  /** Overrides the generic intake report when the upload knows which step failed. */
+  readonly describeFailure?: (
+    request: Request,
+    error: AttachmentUploadError,
+  ) => ErrorReport | undefined;
   /** Saves a finished upload's id; the upload is ready once this succeeds. */
   readonly onUploaded?: (
     request: Request,
@@ -161,6 +168,15 @@ export function createAttachmentUploadRegistry<Request>(options: {
       Effect.tap(() => Effect.sync(() => setOwnStatus(owner, key.id, { status: "ready" }))),
       Effect.tapError((error) =>
         Effect.sync(() => {
+          // A handled failure that only sets composer state never reaches the intake;
+          // the reporter dedupes repeats for a day, so retries stay one issue.
+          reportClientError(
+            options.describeFailure?.(request, error) ?? {
+              kind: "attachment-upload",
+              error: error.cause,
+            },
+            options.environmentId(request),
+          );
           owner.started = false;
           if (
             owner.lostConnection &&

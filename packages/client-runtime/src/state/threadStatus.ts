@@ -1,4 +1,8 @@
+// oxlint-disable effecttsgo/global-date -- the default clock formatter reads the local time zone.
+import { mSource, msg, type M } from "gt-i18n";
+
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import { THREAD_STATUS_TEXT } from "./threadActivityAnnouncement.ts";
 import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
@@ -29,12 +33,16 @@ export type ThreadListStatusInput = Pick<
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+  readonly modelSelection?: EnvironmentThreadShell["modelSelection"] | undefined;
 };
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
   readonly source?:
-    | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt">
+    | Pick<
+        EnvironmentThreadShell["source"],
+        "latestRunQuiet" | "lastResultAt" | "attention" | "unansweredMessageIds"
+      >
     | undefined;
 };
 
@@ -43,16 +51,22 @@ export type ThreadListRowStatusInput = ThreadListStatusInput &
   Parameters<typeof hasUnseenPermissionDenial>[0];
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
-  // A scheduled check that said nothing has no result to mark Done, but the one before it may.
-  const completedAtMs =
-    thread.source?.latestRunQuiet === true
-      ? (thread.source.lastResultAt?.epochMilliseconds ?? NaN)
-      : Date.parse(thread.latestRun?.completedAt ?? "");
-  if (Number.isNaN(completedAtMs)) return false;
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
     return false;
   }
-  if (!thread.lastVisitedAt) return false;
+  const attention = thread.source?.attention;
+  const current = attention && attention.runId === thread.latestRun?.runId ? attention : null;
+  if (current && current.kind !== "result") return false;
+  // A later automated receipt must neither acknowledge an unread result nor announce it twice.
+  const carried = current && current.sourceRunId !== current.runId;
+  // A scheduled check that said nothing has no result to mark Done, but the one before it may.
+  const completedAtMs = carried
+    ? current.sourceCompletedAtMs
+    : thread.source?.latestRunQuiet === true
+      ? thread.source.lastResultAt?.epochMilliseconds
+      : Date.parse(thread.latestRun?.completedAt ?? "");
+  if (completedAtMs == null || !Number.isFinite(completedAtMs)) return false;
+  if (!thread.lastVisitedAt) return current !== null;
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;
   return completedAtMs > lastVisitedAtMs;
@@ -108,7 +122,12 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   }
   if (thread.remoteWorking) return "working";
   if (thread.runtime?.status === "failed") {
-    return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
+    if (thread.runtime.lastErrorClass !== "usage_limit") return "failed";
+    // A thread moved to another instance is no longer held by the one that ran out.
+    const moved =
+      thread.modelSelection !== undefined &&
+      thread.modelSelection.instanceId !== thread.runtime.providerInstanceId;
+    return moved ? "ready" : "limited";
   }
   return "ready";
 }
@@ -116,6 +135,8 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
 /** Row status: a failure the user has already opened settles to ready, like Done. */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
+  if ((status === "ready" || status === "failed") && thread.source?.unansweredMessageIds?.length)
+    return "failed";
   // To everything but the row, a run that ended on blocked tool calls is a finished one.
   if (status === "ready" && hasUnseenPermissionDenial(thread)) return "action";
   // A runtime failure without a failed run has nothing to date it, so it stays.
@@ -147,4 +168,95 @@ export function shouldRecedeThreadListRow(input: {
     return !input.isUnread && !input.isWoke;
   }
   return false;
+}
+
+/**
+ * A limit's time in the reader's zone: the clock alone today, with the weekday on a later day
+ * so a reset days ahead never reads as tonight.
+ */
+export function formatLimitClock(
+  iso: string,
+  nowMs: number,
+  locale?: string,
+  timeZone?: string,
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const day = new Intl.DateTimeFormat(locale, { timeZone, dateStyle: "short" });
+  const sameDay = day.format(date) === day.format(new Date(nowMs));
+  return new Intl.DateTimeFormat(locale, {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    ...(sameDay ? {} : { weekday: "short" }),
+  }).format(date);
+}
+
+const defaultFormatClock = (iso: string) => formatLimitClock(iso, Date.now());
+
+/**
+ * When a limited thread can continue next: the seat the server plans to continue its latest
+ * run on, else its own limit's reset.
+ */
+export function limitedThreadContinuesAt(thread: {
+  readonly latestRun?: { readonly runId: string } | null;
+  readonly runtime?: { readonly usageLimitResetAt?: string | null } | null;
+  readonly limitContinuation?: { readonly runId: string; readonly at: string } | null;
+}): string | null {
+  const plan = thread.limitContinuation;
+  if (plan != null && plan.runId === thread.latestRun?.runId) return plan.at;
+  return thread.runtime?.usageLimitResetAt ?? null;
+}
+
+/**
+ * A limited thread's status, with the time its limit resets when that is known and still ahead
+ * (see `limitResetAhead`): the time it can continue, and with auto-resume armed the time it does.
+ */
+export function limitedThreadStatusLabel(input: {
+  readonly resetAheadAt: string | null | undefined;
+  readonly formatClock?: ((iso: string) => string) | undefined;
+  readonly resolve?: M | undefined;
+}): string {
+  const resolve = input.resolve ?? mSource;
+  const clock = input.resetAheadAt
+    ? (input.formatClock ?? defaultFormatClock)(input.resetAheadAt)
+    : "";
+  return clock
+    ? resolve(
+        msg({
+          context: "thread status: usage limited until the time its limit resets",
+        })`Limited · ${{ time: clock }}`,
+      )
+    : resolve(msg({ context: "thread status: usage limited" })`Limited`);
+}
+
+/** Whether a limited thread's reset is still ahead; a row subscribes to this, not the clock. */
+export function limitResetAhead(resetAt: string | null | undefined, nowMs: number): boolean {
+  return resetAt ? Date.parse(resetAt) > nowMs : false;
+}
+
+/**
+ * Plain standalone state summary for an opened thread whose latest completed turn declared
+ * why it needs the user (`input` or `result`). Keeps an ask or result readable on open even
+ * when the last message references an earlier turn.
+ */
+export function activeThreadAttentionSummary(
+  thread:
+    | Pick<EnvironmentThreadShell, "latestRun" | "settledOverride" | "source">
+    | null
+    | undefined,
+) {
+  if (!thread || thread.settledOverride === "settled") return null;
+  if (thread.latestRun?.status !== "completed") return null;
+  const attention = thread.source.attention;
+  if (!attention || attention.runId !== thread.latestRun.runId) return null;
+  if (attention.kind !== "input" && attention.kind !== "result") return null;
+  const summary = attention.summary?.trim();
+  if (!summary) return null;
+  return {
+    kind: attention.kind,
+    label: attention.kind === "input" ? THREAD_STATUS_TEXT.input : THREAD_STATUS_TEXT.done,
+    summary,
+  } as const;
 }

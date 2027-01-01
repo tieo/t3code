@@ -53,6 +53,8 @@ import { useTheme } from "./useTheme";
 import { type M, useMessages, msg } from "gt-react";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
 
@@ -475,7 +477,10 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
 }
 
 /** Send the desired state so two clients adding a favorite do not cancel each other. */
-export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId | null) {
+export function useToggleEnvironmentModelFavorite(
+  environmentId: EnvironmentId | null,
+  catalog?: readonly ServerProvider[],
+) {
   const m = useMessages();
   const registry = use(RegistryContext);
   const pendingFavorites = useRef(
@@ -501,13 +506,14 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
     }
     const currentSettings = registry.get(settingsAtom) ?? settings;
     const favorites = resolveModelPreferences(currentSettings, getClientSettings()).favorites;
+    const stars = pickerFavorites(catalog ? currentSettings : undefined, catalog ?? [], favorites);
     const key = JSON.stringify([environmentId, provider, model]);
     const previous = pendingFavorites.current.get(key);
     // Keep the acknowledged choice until the config stream catches up with the RPC reply.
     const previousFavorite =
       previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
         ? previous.favorite
-        : favorites.some((favorite) => favorite.provider === provider && favorite.model === model);
+        : stars.has({ provider, model });
     const pending = {
       favorite: !previousFavorite,
       settings: currentSettings,
@@ -515,7 +521,7 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
     };
     pendingFavorites.current.set(key, pending);
     const result = await save({
-      setModelFavorites: [{ provider, model, favorite: pending.favorite }],
+      setModelFavorites: stars.changes({ provider, model }, pending.favorite),
     });
     if (
       result &&
@@ -545,7 +551,7 @@ export function useEnvironmentModelPreferences(environmentId: EnvironmentId | nu
     environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
   );
   const legacy = useClientSettings(selectLegacyModelPreferences);
-  return resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy);
+  return { ...resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy), settings };
 }
 
 export function readEnvironmentSettings(environmentId: EnvironmentId): UnifiedSettings {

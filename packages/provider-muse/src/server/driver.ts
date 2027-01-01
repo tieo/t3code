@@ -1,8 +1,18 @@
+import { museSessionScanner } from "./sessionImport.ts";
+import {
+  relocateGlobalRules,
+  MUSE_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL } from "@t3tools/contracts/settings";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
+import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
@@ -10,6 +20,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as Stream from "effect/Stream";
+import * as DateTime from "effect/DateTime";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -28,7 +41,11 @@ import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
-import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  makeUnavailableUsageLimits,
+  makeUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
+import { museUsageJsonToLimits } from "./usageLimits.ts";
 import { enrichMuseSnapshot, latestMuseVersion, museMaintenance } from "./maintenance.ts";
 import { museUsageReader } from "./usage.ts";
 import type * as MuseUsageHome from "./MuseUsageHome.ts";
@@ -37,7 +54,10 @@ import {
   type ProviderDriver,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -69,6 +89,22 @@ export const MuseDriver: ProviderDriver<
   Path.Path | MuseUsageHome.MuseUsageHome
 > = {
   driverKind: DRIVER_KIND,
+  globalRules: (_, environment) =>
+    relocateGlobalRules(
+      MUSE_INSTRUCTION_SOURCES,
+      "~/.config/muse",
+      environment.XDG_CONFIG_HOME ? `${environment.XDG_CONFIG_HOME}/muse` : undefined,
+    ),
+  sessionScanner: museSessionScanner,
+  localStorage: {
+    defaults: [".local/share/muse", ".config/muse"],
+    locations: [
+      { variable: "MUSE_HOME" },
+      { variable: "XDG_DATA_HOME", child: "muse" },
+      { variable: "XDG_STATE_HOME", child: "muse" },
+      { variable: "XDG_CONFIG_HOME", child: "muse" },
+    ],
+  },
   metadata: { displayName: "Muse Code", supportsMultipleInstances: true },
   usage: museUsageReader,
   configSchema: MuseSettings,
@@ -92,15 +128,22 @@ export const MuseDriver: ProviderDriver<
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const hostEnvironment = yield* HostProcess.Environment;
     // Drop an inherited META_API_KEY so Muse uses its login; an instance value still wins.
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(
-      environment,
-      makeMuseEnvironment(hostEnvironment),
+    const processEnvironment = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, makeMuseEnvironment(hostEnvironment)),
     );
     const effectiveConfig = {
       ...config,
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies MuseSettings;
+    const platform = yield* HostProcess.Platform;
+    const setup = {
+      canAuthenticate: false,
+      documentationUrl: "https://dev.meta.ai/docs/muse-code",
+      canInstall:
+        ["", "muse"].includes(effectiveConfig.binaryPath.trim()) &&
+        vendorCliInstallCommand(DRIVER_KIND, platform === "win32" ? "windows" : "linux") !== null,
+    };
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -112,7 +155,7 @@ export const MuseDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-    // Only a running CLI reports usage; status probes cannot fetch it.
+    // A turn may publish a newer account report while a status probe runs.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
     const withLatestUsage = (provider: ServerProvider) =>
@@ -127,6 +170,7 @@ export const MuseDriver: ProviderDriver<
                 usageLimits: makeUsageLimits({
                   checkedAt: report.checkedAt,
                   windows: report.windows,
+                  credentialFingerprint: report.credentialFingerprint,
                 }),
               }
             : provider,
@@ -159,6 +203,86 @@ export const MuseDriver: ProviderDriver<
           : undefined;
       return latestVersion !== undefined ? { ...capabilities, latestVersion } : capabilities;
     });
+    const signedOutMessage = "Muse Code is not signed in.";
+    const collectUsageOutput = <E>(stream: Stream.Stream<Uint8Array, E>) =>
+      stream.pipe(
+        Stream.decodeText(),
+        Stream.runFold(
+          () => "",
+          (text, chunk) => `${text}${chunk}`.slice(-65_536),
+        ),
+      );
+    // An idle instance's limits come from `muse usage --json` under the
+    // instance's own environment, so a seat nobody runs still reads.
+    const checkUsageLimits = Effect.gen(function* () {
+      const usage = yield* resolveSpawnCommand(effectiveConfig.binaryPath, ["usage", "--json"], {
+        env: processEnvironment,
+      });
+      const child = yield* spawner.spawn(
+        ChildProcess.make(usage.command, usage.args, {
+          env: processEnvironment,
+          shell: usage.shell,
+        }),
+      );
+      const [out, stderr, exitCode] = yield* Effect.all(
+        [collectUsageOutput(child.stdout), collectUsageOutput(child.stderr), child.exitCode],
+        { concurrency: "unbounded" },
+      );
+      yield* child.kill().pipe(Effect.ignore);
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      return (
+        (exitCode === 0 ? museUsageJsonToLimits(out, checkedAt) : null) ??
+        makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message:
+            exitCode !== 0 &&
+            !processEnvironment.META_API_KEY &&
+            /^muse usage: not logged in: run `muse login` first$/m.test(stderr.trim())
+              ? signedOutMessage
+              : "Muse's usage answer held no session and weekly windows.",
+        })
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout("30 seconds"),
+      Effect.catchCause(() =>
+        DateTime.now.pipe(
+          Effect.map((now) =>
+            makeUnavailableUsageLimits({
+              checkedAt: DateTime.formatIso(now),
+              reason: "probeFailed",
+              message: "Reading Muse's usage failed.",
+            }),
+          ),
+        ),
+      ),
+    );
+    // A signed-out CLI still serves cached models. Only the account's own
+    // allowance or a recent live session report establishes authentication.
+    const verifyAccount = Effect.fn("MuseDriver.verifyAccount")(function* (
+      provider: ServerProvider,
+    ) {
+      if (!provider.enabled || !provider.installed || provider.auth.status !== "unknown")
+        return provider;
+      const limits = provider.usageLimits;
+      const now = yield* Clock.currentTimeMillis;
+      const age = limits ? now - Date.parse(limits.checkedAt) : Infinity;
+      const usage =
+        limits && age >= 0 && age < Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL)
+          ? limits
+          : yield* checkUsageLimits;
+      if (usage.unavailable?.message === signedOutMessage) {
+        return { ...provider, auth: { status: "unauthenticated" as const } };
+      }
+      if (usage.unavailable || !usage.windows.length || provider.status !== "ready")
+        return provider;
+      return {
+        ...provider,
+        auth: { ...provider.auth, status: "authenticated" as const },
+        usageLimits: usage,
+      };
+    });
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<MuseSettings>>({
       // Status refresh respects update checks; explicit updates use the resolver below.
       resolveMaintenance: (options) =>
@@ -175,9 +299,11 @@ export const MuseDriver: ProviderDriver<
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         makePendingMuseProvider(settings.provider).pipe(Effect.map(stampIdentity)),
+      checkUsageLimits,
       checkProvider: checkMuseProviderStatus(effectiveConfig, processEnvironment, cwd).pipe(
-        Effect.map(stampIdentity),
+        Effect.map((snapshot) => stampIdentity({ ...snapshot, setup })),
         Effect.flatMap(withLatestUsage),
+        Effect.flatMap(verifyAccount),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),

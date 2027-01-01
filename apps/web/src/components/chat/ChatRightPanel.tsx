@@ -58,6 +58,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
         previewSessions={previewState.sessions}
         desktopByTabId={previewState.desktopByTabId}
         previewRuntimeTabId={resolvePreviewRuntimeTabId}
+        layoutControls={layoutControls}
       />
     );
   }

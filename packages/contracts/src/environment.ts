@@ -5,6 +5,8 @@ import {
   EnvironmentId,
   ForwardCompatibleOptional,
   GitRefName,
+  NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -132,6 +134,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   agentMcpServerUpdates: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `setProjectMcpServer`; older servers drop it. */
   projectMcpServerEdits: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `webPush.*` methods and pushes thread alerts to subscribed browsers. */
+  webPush: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.checkSecretSource`; hide the secret check where it is absent. */
   secretSourceCheck: Schema.optionalKey(Schema.Boolean),
   projectWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
@@ -217,6 +221,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadHandoffBlocked: Schema.optionalKey(Schema.Boolean),
   /** Server has the Thread groups beta and its `threadGroupsEnabled` setting. */
   threadGroups: Schema.optionalKey(Schema.Boolean),
+  /** Can pull a user-approved thread over a private peer link. */
+  threadHandoffPull: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
       a linked environment's calls keep its agent's limits. Another environment
       links to this one only when it is set. */
@@ -231,6 +237,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** A full-access link can ask this server for a one-time pairing credential for a client
       of the linking environment. Absent on servers from before it. */
   linkClientPairing: Schema.optionalKey(Schema.Boolean),
+  /** Lists forwards already authorized for this client. */
+  linkForwardDiscovery: Schema.optionalKey(Schema.Boolean),
   /** The same route also mints a pairing code for a link from another environment. */
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
   /** `t3_thread_wait` with `untilDelegatedWorkSettled` names the waited run's own answer as
@@ -365,3 +373,72 @@ export const ScopedThreadRef = Schema.Struct({
   threadId: ThreadId,
 });
 export type ScopedThreadRef = typeof ScopedThreadRef.Type;
+
+export const HOST_NODE_ROLES = ["hub", "desktop", "worker", "overflow"] as const;
+export const HostNodeRole = Schema.Literals(HOST_NODE_ROLES);
+export type HostNodeRole = typeof HostNodeRole.Type;
+
+export const HostNodeGpuCapability = Schema.Literals(["none", "nvidia-cuda-vulkan"]);
+export type HostNodeGpuCapability = typeof HostNodeGpuCapability.Type;
+
+// Per-field decoding defaults: files written before a field existed carry a partial
+// object, and the settings writer deep-strips defaults before encoding, so a whole-
+// object default alone lets partial values fail to decode and re-encode.
+export const HostNodeCapabilities = Schema.Struct({
+  gpu: HostNodeGpuCapability.pipe(Schema.withDecodingDefault(Effect.succeed("none" as const))),
+  emulator: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  nixBuilder: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+});
+export type HostNodeCapabilities = typeof HostNodeCapabilities.Type;
+
+export const HOST_SEAT_GROUPS = ["personal", "work"] as const;
+export const HostSeatGroup = Schema.Literals(HOST_SEAT_GROUPS);
+export type HostSeatGroup = typeof HostSeatGroup.Type;
+
+export const HostPsiMetric = Schema.Struct({
+  some10: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  full10: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type HostPsiMetric = typeof HostPsiMetric.Type;
+
+export const HostPsiSnapshot = Schema.Struct({
+  cpu: HostPsiMetric,
+  memory: HostPsiMetric,
+  io: HostPsiMetric,
+});
+export type HostPsiSnapshot = typeof HostPsiSnapshot.Type;
+
+export const ZERO_HOST_PSI: HostPsiSnapshot = {
+  cpu: { some10: 0, full10: 0 },
+  memory: { some10: 0, full10: 0 },
+  io: { some10: 0, full10: 0 },
+};
+
+export function defaultMaxConcurrentRuns(cores: number): number {
+  return Math.max(2, Math.floor(cores / 2));
+}
+
+export const HostNodeSnapshot = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+  roles: Schema.Array(HostNodeRole),
+  capabilities: HostNodeCapabilities,
+  seatGroups: Schema.Array(HostSeatGroup),
+  /** Provider drivers and instance IDs with at least one enabled, installed, authenticated/usable seat. */
+  usableProviders: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /** Driver names can equal the default instance ID even when only a sibling is signed in. */
+  usableProviderInstances: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  unknownProviderSeats: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  maxConcurrentRuns: PositiveInt,
+  sampledAtMs: NonNegativeInt,
+  cores: PositiveInt,
+  loadAverage: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+  cpuUsedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  memTotalGiB: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  memAvailableGiB: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+  psi: HostPsiSnapshot,
+  activeRuns: NonNegativeInt,
+  uiActive: Schema.Boolean,
+  draining: Schema.Boolean,
+});
+export type HostNodeSnapshot = typeof HostNodeSnapshot.Type;

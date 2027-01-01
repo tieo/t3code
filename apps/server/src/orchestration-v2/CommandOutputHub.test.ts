@@ -319,24 +319,24 @@ layer("CommandOutputHub", (it) => {
       const threadId = yield* seedThread;
       yield* writeCommandItem(threadId, { status: "running" });
       const target = { threadId, itemId: ITEM_ID };
-      yield* hub.append({ ...target, chunk: "start", replace: true });
+      yield* hub.append({ ...target, chunk: "start\n", replace: true });
       const existing = yield* subscribeFrames(threadId);
-      assert.equal((yield* takeFrame(existing)).text, "start");
+      assert.equal((yield* takeFrame(existing)).text, "start\n");
       let reads = 0;
       const snapshot = () => {
         reads++;
-        return "start middle end";
+        return "start\nmiddle\nend\n";
       };
-      yield* hub.append({ ...target, chunk: " middle", snapshot });
+      yield* hub.append({ ...target, chunk: "middle\n", snapshot });
       assert.equal(reads, 0);
       for (let i = 0; i < 64; i++) {
-        yield* hub.append({ threadId, itemId: TurnItemId.make("other-" + i), chunk: "busy" });
+        yield* hub.append({ threadId, itemId: TurnItemId.make("other-" + i), chunk: "busy\n" });
       }
-      yield* hub.append({ ...target, chunk: " end", snapshot });
+      yield* hub.append({ ...target, chunk: "end\n", snapshot });
       yield* TestClock.adjust("1 second");
-      assert.equal((yield* takeFrame(existing)).text, "start middle end");
+      assert.equal((yield* takeFrame(existing)).text, "start\nmiddle\nend\n");
       const late = yield* subscribeFrames(threadId);
-      assert.equal((yield* takeFrame(late)).text, "start middle end");
+      assert.equal((yield* takeFrame(late)).text, "start\nmiddle\nend\n");
       assert.equal(reads, 1);
     }),
   );

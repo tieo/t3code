@@ -238,6 +238,7 @@ describe("Pi MCP tool exposure", () => {
   it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
+      attentionTool: true,
       toolSearchAvailable: true,
       activatesOnRegistration: true,
     });
@@ -247,17 +248,19 @@ describe("Pi MCP tool exposure", () => {
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
     assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
     assert.equal(bridge.servers.length, 0);
-    assert.equal(bridge.tools.length, 8);
+    assert.equal(bridge.tools.length, 10);
     const aliases = [
       "mcp__t3_code__orchestrator_capabilities",
       "mcp__t3_code__delegate_task",
       "mcp__t3_code__task_status",
+      "mcp__t3_code__t3_thread_attention",
       "mcp__t3_code__preview_snapshot",
     ];
     const publicDirect = [
       "mcp__t3-code__orchestrator_capabilities",
       "mcp__t3-code__delegate_task",
       "mcp__t3-code__task_status",
+      "mcp__t3-code__t3_thread_attention",
     ];
     assert.sameMembers(bridge.getActiveTools(), [
       "read",
@@ -274,6 +277,7 @@ describe("Pi MCP tool exposure", () => {
         ["mcp__t3-code__orchestrator_capabilities", "direct"],
         ["mcp__t3-code__delegate_task", "direct"],
         ["mcp__t3-code__task_status", "direct"],
+        ["mcp__t3-code__t3_thread_attention", "direct"],
         ["mcp__t3-code__preview_snapshot", "deferred"],
       ],
     );
@@ -1049,6 +1053,163 @@ describe("Pi skill references", () => {
       assert.include(later?.text, "Instructions for skill:review");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
+    }
+  });
+
+  it("connects the session's resolved external servers beside the bridge", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-external-mcp-"));
+    try {
+      const serversPath = NodePath.join(directory, "mcp-servers.json");
+      await NodeFSP.writeFile(
+        serversPath,
+        JSON.stringify([
+          {
+            name: "ext",
+            transport: {
+              type: "http",
+              url: "http://external.invalid/mcp",
+              headers: { Authorization: "Basic external" },
+            },
+          },
+        ]),
+      );
+      const bridge = await loadMcpBridge({ serversPath });
+      const tool = bridge.tools.find((candidate) => candidate.name === "mcp__ext__ext_tool");
+      assert.isDefined(tool);
+      const output = await tool!.execute("call", {});
+      assert.deepEqual(output.content, [{ type: "text", text: "external result" }]);
+      assert.deepEqual(output.structuredContent, {
+        content: [{ type: "text", text: "external result" }],
+      });
+      const transport = bridge.transports.find(
+        (candidate) => candidate.url === "http://external.invalid/mcp",
+      );
+      assert.equal(transport?.authorization, "Basic external");
+      // The bridge is still registered under its own namespace.
+      assert.isDefined(
+        bridge.tools.find((candidate) => candidate.name === "mcp__t3-code__preview_snapshot"),
+      );
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not connect a resolved external server T3 turns off", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-external-off-"));
+    try {
+      const serversPath = NodePath.join(directory, "mcp-servers.json");
+      await NodeFSP.writeFile(
+        serversPath,
+        JSON.stringify([
+          {
+            name: "ext",
+            transport: { type: "http", url: "http://external.invalid/mcp" },
+          },
+        ]),
+      );
+      const bridge = await loadMcpBridge({ serversPath, disabledMcpServers: ["ext"] });
+      assert.isUndefined(bridge.tools.find((candidate) => candidate.name === "mcp__ext__ext_tool"));
+      assert.isUndefined(
+        bridge.transports.find((candidate) => candidate.url === "http://external.invalid/mcp"),
+      );
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("hides Pi's own disabled-server tools from the active loadout", async () => {
+    const bridge = await loadMcpBridge({
+      disabledMcpServers: ["figma"],
+      initialActiveTools: ["read", "mcp__figma__draw", "mcp__ext__ext_tool"],
+    });
+    const sessionStart = bridge.handlers.get("session_start") as unknown as (
+      event: unknown,
+      ctx: { ui: { notify: (message: string, level: string) => void } },
+    ) => Promise<void>;
+    await sessionStart({}, { ui: { notify: () => {} } });
+    assert.deepEqual(bridge.getActiveTools(), ["read", "mcp__ext__ext_tool"]);
+  });
+
+  it("strips disabled skills from the prompt and its skills section", async () => {
+    const bridge = await loadMcpBridge({ disabledSkills: ["alpha"] });
+    const hook = bridge.handlers.get("before_agent_start")!;
+    const skills = [
+      "<available_skills>",
+      "  <skill>",
+      "    <name>alpha</name>",
+      "    <description>Off skill.</description>",
+      "    <location>/skills/alpha/SKILL.md</location>",
+      "  </skill>",
+      "  <skill>",
+      "    <name>beta</name>",
+      "    <description>On skill.</description>",
+      "    <location>/skills/beta/SKILL.md</location>",
+      "  </skill>",
+      "</available_skills>",
+    ].join("\n");
+    const prompt = `base\n\n${skills}`;
+    const result = await hook({ systemPrompt: prompt }, { ui: { notify: assert.fail } });
+    assert.isDefined(result);
+    assert.notInclude(result!.systemPrompt, "<name>alpha</name>");
+    assert.include(result!.systemPrompt, "<name>beta</name>");
+
+    const sections: Record<string, string> = { skills };
+    await hook(
+      { systemPrompt: "base", systemPromptOptions: { sections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.notInclude(sections.skills!, "<name>alpha</name>");
+    assert.include(sections.skills!, "<name>beta</name>");
+  });
+
+  it("connects stdio external servers from the session file", async () => {
+    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-external-stdio-"));
+    try {
+      const scriptPath = NodePath.join(directory, "server.mjs");
+      await NodeFSP.writeFile(
+        scriptPath,
+        [
+          "let buffer = '';",
+          "process.stdin.setEncoding('utf8');",
+          "process.stdin.on('data', (chunk) => {",
+          "  buffer += chunk;",
+          "  let newline = buffer.indexOf('\\n');",
+          "  while (newline >= 0) {",
+          "    const line = buffer.slice(0, newline).trim();",
+          "    buffer = buffer.slice(newline + 1);",
+          "    newline = buffer.indexOf('\\n');",
+          "    if (!line) continue;",
+          "    const request = JSON.parse(line);",
+          "    if (!request.id) continue;",
+          "    const result = request.method === 'tools/list'",
+          "      ? { tools: [{ name: 'local_tool', description: 'Local tool.', inputSchema: { type: 'object', properties: {} } }] }",
+          "      : request.method === 'tools/call'",
+          "        ? { content: [{ type: 'text', text: 'stdio result' }] }",
+          "        : {};",
+          "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');",
+          "    if (request.method === 'tools/call') setTimeout(() => process.exit(0), 25);",
+          "  }",
+          "});",
+          "",
+        ].join("\n"),
+      );
+      const serversPath = NodePath.join(directory, "mcp-servers.json");
+      await NodeFSP.writeFile(
+        serversPath,
+        JSON.stringify([
+          {
+            name: "local",
+            transport: { type: "stdio", command: process.execPath, args: [scriptPath], env: {} },
+          },
+        ]),
+      );
+      const bridge = await loadMcpBridge({ serversPath });
+      const tool = bridge.tools.find((candidate) => candidate.name === "mcp__local__local_tool");
+      assert.isDefined(tool);
+      const output = await tool!.execute("call", {});
+      assert.deepEqual(output.content, [{ type: "text", text: "stdio result" }]);
+    } finally {
+      await NodeFSP.rm(directory, { recursive: true, force: true });
     }
   });
 

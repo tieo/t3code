@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -21,9 +23,39 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 
+/**
+ * Android hands first focus in touch mode to the first view that can take it, and a WebView can,
+ * so a page shown inside a screen would take focus from the screen's own first control. The page
+ * takes focus once the user touches it or types into it.
+ */
+private class FocusGatedWebView(context: android.content.Context) : WebView(context) {
+  init {
+    isFocusable = false
+    isFocusableInTouchMode = false
+  }
+
+  private fun allowFocus() {
+    isFocusable = true
+    isFocusableInTouchMode = true
+  }
+
+  var retainGestures = false
+
+  override fun onTouchEvent(event: MotionEvent): Boolean {
+    if (retainGestures || event.pointerCount > 1) parent?.requestDisallowInterceptTouchEvent(true)
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) allowFocus()
+    return super.onTouchEvent(event)
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    allowFocus()
+    return super.dispatchKeyEvent(event)
+  }
+}
+
 class HybridWebView
 private constructor(
-  private val webView: WebView,
+  private val webView: FocusGatedWebView,
   override val nativeState: ViewState,
 ) : HybridWebViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -52,10 +84,15 @@ private constructor(
 
   override var ephemeral: Boolean = false
   override var nested: Boolean = false
+    set(value) {
+      field = value
+      webView.retainGestures = value && scrollEnabled
+    }
 
   override var scrollEnabled: Boolean = true
     set(value) {
       field = value
+      webView.retainGestures = nested && value
       webView.isVerticalScrollBarEnabled = value && !nested
       webView.isHorizontalScrollBarEnabled = value && !nested
     }
@@ -208,7 +245,7 @@ private constructor(
 
   companion object : HybridWebViewSpec.Companion {
     override fun constructor(): HybridWebView {
-      val webView = WebView(AndroidHost.context)
+      val webView = FocusGatedWebView(AndroidHost.context)
       return HybridWebView(webView, ViewState(webView))
     }
   }

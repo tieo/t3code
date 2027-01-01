@@ -288,11 +288,21 @@ const CATCH_UP_LIMIT_MS = 2_000;
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text.
 const DOTTED_SCRIPT = rawAsset("preview/maskedText.raw.js");
 
+const PAGE_CHANGED_MESSAGE =
+  "The page changed while capturing its snapshot. Take another snapshot.";
+
 const pageChanged = () =>
   new ServerBrowserOperationError({
     tag: "PreviewAutomationExecutionError",
-    message: "The page changed while capturing its snapshot. Take another snapshot.",
+    message: PAGE_CHANGED_MESSAGE,
   });
+
+const isPageChanged = (cause: unknown) =>
+  isServerBrowserOperationError(cause) && cause.message === PAGE_CHANGED_MESSAGE;
+
+// A page still settling after navigation changes under successive captures; brief pauses
+// let it stabilise instead of spending the whole deadline on discarded captures.
+const PAGE_CHANGED_RETRY_DELAY_MS = 50;
 
 type SnapshotStage = typeof PreviewAutomationSnapshotStage.Type;
 
@@ -1063,13 +1073,28 @@ const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, parts).catch((cause: unknown) =>
-    Date.now() < deadline &&
-    snapshotTurns.get(input.page) === turn &&
-    !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, parts)
-      : Promise.reject(cause),
-  );
+  // A page that changes under capture (still navigating after open) may spoil several
+  // captures in a row, so keep retrying those until the deadline instead of once.
+  const captured = (async () => {
+    let retriesLeft = 1;
+    for (;;) {
+      try {
+        return await capture(input, deadline, stages, parts);
+      } catch (cause) {
+        const changed = isPageChanged(cause);
+        if (
+          Date.now() >= deadline ||
+          snapshotTurns.get(input.page) !== turn ||
+          (cause instanceof Error && cause.message === VALUE_TOO_LONG) ||
+          (!changed && retriesLeft-- <= 0)
+        ) {
+          throw cause;
+        }
+        if (changed)
+          await new Promise((resolve) => setTimeout(resolve, PAGE_CHANGED_RETRY_DELAY_MS));
+      }
+    }
+  })();
   try {
     return await Promise.race([captured, expired]);
   } catch (cause) {
@@ -1294,7 +1319,7 @@ const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number
     current = current.parentFrame();
   }
   chain.reverse();
-  await using saved = await pageAnswer(
+  const saved = await pageAnswer(
     frame.evaluateHandle(() => {
       const scope = globalThis as unknown as {
         document: FrameFocus;
@@ -1308,36 +1333,44 @@ const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number
     }),
     remaining(),
   );
-  let moved = false;
-  for (const child of chain) {
-    await using frameElement = await pageAnswer(child.frameElement(), remaining());
-    const focused = await pageAnswer(
-      frameElement.evaluate((element) => {
-        const target = element as unknown as {
-          focus?: () => void;
-          ownerDocument: FrameFocus;
-        };
-        if (target.ownerDocument.activeElement === target) return false;
-        target.focus?.();
-        return true;
+  try {
+    let moved = false;
+    for (const child of chain) {
+      const frameElement = await pageAnswer(child.frameElement(), remaining());
+      try {
+        const focused = await pageAnswer(
+          frameElement.evaluate((element) => {
+            const target = element as unknown as {
+              focus?: () => void;
+              ownerDocument: FrameFocus;
+            };
+            if (target.ownerDocument.activeElement === target) return false;
+            target.focus?.();
+            return true;
+          }),
+          remaining(),
+        );
+        moved ||= focused;
+      } finally {
+        await frameElement.dispose().catch(Function.constVoid);
+      }
+    }
+    if (!moved) return;
+    await pageAnswer(
+      saved.evaluate(({ element, range }) => {
+        element?.focus?.();
+        const selection = (
+          globalThis as unknown as { getSelection: () => FrameSelection }
+        ).getSelection();
+        if (range === null || selection === null) return;
+        selection.removeAllRanges();
+        selection.addRange(range);
       }),
       remaining(),
     );
-    moved ||= focused;
+  } finally {
+    await saved.dispose().catch(Function.constVoid);
   }
-  if (!moved) return;
-  await pageAnswer(
-    saved.evaluate(({ element, range }) => {
-      element?.focus?.();
-      const selection = (
-        globalThis as unknown as { getSelection: () => FrameSelection }
-      ).getSelection();
-      if (range === null || selection === null) return;
-      selection.removeAllRanges();
-      selection.addRange(range);
-    }),
-    remaining(),
-  );
 };
 
 // A frame still loading has no context to answer from, and one that does not answer at once is
@@ -1463,109 +1496,114 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   const timeout = remaining();
-  await using field =
+  const field =
     locator === null
       ? // A `*:focus` locator needs Playwright's utility world, which some desktop tabs never get.
         await focusedTextTarget(page, remaining)
       : await pageAnswer(locator.evaluateHandle(textTarget, input.clear, { timeout }), timeout);
-  const element = field?.asElement() ?? null;
-  if (!field || !element) {
-    throw new ServerBrowserOperationError({
-      tag: "PreviewAutomationTargetNotEditableError",
-      message: "The target is not an enabled text field, so no text was typed.",
-    });
-  }
-  if (locator !== null) {
-    const ownerFrame = await pageAnswer(element.ownerFrame(), remaining());
-    if (ownerFrame && ownerFrame !== page.mainFrame()) {
-      await focusFrameChain(page, ownerFrame, remaining);
-      if (!input.clear) {
-        await pageAnswer(element.focus(), remaining());
-      }
-    }
-  }
-
-  if (input.clear && locator !== null) {
-    // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
-    const valueOnly = await pageAnswer(
-      field.evaluate(
-        (el) =>
-          el?.tagName === "INPUT" &&
-          ["color", "date", "datetime-local", "month", "range", "time", "week"].includes(
-            el.type ?? "",
-          ),
-      ),
-      remaining(),
-    );
-    if (valueOnly) {
-      await element.fill(input.text, { timeout: remaining() });
-      return;
-    }
-  }
-
-  const guardTimeout = remaining();
-  await using guard = await pageAnswer(
-    field.evaluateHandle(guardTyping, guardTimeout),
-    guardTimeout,
-  );
-  let interrupted = false;
-  const interrupt = () => {
-    interrupted = true;
-  };
-  void guard.evaluate((g) => g.lost).then(interrupt, interrupt);
-  let sent = 0;
-  const progress = () =>
-    `Sent ${sent} of ${input.text.length} UTF-16 code units. Check the field before retrying.`;
-  const lostFocus = () =>
-    new ServerBrowserOperationError({
-      tag: "PreviewAutomationExecutionError",
-      message: `The target lost focus. ${progress()}`,
-    });
-  const checkDeadline = () => {
-    if (Date.now() >= deadline) {
+  try {
+    const element = field?.asElement() ?? null;
+    if (!field || !element) {
       throw new ServerBrowserOperationError({
-        tag: "PreviewAutomationTimeoutError",
-        message: progress(),
-        detail: { timeoutMs, reason: progress() },
+        tag: "PreviewAutomationTargetNotEditableError",
+        message: "The target is not an enabled text field, so no text was typed.",
       });
     }
-  };
-  const requireFocus = async () => {
-    checkDeadline();
-    const ready = await pageAnswer(
-      guard.evaluate((g) => g.ready()),
-      remaining(),
-    );
-    if (!ready) throw lostFocus();
-  };
+    if (locator !== null) {
+      const ownerFrame = await pageAnswer(element.ownerFrame(), remaining());
+      if (ownerFrame && ownerFrame !== page.mainFrame()) {
+        await focusFrameChain(page, ownerFrame, remaining);
+        if (!input.clear) {
+          await pageAnswer(element.focus(), remaining());
+        }
+      }
+    }
 
-  const stop = () => guard.evaluate((g) => g.stop());
-  try {
     if (input.clear && locator !== null) {
-      await element.fill("", { timeout: remaining() });
-    } else if (input.clear) {
-      await requireFocus();
-      await page.keyboard.press("ControlOrMeta+A");
-      await requireFocus();
-      await page.keyboard.press("Delete");
+      // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
+      const valueOnly = await pageAnswer(
+        field.evaluate(
+          (el) =>
+            el?.tagName === "INPUT" &&
+            ["color", "date", "datetime-local", "month", "range", "time", "week"].includes(
+              el.type ?? "",
+            ),
+        ),
+        remaining(),
+      );
+      if (valueOnly) {
+        await element.fill(input.text, { timeout: remaining() });
+        return;
+      }
     }
 
-    // A single keyboard.type call cannot be cancelled when focus leaves the frame.
-    for (const [key] of input.text.matchAll(/[\r\n]+|./gsu)) {
-      // A document cannot intercept events routed to a different frame.
-      if (sent === 0 || page.frames().length > 1) await requireFocus();
-      else checkDeadline();
-      if (interrupted) throw lostFocus();
-      if (key[0] === "\r" || key[0] === "\n") await page.keyboard.insertText(key);
-      else await page.keyboard.type(key);
-      sent += key.length;
+    const guardTimeout = remaining();
+    const guard = await pageAnswer(field.evaluateHandle(guardTyping, guardTimeout), guardTimeout);
+    try {
+      let interrupted = false;
+      const interrupt = () => {
+        interrupted = true;
+      };
+      void guard.evaluate((g) => g.lost).then(interrupt, interrupt);
+      let sent = 0;
+      const progress = () =>
+        `Sent ${sent} of ${input.text.length} UTF-16 code units. Check the field before retrying.`;
+      const lostFocus = () =>
+        new ServerBrowserOperationError({
+          tag: "PreviewAutomationExecutionError",
+          message: `The target lost focus. ${progress()}`,
+        });
+      const checkDeadline = () => {
+        if (Date.now() >= deadline) {
+          throw new ServerBrowserOperationError({
+            tag: "PreviewAutomationTimeoutError",
+            message: progress(),
+            detail: { timeoutMs, reason: progress() },
+          });
+        }
+      };
+      const requireFocus = async () => {
+        checkDeadline();
+        const ready = await pageAnswer(
+          guard.evaluate((g) => g.ready()),
+          remaining(),
+        );
+        if (!ready) throw lostFocus();
+      };
+
+      const stop = () => guard.evaluate((g) => g.stop());
+      try {
+        if (input.clear && locator !== null) {
+          await element.fill("", { timeout: remaining() });
+        } else if (input.clear) {
+          await requireFocus();
+          await page.keyboard.press("ControlOrMeta+A");
+          await requireFocus();
+          await page.keyboard.press("Delete");
+        }
+
+        // A single keyboard.type call cannot be cancelled when focus leaves the frame.
+        for (const [key] of input.text.matchAll(/[\r\n]+|./gsu)) {
+          // A document cannot intercept events routed to a different frame.
+          if (sent === 0 || page.frames().length > 1) await requireFocus();
+          else checkDeadline();
+          if (interrupted) throw lostFocus();
+          if (key[0] === "\r" || key[0] === "\n") await page.keyboard.insertText(key);
+          else await page.keyboard.type(key);
+          sent += key.length;
+        }
+      } catch (cause) {
+        // Preserve the original error even if the deadline passed or the page navigated.
+        await pageAnswer(stop(), 100).catch(() => undefined);
+        throw cause;
+      }
+      if (await pageAnswer(stop(), remaining())) throw lostFocus();
+    } finally {
+      await guard.dispose().catch(Function.constVoid);
     }
-  } catch (cause) {
-    // Preserve the original error even if the deadline passed or the page navigated.
-    await pageAnswer(stop(), 100).catch(() => undefined);
-    throw cause;
+  } finally {
+    if (field !== null) await field.dispose().catch(Function.constVoid);
   }
-  if (await pageAnswer(stop(), remaining())) throw lostFocus();
 };
 
 export const hover = async (

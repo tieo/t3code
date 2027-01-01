@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 
 import { MICROPHONE_PERMISSION_ERROR } from "@t3tools/client-runtime/voice-input";
 import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -191,7 +191,7 @@ export function MicrophoneTest({
           : name === "NotFoundError"
             ? gt`No microphone found.`
             : cause instanceof Error
-              ? (errorDisplayMessage(cause, messages) ?? cause.message)
+              ? (errorDisplayMessage(cause, messages) ?? messages(msg("Try again.")))
               : gt`Could not access the microphone.`,
       );
     }

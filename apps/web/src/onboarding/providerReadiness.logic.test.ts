@@ -83,3 +83,21 @@ describe("resolveOnboardingProviderLoginCommand", () => {
     ).toBe("& 'C:\\Program Files\\Codex & Tools\\codex.exe' login");
   });
 });
+
+it.each([
+  ["muse", "/opt/Muse Code/muse", "'/opt/Muse Code/muse' login"],
+  ["opencode", "", "opencode auth login"],
+])("offers a terminal sign-in for %s", (driver, binaryPath, command) => {
+  const instanceId = ProviderInstanceId.make(driver);
+  const kind = ProviderDriverKind.make(driver);
+  expect(
+    resolveOnboardingProviderLoginCommand(
+      { ...readyCodex, instanceId, driver: kind, auth: { status: "unauthenticated" } },
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: { [instanceId]: { driver: kind, config: { binaryPath } } },
+      },
+      "linux",
+    ),
+  ).toBe(command);
+});

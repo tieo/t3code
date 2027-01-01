@@ -2,10 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   customMobileThemeId,
+  DEFAULT_MOBILE_THEME_ID,
   findCustomMobileTheme,
   getMobileThemePreviewColors,
+  isMobileThemeId,
   MOBILE_THEME_OPTIONS,
   type MobileThemeAppearance,
+  type MobileThemeChoice,
   mobileThemeAppearances,
   resolveMobileThemeIds,
 } from "@t3tools/shared/mobileTheme";
@@ -48,7 +51,7 @@ import {
 import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { themeFor, useTheme } from "../../ui/theme.ts";
+import { themeFor, useCustomThemes, useTheme } from "../../ui/theme.ts";
 import { ChoiceMenuRow, Note, ToggleRow } from "./controls.tsx";
 import { AddThemeCard, CustomThemeMenu } from "./CustomThemes.tsx";
 import { ThemePreviewPane } from "./ThemePreviewPane.tsx";
@@ -73,7 +76,7 @@ const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   { value: "showAll", label: msg("Show all") },
   { value: "hideSuccessful", label: msg("Hide successful") },
   { value: "hideAll", label: msg("Hide all") },
-  { value: "zen", label: msg({ context: "tool call visibility: only final answers" })`Zen` },
+  { value: "zen", label: msg("Final answers only") },
 ];
 
 interface FontChoice<Id extends string> {
@@ -119,6 +122,15 @@ function fontSizeFormat(locale: string) {
   return format;
 }
 
+function toThemeId(
+  choice: MobileThemeChoice,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): ThemeId {
+  if (isMobileThemeId(choice)) return choice;
+  const custom = customThemes.find((theme) => theme.id === choice);
+  return custom === undefined ? DEFAULT_MOBILE_THEME_ID : customMobileThemeId(custom);
+}
+
 function themeName(
   option: { readonly id: string; readonly label: string },
   resolve: MessageResolver,
@@ -143,7 +155,7 @@ function ModeCard(props: {
   readonly themeIds: { readonly light: ThemeId; readonly dark: ThemeId };
 }) {
   const theme = useTheme();
-  const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
+  const customThemes = useCustomThemes();
   const panes: ReadonlyArray<MobileThemeAppearance> =
     props.mode === "auto" ? ["light", "dark"] : [props.mode];
   return (
@@ -200,15 +212,16 @@ function orbGradient(
   }
   const system =
     themeId === "material-you" && systemPalettes !== null ? systemPalettes[appearance] : null;
+  const customKey = custom === undefined ? "" : JSON.stringify(custom);
   const key =
     system === null
-      ? `${themeId}:${appearance}`
+      ? `${themeId}:${appearance}:${customKey}`
       : `${themeId}:${appearance}:${system.surface}:${system.tertiary}:${system.primary}`;
   let stops = orbGradients.get(key);
   if (stops === undefined) {
     const colors =
       system === null
-        ? getMobileThemePreviewColors(themeId, appearance)
+        ? getMobileThemePreviewColors(themeId, appearance, customThemes)
         : { canvas: system.surface, accent: system.primary, messageAction: system.tertiary };
     stops = [colors.accent, mixThemePreviewBase(colors, appearance), colors.messageAction];
     orbGradients.set(key, stops);
@@ -225,7 +238,7 @@ function Orb(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
+  const customThemes = useCustomThemes();
   const stops = orbGradient(props.themeId, props.appearance, props.systemPalettes, customThemes);
   return (
     <Pressable
@@ -577,7 +590,11 @@ export function AppearanceScreen() {
   const availableThemes = MOBILE_THEME_OPTIONS.filter(
     (option) => option.id !== "material-you" || systemColorsAvailable,
   );
-  const themeIds = resolveMobileThemeIds(preferences);
+  const resolvedThemeIds = resolveMobileThemeIds(preferences);
+  const themeIds: { readonly light: ThemeId; readonly dark: ThemeId } = {
+    light: toThemeId(resolvedThemeIds.light, preferences.customThemes),
+    dark: toThemeId(resolvedThemeIds.dark, preferences.customThemes),
+  };
   const themeTiles = [
     ...availableThemes.map((option) => ({
       key: option.id as string,
@@ -671,7 +688,7 @@ export function AppearanceScreen() {
             <Note>
               {m(
                 msg(
-                  "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+                  "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
                 ),
               )}
             </Note>

@@ -155,3 +155,11 @@ it("advertises null for the nested model selection ids t3_thread_import accepts 
     required: ["model"],
   });
 });
+
+it("keeps peer checkout checks out of the agent tool list", () => {
+  const { t3_project_list, t3_thread_launch } = ProjectToolkit.tools;
+  expect(advertisedJsonSchema(t3_project_list).properties).not.toHaveProperty("checkout");
+  expect(advertisedJsonSchema(t3_thread_launch).properties).not.toHaveProperty(
+    "requiredCheckoutRevision",
+  );
+});

@@ -11,10 +11,13 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
 import {
   emptyTelemetryCounters,
   macAgentUsage,
   mergeProcesses,
+  providerProcessGroup,
+  isFixedCommandLabel,
   type MergeProcessesResult,
 } from "./Model.ts";
 
@@ -393,4 +396,13 @@ describe("resource telemetry process model", () => {
     expect(categoryOf(next(10_500), 300)).toBe("server-child");
     expect(valuesSpy).not.toHaveBeenCalled();
   });
+});
+
+it("recognizes Muse and agy without exposing full command lines", () => {
+  expect(providerProcessGroup("bun", "bun /bin/muse-code")).toBe("muse");
+  expect(providerProcessGroup("agy", "agy --acp")).toBe("antigravity");
+  expect(isFixedCommandLabel("bun", "muse")).toBe(true);
+  expect(normalizeModelMetricLabel("muse-spark-1.3-contributor")).toBe("muse");
+  expect(providerProcessGroup("node", "node /bin/worker")).toBeUndefined();
+  expect(normalizeModelMetricLabel("claude-sonnet")).toBe("claude");
 });

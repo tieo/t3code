@@ -7,6 +7,7 @@ import {
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -38,7 +39,11 @@ import {
   replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
-import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
+import {
+  type ComposerModelPickBasis,
+  modelSelectionsEqual,
+  trimMessageText,
+} from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -186,7 +191,13 @@ export function stopThread(ref: ThreadRef, runId: RunId) {
 }
 
 /** apps/mobile's Resume: continues a stopped or usage-limited run, else releases the held queue. */
-export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection | null) {
+export async function resumeThreadRun(
+  ref: ThreadRef,
+  settings: {
+    readonly modelSelection?: ModelSelection;
+    readonly modelPickBasis?: ComposerModelPickBasis;
+  },
+) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   if (thread === null) return null;
   const { projection } = thread;
@@ -207,7 +218,11 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
-    modelSelection,
+    modelSelection: settings.modelSelection ?? null,
+    modelPickBasis:
+      settings.modelSelection === undefined
+        ? null
+        : sentModelPickBasis(settings.modelSelection, settings.modelPickBasis),
     messageId: MessageId.make(randomUUID()),
     createdAt: new Date().toISOString(),
     setRuntimeMode: command(threadEnvironment.setRuntimeMode),
@@ -226,6 +241,14 @@ export async function resumeQueue(ref: ThreadRef) {
   });
   if (result._tag === "Success") armLiveActivityForThread(ref);
   return result;
+}
+
+/** Turns off the automatic retry of a queue a provider failure held; the queue stays held. */
+export function stopQueueRetry(ref: ThreadRef) {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.stopThreadQueueRetry, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId },
+  });
 }
 
 /** The queue sheet's Send now: starts the run when the thread is idle, else steers it in. */

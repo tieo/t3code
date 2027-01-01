@@ -4,7 +4,7 @@ import type {
   ResourceTelemetryHistoryInput,
   ResourceTelemetrySnapshot,
 } from "@t3tools/contracts/resourceTelemetry";
-import * as Cause from "effect/Cause";
+import { squashCause } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react";
 
 import { usePrimaryEnvironment } from "../state/environments";
@@ -52,7 +52,7 @@ export function useResourceTelemetry(
     }
     const result = await retryCommand({ environmentId, input: {} });
     if (result._tag === "Failure") {
-      throw Cause.squash(result.cause);
+      throw squashCause(result.cause);
     }
     query.refresh();
     return result.value.snapshot;

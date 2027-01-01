@@ -5,10 +5,11 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import { useChatShortcuts } from "./useChatShortcuts";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -28,6 +29,76 @@ const prompt: PendingUserInput = {
     },
   ],
 };
+
+it("keeps a decision draft answerable while its visual is unavailable", async () => {
+  const request: PendingUserInput = {
+    ...prompt,
+    responseCapability: "message",
+    responseMode: "message",
+    dismissible: true,
+    questions: [
+      {
+        ...prompt.questions[0]!,
+        multiSelect: false,
+        options: [
+          ...prompt.questions[0]!.options,
+          { label: "All at once", description: "One release" },
+        ],
+        decision: {
+          context: "The phone and web client share a release.",
+          htmlRender: { title: "Rollout preview", attachmentId: "thread-a-html", height: 120 },
+          recommendation: { choice: 1, confidence: 85, reason: "One module can be rolled back." },
+        },
+      },
+    ],
+  };
+  const toggle = vi.fn(() => true);
+  const advance = vi.fn();
+  const view = (selected: boolean) => (
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[request]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      questionIndex={0}
+      answers={
+        selected
+          ? { question: { customAnswer: "Only on staging", selectedOptionValues: ["Incremental"] } }
+          : {}
+      }
+      onToggleOption={toggle}
+      onAdvance={advance}
+      onDismiss={vi.fn()}
+    />
+  );
+  await using screen = await render(view(false));
+  await expect.element(screen.getByText("The phone and web client share a release.")).toBeVisible();
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  const option = screen.getByRole("button", { name: /Incremental/ });
+  await expect.element(option.getByText("85 %")).toBeVisible();
+  await expect.element(screen.getByRole("img", { name: "Recommended 85 %" })).toBeVisible();
+  await expect.element(option.getByText("One module can be rolled back.")).toBeVisible();
+  expect(option.element().textContent?.match(/Incremental/g)).toHaveLength(1);
+  expect(
+    screen
+      .getByRole("button", { name: /All at once/ })
+      .element()
+      .querySelector('[role="img"]'),
+  ).toBeNull();
+  using _timers = fakeTimers();
+  await option.click();
+  expect(toggle).toHaveBeenCalledWith("question", "Incremental");
+  await act(() => vi.advanceTimersByTime(200));
+  await screen.rerender(view(true));
+  await expect.element(option).toHaveAttribute("aria-pressed", "true");
+  expect(advance).not.toHaveBeenCalled();
+  await screen.rerender(<div />);
+  await screen.rerender(view(true));
+  await expect
+    .element(screen.getByRole("button", { name: /Incremental/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByRole("img", { name: "Recommended 85 %" })).toBeVisible();
+});
 
 function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
   return (
@@ -232,6 +303,7 @@ it("shows the next question from the top after the previous one was scrolled", a
     id: `tall-${index}`,
     header: `Topic ${index + 1}`,
     question: `Question ${index + 1} text`,
+    decision: { context: "Compare all twelve options." },
     options: Array.from({ length: 12 }, (_, option) => ({
       label: `Option ${index + 1}.${option + 1}`,
       description: "A description long enough to make the card taller than its scroll area.",
@@ -262,9 +334,141 @@ it("shows the next question from the top after the previous one was scrolled", a
   expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
   viewport.scrollTop = viewport.scrollHeight;
   expect(viewport.scrollTop).toBeGreaterThan(0);
+  const last = screen.getByRole("button", { name: /Option 1\.12/ });
+  await expect.element(last.getByText(/^12$/)).toBeVisible();
 
   await screen.rerender(tallPanel(1));
   await expect.element(screen.getByText("Question 2 text")).toBeInTheDocument();
 
   expect(optionsViewport().scrollTop).toBe(0);
+  const first = screen.getByRole("button", { name: /Option 2\.1 / });
+  await expect.element(first.getByText(/^1$/)).toBeVisible();
+});
+
+// state:ui.viewport=wide,narrow
+it("marks only the decision visual that widens the composer card", async () => {
+  const withVisual: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        ...prompt.questions[0]!,
+        decision: {
+          context: "The phone and web client share a release.",
+          htmlRender: { title: "Rollout preview", attachmentId: "thread-a-html", height: 120 },
+        },
+      },
+    ],
+  };
+  const view = (request: PendingUserInput) => (
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[request]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />
+  );
+  await using screen = await render(view(withVisual));
+  await expect.element(screen.getByText("How should this ship?")).toBeVisible();
+  expect(screen.container.querySelector("[data-html-render-frame]")).not.toBeNull();
+
+  await screen.rerender(view(prompt));
+  expect(screen.container.querySelector("[data-html-render-frame]")).toBeNull();
+});
+
+// state:ui.viewport=narrow,wide
+it("takes the full available height at a phone viewport with a five-question decision stack", async () => {
+  const longContext = Array.from(
+    { length: 24 },
+    () =>
+      "A long decision context paragraph that keeps going so the card needs its full height and scrolls internally when the content outgrows it.",
+  ).join("\n\n");
+  const fiveQuestions: PendingUserInput = {
+    ...prompt,
+    questions: Array.from({ length: 5 }, (_, index) => ({
+      id: `stack-${index}`,
+      header: `Decision ${index + 1}`,
+      question: `Push these branches as draft PRs into dev? (${index + 1})`,
+      options: [
+        { label: "Push as draft PRs", description: "Four branches into dev" },
+        { label: "Hold off", description: "Wait for review" },
+      ],
+      multiSelect: false,
+      decision: { context: longContext },
+    })),
+  };
+  await using screen = await render(
+    <div>
+      <p>Thread content above the card</p>
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[fiveQuestions]}
+        cwd={undefined}
+        threadRef={threadRef}
+        respondingRequestIds={[]}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={vi.fn(() => true)}
+        onAdvance={vi.fn()}
+        onDismiss={vi.fn()}
+      />
+    </div>,
+  );
+  await expect.element(screen.getByText("1/5")).toBeVisible();
+  await expect.element(screen.getByText("Thread content above the card")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Push as draft PRs/ })).toBeVisible();
+  const toggle = document.querySelector<HTMLElement>("[data-pending-user-input-toggle]")!;
+  const panel = toggle.parentElement!.parentElement!;
+  const panelHeight = panel.getBoundingClientRect().height;
+  // The scroll area may use the full viewport minus the header row, so with
+  // this much content the panel fills most of the screen instead of a slice.
+  expect(panelHeight).toBeGreaterThan(window.innerHeight * 0.75);
+});
+
+it("requests fullscreen on the preview box once the popup mounts it", async () => {
+  const calls: Element[] = [];
+  const original = Element.prototype.requestFullscreen;
+  Element.prototype.requestFullscreen = function (this: Element) {
+    calls.push(this);
+    return Promise.resolve();
+  };
+  try {
+    await using screen = await render(
+      <HtmlRenderDialog
+        src="about:blank"
+        htmlRender={{ title: "Rollout preview", attachmentId: "thread-a-html", height: 120 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    const box = document.querySelector('[class*="96vw"]');
+    expect(box).not.toBeNull();
+    expect(calls).toContain(box);
+  } finally {
+    Element.prototype.requestFullscreen = original;
+  }
+});
+
+it("keeps the capped dialog when fullscreen is refused", async () => {
+  const original = Element.prototype.requestFullscreen;
+  Element.prototype.requestFullscreen = function () {
+    return Promise.reject(new Error("denied"));
+  };
+  try {
+    await using screen = await render(
+      <HtmlRenderDialog
+        src="about:blank"
+        htmlRender={{ title: "Rollout preview", attachmentId: "thread-a-html", height: 120 }}
+        onClose={vi.fn()}
+      />,
+    );
+    await expect.element(screen.getByRole("dialog")).toBeVisible();
+    expect(document.querySelector('[class*="96vw"]')).not.toBeNull();
+  } finally {
+    Element.prototype.requestFullscreen = original;
+  }
 });

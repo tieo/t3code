@@ -6,6 +6,7 @@ import {
   T3_CODE_DARK_THEME_COLORS,
   MOBILE_THEME_IDS,
   getThemeColorsForAppearance,
+  type ThemeDefinition,
 } from "@t3tools/shared/themePalettes";
 import {
   readDefaultMobileThemeVariables,
@@ -18,6 +19,8 @@ import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
   getMobileThemeVariables,
+  parseMobileCustomThemes,
+  resolveMobileThemeAppearance,
   resolveMobileThemeIds,
   themeColorWithAlpha,
   themeColorToNativeColor,
@@ -206,5 +209,52 @@ describe("mobile themes", () => {
       light: DEFAULT_MOBILE_THEME_ID,
       dark: "grove",
     });
+  });
+
+  it("renders a synced custom palette, on its own appearance when it has only one", () => {
+    const customThemes = parseMobileCustomThemes([
+      {
+        id: "t3-code-copy",
+        label: "T3 Code copy",
+        appearance: "dark",
+        colors: { canvas: "oklch(0.084673 0 0)", text: "oklch(0.950097 0.023644 262.095)" },
+      },
+    ]);
+    const themeIds = resolveMobileThemeIds(
+      { lightThemeId: "t3-code-copy", darkThemeId: "t3-code-copy" },
+      customThemes,
+    );
+    expect(themeIds).toEqual({ light: "t3-code-copy", dark: "t3-code-copy" });
+    expect(resolveMobileThemeAppearance(themeIds.light, "light", customThemes)).toBe("dark");
+    const themeDefinitions: ReadonlyArray<ThemeDefinition> = customThemes.flatMap((theme) => {
+      const base = theme.colors[theme.appearance];
+      if (base === undefined) return [];
+      const other = theme.appearance === "light" ? "dark" : "light";
+      const variant = theme.colors[other];
+      return [
+        {
+          id: theme.id,
+          label: theme.label,
+          appearance: theme.appearance,
+          colors: base,
+          ...(variant === undefined ? {} : { variants: { [other]: variant } }),
+        },
+      ];
+    });
+    for (const platform of ["ios", "android"]) {
+      const variables = getMobileThemeRuntimeVariables(
+        themeIds.dark,
+        "dark",
+        platform,
+        themeDefinitions,
+      );
+      expect(variables["--color-screen"]).toBe(themeColorToNativeColor("oklch(0.084673 0 0)"));
+      expect(variables["--color-foreground"]).toBe(
+        themeColorToNativeColor("oklch(0.950097 0.023644 262.095)"),
+      );
+    }
+    expect(resolveMobileThemeIds({ lightThemeId: "t3-code-copy" }, []).light).toBe(
+      DEFAULT_MOBILE_THEME_ID,
+    );
   });
 });

@@ -43,6 +43,7 @@ import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environment
 import { VoiceTranscriptionError } from "./transcription.ts";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
+const TRANSCRIPTION_TIMEOUT_MS = 130_000;
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 const isCloudSpeechError = Schema.is(CloudSpeechError);
@@ -92,6 +93,16 @@ export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
     method: "GET",
     path: (urls) => urls.status(),
     run: ({ client, headers }) => client.status({ headers }),
+  });
+
+/** Starts the environment's own install of the model it dictates with; poll the status for its progress. */
+export const startEnvironmentSpeechModelInstall = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.installModel(),
+    run: ({ client, headers }) => client.installModel({ headers }),
   });
 
 const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechProvider) => {
@@ -341,9 +352,9 @@ export const transcribeEnvironmentPcm = (
     group: "voice",
     prepared,
     method: "POST",
-    path: (urls) => urls.transcribe(),
     canSend,
-    timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
+    timeoutMs: TRANSCRIPTION_TIMEOUT_MS,
+    path: (urls) => urls.transcribe(),
     run: ({ client, headers }) =>
       client.transcribe({
         headers,
@@ -383,6 +394,18 @@ export const updateEnvironmentSpeechAcceleration = (
     method: "POST",
     path: (urls) => urls.updateAcceleration(),
     run: ({ client, headers }) => client.updateAcceleration({ headers, payload: { acceleration } }),
+  });
+
+export const updateEnvironmentSpeechHost = (
+  prepared: PreparedConnection,
+  environmentId: string | null,
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.updateHost(),
+    run: ({ client, headers }) => client.updateHost({ headers, payload: { environmentId } }),
   });
 
 export const updateEnvironmentSpeechModelUnloadTimeout = (

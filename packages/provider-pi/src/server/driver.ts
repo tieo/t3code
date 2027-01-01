@@ -47,6 +47,7 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+import { readPiAccount } from "./account.ts";
 
 const decodePiSettings = Schema.decodeSync(PiSettings);
 
@@ -79,9 +80,17 @@ const withInstanceIdentity =
 
 export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv> = {
   driverKind: DRIVER_KIND,
+  globalRules: (_, environment) => [
+    `${environment.PI_CODING_AGENT_DIR?.trim() || "~/.pi/agent"}/AGENTS.md`,
+  ],
+  localStorage: {
+    defaults: [".pi"],
+    locations: [{ variable: "PI_CODING_AGENT_DIR" }, { variable: "PI_CODING_AGENT_SESSION_DIR" }],
+  },
   metadata: {
     displayName: "Pi",
     supportsMultipleInstances: true,
+    credentialScope: "shared",
   },
   usage: piUsageReader,
   configSchema: PiSettings,
@@ -93,6 +102,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
     environment,
     enabled,
     config,
+    usageAccess = Effect.succeed(false),
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -160,22 +170,33 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     });
 
-    const checkProvider = fileSystem
-      .makeDirectory(probeCwd, { recursive: true })
-      .pipe(
-        Effect.ignore,
-        Effect.andThen(
-          checkPiProviderStatus(
-            effectiveConfig,
-            processEnv,
-            probeCwd,
-            host.compatibility,
-            (listed) => Ref.set(extensionFreeModels, { listed, rejected: new Set<string>() }),
-          ),
+    const checkProvider = fileSystem.makeDirectory(probeCwd, { recursive: true }).pipe(
+      Effect.ignore,
+      Effect.andThen(
+        checkPiProviderStatus(
+          effectiveConfig,
+          processEnv,
+          probeCwd,
+          host.compatibility,
+          (listed) => Ref.set(extensionFreeModels, { listed, rejected: new Set<string>() }),
+          (activeProvider) =>
+            usageAccess.pipe(
+              Effect.flatMap((allowed) =>
+                allowed
+                  ? readPiAccount({ environment: processEnv, activeProvider })
+                  : Effect.succeed({
+                      emailUnavailable:
+                        "Allow usage access for Pi in T3 Code to read its signed-in account.",
+                    }),
+              ),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, pathService),
+            ),
         ),
-        Effect.map(stampIdentity),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
+      ),
+      Effect.map(stampIdentity),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({

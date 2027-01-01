@@ -4,6 +4,9 @@ Open **Usage** (`mod+u`) and enable **Show in Usage** for each provider you want
 
 Scanned history defaults to 92 days. Change `usageHistoryRetentionDays` in `userdata/settings.json`. Views cover up to 90 days.
 
+- **Quick shortcuts** (web/desktop on Usage): `C` (Cost), `P` (Paid), `T` (Tokens), `L` (Limits), `mod+Shift+0/1/2/3/4` (5h / 24h / 7d / 30d / 90d), `Esc` (back).
+- **Exclusions**: Text T3 Code generates itself (titles, commits, PR text, review guides) is included only with Muse Code, which keeps those runs in its history. They count to the project they were made for.
+
 ## Read usage from the CLI
 
 Run these commands on the machine hosting your T3 Code server. Each prints one JSON object for the running local environment. Use `--base-dir /path/to/t3-home` or `T3CODE_HOME` to select another local server.
@@ -38,6 +41,12 @@ Dates are inclusive UTC. Check `unpricedRecords` for missing prices and `accessR
 
 Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
 
+- - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`), or for an OpenRouter key the share of bought credits already spent and the key's own limit.
+- - **fx**: Reports AI Gateway member budgets and Token Pass credits (fx 0.0.17+) alongside signed-in Codex and Grok plan limits via `fx usage --json` (fx 0.0.14+) and `fx credits --json`.
+- - **Grok Build**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
+- - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
+- **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
+
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub** (**Add usage source** on mobile), choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
@@ -69,5 +78,7 @@ Open **Settings → Providers → Usage sources → Add source → HTTP quota so
   ]
 }
 ```
+
+`fees` is optional and feeds **Paid**: a list of `{ "account": "primary", "driver": "codex", "periods": [{ "amount": 20, "currency": "EUR", "from": "2026-12-01", "until": "2027-01-01" }] }`. Leave out `until` for a plan that keeps running. An account with no periods counts as unknown.
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.

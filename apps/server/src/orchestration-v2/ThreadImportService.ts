@@ -1,5 +1,6 @@
 import {
   CommandId,
+  MessageId,
   EventId,
   ProjectId,
   ThreadId,
@@ -9,6 +10,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2LinkOrigin,
+  OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   threadMoveMessageId,
@@ -16,6 +18,7 @@ import {
   type OrchestratorMcpThreadImportInput,
   type OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts/orchestratorMcp";
+import type { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -80,6 +83,8 @@ export interface ImportedWorkspace {
   readonly commit?: Effect.Effect<void>;
 }
 
+type WorkspaceFailure = OrchestratorMcpFailure | ThreadHandoffError;
+
 /**
  * Creates a thread here from another environment's conversation, as run-less imported history.
  * Ids derive from the source thread and the handoff, so a retry returns the first one's thread.
@@ -94,15 +99,15 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+        readonly messageAttachments?: ReadonlyArray<
+          OrchestrationV2ConversationMessage["attachments"]
+        >;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: (
           threadId: ThreadId,
-        ) => Effect.Effect<ImportedWorkspace, OrchestratorMcpFailure>;
+        ) => Effect.Effect<ImportedWorkspace, WorkspaceFailure>;
       },
-    ) => Effect.Effect<
-      OrchestratorMcpThreadImportResult,
-      ThreadImportError | OrchestratorMcpFailure
-    >;
+    ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | WorkspaceFailure>;
   }
 >()("t3/orchestration-v2/ThreadImportService") {}
 
@@ -130,30 +135,31 @@ const make = Effect.gen(function* () {
   const running = yield* FiberMap.make<
     ThreadId,
     OrchestratorMcpThreadImportResult,
-    ThreadImportError | OrchestratorMcpFailure
+    ThreadImportError | WorkspaceFailure
   >();
   // A failed checkout spends its upload, so a retry that missed the answer gets it again.
   const failedUploads = new Map<
     ThreadId,
-    { readonly upload: string | undefined; readonly failure: OrchestratorMcpFailure }
+    { readonly upload: string | undefined; readonly failure: WorkspaceFailure }
   >();
 
   const historyEvents = (
     threadId: ThreadId,
     messages: OrchestratorMcpThreadImportInput["messages"],
+    attachments: ReadonlyArray<OrchestrationV2ConversationMessage["attachments"]> | undefined,
   ): ReadonlyArray<OrchestrationV2DomainEvent> =>
     messages.flatMap((message, index) =>
       ImportedHistory.importedMessageEvents({
         prefix: IMPORT_EVENT_PREFIX,
         threadId,
         index,
-        message,
+        message: { ...message, attachments: attachments?.[index] ?? [] },
       }),
     );
 
   const uploadOf = (input: ImportInput) => input.bundle?.attachmentId ?? input.scratch;
 
-  const keepFailure = (threadId: ThreadId, input: ImportInput, failure: OrchestratorMcpFailure) =>
+  const keepFailure = (threadId: ThreadId, input: ImportInput, failure: WorkspaceFailure) =>
     Effect.sync(() => {
       failedUploads.set(threadId, { upload: uploadOf(input), failure });
       const [oldest] = failedUploads.keys();
@@ -232,7 +238,7 @@ const make = Effect.gen(function* () {
               occurredAt: now,
               payload: thread,
             },
-            ...historyEvents(threadId, input.messages),
+            ...historyEvents(threadId, input.messages, input.messageAttachments),
           ],
         })
         .pipe(
@@ -303,15 +309,22 @@ const make = Effect.gen(function* () {
   });
 
   /** Sends the continuation prompt once; a retry replays the same command. */
-  const startContinuation = (threadId: ThreadId, input: ImportInput): Effect.Effect<RunId | null> =>
-    input.continuationPrompt === undefined
+  const startContinuation = (
+    threadId: ThreadId,
+    input: ImportInput,
+  ): Effect.Effect<RunId | null> => {
+    // The pending prompt is visible work. Only a generic continuation is a move divider.
+    const placed = input.source.handoffId.startsWith("place-");
+    const commandSummary = placed ? input.completedCommandSummary : undefined;
+    const messageId = placed ? MessageId.make(`${threadId}:placed`) : threadMoveMessageId(threadId);
+    return input.continuationPrompt === undefined
       ? Effect.succeed(null)
       : threads
           .dispatch({
             type: "message.dispatch",
             commandId: CommandId.make(`command:thread-import:${threadId}:continue`),
             threadId,
-            messageId: threadMoveMessageId(threadId),
+            messageId,
             // Names where the thread came from; clients draw this message as the move's divider.
             linkedSender: {
               environmentId: input.source.environmentId,
@@ -319,11 +332,21 @@ const make = Effect.gen(function* () {
               title: input.title,
             },
             text: input.continuationPrompt,
+            ...(commandSummary
+              ? {
+                  notification: {
+                    source: { kind: "command" as const },
+                    outcome: "completed" as const,
+                    summary: commandSummary,
+                    detail: input.continuationPrompt,
+                  },
+                }
+              : {}),
             attachments: [],
             modelSelection: input.modelSelection,
-            dispatchMode: { type: "start_immediately" },
+            dispatchMode: { type: commandSummary ? "queue_after_active" : "start_immediately" },
             createdBy: "agent",
-            creationSource: "mcp",
+            creationSource: commandSummary ? "server" : "mcp",
           })
           .pipe(
             // The user there may have raised the thread's modes since it was imported.
@@ -333,9 +356,7 @@ const make = Effect.gen(function* () {
             }),
             Effect.flatMap(() => threads.getThreadRecords(threadId, ["runs"])),
             Effect.map(
-              (records) =>
-                records.runs.find((run) => run.userMessageId === threadMoveMessageId(threadId))
-                  ?.id ?? null,
+              (records) => records.runs.find((run) => run.userMessageId === messageId)?.id ?? null,
             ),
             // The thread already exists. Confirm the import even if its first run could not start.
             Effect.catch((cause) =>
@@ -344,6 +365,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+  };
 
   return ThreadImportService.of({ importThread });
 });

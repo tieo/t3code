@@ -94,6 +94,32 @@ export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
 }
 
+const euroFormatters = new Map<string, Intl.NumberFormat>();
+
+export function formatEur(value: number, locale?: string): string {
+  const key = formatLocale(locale);
+  let formatter = euroFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(key, { style: "currency", currency: "EUR" });
+    euroFormatters.set(key, formatter);
+  }
+  return formatter.format(value);
+}
+
+/** Hour and minute, for periods shorter than an hour. */
+export function formatSlotShort(
+  slotStart: string,
+  timeZone: string,
+  hour12: boolean,
+  locale?: string,
+): string {
+  return dateTimeFormatter(formatLocale(locale), {
+    timeZone,
+    ...hourOptions(hour12),
+    minute: "2-digit",
+  }).format(new Date(slotStart));
+}
+
 export function formatCount(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), false).format(Math.round(value));
 }
@@ -236,13 +262,17 @@ export function formatUsageDay(formatter: Intl.DateTimeFormat, at: Date | number
   return `${year}-${month}-${day}`;
 }
 
-export function enumerateHourStarts(sinceTime: string, untilTime: string): readonly string[] {
+export function enumerateHourStarts(
+  sinceTime: string,
+  untilTime: string,
+  slotMinutes = 60,
+): readonly string[] {
   const starts: string[] = [];
   const start = Date.parse(sinceTime);
   const end = Date.parse(untilTime);
   if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return starts;
 
-  for (let cursor = start; cursor < end; cursor += HOUR_MS) {
+  for (let cursor = start; cursor < end; cursor += slotMinutes * 60_000) {
     starts.push(new Date(cursor).toISOString());
   }
   return starts;
@@ -346,6 +376,24 @@ export function formatRelativeHourShort(
 
   if (calendarDaysAgo === 0 || calendarDaysAgo === 1) return relativeDay(hour, calendarDaysAgo);
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
+}
+
+const RECENT_WINDOW_HOURS = 5;
+const RECENT_SLOT_MINUTES = 10;
+
+/** The last hours in ten-minute slots that start on the clock's own ten minutes. */
+export function makeRecentWindow(now = new Date()): UsageSummaryInput {
+  const slotMs = RECENT_SLOT_MINUTES * 60_000;
+  const untilMs = Math.floor(now.getTime() / slotMs) * slotMs + slotMs;
+  const window = makeWindow(1, new Date(untilMs), "hour");
+  const sinceMs = untilMs - RECENT_WINDOW_HOURS * HOUR_MS;
+  const { sinceDay } = makeWindow(1, new Date(sinceMs + 24 * HOUR_MS), "hour");
+  return {
+    ...window,
+    sinceDay,
+    sinceTime: new Date(sinceMs).toISOString(),
+    slotMinutes: RECENT_SLOT_MINUTES,
+  };
 }
 
 export function makeWindow(

@@ -1830,7 +1830,7 @@ function ScheduledTaskEditorForm({
         title,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, messages) ?? error.message)
+            ? (thrownErrorMessage(error, messages) ?? messages(msg("Try again.")))
             : String(error),
       }),
     );
@@ -2233,6 +2233,7 @@ function ScheduledTaskEditorForm({
           <Field label={gt`Model`}>
             <div className="flex flex-wrap items-center gap-1.5">
               <ProviderModelPicker
+                groupSeats
                 environmentId={environmentId}
                 // The saved selection only seeds new threads; bound runs ignore it.
                 disabled={saving || !connected || draft.threadId !== ""}

@@ -41,6 +41,14 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
+  OrchestratorMcpJobListInput,
+  OrchestratorMcpJobListResult,
+  OrchestratorMcpJobStartInput,
+  OrchestratorMcpJobStartResult,
+  OrchestratorMcpJobStopInput,
+  OrchestratorMcpJobStopResult,
+  OrchestratorMcpThreadActivityInput,
+  OrchestratorMcpThreadActivityResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import {
   ThreadMetadataMcpUpdateInput,
@@ -61,6 +69,8 @@ import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as Jobs from "../../../jobs/Jobs.ts";
+import { OrchestratorMcpThreadSendQueued } from "@t3tools/contracts/peerLinkOutbox";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -85,7 +95,7 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works.",
+    "List providers, models, options, and runtime modes for `delegate_task`, with each model's usage: a full model fails at once, so pick one with room. Short list. `search` finds others. Any catalog model works.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
@@ -156,7 +166,7 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Keep thread Working for background shells/Monitors (not subagents, dev servers). `waiting=false` clears.",
+    "Keep thread Working for background shells/Monitors (not subagents, dev servers). `waiting=false` clears. These die at a T3 restart; for a wait that must survive one, use `t3_job_start` (or `watch_pull_request`).",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
@@ -180,6 +190,44 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   // Claude Code defers MCP tools behind ToolSearch; agents that call this without loading guess `taskId`.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBackgroundWait);
+
+const JobStartTool = Tool.make("t3_job_start", {
+  description:
+    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell, or watch for a condition or a deploy to finish by passing an until-loop as the command. Give a short label for automatic status. Skip manual status and cleanup. It survives T3 restarts and normally wakes this thread once with the outcome. Set receiptOnlyOnSuccess=true for a deterministic check whose success needs no follow-up. Its outcome and output stay available, and failure still wakes the thread. Keep the wake if completion is how dependent work resumes. Use this, not your own Monitor or background shell, for any wait that must survive a T3 restart, including the restart a deploy causes: those die with your provider process and never report back. Quick commands: run them yourself. Do not poll or wait for it.",
+  parameters: OrchestratorMcpJobStartInput,
+  success: OrchestratorMcpJobStartResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Jobs.Jobs],
+})
+  .annotate(Tool.Title, "Run a T3 job")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
+const JobListTool = Tool.make("t3_job_list", {
+  description:
+    "List active and recent T3 jobs (running first, then newest). Filter by `threadId` or `statuses`.",
+  parameters: OrchestratorMcpJobListInput,
+  success: OrchestratorMcpJobListResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Jobs.Jobs],
+})
+  .annotate(Tool.Title, "List T3 jobs")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
+const JobStopTool = Tool.make("t3_job_stop", {
+  description: "Stop a T3 job by `jobId`. It does not wake the thread.",
+  parameters: OrchestratorMcpJobStopInput,
+  success: OrchestratorMcpJobStopResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Jobs.Jobs],
+})
+  .annotate(Tool.Title, "Stop a T3 job")
+  .annotate(Tool.Destructive, true);
 
 const ScheduleTaskTool = Tool.make("schedule_task", {
   description:
@@ -250,7 +298,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "Newest first by project or `allProjects`. `clientRequestId` finds your active launch (a miss may be in flight).",
+    "Newest first by project or `allProjects`. Filters: statuses (incl. failed), settled, snoozed, providerInstanceId, updatedSince, titleContains, queued. `includeQueueInfo` adds per-thread queued counts and hold reasons; `includeCounts` adds filtered-set totals (failed/queued/settled/snoozed/byStatus). `clientRequestId` finds your active launch (a miss may be in flight).",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,
@@ -262,9 +310,24 @@ const ThreadListTool = Tool.make("t3_thread_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const ThreadActivityTool = Tool.make("t3_thread_activity", {
+  description:
+    "List threads with a queued or executing run or pending background work across all projects.",
+  parameters: OrchestratorMcpThreadActivityInput,
+  success: OrchestratorMcpThreadActivityResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Read T3 thread activity")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
-    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
+    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. `maxBytes` bounds the whole result (default 20000, max 200000); a cut page's `note` says how to continue. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadPage,
   failure: OrchestratorMcpFailure,
@@ -296,9 +359,10 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message a thread whose modes are within yours; if `readOnly`, message its parent. `auto` (default) starts an idle thread, steers a running turn, or queues. `queue`: later work, after its turn. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Message a thread whose modes are within yours; if `readOnly`, message its parent. In the environment that linked this one (see `t3_environment_links`, `via:'linker'`) the send is queued until it picks it up; it answers `state:'queued'` with a `messageId` to pass as `clientRequestId` to read the outcome. `auto` (default) starts an idle thread, steers a running turn, or queues. `queue`: later work, after its turn, at the end of the queue; the answer carries `queuePosition` (1 = next to run, null if started or steered) and `queueLength`. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
-  success: OrchestratorMcpThreadSendResult,
+  // `queued`: sent to the environment that linked this one, which has not picked it up yet.
+  success: Schema.Union([OrchestratorMcpThreadSendResult, OrchestratorMcpThreadSendQueued]),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: sendDependencies,
@@ -309,7 +373,7 @@ const ThreadSendTool = Tool.make("t3_thread_send", {
 
 const ThreadWaitTool = Tool.make("t3_thread_wait", {
   description:
-    "Wait for a thread's run. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+    "Wait for a thread's run. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again. A new instruction in the calling thread can end the wait early with `next`.",
   parameters: OrchestratorMcpThreadWaitInput,
   success: OrchestratorMcpThreadWaitResult,
   failure: OrchestratorMcpFailure,
@@ -362,7 +426,7 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
 
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
-    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
+    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. An entry with `via:'linker'` is the environment that linked this one: only `t3_thread_send` and `t3_thread_search` reach it, `accepting:false` means its user has not turned that on for this link, and `queued` counts messages it has not picked up yet. Expired: link it again with `t3_environment_link`. More access for a linked machine is raised on that machine in Settings → Sharing & access or with `t3 auth session access`, never by unlinking and relinking.",
   success: OrchestratorMcpEnvironmentLinksResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -376,7 +440,7 @@ const EnvironmentLinksTool = Tool.make("t3_environment_links", {
 
 const EnvironmentLinkTool = Tool.make("t3_environment_link", {
   description:
-    "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked`), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
+    "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked` at its current access; more access is raised on that machine in Settings → Sharing & access or with `t3 auth session access`, never by unlinking and relinking), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
   parameters: OrchestratorMcpEnvironmentLinkInput,
   success: OrchestratorMcpEnvironmentLinkResult,
   failure: OrchestratorMcpFailure,
@@ -409,12 +473,16 @@ export const OrchestratorToolkit = Toolkit.make(
   TaskCancelTool,
   WorkflowStopTool,
   BackgroundWaitTool,
+  JobStartTool,
+  JobListTool,
+  JobStopTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
+  ThreadActivityTool,
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,

@@ -1,12 +1,17 @@
 import {
+  LAST_TURN_WAIT_HOLD_MS,
+  backgroundTaskOwesWake,
   backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+  jobHoldsCompletion,
   isPullRequestWatchTask,
+  shellLastTurn,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectScripts, settleProjectScript } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
@@ -25,12 +30,23 @@ import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
+import * as FiberMap from "effect/FiberMap";
 import * as Semaphore from "effect/Semaphore";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as DeviceService from "../device/DeviceService.ts";
 import * as GitManager from "../git/GitManager.ts";
+import {
+  ATTENTION_TURN_CHANGED_MESSAGE,
+  decideThreadAttention,
+  needsReview,
+  protectsReview,
+  resultReadDueAt,
+  routineReceipt,
+} from "./threadAttention.ts";
+import { isDecisionQuestion } from "./decisionQuestion.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -53,6 +69,11 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
+import {
+  DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
+  pendingLimitRecoveryAutoResume,
+} from "./usageLimitRecovery.ts";
+import { evaluateSettlementEvidence, settlementRefusalReason } from "./settlementEvidence.ts";
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt"> & {
   readonly key?: string;
@@ -61,6 +82,15 @@ type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const SETTLE_SCRIPT_SLOT_TIMEOUT = "5 minutes";
+
+/** A restart continuation refuses settlement until it lands; the next sweep retries. */
+const isRestartContinuationRefusal = (cause: Cause.Cause<unknown>): boolean => {
+  const error = Cause.squash(cause) as { readonly _tag?: unknown; readonly cause?: unknown };
+  return (
+    error._tag === "OrchestratorDispatchError" &&
+    error.cause === Orchestrator.RESTART_CONTINUATION_WAIT_MESSAGE
+  );
+};
 
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
   return value == null ? null : DateTime.toEpochMillis(value);
@@ -200,6 +230,8 @@ function needsPullRequestLookup(thread: ProjectionStore.ProjectionSettlementCand
   );
 }
 
+const isDispatchError = Schema.is(Orchestrator.OrchestratorDispatchError);
+
 /** Absolute age bounds clock skew in both directions and expires stale pre-adoption data. */
 export function threadHasQueuedTurnStart(
   thread: Pick<
@@ -256,6 +288,7 @@ export function isAutoSettlementCandidate(
   thread: Omit<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">,
   nowMs: number,
 ): boolean {
+  if (thread.unansweredMessageIds?.length) return false;
   if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
   if (
     thread.settledOverride === "active" &&
@@ -272,13 +305,208 @@ export function isAutoSettlementCandidate(
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
   const pendingTasks = thread.pendingBackgroundTasks ?? [];
-  if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
+  // Settling ends the session's work, so a wait the last turn left running holds the thread.
+  const lastTurn = shellLastTurn(thread);
+  if (pendingTasks.some((task) => backgroundTaskOwesWake(task, lastTurn, nowMs))) return false;
   // Settling ends a watch, which would silently drop a reviewer's later comments.
-  if (pendingTasks.some(isPullRequestWatchTask)) return false;
+  if (pendingTasks.some(isPullRequestWatchTask) || backgroundWorkNeedsUserAction(pendingTasks))
+    return false;
+  // A held queued run still owns the next turn.
+  if (thread.status === "queued" && thread.latestRunQueueHeld === true) return false;
+  // A waiting run is blocked on its card; settling would hide the question.
+  if (thread.status === "waiting") return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
 
 export const isSnoozed = ProjectionStore.isSnoozed;
+
+/**
+ * How long a waiting thread stays hidden if its wake is lost. Not a predicted finish: tasks
+ * carry no estimate, so the follow-up run completing is the wake signal and surfaces the
+ * thread within a sweep. This bound, the same one the last-turn hold uses, is only the
+ * dead-man's switch for a wake that never comes.
+ */
+export const WAITING_SNOOZE_TOTAL_MS = LAST_TURN_WAIT_HOLD_MS;
+
+/**
+ * The last run ended, nothing is pending for the user, and background work the agent started
+ * still owes it a wake (a command or subagent from that turn, or work that holds completion).
+ * Such a thread has nothing for the user to look at yet, so it waits snoozed instead of
+ * settling into Done at each intermediate message. Failures never count: they need the user.
+ */
+export function threadWaitsOnBackgroundWork(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  nowMs: number,
+): boolean {
+  if (thread.unansweredMessageIds?.length) return false;
+  if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
+  if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
+  if (thread.pendingRuntimeRequest !== null) return false;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  if (thread.activityRunStatus != null) return false;
+  if (thread.status === "failed") return false;
+  if (thread.latestRunId === null || thread.latestRunCompletedAt === null) return false;
+  if (threadHasQueuedTurnStart(thread, nowMs)) return false;
+  const lastTurn = shellLastTurn(thread);
+  return (thread.pendingBackgroundTasks ?? []).some((task) =>
+    backgroundTaskOwesWake(task, lastTurn, nowMs),
+  );
+}
+
+export const USAGE_LIMIT_SNOOZE_BUFFER_MS = 5 * 60 * 1_000;
+
+export interface ThreadWaitSignal {
+  readonly untilMs: number;
+  readonly signal: "usage-limit-reset" | "background-wake" | "pr-watch" | "job";
+}
+
+// Recognize only the service's own reasons, including waits left by older servers.
+const automaticReasons = new Set([
+  "signal:decide-card",
+  "signal:idle-default",
+  "signal:queue-held",
+  "signal:queue-retry",
+  "signal:usage-limit-reset",
+  "signal:background-wake",
+  "signal:pr-watch",
+  "signal:job",
+]);
+
+const ACTIONABLE_NEXT_STEP =
+  /\bnext step\s*[:\-\u2013\u2014]\s*(merge|push|release|deploy|fix|rerun|re-run|commit|implement|write|create|run|start|add|remove|correct|update|investigate)\b/i;
+
+/**
+ * The last message hands the next move to the agent (merge it, rerun the release, fix it), so
+ * the thread is solvable work, not a wait: clock-based auto-snooze must never park it.
+ */
+export function hasActionableNextStep(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+): boolean {
+  return ACTIONABLE_NEXT_STEP.test(thread.latestAssistantTextTail ?? "");
+}
+
+export function emulatorOwnerFinished(
+  owner: Pick<
+    OrchestrationV2ThreadShell,
+    | "activeRunId"
+    | "activityRunStatus"
+    | "archivedAt"
+    | "deletedAt"
+    | "handoffBlocked"
+    | "pendingBackgroundTasks"
+    | "pendingRuntimeRequest"
+    | "settledOverride"
+  >,
+): boolean {
+  return (
+    (owner.settledOverride === "settled" ||
+      owner.archivedAt !== null ||
+      owner.deletedAt !== null) &&
+    owner.activeRunId === null &&
+    owner.activityRunStatus == null &&
+    owner.handoffBlocked !== true &&
+    owner.pendingRuntimeRequest === null &&
+    !backgroundWorkHoldsCompletion(owner.pendingBackgroundTasks ?? [])
+  );
+}
+
+export function threadWaitSnoozeUntil(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  nowMs: number,
+  jobPending = false,
+): ThreadWaitSignal | null {
+  if (thread.unansweredMessageIds?.length) return null;
+  if (thread.archivedAt !== null || thread.settledOverride != null) return null;
+  if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return null;
+  if (thread.pendingRuntimeRequest !== null || (thread.pendingGuestMessageCount ?? 0) > 0)
+    return null;
+  if (
+    thread.activityRunStatus != null ||
+    backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])
+  )
+    return null;
+  if (needsReview(thread) || hasActionableNextStep(thread)) return null;
+  const completed = toMillis(thread.latestRunCompletedAt);
+  if (
+    completed === null ||
+    thread.latestRunId === null ||
+    (toMillis(thread.lastSnoozeWakeAt) ?? -Infinity) >= completed
+  )
+    return null;
+  const bound = completed + WAITING_SNOOZE_TOTAL_MS;
+  if (
+    thread.status === "failed" &&
+    thread.lastErrorClass === "usage_limit" &&
+    thread.usageLimitResetAt != null
+  ) {
+    const resetMs = Date.parse(thread.usageLimitResetAt);
+    return resetMs > nowMs && resetMs <= bound
+      ? { untilMs: resetMs + USAGE_LIMIT_SNOOZE_BUFFER_MS, signal: "usage-limit-reset" }
+      : null;
+  }
+  // Queued work has its own recovery policy. The command handler refuses to snooze it.
+  if (thread.status !== "completed" || bound <= nowMs || threadHasQueuedTurnStart(thread, nowMs))
+    return null;
+  if (jobPending) return { untilMs: bound, signal: "job" };
+  if (threadWaitsOnBackgroundWork(thread, nowMs))
+    return { untilMs: bound, signal: "background-wake" };
+  if (thread.pendingBackgroundTasks?.some(isPullRequestWatchTask))
+    return { untilMs: bound, signal: "pr-watch" };
+  return null;
+}
+
+function threadResultReadDueAt(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  attention: ProjectionStore.ProjectionSettlementCandidate["attention"],
+  nowMs: number,
+) {
+  // An unapproved plan waits on the user without a runtime request.
+  if (thread.hasActionableProposedPlan) return null;
+  const snoozedUntilMs = toMillis(thread.snoozedUntil);
+  return resultReadDueAt({
+    attention,
+    runId: thread.latestRunId,
+    completedAt: thread.latestRunCompletedAt,
+    lastVisitedAt: thread.lastVisitedAt,
+    openedAt: thread.opens?.openedAt,
+    wokeAtMs: Math.max(
+      toMillis(thread.lastSnoozeWakeAt) ?? 0,
+      snoozedUntilMs !== null && snoozedUntilMs <= nowMs ? snoozedUntilMs : 0,
+    ),
+    text: thread.latestAssistantTextTail,
+  });
+}
+
+function threadResultWasRead(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  attention: ProjectionStore.ProjectionSettlementCandidate["attention"],
+  nowMs: number,
+) {
+  const dueAt = threadResultReadDueAt(thread, attention, nowMs);
+  return dueAt !== null && dueAt <= nowMs;
+}
+
+function routineCompletion(thread: ProjectionStore.ProjectionSettlementCandidate) {
+  return (
+    thread.hasHumanParticipation === false &&
+    thread.latestRunQuiet !== true &&
+    thread.status === "completed" &&
+    thread.latestRunId !== null &&
+    thread.latestRunCompletedAt != null &&
+    thread.settledOverride == null &&
+    thread.lineage.parentThreadId === null &&
+    thread.historyOrigin !== "v1_import" &&
+    thread.snoozedUntil == null &&
+    (toMillis(thread.lastSnoozeWakeAt) ?? -Infinity) <
+      DateTime.toEpochMillis(thread.latestRunCompletedAt) &&
+    !thread.pendingBackgroundTasks?.length &&
+    !thread.pullRequests?.length &&
+    thread.branchPullRequest == null &&
+    thread.linkedPullRequest == null &&
+    !needsReview(thread) &&
+    !hasActionableNextStep(thread)
+  );
+}
 
 /**
  * Another open thread in the worktree may still need what a settle script tears down, so only the
@@ -356,13 +584,17 @@ export function resolveAutoSettlementAt(input: {
     return DateTime.makeUnsafe(activityAtMs);
   }
   // Snooze defers inactivity settlement only; a finished pull request still settles the thread.
-  if (isSnoozed(thread, input.nowMs)) return null;
+  // A subagent's request never ends that deferral: the parent must not settle while it waits.
+  if (isSnoozed(thread, input.nowMs, false)) return null;
   const hasPullRequest =
     links.length > 0 ||
     pullRequest !== null ||
     thread.linkedPullRequest != null ||
     thread.branchPullRequest != null;
   if (input.autoSettleKeepPullRequests === true && hasPullRequest) return null;
+  if (!hasPullRequest && threadResultWasRead(thread, thread.attention, input.nowMs)) {
+    return DateTime.makeUnsafe(activityAtMs);
+  }
   if (input.autoSettleAfterDays === null) return null;
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   const timerWakeAtMs =
@@ -377,8 +609,12 @@ export function resolveAutoSettlementAt(input: {
 class ThreadSettlementServiceV2 extends Context.Service<
   ThreadSettlementServiceV2,
   {
-    readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    readonly start: (releases?: Stream.Stream<ThreadId>) => Effect.Effect<void, never, Scope.Scope>;
     readonly drain: Effect.Effect<void>;
+    readonly checkAutomationSettlement: (
+      threadId: ThreadId,
+      expectedRunId: RunId,
+    ) => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
   }
 >()("t3/orchestration-v2/ThreadSettlementService/ThreadSettlementServiceV2") {}
 
@@ -399,6 +635,7 @@ function autoSettlementSettingsKey(
   settings: import("@t3tools/contracts/settings").ServerSettings,
 ): string {
   return JSON.stringify([
+    settings.autoSnoozeWaitingThreads,
     settings.sidebarAutoSettleOnMerge,
     settings.sidebarAutoSettleAfterDays,
     settings.sidebarAutoSettleKeepPullRequests,
@@ -432,6 +669,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const devices = yield* Effect.serviceOption(DeviceService.DeviceService);
   // A shell merge or close sends no event, and the branch lookup caches an open pull request for
   // a minute, so these threads' next lookup reads the host fresh.
   const shellClosedThreads = new Set<ThreadId>();
@@ -463,6 +701,116 @@ export const make = Effect.gen(function* () {
   // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
   // its thread then or never, so a guard lifted later or a restart does not settle it.
   const completedRunIds = new Map<ThreadId, RunId>();
+  const terminalHolds = new Set<ThreadId>();
+  const terminalBusy = Effect.fnUntraced(function* (threadId: ThreadId) {
+    terminalHolds.add(threadId);
+    if (yield* terminals.hasActiveSubprocess({ threadId })) return true;
+    terminalHolds.delete(threadId);
+    return false;
+  });
+
+  // A finished run is not proof the work shipped. Refuse automatic settlement when the
+  // latest assistant message says the work stayed open, is only partly verified, rests
+  // on another thread's promise, or lives only on a branch ahead of the default branch.
+  // Delegated threads settle on their parent's receipt of the result, not on this gate.
+  const settlementGateAllows = Effect.fnUntraced(function* (
+    thread: ProjectionStore.ProjectionSettlementCandidate,
+    pullRequest: SettlementPullRequest | null,
+    routine: boolean,
+    preRead?: {
+      readonly latestAssistant:
+        | ProjectionStore.ProjectionRecords<"messages">["messages"][number]
+        | undefined;
+    },
+  ) {
+    if (isDelegatedAppThread(thread)) return true;
+    const latestAssistant =
+      preRead !== undefined
+        ? preRead.latestAssistant
+        : (yield* projections.getThreadRecords(thread.id, ["messages"], {
+            messageRoles: ["assistant"],
+            recentMessageLimit: 1,
+          })).messages[0];
+    if (latestAssistant?.streaming) return false;
+    if (
+      routine &&
+      (latestAssistant === undefined ||
+        latestAssistant.createdBy !== "agent" ||
+        latestAssistant.runId !== thread.latestRunId ||
+        latestAssistant.attachments.length > 0 ||
+        !routineReceipt.test(latestAssistant.text.trim()))
+    )
+      return false;
+    if (latestAssistant !== undefined && isDecisionQuestion(latestAssistant.text)) {
+      yield* Effect.logDebug("automatic settlement refused: awaiting user decision", {
+        threadId: thread.id,
+      });
+      return false;
+    }
+    const mergedPullRequest =
+      pullRequest?.state === "merged" ||
+      (thread.pullRequests ?? []).some((link) => link.snapshot?.state === "merged");
+    let branchAheadOfDefault: number | null = null;
+    if (!mergedPullRequest && thread.branch !== null) {
+      const cwd =
+        thread.worktreePath ??
+        (yield* projectStore
+          .listShells({ projectIds: [thread.projectId] })
+          .pipe(Effect.orElseSucceed(() => [])))[0]?.workspaceRoot ??
+        null;
+      if (cwd !== null) {
+        branchAheadOfDefault = yield* git.status({ cwd }).pipe(
+          Effect.map((status) => status.aheadOfDefaultCount ?? null),
+          Effect.orElseSucceed(() => null),
+        );
+      }
+      if (routine && branchAheadOfDefault === null) return false;
+    }
+    const result = evaluateSettlementEvidence({
+      latestAssistantText: latestAssistant?.text ?? null,
+      branchAheadOfDefault,
+      evidence: { mergedPullRequest },
+    });
+    if (!result.allowed) {
+      yield* Effect.logDebug("automatic settlement refused by evidence gate", {
+        threadId: thread.id,
+        reason: settlementRefusalReason(result),
+      });
+    }
+    return result.allowed;
+  });
+
+  const checkAutomationSettlement = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    expectedRunId: RunId,
+  ) {
+    const candidates = yield* projections.getSettlementCandidates(threadId);
+    const thread = candidates.find((candidate) => candidate.id === threadId);
+    if (thread === undefined) return false;
+    if (thread.latestRunId !== expectedRunId) return false;
+    // Automation settlement never takes the delegated bypass in the shared gate, and
+    // only a runnable top-level thread is in scope.
+    if (isDelegatedAppThread(thread)) return false;
+    if (thread.lineage.parentThreadId !== null) return false;
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    if (!isAutoSettlementCandidate(thread, nowMs)) return false;
+    if (yield* terminalBusy(threadId)) return false;
+    const records = yield* projections.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["assistant"],
+      recentMessageLimit: 1,
+    });
+    const [latestAssistant] = records.messages;
+    if (latestAssistant?.runId !== expectedRunId) return false;
+    return yield* settlementGateAllows(thread, null, false, { latestAssistant });
+  });
+
+  const deadlines = yield* FiberMap.make<ThreadId>();
+  const scheduleDeadline = (id: ThreadId, at: number, now: number): Effect.Effect<void> =>
+    FiberMap.run(
+      deadlines,
+      id,
+      Effect.sleep(at - now).pipe(Effect.andThen(() => enqueueThread(id))),
+    ).pipe(Effect.asVoid);
 
   const sweep = Effect.fn("ThreadSettlementServiceV2.sweep")(function* (
     mergedPullRequest: PullRequestService.PullRequestMergeEvent | null,
@@ -471,8 +819,11 @@ export const make = Effect.gen(function* () {
     // Consume before any yield; a completion that arrives during this sweep queues a rerun.
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
+    const routine = new Set<ThreadId>();
+    const review = new Set<ThreadId>();
     const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
       isDelegatedAppThread(thread) ||
+      routine.has(thread.id) ||
       (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
@@ -485,29 +836,229 @@ export const make = Effect.gen(function* () {
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
+    const waitingSnoozedIds = new Set<ThreadId>();
+    yield* Effect.forEach(
+      threads,
+      (thread) =>
+        Effect.gen(function* () {
+          const id = thread.id;
+          const until = toMillis(thread.snoozedUntil);
+          const automatic = automaticReasons.has(thread.snoozeReason ?? "");
+          const jobs = yield* projections.getThreadJobHolds(id);
+          const jobPending = jobs.some(jobHoldsCompletion);
+          const wakeFailed = jobs.some(
+            (job) =>
+              job.wake === "failed" &&
+              (job.endedAtMs ?? Infinity) >= (toMillis(thread.latestRunCompletedAt) ?? 0),
+          );
+          // A queued notification can sit behind the displayed run. Existing snoozes must still wake.
+          if (jobPending || wakeFailed || thread.hasQueuedRun) waitingSnoozedIds.add(id);
+          const runId = thread.latestRunId;
+          if (
+            runId !== null &&
+            thread.status === "completed" &&
+            thread.latestRunCompletedAt != null &&
+            thread.humanPrompt !== undefined &&
+            thread.activityRunStatus == null &&
+            !thread.hasQueuedRun &&
+            !isDelegatedAppThread(thread) &&
+            thread.settledOverride == null
+          ) {
+            const attention = decideThreadAttention({
+              runId,
+              completedAtMs: DateTime.toEpochMillis(thread.latestRunCompletedAt),
+              human: thread.humanPrompt,
+              hasHumanParticipation: thread.hasHumanParticipation,
+              text: thread.latestAssistantTextTail ?? "",
+              hasOutput: thread.hasReviewOutput === true && thread.latestRunQuiet !== true,
+              declaration: thread.attentionDeclaration,
+              previous: thread.attention,
+              feedback: thread.attentionFeedback,
+            });
+            const sameAttention =
+              thread.attention?.runId === attention.runId &&
+              thread.attention.kind === attention.kind &&
+              thread.attention.sourceRunId === attention.sourceRunId &&
+              thread.attention.summary === attention.summary;
+            if (!sameAttention) {
+              yield* orchestrator.dispatch({
+                type: "thread.metadata.update",
+                commandId: CommandId.make(
+                  `server:turn-attention:${runId}:${attention.kind}:${attention.summary ? "1" : "0"}`,
+                ),
+                threadId: id,
+                attention,
+              });
+            }
+            if (protectsReview(attention) && !threadResultWasRead(thread, attention, nowMs)) {
+              // No deadline, job, or subsequent sweep may dispose of a disputed result.
+              review.add(id);
+              waitingSnoozedIds.add(id);
+            } else if (
+              attention.kind === "unclassified" &&
+              thread.latestRunQuiet !== true &&
+              !(
+                routineCompletion(thread) &&
+                routineReceipt.test(thread.latestAssistantTextTail?.trim() ?? "")
+              )
+            ) {
+              waitingSnoozedIds.add(id);
+            }
+          }
+          const failure =
+            settings.autoSnoozeWaitingThreads &&
+            thread.status === "failed" &&
+            thread.lastErrorClass == null
+              ? yield* projections.getThreadShell(id)
+              : null;
+          const wait =
+            settings.autoSnoozeWaitingThreads &&
+            !review.has(id) &&
+            !wakeFailed &&
+            !thread.hasQueuedRun
+              ? threadWaitSnoozeUntil(
+                  failure?.latestRunId === thread.latestRunId && failure !== null
+                    ? {
+                        ...thread,
+                        lastErrorClass: failure.lastErrorClass,
+                        usageLimitResetAt: failure.usageLimitResetAt,
+                      }
+                    : thread,
+                  nowMs,
+                  jobPending,
+                )
+              : null;
+          if (until !== null && until > nowMs && !automatic) {
+            yield* scheduleDeadline(id, until, nowMs);
+            return;
+          }
+          if (wait !== null) {
+            waitingSnoozedIds.add(id);
+            yield* scheduleDeadline(id, wait.untilMs, nowMs);
+            if (until === wait.untilMs && thread.snoozeReason === `signal:${wait.signal}`) return;
+            yield* orchestrator.dispatch({
+              type: "thread.snooze",
+              commandId: CommandId.make(
+                `server:waiting-snooze:${id}:${thread.latestRunId}:${wait.signal}:${wait.untilMs}:${toMillis(thread.updatedAt)}`,
+              ),
+              threadId: id,
+              snapshotAt: thread.updatedAt,
+              snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(wait.untilMs)),
+              snoozeReason: `signal:${wait.signal}`,
+            });
+            return;
+          }
+          if (until !== null) {
+            waitingSnoozedIds.add(id);
+            yield* orchestrator.dispatch({
+              type: "thread.unsnooze",
+              commandId: CommandId.make(
+                `server:waiting-unsnooze:${id}:${toMillis(thread.snoozedAt)}:${until}:${toMillis(thread.updatedAt)}`,
+              ),
+              threadId: id,
+              snapshotAt: thread.updatedAt,
+              reason: "system",
+            });
+            return;
+          }
+          const days = resolveProjectSettings(settings, thread.projectId).settings
+            .sidebarAutoSettleAfterDays;
+          const due = [
+            days === null
+              ? null
+              : Math.max(threadActivityAtMs(thread), toMillis(thread.lastSnoozeWakeAt) ?? 0) +
+                days * DAY_MS +
+                1,
+            threadResultReadDueAt(thread, thread.attention, nowMs),
+          ].filter((at) => at !== null && at > nowMs) as Array<number>;
+          if (due.length > 0) yield* scheduleDeadline(id, Math.min(...due), nowMs);
+          if (settings.autoSnoozeWaitingThreads && routineCompletion(thread)) routine.add(id);
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) => {
+              waitingSnoozedIds.add(thread.id);
+              // A newer turn won the race; its own events sweep this thread again.
+              const error = Cause.squash(cause);
+              if (isDispatchError(error) && error.cause === ATTENTION_TURN_CHANGED_MESSAGE)
+                return Effect.void;
+              return Effect.logWarning("thread attention decision failed", {
+                threadId: thread.id,
+                cause,
+              });
+            },
+          ),
+        ),
+      { concurrency: 8 },
+    );
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
+        !waitingSnoozedIds.has(thread.id) &&
         (automaticSettlementEnabled || settlesWithoutTimer(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
+
+    const isWaitingForLimitRecovery = Effect.fnUntraced(function* (candidateThreadId: ThreadId) {
+      const currentSettings = yield* settingsService.getSettings;
+      const decisionNow = yield* DateTime.now;
+      const recoveries = yield* projections.getLimitRecoveryCandidates({
+        threadId: candidateThreadId,
+        now: decisionNow,
+        autoResume: currentSettings.autoResumeLimitedThreads,
+        snooze: currentSettings.snoozeLimitedThreads,
+        includePendingResumes: true,
+      });
+      const waiting = pendingLimitRecoveryAutoResume(
+        recoveries.find((candidate) => candidate.id === candidateThreadId),
+        currentSettings.autoResumeLimitedThreads,
+        DateTime.toEpochMillis(decisionNow),
+        currentSettings.snoozeLimitedThreads,
+      );
+      return (
+        waiting === "armed" ||
+        (waiting !== null &&
+          !(yield* projections.hasRunInterruptRequest(candidateThreadId, waiting)))
+      );
+    });
 
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
         if (settlesWithoutTimer(thread)) {
-          if (isSnoozed(thread, nowMs)) return null;
-          if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+          if (isSnoozed(thread, nowMs, false)) return null;
+          if (yield* terminalBusy(thread.id)) return null;
+          if (
+            (thread.status === "failed" ||
+              thread.status === "cancelled" ||
+              thread.status === "queued") &&
+            (yield* isWaitingForLimitRecovery(thread.id))
+          ) {
+            return null;
+          }
+          if (!(yield* settlementGateAllows(thread, null, routine.has(thread.id)))) return null;
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
           // here, so it settles once its own work is done. Neither runs its own lookup.
           const uuid = yield* random.uuidV4();
-          yield* orchestrator.dispatch({
-            type: "thread.auto-settle",
-            commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
-            threadId: thread.id,
-            snapshotAt: thread.updatedAt,
-          });
+          yield* orchestrator
+            .dispatch({
+              type: "thread.auto-settle",
+              commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
+              threadId: thread.id,
+              snapshotAt: thread.updatedAt,
+            })
+            .pipe(
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "OrchestratorDispatchError" &&
+                  error.cause === DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
+                () =>
+                  Effect.logDebug("automatic thread settlement deferred for usage-limit recovery", {
+                    threadId: thread.id,
+                  }),
+              ),
+            );
           return null;
         }
         // thread.auto-settle does not recheck settings, so read them per decision; reads are cached.
@@ -526,7 +1077,9 @@ export const make = Effect.gen(function* () {
         });
         if (settledAt === null) return thread;
         // A terminal still running a program keeps its thread open; a later sweep settles it.
-        if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+        if (yield* terminalBusy(thread.id)) return null;
+        if (!(yield* settlementGateAllows(thread, pullRequest, routine.has(thread.id))))
+          return thread;
         const uuid = yield* random.uuidV4();
         yield* orchestrator.dispatch({
           type: "thread.auto-settle",
@@ -542,10 +1095,15 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("automatic thread settlement skipped", {
-                threadId: thread.id,
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.as(null)),
+              (isRestartContinuationRefusal(cause)
+                ? Effect.logInfo("automatic thread settlement deferred for restart continuation", {
+                    threadId: thread.id,
+                  })
+                : Effect.logWarning("automatic thread settlement skipped", {
+                    threadId: thread.id,
+                    cause: Cause.pretty(cause),
+                  })
+              ).pipe(Effect.as(null)),
           ),
         ),
     );
@@ -567,7 +1125,8 @@ export const make = Effect.gen(function* () {
         });
         if (settledAt === null) return Effect.succeed(thread);
         if (
-          projectSettings.sidebarAutoSettleKeepPullRequests &&
+          (projectSettings.sidebarAutoSettleKeepPullRequests ||
+            threadResultWasRead(thread, thread.attention, nowMs)) &&
           thread.branch !== null &&
           visibleThreadPullRequests(thread.pullRequests ?? []).length === 0
         ) {
@@ -811,9 +1370,17 @@ export const make = Effect.gen(function* () {
               })),
           );
 
-    const settleDeferred = (group: ReadonlyArray<(typeof lookupCandidates)[number]>) =>
+    const settleDeferred = (
+      group: ReadonlyArray<(typeof lookupCandidates)[number]>,
+      lookupFailed = false,
+    ) =>
       Effect.forEach(
-        group.filter((thread) => deferred.has(thread.id)),
+        // A read result must not settle while an open pull request cannot be ruled out.
+        group.filter(
+          (thread) =>
+            deferred.has(thread.id) &&
+            !(lookupFailed && threadResultWasRead(thread, thread.attention, nowMs)),
+        ),
         (thread) => settleThread(thread, null),
         { discard: true },
       );
@@ -843,10 +1410,15 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("automatic thread settlement skipped", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.andThen(settleDeferred(group))),
+              (isRestartContinuationRefusal(cause)
+                ? Effect.logInfo("automatic thread settlement deferred for restart continuation", {
+                    threadIds: group.map((thread) => thread.id),
+                  })
+                : Effect.logWarning("automatic thread settlement skipped", {
+                    threadIds: group.map((thread) => thread.id),
+                    cause: Cause.pretty(cause),
+                  })
+              ).pipe(Effect.andThen(settleDeferred(group, true))),
           ),
         ),
       { concurrency: 8, discard: true },
@@ -1147,35 +1719,98 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const isEmulatorOwnerFinished = Effect.fn("ThreadSettlementServiceV2.isEmulatorOwnerFinished")(
+    function* (threadId: ThreadId) {
+      const owner = yield* projections.getThreadShell(threadId);
+      if (owner === null) return false;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      if (threadHasQueuedTurnStart(owner, nowMs)) return false;
+      if (!emulatorOwnerFinished(owner)) return false;
+      const jobs = yield* projections.getThreadJobHolds(threadId);
+      return !jobs.some(jobHoldsCompletion);
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not check emulator owner state", {
+            threadId,
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as(false)),
+        ),
+      ),
+  );
+
+  let emulatorCleanupPending = false;
+  const emulatorCleanups = yield* makeDrainableWorker(() => {
+    emulatorCleanupPending = false;
+    return Option.match(devices, {
+      onNone: () => Effect.void,
+      onSome: (deviceService) =>
+        deviceService.releaseOwnedIdleEmulators(isEmulatorOwnerFinished).pipe(
+          Effect.asVoid,
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Releasing idle owned emulators failed", {
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+    });
+  });
+  const enqueueEmulatorCleanup = () =>
+    Option.isNone(devices)
+      ? Effect.void
+      : Effect.suspend(() => {
+          if (emulatorCleanupPending) return Effect.void;
+          emulatorCleanupPending = true;
+          return emulatorCleanups.enqueue(undefined);
+        });
+
   const isForegroundItem = makeForegroundWorkTracker();
   const processEvent = (event: OrchestrationV2DomainEvent) => {
     const foreground = isForegroundItem(event);
     switch (event.type) {
       case "thread.settled":
-        return cleanUpSettledThread(event.threadId).pipe(
+        terminalHolds.delete(event.threadId);
+        return FiberMap.remove(deadlines, event.threadId).pipe(
+          Effect.andThen(cleanUpSettledThread(event.threadId)),
           Effect.andThen(retryHeldSettleScripts),
+          Effect.andThen(enqueueEmulatorCleanup()),
           Effect.andThen(enqueueFullSweep()),
         );
       case "thread.archived":
       case "thread.deleted":
-        return retryHeldSettleScripts.pipe(Effect.andThen(enqueueFullSweep()));
+        terminalHolds.delete(event.threadId);
+        return FiberMap.remove(deadlines, event.threadId).pipe(
+          Effect.andThen(retryHeldSettleScripts),
+          Effect.andThen(enqueueEmulatorCleanup()),
+          Effect.andThen(enqueueFullSweep()),
+        );
       case "thread.metadata-updated":
         return retryHeldSettleScripts;
+      case "runtime-request.updated":
+      case "thread.snoozed":
+      case "thread.unsnoozed":
+      case "thread.guest-share-updated":
+      case "thread.auto-settle-set":
+      case "thread.unpinned":
       case "thread.pull-request-link-updated":
       case "thread.pull-request-synced":
       case "thread.issue-synced":
       case "provider-session.detached":
       case "run.background-work-cancelled":
-        return enqueueThread(event.threadId);
+        return enqueueThread(event.threadId).pipe(Effect.andThen(enqueueEmulatorCleanup()));
       // Sweep only when the work can have ended: progress updates cannot settle anything.
       case "subagent.updated":
         return isOrchestrationV2WorkActive(event.payload.status)
           ? Effect.void
           : enqueueThread(event.threadId);
       case "provider-thread.updated":
-        return backgroundWorkHoldsCompletion(event.payload.pendingBackgroundTasks ?? [])
-          ? Effect.void
-          : enqueueThread(event.threadId);
+        return enqueueThread(event.threadId);
+      // An open starts the read result's grace period, which needs a deadline.
+      case "thread.visit-recorded":
+        return event.payload.opens ? enqueueThread(event.threadId) : Effect.void;
       case "turn-item.updated": {
         const item = event.payload;
         if (
@@ -1188,7 +1823,7 @@ export const make = Effect.gen(function* () {
           shellClosedThreads.add(event.threadId);
         }
         return !foreground && turnItemUpdateCanEndBackgroundWork(item)
-          ? enqueueThread(event.threadId)
+          ? enqueueThread(event.threadId).pipe(Effect.andThen(enqueueEmulatorCleanup()))
           : Effect.void;
       }
       case "provider-session.updated":
@@ -1196,6 +1831,8 @@ export const make = Effect.gen(function* () {
           ? enqueueThread(event.threadId)
           : Effect.void;
       case "run.updated":
+        if (event.payload.status === "starting" || event.payload.status === "running")
+          return FiberMap.remove(deadlines, event.threadId);
         if (event.payload.status === "completed") {
           completedRunIds.set(event.threadId, event.payload.id);
         }
@@ -1211,7 +1848,41 @@ export const make = Effect.gen(function* () {
 
   const start: ThreadSettlementServiceV2["Service"]["start"] = Effect.fn(
     "ThreadSettlementServiceV2.start",
-  )(function* () {
+  )(function* (releases: Stream.Stream<ThreadId> = Stream.empty) {
+    yield* Effect.acquireRelease(
+      terminals.subscribeMetadata((event) => {
+        if (terminalHolds.size === 0) return Effect.void;
+        if (event.type === "snapshot") {
+          return Effect.forEach([...terminalHolds], enqueueThread, { discard: true });
+        }
+        if (event.type === "upsert" && event.terminal.hasRunningSubprocess) return Effect.void;
+        const id = ThreadId.make(
+          event.type === "remove" ? event.threadId : event.terminal.threadId,
+        );
+        return terminalHolds.delete(id) ? enqueueThread(id) : Effect.void;
+      }),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
+    yield* forkParked(
+      Stream.runForEach(releases, (threadId) =>
+        enqueueThread(threadId).pipe(Effect.andThen(enqueueEmulatorCleanup())),
+      ),
+    );
+    if (Option.isSome(devices)) {
+      const deviceService = devices.value;
+      const initialDeviceState = yield* deviceService.state;
+      let previousSessions = initialDeviceState.sessions;
+      const deviceSubscription = yield* deviceService.subscribe;
+      yield* forkParked(
+        Stream.fromSubscription(deviceSubscription).pipe(
+          Stream.runForEach((next) => {
+            const retired = previousSessions.some((session) => !next.sessions.includes(session));
+            previousSessions = next.sessions;
+            return retired ? enqueueEmulatorCleanup() : Effect.void;
+          }),
+        ),
+      );
+    }
     const settingsChanges = yield* settingsService.subscribeChanges;
     const mergedPullRequests = yield* pullRequests.subscribeMerges;
     const events = orchestrator.streamReactorEvents("withTurnItems");
@@ -1223,12 +1894,8 @@ export const make = Effect.gen(function* () {
         runSettleScript(script.threadId, script.settledAt).pipe(FiberSet.run(settleScriptRuns)),
       ),
     );
-    yield* forkParked(
-      Effect.gen(function* () {
-        yield* enqueueFullSweep();
-        yield* fullSweeps.drain;
-      }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
-    );
+    yield* forkParked(enqueueFullSweep());
+    yield* forkParked(enqueueEmulatorCleanup());
     yield* forkParked(
       Stream.runForEach(settingsChanges, (settings) => {
         const key = autoSettlementSettingsKey(settings);
@@ -1252,6 +1919,10 @@ export const make = Effect.gen(function* () {
 
   return {
     start,
-    drain: Effect.andThen(fullSweeps.drain, FiberSet.awaitEmpty(threadSweeps)),
+    drain: Effect.andThen(
+      fullSweeps.drain,
+      Effect.andThen(FiberSet.awaitEmpty(threadSweeps), emulatorCleanups.drain),
+    ),
+    checkAutomationSettlement,
   } satisfies ThreadSettlementServiceV2["Service"];
 });

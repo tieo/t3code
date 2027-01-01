@@ -1,3 +1,7 @@
+import { Platform } from "nitro-ui-core";
+
+import { SessionMessageEditor } from "./SessionMessageEditor.tsx";
+import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -101,7 +105,7 @@ import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, prompt } from "../../ui/uikit.ts";
+import { alert, prompt, notice } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -132,6 +136,7 @@ import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
   ContextDividerLabel,
   ThreadHandoffRow,
+  ThreadFullPickDivider,
   ThreadModelSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
@@ -318,6 +323,7 @@ const FLEX_GROW = { flexGrow: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
 const CHEVRON_SLOT = { width: 16, alignItems: "center" } as const;
+const NOTICE_LINE = { marginLeft: 26, paddingBottom: 4 } as const;
 const USER_OUTER_LAYOUT = {
   paddingLeft: 56,
   paddingRight: 16,
@@ -362,8 +368,11 @@ const AUTOMATION_LINK_LAYOUT = {
   minHeight: 28,
   justifyContent: "center",
 } as const;
+const USER_ACTION_SIZE = Platform.OS === "android" ? 48 : 28;
+const REPLY_ACTION_SIZE = Platform.OS === "android" ? 48 : 30;
 const USER_META_LAYOUT = {
   flexDirection: "row",
+  flexWrap: "wrap",
   alignItems: "center",
   gap: 4,
   marginRight: 2,
@@ -375,7 +384,12 @@ const DELIVERY_NOTE_LAYOUT = {
   marginTop: 4,
   marginRight: 2,
 } as const;
-const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const ASSISTANT_META_LAYOUT = {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 4,
+} as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
   paddingRight: 16,
@@ -514,6 +528,7 @@ export function isAutomationMessage(
 }
 
 function UserMessageBubbleContent(props: {
+  readonly linkedSender?: ScopedThreadRef | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly citations: ReturnType<typeof collectAssistantCitations>;
   readonly bubbleAttachments: ReadonlyArray<ChatAttachment>;
@@ -605,11 +620,11 @@ function UserMessageBubbleContent(props: {
       )}
       {props.markdown !== null ? (
         <MessageMarkdown
-          threadRef={props.threadRef}
-          workspaceRoot={workspaceRoot}
+          threadRef={props.linkedSender ?? props.threadRef}
+          {...(props.linkedSender ? {} : { workspaceRoot })}
           text={props.markdown}
           variant="userBubble"
-          reply={props.reply}
+          reply={props.linkedSender ? undefined : props.reply}
         />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
@@ -806,9 +821,20 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
+  if (isThreadMoveMessage(message)) {
+    return (
+      <ThreadMovedDivider
+        fromEnvironmentId={message.linkedSender?.environmentId}
+        toEnvironmentId={threadRef.environmentId}
+      />
+    );
+  }
+  const userItem =
+    message.projectedItem?.item.type === "user_message" ? message.projectedItem.item : undefined;
+  // The full-pick row names both models when the switch is the one it explains.
   const modelSwitch =
-    message.projectedItem?.item.type === "user_message"
-      ? message.projectedItem.item.modelSwitch
+    userItem !== undefined && !sameModelSwitch(userItem.modelSwitch, userItem.fullPick)
+      ? userItem.modelSwitch
       : undefined;
   if (isThreadMoveMessage(message)) {
     return (
@@ -876,6 +902,15 @@ const UserMessage = memo(function UserMessage(props: {
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
   return (
     <View>
+      {modelSwitch ? (
+        <ThreadModelSwitchNote environmentId={threadRef.environmentId} modelSwitch={modelSwitch} />
+      ) : null}
+      {userItem?.fullPick ? (
+        <ThreadFullPickDivider
+          environmentId={threadRef.environmentId}
+          fullPick={userItem.fullPick}
+        />
+      ) : null}
       <View layout={USER_OUTER_LAYOUT}>
         {presentation.attribution === "t3code" ? (
           <Text
@@ -944,6 +979,7 @@ const UserMessage = memo(function UserMessage(props: {
               </Pressable>
             ))}
             <UserMessageBubbleContent
+              linkedSender={message.linkedSender}
               threadRef={threadRef}
               citations={citations}
               bubbleAttachments={bubbleAttachments}
@@ -969,8 +1005,12 @@ const UserMessage = memo(function UserMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
-          {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
+          {copied.trim().length > 0 ? <CopyButton text={copied} size={USER_ACTION_SIZE} /> : null}
+          {!message.streaming ? (
+            <SessionMessageEditor {...threadRef} messageId={message.id} action={USER_ACTION_SIZE} />
+          ) : null}
         </View>
+        {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
       </View>
     </View>
   );
@@ -1039,7 +1079,14 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       )}
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
-          <CopyButton text={text} size={30} />
+          <CopyButton text={text} size={REPLY_ACTION_SIZE} />
+          {!message.streaming ? (
+            <SessionMessageEditor
+              {...threadRef}
+              messageId={message.id}
+              action={REPLY_ACTION_SIZE}
+            />
+          ) : null}
           {canQuote && hasText ? (
             <Pressable
               onPress={() =>
@@ -1065,6 +1112,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           </Text>
         </View>
       ) : null}
+      {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
     </View>
   );
 });
@@ -1407,7 +1455,7 @@ function WorkRowDetail(props: {
 }) {
   const { row } = props;
   const m = useMessages();
-  const { threadRef, workspaceRoot } = useActions();
+  const { threadRef, workspaceRoot, canQuote } = useActions();
   const theme = useTheme();
   const answer = row.workEntry.questionAnswer;
   if (answer) {
@@ -1415,12 +1463,23 @@ function WorkRowDetail(props: {
     const { entries } = getQuestionAnswerHistory(answer, questions, m);
     return (
       <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
-        {entries.map(({ id, question, text, attachments }) => (
+        {entries.map(({ id, question, text, attachments, decision }) => (
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
               <Text fontSize={14} color={theme.muted}>
                 {question}
               </Text>
+            ) : null}
+            {decision ? <MessageMarkdown threadRef={threadRef} text={decision.context} /> : null}
+            {decision?.htmlRender ? (
+              <TimelineHtmlRender
+                key={decision.htmlRender.attachmentId}
+                canQuote={canQuote}
+                citeItemId={undefined}
+                environmentId={threadRef.environmentId}
+                threadId={threadRef.threadId}
+                render={decision.htmlRender}
+              />
             ) : null}
             {text ? (
               <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
@@ -1724,6 +1783,8 @@ const WorkRow = memo(function WorkRow(props: {
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
+  const noticeLine =
+    item.type === "system_notice" && row.detail && row.detail !== label ? row.detail : null;
   const header = (
     <Pressable
       onPress={() => {
@@ -1877,6 +1938,11 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
+      {noticeLine ? (
+        <Text fontSize={14} color={theme.muted} layout={NOTICE_LINE}>
+          {noticeLine}
+        </Text>
+      ) : null}
       {!expanded ? null : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (
@@ -1922,7 +1988,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
       setSaving(false);
     });
     if (result._tag === "Success") {
-      alert(mNow(msg("Plan saved to workspace")), result.value.relativePath);
+      notice(mNow(msg("Plan saved to workspace")), result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       alert(mNow(msg("Could not save plan")), errorDisplayMessage(error, mNow) ?? String(error));
@@ -2306,6 +2372,16 @@ export function PendingGuestMessageRow(props: {
   readonly message: ThreadGuestMessage;
 }) {
   const { threadRef } = useActions();
+  return <GuestMessageContent {...props} threadRef={threadRef} />;
+}
+export function GuestMessageContent({
+  threadRef,
+  ...props
+}: {
+  threadRef: ScopedThreadRef;
+  guestName: string;
+  message: ThreadGuestMessage;
+}) {
   // Inside the pending bubble's 14 pt padding and 1 pt border.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40 - 30);
   return (
