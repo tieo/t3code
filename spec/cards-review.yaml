@@ -11,6 +11,9 @@ cards_review:
   delivery:
     expectation: Each retained card reaches the Cards review thread automatically, with acknowledgement and retry after interruption.
     verification: Interrupt delivery across a client restart and a server restart. Verify every card arrives, acknowledgement survives, and duplicate observations from several devices produce one review item.
+  quality:
+    expectation: Every card receives a recorded disposition against current source state. Decisions include standalone context, concrete consequences, obvious one-tap choices, a custom answer where useful, and visuals where they help. The reviewer checks phone and desktop for legibility, clipping, and immediate advancement after an answer. Missing surface evidence keeps verification open.
+    verification: Review a stale decision, a valid decision with a visual, an obvious yes-or-no choice, and a genuinely open-ended question. Check that the disposition preserves valid requests and records separate phone and desktop evidence.
   correction:
     expectation: When review identifies a recurring issue, the owning Cards session uses the record to fix the shared card rules, tooling, or rendering and verifies the relevant recurrence.
     verification: Replay a real bad card and a nearby valid card against the common mechanism. Verify future sessions use the corrected mechanism without per-thread reminders.
