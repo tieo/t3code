@@ -872,7 +872,22 @@ function migrationHistoryViolations(previousEntries, candidateEntries) {
   return violations;
 }
 
+// Workspace reclamation needs a dead owner pid AND a quiet window with no
+// file change: the pid can sit in another namespace this /proc never shows
+// (container, PrivatePIDs), so pid absence alone deleted live siblings'
+// workspaces under a running install. Unknown newest-mtime fails closed.
+const WORKSPACE_QUIET_MS = 30 * 60 * 1000;
+function workspaceReapable(fields) {
+  const { pidAlive, newestMtimeMs, nowMs } = fields ?? {};
+  if (pidAlive) return false;
+  if (typeof newestMtimeMs !== "number" || !Number.isFinite(newestMtimeMs)) return false;
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) return false;
+  return newestMtimeMs <= nowMs - WORKSPACE_QUIET_MS;
+}
+
 module.exports = {
+  WORKSPACE_QUIET_MS,
+  workspaceReapable,
   parseMigrationEntries,
   migrationHistoryViolations,
   pairIpv6FailureIndexes,

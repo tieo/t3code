@@ -1339,3 +1339,27 @@ test("migration history check parses entries and fails on a renumbered id", () =
   ]);
   NodeAssert.deepEqual(migrationHistoryViolations(previous, [...previous, [194, "NewIndex"]]), []);
 });
+
+// state:svc.concurrency=pid-alive,pid-dead-recent,pid-dead-quiet,mtime-unknown
+test("workspaceReapable needs a dead pid and a quiet workspace", () => {
+  const now = 10 * selection.WORKSPACE_QUIET_MS;
+  const quiet = now - selection.WORKSPACE_QUIET_MS;
+  NodeAssert.equal(
+    selection.workspaceReapable({ pidAlive: true, newestMtimeMs: 0, nowMs: now }),
+    false,
+  );
+  NodeAssert.equal(
+    selection.workspaceReapable({ pidAlive: false, newestMtimeMs: now - 1000, nowMs: now }),
+    false,
+  );
+  NodeAssert.equal(
+    selection.workspaceReapable({ pidAlive: false, newestMtimeMs: quiet, nowMs: now }),
+    true,
+  );
+  NodeAssert.equal(
+    selection.workspaceReapable({ pidAlive: false, newestMtimeMs: null, nowMs: now }),
+    false,
+  );
+  NodeAssert.equal(selection.workspaceReapable({ pidAlive: false, nowMs: now }), false);
+  NodeAssert.equal(selection.workspaceReapable(undefined), false);
+});

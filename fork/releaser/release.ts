@@ -138,6 +138,7 @@ const {
   pairIpv6FailureIndexes,
   parseMigrationEntries,
   migrationHistoryViolations,
+  workspaceReapable,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
 interface BuildResult {
@@ -1196,6 +1197,39 @@ async function alternateArchiveImage(
   return matchingReleaseImage(checkImage, desktopImage) ? desktopImage : undefined;
 }
 
+// Newest mtime inside a workspace, or null when it cannot be told (entry
+// cap hit, stat failed): the caller then keeps the workspace. A running
+// build changes files constantly, so any recent mtime proves liveness
+// regardless of pid namespaces.
+function newestMtimeMs(root: string): number | null {
+  let newest: number | null = null;
+  let seen = 0;
+  const stack = [root];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    let stat: NodeFS.Stats;
+    try {
+      stat = NodeFS.lstatSync(current);
+    } catch {
+      return null;
+    }
+    newest = newest === null ? stat.mtimeMs : Math.max(newest, stat.mtimeMs);
+    if (!stat.isDirectory()) continue;
+    let entries: string[];
+    try {
+      entries = NodeFS.readdirSync(current);
+    } catch {
+      return null;
+    }
+    for (const entry of entries) {
+      seen += 1;
+      if (seen > 200_000) return null;
+      stack.push(NodePath.join(current, entry));
+    }
+  }
+  return newest;
+}
+
 function build(values: Map<string, string | true>): void {
   const sha = stringFlag(values, "sha");
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
@@ -1210,13 +1244,23 @@ function build(values: Map<string, string | true>): void {
 
   const builds = NodePath.join(root, "builds");
   NodeFS.mkdirSync(builds, { recursive: true });
-  // SIGKILL skips finally. Each worker owns a unique directory on this host,
-  // so another release can reclaim it once its process is gone.
+  // SIGKILL skips finally. Reclaim only via workspaceReapable: dead owner
+  // pid plus 30 minutes without a file change, since the owner pid can sit
+  // in a namespace this /proc never shows and pid absence alone deleted
+  // live siblings' workspaces under a running install.
   for (const name of NodeFS.readdirSync(builds)) {
     const owner = /^worker-(\d+)-[a-zA-Z0-9]{6}$/.exec(name);
     const legacy = /^[a-f0-9]{12}-(\d{13})$/.exec(name);
     if (owner) {
-      if (NodeFS.existsSync(`/proc/${owner[1]}`)) continue;
+      if (
+        !workspaceReapable({
+          pidAlive: NodeFS.existsSync(`/proc/${owner[1]}`),
+          newestMtimeMs: newestMtimeMs(NodePath.join(builds, name)),
+          nowMs: Date.now(),
+        })
+      ) {
+        continue;
+      }
     } else if (!legacy || Date.now() - Number(legacy[1]) <= 24 * 60 * 60 * 1000) {
       continue;
     }
