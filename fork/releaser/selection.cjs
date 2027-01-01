@@ -939,6 +939,27 @@ function laneQueueMinutes(submission, bound) {
  * The host a remote-run lane actually started on, from its placement line.
  * Falls back to the submitted host when no placement line was printed.
  */
+function archiveDownloadHosts(preferred, host, eligibleHosts) {
+  const seen = new Set();
+  const hosts = [];
+  for (const candidate of [preferred, host, ...(eligibleHosts ?? [])]) {
+    if (typeof candidate === "string" && candidate.length > 0 && !seen.has(candidate)) {
+      seen.add(candidate);
+      hosts.push(candidate);
+    }
+  }
+  return hosts;
+}
+
+function parseLiveMigrationEntries(output) {
+  const entries = [];
+  for (const line of String(output).split("\n")) {
+    const match = /^(\d+)\t([^\t]+)$/.exec(line.trim());
+    if (match !== null) entries.push([Number(match[1]), match[2]]);
+  }
+  return entries;
+}
+
 function laneActualHost(output, fallback) {
   let actual = fallback;
   for (const match of String(output).matchAll(/remote-run: on (\S+) in /g)) {
@@ -1032,6 +1053,8 @@ module.exports = {
   laneSubmission,
   laneQueueMinutes,
   laneActualHost,
+  archiveDownloadHosts,
+  parseLiveMigrationEntries,
   archiveCacheKeyParts,
   migrationHistoryViolations,
   pairIpv6FailureIndexes,
