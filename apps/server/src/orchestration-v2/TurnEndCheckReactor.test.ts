@@ -239,10 +239,18 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
   });
   // state:svc.data=current,missing-field
   const waiterThreads = new Set(["t-waiter-missing", "t-waiter-pending"]);
-  const reply = (thread: string) =>
-    waiterThreads.has(thread)
-      ? "A waiter will wake me when the scan finishes. Next steps once the scan lands: join and verify."
-      : "Done.";
+  const questionThreads = new Set([
+    "t-question-unanswered",
+    "t-question-answered",
+    "t-question-durable",
+  ]);
+  const reply = (thread: string) => {
+    if (waiterThreads.has(thread))
+      return "A waiter will wake me when the scan finishes. Next steps once the scan lands: join and verify.";
+    if (questionThreads.has(thread))
+      return "The catalog is ready. Which exports can you supply, the CSV alone or the CSV and PDFs?";
+    return "Done.";
+  };
   const records = (provider: string, thread: string) => ({
     thread: {
       id: thread,
@@ -280,6 +288,9 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
             },
           ]
         : []),
+      ...(questionThreads.has(thread)
+        ? [{ ordinal: 1, type: "user_input_request", requestId: "native-question" }]
+        : []),
       { ordinal: 2, type: "assistant_message", messageId: "answer", text: reply(thread) },
     ],
   });
@@ -306,7 +317,16 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     } as never),
     Layer.succeed(ProjectionStore.ProjectionStoreV2, {
       getThreadRecords: (thread: string) =>
-        Effect.succeed(records(thread === "t-claude" ? "claudeAgent" : "codex", thread)),
+        Effect.succeed({
+          ...records(thread === "t-claude" ? "claudeAgent" : "codex", thread),
+          runtimeRequests: thread === "t-question-durable" ? [{ kind: "user_input" }] : [],
+        }),
+      getRuntimeRequest: (thread: string) =>
+        Effect.succeed({
+          nativeRequestRef: { nativeId: "native-question" },
+          responseCapability: { type: "not_resumable" },
+          answers: thread === "t-question-answered" ? { exports: ["CSV"] } : undefined,
+        }),
       getThreadJobHolds: (thread: string) =>
         Effect.succeed(thread === "t-waiter-pending" ? [{ wake: "pending" }] : []),
     } as never),
@@ -318,9 +338,11 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
           return {
             code: 0,
             timedOut: false,
-            stdout: stdin?.includes('"thread_id":"t-waiter-')
-              ? ""
-              : JSON.stringify({ decision: "block", reason }),
+            stdout:
+              stdin?.includes('"thread_id":"t-waiter-') ||
+              stdin?.includes('"thread_id":"t-question-')
+                ? ""
+                : JSON.stringify({ decision: "block", reason }),
             stderr: "",
           };
         }),
@@ -351,6 +373,12 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     yield* reactor.handle(completed("codex", "t-waiter-missing") as never);
     assert.strictEqual(dispatched.length, 3);
     assert.include(dispatched[2]!.text, "register a waiter with t3_job_start");
+    yield* reactor.handle(completed("muse", "t-question-unanswered") as never);
+    yield* reactor.handle(completed("muse", "t-question-unanswered") as never);
+    yield* reactor.handle(completed("muse", "t-question-answered") as never);
+    yield* reactor.handle(completed("muse", "t-question-durable") as never);
+    assert.strictEqual(dispatched.length, 4);
+    assert.include(dispatched[3]!.text, "your reply still asks for a decision");
     assert.deepStrictEqual(
       recorded.map((entry) => [
         entry.threadId,

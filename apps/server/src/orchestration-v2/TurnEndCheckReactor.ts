@@ -12,6 +12,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { ProcessRunner } from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import { announcedWork } from "./announcedWork.ts";
+import { isDecisionQuestion } from "./decisionQuestion.ts";
 import { HookTextRecorder } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -344,6 +345,35 @@ const make = Effect.gen(function* () {
           "Your reply promises a wake for a detached unit. This thread has no registered T3 job with a pending wake. Check the existing unit and register a waiter with t3_job_start that waits for that unit and wakes this thread, or finish the downstream work if it has already exited.",
         );
         checks.push("unbound-job-wake");
+      }
+      if (
+        depth === 0 &&
+        !records.runs.some((candidate) => candidate.ordinal > run.ordinal) &&
+        isDecisionQuestion(reply)
+      ) {
+        const lastQuestion = records.turnItems.findLast(
+          (item) => item.type === "user_input_request",
+        );
+        if (lastQuestion !== undefined && lastQuestion.responseMode !== "message") {
+          const request = yield* projections.getRuntimeRequest(thread.id, lastQuestion.requestId);
+          if (
+            request?.nativeRequestRef != null &&
+            request.responseCapability.type === "not_resumable" &&
+            Object.keys(request.answers ?? {}).length === 0
+          ) {
+            const { runtimeRequests } = yield* projections.getThreadRecords(
+              event.threadId,
+              ["runtimeRequests"],
+              { runtimeRequestStatuses: ["pending"] },
+            );
+            if (!runtimeRequests.some((pending) => pending.kind === "user_input")) {
+              reasons.push(
+                "Your provider question ended without an answer, and your reply still asks for a decision. If it is still needed, save one durable question with ask_decision. Check for an existing card before asking. If the decision was resolved or superseded, end without asking again.",
+              );
+              checks.push("unanswered-native-question");
+            }
+          }
+        }
       }
       if (hooks.length > 0) {
         const project = yield* projects.get(thread.projectId);
