@@ -760,6 +760,12 @@ function classifyGateFailure({ exitCode, logText } = {}) {
 // coalescing (the 17:58:02 tip launch from e379e2d), so current code refuses
 // to act from such a checkout instead of launching unserialized.
 const REQUIRED_RELEASER_REV = "e906c7187fabfc724c8d77038165f78d22871571";
+// The same serializer after the 7005 rebase: bc9af81f374 is its squashed
+// nightly equivalent, ancestor of rebased main where e906c7187fa is not.
+const REQUIRED_RELEASER_REVS = [
+  REQUIRED_RELEASER_REV,
+  "bc9af81f374c9359564674b0faaf82aab4a833ec",
+];
 
 /**
  * Why this checkout must refuse to launch, or undefined when it may proceed.
@@ -955,7 +961,22 @@ function archiveCacheKeyParts({ tree, lockfile, version }) {
   return ["cli-archive-v1", tree, lockfile, version].join("\n");
 }
 
+// Environment the detached fork-release unit inherits from the launcher.
+// T3_RELEASE_PEER_HOSTS decides lane eligibility inside the unit, so a
+// name missing here silently narrows every lane to the control host.
+const DETACHED_ENV_NAMES = [
+  "PATH",
+  "HOME",
+  "T3CODE_THREAD_ID",
+  "PASEO_AGENT_ID",
+  "FORK_RELEASE_HOST",
+  "FORK_RELEASE_ARCHIVE_HOST",
+  "T3_RELEASE_PEER_HOSTS",
+  "REMOTE_RUN_PRIORITY",
+];
+
 module.exports = {
+  DETACHED_ENV_NAMES,
   parseMigrationEntries,
   parseLaneProbe,
   laneEligibleHosts,
@@ -965,6 +986,7 @@ module.exports = {
   migrationHistoryViolations,
   pairIpv6FailureIndexes,
   REQUIRED_RELEASER_REV,
+  REQUIRED_RELEASER_REVS,
   staleCheckoutReason,
   androidAttachPlan,
   attachAndroidAssets,
