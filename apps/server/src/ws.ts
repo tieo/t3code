@@ -153,6 +153,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import { decodeBackupMail } from "@t3tools/shared/backupMail";
 import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -3364,6 +3365,23 @@ export const layerOrchestrationDispatchWsRpc = (options: {
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                if (
+                  command.type !== "message.dispatch" ||
+                  command.dispatchMode.type !== "hold_in_queue"
+                )
+                  return;
+                if (!currentSession.scopes.includes(AuthSettingsWriteScope))
+                  return yield* rpcAuthorizationError(AuthSettingsWriteScope);
+                if (decodeBackupMail(command.text) === null)
+                  return yield* new OrchestrationV2DispatchCommandError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    message: "Backup delivery needs a destination and a supported message format.",
+                  });
+              }),
+            ),
             Effect.andThen(
               startup
                 .enqueueCommand(

@@ -1,8 +1,9 @@
+import { backupDeliveryCommandId } from "@t3tools/shared/backupMail";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
   CommandId,
   MessageId,
@@ -1007,12 +1008,15 @@ export function useThreadComposerState(input: {
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
     let heldBackup: QueuedThreadMessage["heldBackup"];
+    let backupAttempted = false;
     let heldDestination: string | null = null;
     if (
       (selectedEnvironmentRuntime?.connectionState !== "connected" ||
         (!draft.modelSelection && threadNeedsBackup(selectedThreadShell))) &&
       !selectedEnvironmentRuntime?.connectionAwaitingApproval &&
       beforeDispatch === undefined &&
+      !compactBeforeSend &&
+      !draft.modelSelection &&
       !freshContext &&
       attachments.length === 0 &&
       !draft.context?.records.length
@@ -1024,6 +1028,7 @@ export function useThreadComposerState(input: {
           threadId: selectedThreadShell.id,
         },
         text,
+        mode: followUpAction,
         inboxes: resolveDeclaredBackupInboxes(
           serverConfig?.settings.messageBackupInboxes,
           Array.from(
@@ -1035,7 +1040,8 @@ export function useThreadComposerState(input: {
           const target = presentations.get(ref.environmentId);
           if (
             target?.connection.phase !== "connected" ||
-            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope) ||
+            !readEnvironmentScope(ref.environmentId, AuthSettingsWriteScope)
           ) {
             return null;
           }
@@ -1049,8 +1055,9 @@ export function useThreadComposerState(input: {
         },
       });
       if (backup) {
+        backupAttempted = true;
         const heldMetadata = makeQueuedMessageMetadata();
-        const heldMessageId = MessageId.make(heldMetadata.messageId);
+        const heldMessageId = messageId;
         const heldResult = await startThreadTurn({
           environmentId: backup.ref.environmentId,
           input: {
@@ -1083,7 +1090,12 @@ export function useThreadComposerState(input: {
       environmentId: selectedThreadShell.environmentId,
       threadId: selectedThreadShell.id,
       messageId,
-      commandId: CommandId.make(metadata.commandId),
+      commandId: backupAttempted
+        ? backupDeliveryCommandId(
+            { environmentId: selectedThreadShell.environmentId, threadId: selectedThreadShell.id },
+            messageId,
+          )
+        : CommandId.make(metadata.commandId),
       text,
       attachments,
       context: draft.context,

@@ -1,5 +1,5 @@
+import { BACKUP_MAIL_MAX_CHARACTERS, encodeBackupMail } from "@t3tools/shared/backupMail";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
@@ -121,10 +121,6 @@ export function threadNeedsBackup(
   );
 }
 
-/** Prefix on backup copies so anyone opening the inbox sees it is held mail, not a prompt. */
-const HELD_MAIL_HEADER =
-  "Held mail for the linked thread: hold it and forward it there. Do not answer it.";
-
 /**
  * Falls back to other connected environments' declared backup inboxes when the
  * source environment is unreachable before its config loaded.
@@ -154,6 +150,7 @@ export function resolveDeclaredBackupInboxes(
 export function backupComposerMessage(input: {
   readonly source: ScopedThreadRef;
   readonly text: string;
+  readonly mode: ComposerDispatchMode;
   readonly inboxes: readonly ScopedThreadRef[] | undefined;
   readonly read: (ref: ScopedThreadRef) => {
     readonly inboxes: readonly ScopedThreadRef[] | undefined;
@@ -162,7 +159,12 @@ export function backupComposerMessage(input: {
   } | null;
   readonly now?: number;
 }) {
-  if (!input.text.trim() || input.text.trimStart().startsWith("/")) return null;
+  if (
+    !input.text.trim() ||
+    input.text.length > BACKUP_MAIL_MAX_CHARACTERS ||
+    input.text.trimStart().startsWith("/")
+  )
+    return null;
   for (const ref of input.inboxes ?? []) {
     if (ref.environmentId === input.source.environmentId) continue;
     const target = input.read(ref);
@@ -185,7 +187,7 @@ export function backupComposerMessage(input: {
       ref,
       shell,
       destination: `${target.label} / ${shell.title}`,
-      text: `${HELD_MAIL_HEADER}\n\n${formatThreadLink(input.source)}\n\n${input.text}`,
+      text: encodeBackupMail(input.source, input.text, input.mode),
     };
   }
   return null;

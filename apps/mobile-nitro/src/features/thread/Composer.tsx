@@ -1,3 +1,4 @@
+import { backupDeliveryCommandId } from "@t3tools/shared/backupMail";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { CardsButton } from "./CardsButton.tsx";
 import { modelSelectionSendBlockReason } from "@t3tools/client-runtime/provider-status";
@@ -43,7 +44,7 @@ import {
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
@@ -1592,12 +1593,7 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0 &&
       followUp === undefined &&
       compaction.compactsOnSend(reviewComments.text, keptFullHistory);
-    let heldBackup: {
-      readonly environmentId: typeof environmentId;
-      readonly threadId: typeof props.threadRef.threadId;
-      readonly messageId: MessageId;
-      readonly destination: string;
-    } | null = null;
+    let attemptedBackupId: MessageId | undefined;
     const threadShell = appAtomRegistry.get(
       environmentThreadShells.threadShellAtom(props.threadRef),
     );
@@ -1606,6 +1602,7 @@ export const Composer = memo(function Composer(props: {
     if (
       (!connected || threadNeedsBackup(threadShell)) &&
       threadCommand &&
+      !compactFirst &&
       !freshContext &&
       references.length === 0 &&
       mergedRecords.length === 0 &&
@@ -1614,6 +1611,7 @@ export const Composer = memo(function Composer(props: {
       const backup = backupComposerMessage({
         source: props.threadRef,
         text: reviewComments.text,
+        mode: followUp ?? "auto",
         inboxes: resolveDeclaredBackupInboxes(
           picks.config?.settings.messageBackupInboxes,
           Array.from(
@@ -1625,7 +1623,8 @@ export const Composer = memo(function Composer(props: {
           const target = presentations.get(ref.environmentId);
           if (
             target?.connection.phase !== "connected" ||
-            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+            !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope) ||
+            !readEnvironmentScope(ref.environmentId, AuthSettingsWriteScope)
           ) {
             return null;
           }
@@ -1638,6 +1637,7 @@ export const Composer = memo(function Composer(props: {
       });
       if (backup) {
         const heldMessageId = MessageId.make(randomUUID());
+        attemptedBackupId = heldMessageId;
         const heldResult = await runAtomCommand(
           appAtomRegistry,
           threadEnvironment.startTurn,
@@ -1659,24 +1659,22 @@ export const Composer = memo(function Composer(props: {
           { reportFailure: false },
         );
         if (heldResult._tag !== "Failure") {
-          heldBackup = {
-            environmentId: backup.ref.environmentId,
-            threadId: backup.ref.threadId,
-            messageId: heldMessageId,
-            destination: backup.destination,
-          };
-          if (connected) {
-            notice(heldBackup.destination, m(msg("Held at backup inbox")));
-            reviewComments.commit();
-            settle(null);
-            return;
-          }
+          notice(backup.destination, m(msg("Held at backup inbox")));
+          reviewComments.commit();
+          settle(null);
+          return;
         }
       }
     }
     setSentOverSuggestion(composerKey, props.run?.promptSuggestion?.runId ?? null);
     const result = await sendMessage({
       ...props.threadRef,
+      ...(attemptedBackupId === undefined
+        ? {}
+        : {
+            messageId: attemptedBackupId,
+            commandId: backupDeliveryCommandId(props.threadRef, attemptedBackupId),
+          }),
       text: reviewComments.text,
       attachments: references,
       ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
@@ -1701,21 +1699,7 @@ export const Composer = memo(function Composer(props: {
     }
     if (failure !== null) {
       setSentOverSuggestion(composerKey, null);
-      if (heldBackup) {
-        notice(heldBackup.destination, m(msg("Held at backup inbox")));
-      }
     } else {
-      if (heldBackup) {
-        void runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.cancelQueuedMessage,
-          {
-            environmentId: heldBackup.environmentId,
-            input: { threadId: heldBackup.threadId, messageId: heldBackup.messageId },
-          },
-          { reportFailure: false },
-        );
-      }
       reviewComments.commit();
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.

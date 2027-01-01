@@ -125,6 +125,7 @@ import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
+import * as BackupMail from "./peer/BackupMail.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
@@ -702,6 +703,7 @@ const layerTaskFolders = TaskFolders.layer.pipe(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(layerServerEnvironment),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -1079,6 +1081,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     PullHttp.layer,
+    BackupMail.routeLayer,
     PersonalSettingsSync.routeLayer,
     DeviceHubProxy.layer,
     PeerEnvironmentForward.layerRoute,
@@ -1197,6 +1200,7 @@ const layerMakeRoutes = Layer.mergeAll(
       PersonalSettingsSync.layer,
       // What the environments this one linked ask over their links, and this one's switch for each.
       LinkerInbound.layer,
+      BackupMail.workerLayer,
     ).pipe(
       Layer.provideMerge(LinkerOutbox.layer),
       Layer.provideMerge(PeerMcpClient.layer),
