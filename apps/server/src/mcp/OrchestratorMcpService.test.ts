@@ -6368,6 +6368,82 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     }).pipe(Effect.provide(service)),
   );
 
+  // state:svc.data=current,missing-field
+  it.effect("a shell read failure names its cause", () => {
+    const failing = layerOrchestratorMcp({
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          readShellSnapshot: () =>
+            Effect.succeed(
+              Effect.fail(
+                new OrchestratorProjectionError({
+                  threadId: ThreadId.make("thread:shell"),
+                  cause: new Error("shell decode exploded"),
+                }),
+              ),
+            ),
+        }),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:shell-cause"),
+        threadId: ThreadId.make("thread:shell-cause"),
+        projectId: ProjectId.make("project:shell-cause"),
+        title: "Shell cause",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const failed = yield* mcp.listThreads(client, { allProjects: true }).pipe(Effect.flip);
+      assert.equal(failed.code, "orchestration_error");
+      assert.include(failed.message, "shell decode exploded");
+    }).pipe(Effect.provide(failing));
+  });
+
+  it.effect("a shell read failure without a cause stays generic", () => {
+    const failing = layerOrchestratorMcp({
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          readShellSnapshot: () =>
+            Effect.succeed(
+              Effect.fail(
+                new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell") }),
+              ),
+            ),
+        }),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:shell-causeless"),
+        threadId: ThreadId.make("thread:shell-causeless"),
+        projectId: ProjectId.make("project:shell-cause"),
+        title: "Shell causeless",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const failed = yield* mcp.listThreads(client, { allProjects: true }).pipe(Effect.flip);
+      assert.equal(failed.code, "orchestration_error");
+      assert.notInclude(failed.message, "Cause:");
+    }).pipe(Effect.provide(failing));
+  });
+
   it.effect("never holds every thread's shell at once to fill a page of finished threads", () => {
     const projectId = ProjectId.make("project:many-finished");
     const threadCount = 1_200;
