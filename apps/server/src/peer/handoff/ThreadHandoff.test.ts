@@ -3221,7 +3221,6 @@ it.live("ready queued-head placement: an active predecessor keeps the thread imm
         dispatchMode: { type: "queue_after_active" },
       });
       yield* a.handoff.balance();
-      yield* Effect.sleep("2 seconds");
       yield* a.handoff.balance();
       const held = yield* a.orchestrator.getThreadProjection(threadId);
       expect(held.thread.handoff).toBeUndefined();
@@ -3300,6 +3299,172 @@ it.live("ready queued-head placement: an external-path prompt stays local", () =
       const done = yield* idle(a.orchestrator, threadId);
       expect(done.thread.handoff).toBeUndefined();
       expect((yield* Ref.get(turns)).map((turn) => turn.threadId)).toEqual([threadId, threadId]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("human priority: a ready human head preempts an automatic turn-end check", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { laptopRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const gate = yield* Deferred.make<void>();
+      const turnCount = yield* Ref.make(0);
+      const holdSecondTurn = Ref.updateAndGet(turnCount, (n) => n + 1).pipe(
+        Effect.flatMap((n) => (n === 2 ? Deferred.await(gate) : Effect.void)),
+      );
+      const a = yield* makeLaptop(laptopRepo, turns, holdSecondTurn);
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-first"),
+        threadId,
+        messageId: MessageId.make("message:priority-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId: CommandId.make("server:turn-end-check:priority"),
+        threadId,
+        messageId: MessageId.make("message:turn-end-check:1:c=codeguard"),
+        text: "[T3 Code turn check, not the user]\n\nCheck it.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running" && run.ordinal === 2),
+      );
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-human"),
+        threadId,
+        messageId: MessageId.make("message:priority-human"),
+        text: "Human follow-up.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const queued = yield* a.orchestrator.getThreadProjection(threadId);
+      const humanRequestedAt = queued.runs[2]!.requestedAt;
+      yield* a.handoff.balance();
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "interrupted"),
+      );
+      yield* Deferred.succeed(gate, undefined);
+      const done = yield* idle(a.orchestrator, threadId).pipe(Effect.timeout("20 seconds"));
+      const check = done.runs[1]!;
+      const human = done.runs[2]!;
+      expect(check.status).not.toBe("completed");
+      expect(human.status).toBe("completed");
+      expect(human.startedAt).not.toBeNull();
+      expect(
+        DateTime.toEpochMillis(human.startedAt!) - DateTime.toEpochMillis(humanRequestedAt),
+      ).toBeLessThan(60_000);
+      const captured = yield* Ref.get(turns);
+      expect(captured.length).toBeGreaterThanOrEqual(2);
+      expect(captured.every((turn) => turn.threadId === threadId)).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("human priority: an active human turn is never preempted", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { laptopRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const gate = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(laptopRepo, turns, Deferred.await(gate));
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-active-first"),
+        threadId,
+        messageId: MessageId.make("message:priority-active-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-active-second"),
+        threadId,
+        messageId: MessageId.make("message:priority-active-second"),
+        text: "Second request.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* a.handoff.balance();
+      const held = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(held.turnItems.some((item) => item.type === "run_interrupt_request")).toBe(false);
+      expect(held.runs[0]?.status).toBe("running");
+      expect(held.runs[1]?.status).toBe("queued");
+      yield* Deferred.succeed(gate, undefined);
+      yield* idle(a.orchestrator, threadId);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("human priority: an automatic head does not preempt an automatic check", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { laptopRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const gate = yield* Deferred.make<void>();
+      const turnCount = yield* Ref.make(0);
+      const holdSecondTurn = Ref.updateAndGet(turnCount, (n) => n + 1).pipe(
+        Effect.flatMap((n) => (n === 2 ? Deferred.await(gate) : Effect.void)),
+      );
+      const a = yield* makeLaptop(laptopRepo, turns, holdSecondTurn);
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-auto-first"),
+        threadId,
+        messageId: MessageId.make("message:priority-auto-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      for (const depth of [1, 2]) {
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          commandId: CommandId.make(`server:turn-end-check:auto-${depth}`),
+          threadId,
+          messageId: MessageId.make(`message:turn-end-check:${depth}:c=codeguard`),
+          text: "[T3 Code turn check, not the user]\n\nCheck it.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running" && run.ordinal === 2),
+      );
+      yield* a.handoff.balance();
+      const held = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(held.turnItems.some((item) => item.type === "run_interrupt_request")).toBe(false);
+      expect(held.runs[1]?.status).toBe("running");
+      yield* Deferred.succeed(gate, undefined);
+      yield* idle(a.orchestrator, threadId);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
