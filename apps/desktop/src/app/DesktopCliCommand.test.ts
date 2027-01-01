@@ -134,6 +134,31 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
 
 const hasPosixShell = NodeChildProcess.spawnSync("sh", ["-c", "true"]).status === 0;
 
+// The generated WSL script needs the usual shell tools; a real distro has them, a bare
+// /usr/bin:/bin on NixOS does not. The WSL-only cases symlink them into the fake distro.
+const DISTRO_TOOLS = [
+  "mkdir",
+  "chmod",
+  "mv",
+  "rm",
+  "mktemp",
+  "awk",
+  "wc",
+  "grep",
+  "cut",
+  "id",
+  "getent",
+] as const;
+const hasDistroTools =
+  NodeChildProcess.spawnSync("sh", [
+    "-c",
+    `for t in ${DISTRO_TOOLS.join(" ")}; do command -v "$t" >/dev/null 2>&1 || exit 1; done`,
+  ]).status === 0;
+// The case asserts nothing shadows the install on the login PATH; a dev host that already
+// runs t3 (its login profile puts t3 on PATH) legitimately reports shadowing instead.
+const loginPathHasT3 =
+  NodeChildProcess.spawnSync("sh", ["-lc", "command -v t3 >/dev/null 2>&1"]).status === 0;
+
 it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
   it.effect("links the launcher onto PATH and removes only that link", () =>
     Effect.gen(function* () {
@@ -337,7 +362,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* Effect.promise(() => store.read())).toBe("C:\\Alpha;%USERPROFILE%\\Beta");
     }),
   );
-  it.effect.skipIf(!hasPosixShell)(
+  it.effect.skipIf(!hasPosixShell || !hasDistroTools || loginPathHasT3)(
     "in WSL-only mode installs t3 in the distro, where it follows the backend's runtime",
     () =>
       Effect.gen(function* () {
@@ -346,7 +371,17 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const home = yield* fs.makeTempDirectoryScoped();
         const linuxHome = yield* fs.makeTempDirectoryScoped();
         const aliasDir = `${linuxHome}/alias`;
-        const distroPath = `${aliasDir}:${linuxHome}/.local/bin:/usr/bin:/bin`;
+        // Symlink only the shell tools into the fake distro: the host PATH itself may carry
+        // a real t3 (this machine runs one), which would shadow the simulated install.
+        const toolsDir = `${linuxHome}/tools`;
+        yield* fs.makeDirectory(toolsDir);
+        for (const tool of DISTRO_TOOLS) {
+          const result = NodeChildProcess.spawnSync("sh", ["-c", `command -v ${tool}`], {
+            encoding: "utf8",
+          });
+          yield* fs.symlink((result.stdout ?? "").trim(), path.join(toolsDir, tool));
+        }
+        const distroPath = `${aliasDir}:${linuxHome}/.local/bin:${toolsDir}:/usr/bin:/bin`;
         const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
         for (const profile of [".profile", ".zprofile"]) {
           yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");

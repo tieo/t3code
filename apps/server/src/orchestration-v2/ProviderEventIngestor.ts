@@ -456,7 +456,12 @@ export const layer: Layer.Layer<
     const sweepZombieTurnItems = Effect.fn("ProviderEventIngestor.sweepZombieTurnItems")(function* (
       input: ProviderEventIngestInput,
       threadId: ThreadId,
-      match: (item: OrchestrationV2TurnItem, runId: RunId | null, runTerminal: boolean) => boolean,
+      match: (
+        item: OrchestrationV2TurnItem,
+        runId: RunId | null,
+        runTerminal: boolean,
+        runStatus: OrchestrationV2Run["status"] | undefined,
+      ) => boolean,
       preserveBackgroundTools = false,
     ) {
       const records = yield* projections
@@ -470,6 +475,7 @@ export const layer: Layer.Layer<
           }),
         );
       const terminalRunIds = new Set(records.runs.map((run) => run.id));
+      const runStatusById = new Map(records.runs.map((run) => [run.id, run.status]));
       const zombies = records.turnItems.filter(
         (item) =>
           !zombieSweepExcludedItemTypes.has(item.type) &&
@@ -479,7 +485,12 @@ export const layer: Layer.Layer<
             preserveBackgroundTools &&
             (item.type === "command_execution" || item.type === "dynamic_tool")
           ) &&
-          match(item, item.runId, item.runId !== null && terminalRunIds.has(item.runId)),
+          match(
+            item,
+            item.runId,
+            item.runId !== null && terminalRunIds.has(item.runId),
+            item.runId === null ? undefined : runStatusById.get(item.runId),
+          ),
       );
       if (zombies.length === 0) return [];
       const now = yield* DateTime.now;
@@ -598,6 +609,7 @@ export const layer: Layer.Layer<
       threadId: ThreadId,
       providerTurnId: ProviderTurnId,
       preservesSteeringWork: boolean,
+      preserveBackgroundTools: boolean,
     ) {
       return yield* sweepZombieTurnItems(
         input,
@@ -606,7 +618,7 @@ export const layer: Layer.Layer<
           itemBelongsToTurn(item, runId, providerTurnId, input.runId) &&
           (!preservesSteeringWork ||
             pendingBackgroundTurnItems({ turnItems: [item] }).length === 0),
-        true,
+        preserveBackgroundTools,
       );
     });
 
@@ -914,8 +926,16 @@ export const layer: Layer.Layer<
               });
               const resumed =
                 input.event.providerThread.status === "idle"
-                  ? yield* sweepZombieTurnItems(input, threadId, (_item, runId, runTerminal) =>
-                      runId === null ? true : runTerminal,
+                  ? yield* sweepZombieTurnItems(
+                      input,
+                      threadId,
+                      (item, runId, runTerminal, runStatus) =>
+                        // A failed run's background tools may still be running under the
+                        // provider session; Stop ends them. Interrupted runs' sessions died.
+                        !(
+                          runStatus === "failed" &&
+                          (item.type === "command_execution" || item.type === "dynamic_tool")
+                        ) && (runId === null ? true : runTerminal),
                     )
                   : [];
               return [
@@ -952,6 +972,7 @@ export const layer: Layer.Layer<
                             endedTurnId,
                             providerTurn.status === "interrupted" &&
                               (yield* steeringReplacementOwnsRun(input, providerTurn)),
+                            providerTurn.status === "completed" || providerTurn.status === "failed",
                           )),
                     ]
                   : []),
@@ -1190,6 +1211,7 @@ export const layer: Layer.Layer<
                       input.threadId,
                       terminalTurnId,
                       preservesSteeringWork,
+                      input.event.status === "completed" || input.event.status === "failed",
                     )),
               ];
               // Run execution owns the failure row for a provider that never started.

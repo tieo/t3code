@@ -221,7 +221,8 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
       yield* fileSystem
         .writeFileString(
           helper,
-          `#!/bin/sh\nprintf '%s\\n' "$@" > ${quoteShellArgument(partial)} && mv ${quoteShellArgument(partial)} ${quoteShellArgument(capturedPath)}\n`,
+          // Builtins only: the login environment may carry no coreutils (NixOS PATH).
+          `#!/bin/sh\nprintf '%s\\n' "$@" > ${quoteShellArgument(partial)} && while IFS= read -r line; do printf '%s\\n' "$line"; done < ${quoteShellArgument(partial)} > ${quoteShellArgument(capturedPath)}\n`,
           { mode: 0o700 },
         )
         .pipe(

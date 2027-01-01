@@ -15198,8 +15198,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND i.status = 'completed'
         AND (i.run_id IS NULL OR r.status <> 'rolled_back')
         AND i.updated_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 hours')
-        AND CASE WHEN json_valid(json_extract(i.payload_json, '$.output'))
-          THEN json_extract(json_extract(i.payload_json, '$.output'), '$.execution_state')
+        AND CASE WHEN json_valid(i.payload_json)
+          THEN CASE WHEN json_valid(json_extract(i.payload_json, '$.output'))
+            THEN json_extract(json_extract(i.payload_json, '$.output'), '$.execution_state')
+          END
         END = 'background_running'
         ${threadIds === undefined ? sql`` : sql`AND i.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
       -- A finished delegate's result commits before its wake run exists, and a delivery run ends

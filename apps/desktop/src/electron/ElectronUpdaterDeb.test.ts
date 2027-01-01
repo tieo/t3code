@@ -80,7 +80,7 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
         "apt-get": "exit 1",
       };
       for (const [name, script] of Object.entries(tools)) {
-        yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
+        yield* fileSystem.writeFileString(path.join(bin, name), `#!/usr/bin/env bash\n${script}\n`);
         yield* fileSystem.chmod(path.join(bin, name), 0o755);
       }
       yield* Effect.acquireRelease(

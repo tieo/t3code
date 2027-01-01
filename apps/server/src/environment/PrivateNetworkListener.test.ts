@@ -26,7 +26,15 @@ const connect = (port: number) =>
     socket.once("error", () => resume(Effect.succeed("refused")));
   });
 
-describe("PrivateNetworkListener", () => {
+// Some hosts disable IPv6 on loopback entirely (net.ipv6.conf.lo.disable_ipv6=1);
+// the scenario needs a real ::1 listener, so it cannot run there.
+const ipv6LoopbackAvailable = await new Promise<boolean>((resolve) => {
+  const probe = NodeNet.createServer();
+  probe.once("error", () => resolve(false));
+  probe.listen(0, "::1", () => probe.close(() => resolve(true)));
+});
+
+describe.skipIf(!ipv6LoopbackAvailable)("PrivateNetworkListener", () => {
   it.live("hands connections to the server, and ends them once it stops listening", () =>
     Effect.gen(function* () {
       const server = yield* listenOnIpv6Loopback;

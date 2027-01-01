@@ -829,8 +829,13 @@ it.each(["off screen", "remounted during the read"])(
       );
       await using screen = await render(view("original", 1));
       await act(() => mocks.voice.start());
-      const read = Promise.withResolvers<Response>();
-      using _fetch = stubGlobal("fetch", () => read.promise);
+      const read = Promise.withResolvers<void>();
+      const samples = Float32Array.of(0.5, -0.5);
+      // The controller first keeps the recording (one fetch) and the handler then reads it
+      // (another); a real blob fetch gives each caller its own body, so mirror that.
+      using _fetch = stubGlobal("fetch", () =>
+        read.promise.then(() => new Response(samples.buffer.slice(0))),
+      );
       if (where === "off screen") {
         await screen.rerender(view("other", 1));
         await page.getByRole("button", { name: "Stop voice input" }).click();
@@ -840,8 +845,7 @@ it.each(["off screen", "remounted during the read"])(
         });
         await screen.rerender(view("original", 2));
       }
-      const samples = Float32Array.of(0.5, -0.5);
-      read.resolve(new Response(samples.buffer));
+      read.resolve();
       if (where === "off screen") {
         await vi.waitFor(() =>
           expect(attachStored).toHaveBeenCalledExactlyOnceWith(

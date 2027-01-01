@@ -76,6 +76,12 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
   const platform = yield* HostProcess.Platform;
   const directory = path.join(input.stateDir, ENTRY_DIRECTORY);
   const recordable = platform === "linux" || platform === "darwin";
+  // macOS keeps ps at /bin/ps, but /bin is an FHS path: prefer it where it exists and
+  // otherwise take the ps on PATH (procps accepts the same flags).
+  const darwinPs =
+    platform === "darwin" && (yield* fs.exists("/bin/ps").pipe(Effect.orElseSucceed(() => false)))
+      ? "/bin/ps"
+      : "ps";
 
   const observeLinux = Effect.fnUntraced(function* (pid: number) {
     const stat = yield* fs.readFileString(`/proc/${pid}/stat`);
@@ -96,7 +102,7 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
   const observeDarwin = (pid: number) =>
     spawner
       .string(
-        ChildProcess.make("/bin/ps", ["-ww", "-o", "pid=,stat=,lstart=,args=", "-p", String(pid)], {
+        ChildProcess.make(darwinPs, ["-ww", "-o", "pid=,stat=,lstart=,args=", "-p", String(pid)], {
           env: { LC_ALL: "C", TZ: "UTC" },
           extendEnv: true,
           stdin: "ignore",

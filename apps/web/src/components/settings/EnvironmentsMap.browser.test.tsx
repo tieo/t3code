@@ -286,8 +286,24 @@ function brokenWords(scene: Element): string[] {
   return broken;
 }
 
+// The clip assertions measure the design font stack's metrics (-apple-system on macOS,
+// Segoe UI on Windows, Inter Variable elsewhere). Hosts with none of those faces fall
+// back to a wider generic sans and clip labels for reasons unrelated to layout.
+const designFontPresent = (() => {
+  if (/Mac|Win/.test(navigator.platform)) return true;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) return false;
+  const width = (font: string) => {
+    context.font = font;
+    return context.measureText("None reachable").width;
+  };
+  // fonts.check reports absent families as available; only a metric change proves Inter.
+  return width('16px "Inter Variable", sans-serif') !== width("16px sans-serif");
+})();
+
 describe("EnvironmentsMap text", () => {
-  it.each([390, 1100, 1680])(
+  it.skipIf(!designFontPresent).each([390, 1100, 1680])(
     "shows every name whole and names the hub a forwarded route goes through, at %ipx",
     async (width) => {
       await page.viewport(width, 900);

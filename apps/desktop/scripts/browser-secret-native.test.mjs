@@ -7,7 +7,21 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Native compilation only runs on the actual Linux host.
 const hostPlatform = process.platform;
 
-describe.skipIf(hostPlatform !== "linux")("bundled libsecret helper", () => {
+// The helper only builds where a C toolchain and libsecret headers are installed;
+// hosts without them cannot exercise the native binary at all.
+const canBuildHelper = (() => {
+  try {
+    NodeChildProcess.execFileSync("pkg-config", ["--modversion", "libsecret-1"], {
+      stdio: "pipe",
+    });
+    NodeChildProcess.execFileSync(process.env.CC || "cc", ["--version"], { stdio: "pipe" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+describe.skipIf(hostPlatform !== "linux" || !canBuildHelper)("bundled libsecret helper", () => {
   let directory;
   let executable;
   beforeAll(() => {

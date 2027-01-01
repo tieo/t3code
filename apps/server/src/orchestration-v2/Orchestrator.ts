@@ -21025,15 +21025,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .map((attempt) => attempt.id),
       ],
     });
+    // Background work counts for Stop when it belongs to the targeted run, even when a
+    // later failed retry run exists (the work itself is tied to its owning run), and
+    // when the targeted run is the latest: a rollback keeps earlier work alive under it.
+    const derivedBackgroundWork = derivePendingBackgroundWork({
+      latestRun: run,
+      providerThreads: projection.providerThreads,
+      turnItems: projection.turnItems,
+      activeProviderThreadId: projection.thread.activeProviderThreadId,
+      runs: projection.runs,
+    });
     const hasBackgroundWork =
-      run?.id === projection.runs.findLast((candidate) => candidate.status !== "queued")?.id &&
-      derivePendingBackgroundWork({
-        latestRun: run,
-        providerThreads: projection.providerThreads,
-        turnItems: projection.turnItems,
-        activeProviderThreadId: projection.thread.activeProviderThreadId,
-        runs: projection.runs,
-      }).length > 0;
+      (run.id === projection.runs.findLast((candidate) => candidate.status !== "queued")?.id &&
+        derivedBackgroundWork.length > 0) ||
+      derivedBackgroundWork.some((task) => task.runId === undefined || task.runId === run.id);
     const latestProviderTurn = (providerThreadId: ProviderThreadId) =>
       loadProjectionForCommand(command, ["providerTurns"], {
         providerTurnThreadIds: [providerThreadId],

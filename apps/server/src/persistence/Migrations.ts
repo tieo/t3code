@@ -580,6 +580,11 @@ const migrationEntries = [
   [208, "LaunchNotices", () => import("./Migrations/208_LaunchNotices.ts")],
   [209, "SubagentThreadIndex", () => import("./Migrations/209_SubagentThreadIndex.ts")],
   [210, "CardReviewJournal", () => import("./Migrations/210_CardReviewJournal.ts")],
+  [
+    211,
+    "BackgroundCommandIndexJsonValid",
+    () => import("./Migrations/211_BackgroundCommandIndexJsonValid.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
