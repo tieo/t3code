@@ -39,6 +39,7 @@ import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
 import { buildBoundedThreadProjection } from "./threadHistoryPaging.ts";
+import { decideThreadAttention } from "./threadAttention.ts";
 
 const layerSql = ProjectionStore.layer.pipe(
   Layer.provide(NodeCrypto.layerDigest),
@@ -993,8 +994,8 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
       threadId: ThreadId,
       id: string,
       overrides: {
-        readonly createdBy: "user" | "agent";
-        readonly creationSource: "web" | "mcp";
+        readonly createdBy: "user" | "agent" | "system";
+        readonly creationSource: "web" | "mcp" | "server";
         readonly scheduledTaskId?: ScheduledTaskId;
         readonly imageRunId?: RunId;
       },
@@ -1073,6 +1074,16 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
     yield* createRun(agentMcp);
     yield* message(agentMcp, `message:${agentMcp}`, { createdBy: "agent", creationSource: "mcp" });
 
+    const probe = yield* createThread("server-probe", {
+      createdBy: "system",
+      creationSource: "server",
+    });
+    const probeRun = yield* createRun(probe);
+    yield* message(probe, `message:${probeRun}`, {
+      createdBy: "system",
+      creationSource: "server",
+    });
+
     const agentReport = yield* createThread("agent-report", { createdBy: "agent" });
     yield* message(agentReport, `message:${agentReport}`, {
       createdBy: "agent",
@@ -1106,6 +1117,18 @@ it.effect("sql: candidates classify human participation and preserve snooze reas
     const candidates = yield* store.getSettlementCandidates();
     const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
     assert.equal(byId.get(human)?.hasHumanParticipation, true);
+    const probeCandidate = byId.get(probe)!;
+    assert.isFalse(probeCandidate.humanPrompt);
+    assert.isFalse(probeCandidate.hasHumanParticipation);
+    assert.equal(
+      decideThreadAttention({
+        runId: probeRun,
+        human: probeCandidate.humanPrompt,
+        text: "T3 PROBE OK",
+        hasOutput: false,
+      }).kind,
+      "unclassified",
+    );
     assert.equal(byId.get(agentMcp)?.hasHumanParticipation, false);
     assert.equal(byId.get(agentScheduled)?.hasHumanParticipation, false);
     assert.equal(byId.get(agentScheduled)?.humanPrompt, false);
