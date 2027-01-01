@@ -494,7 +494,7 @@ describe("ProviderEventIngestor usage refresh on ended turns", () => {
 
 describe("ProviderEventIngestor zombie tool items", () => {
   it.effect(
-    "terminalizes a committed bash item whose exec session died, on resume and at turn end",
+    "terminalizes a committed bash item whose exec session died, on resume; at turn end a background tool is preserved",
     () =>
       Effect.gen(function* () {
         yield* createThread;
@@ -594,8 +594,10 @@ describe("ProviderEventIngestor zombie tool items", () => {
         );
         assert.equal(swept.length, 1);
         assert.equal(swept[0]!.status, "interrupted");
-        // Turn-end zombie: committed running, then its turn terminates with
-        // no terminal item event (the exec session died mid-turn).
+        // Turn end: a committed running background tool is preserved, not
+        // swept, because the provider session may keep running it after the
+        // turn. If the session is actually dead, the resume sweep above is
+        // what terminalizes it.
         const turnId = ProviderTurnId.make("provider-turn:zombie-end");
         yield* ingestItem(zombieItem("item:zombie-end", originRunId, turnId));
         const onTerminal = yield* ingestor.ingestNormalized({
@@ -620,8 +622,7 @@ describe("ProviderEventIngestor zombie tool items", () => {
             ? [event.event.payload]
             : [],
         );
-        assert.equal(sweptAtEnd.length, 1);
-        assert.equal(sweptAtEnd[0]!.status, "interrupted");
+        assert.equal(sweptAtEnd.length, 0);
       }).pipe(Effect.provide(layer)),
   );
 });
