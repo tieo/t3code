@@ -727,6 +727,20 @@ test("checks ask follows measured peaks, not its own historical asks", () => {
   NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12, 12), 12);
 });
 
+test("checks worker placement follows the computed ask unless explicitly overridden", () => {
+  const { checksMemAsk, checksWorkerMem } = selection;
+  const run = (peakGB, extra = {}) => ({ label: "fork-checks", peakGB, ...extra });
+  // Observed inputs: measured peaks ending at 11.83 GiB print a 15 GiB ask.
+  const ask = checksMemAsk([run(10.38), run(11.83)], [], 12, 23);
+  NodeAssert.equal(ask, 15);
+  // No override: the submitted placement is the printed ask, not the plain 8 GiB default
+  // validate-only used to submit under it.
+  NodeAssert.equal(checksWorkerMem({ asksChecks: ask }), 15);
+  // Explicit overrides still win, check-mem before mem.
+  NodeAssert.equal(checksWorkerMem({ asksChecks: ask, mem: "6" }), "6");
+  NodeAssert.equal(checksWorkerMem({ asksChecks: ask, mem: "6", checkMem: "9" }), "9");
+});
+
 test("checks ask keeps its floor across tiny-diff streaks and recovers from cap-hit OOMs", () => {
   // state:svc.capacity=room,memory-full
   const { checksMemAsk, stepMem } = selection;
@@ -1164,36 +1178,43 @@ test("a launcher unit named fork-release-<rev> collides and must not self-follow
 });
 
 test("a checkout predating the serializer refuses to launch, with evidence", () => {
-  const { REQUIRED_RELEASER_REV, staleCheckoutReason } = selection;
-  NodeAssert.match(REQUIRED_RELEASER_REV, /^[a-f0-9]{40}$/);
-  const stale = "e379e2d98a0ad21ee65bc0a64bbd643d46af2775";
-  // Current checkout (contains the required rev): may launch.
+  const { RELEASER_SERIALIZER_VERSION, serializerCapabilityReason } = selection;
+  const head = "f".repeat(40);
+  // Capability, not commit ancestry: rebased main carries the serializer
+  // under rewritten ids, so any HEAD with the capability may launch.
   NodeAssert.equal(
-    staleCheckoutReason({ headRev: REQUIRED_RELEASER_REV, containsRequired: true }),
+    serializerCapabilityReason({
+      headRev: head,
+      serializerVersion: RELEASER_SERIALIZER_VERSION,
+      hasSupersede: true,
+    }),
     undefined,
   );
-  NodeAssert.equal(
-    staleCheckoutReason({ headRev: "f".repeat(40), containsRequired: true }),
-    undefined,
-  );
-  // The 17:58:02 stale launch (t3/thread-sync-truthful @ e379e2d): refused,
-  // naming both revs.
-  const reason = staleCheckoutReason({ headRev: stale, containsRequired: false });
-  NodeAssert.equal(
-    reason,
-    `checkout at e379e2d predates the releaser serializer (${REQUIRED_RELEASER_REV.slice(0, 7)})`,
-  );
-  // Unverifiable ancestry refuses too, as does an unresolvable HEAD.
+  // A predating checkout (no capability version in its selection.cjs, the
+  // 17:58:02 stale launch shape) refuses, as does version without the
+  // supersede capability or an unresolvable HEAD.
   NodeAssert.match(
-    staleCheckoutReason({ headRev: stale, containsRequired: undefined }),
-    /predates the releaser serializer/,
+    serializerCapabilityReason({ headRev: head, serializerVersion: undefined, hasSupersede: true }),
+    /predates the releaser serializer \(capability absent\)/,
   );
   NodeAssert.match(
-    staleCheckoutReason({ headRev: undefined, containsRequired: true }),
-    /cannot resolve/,
+    serializerCapabilityReason({ headRev: head, serializerVersion: 0, hasSupersede: true }),
+    /capability absent/,
   );
   NodeAssert.match(
-    staleCheckoutReason({ headRev: "main", containsRequired: true }),
+    serializerCapabilityReason({
+      headRev: head,
+      serializerVersion: RELEASER_SERIALIZER_VERSION,
+      hasSupersede: false,
+    }),
+    /supersede capability missing/,
+  );
+  NodeAssert.match(
+    serializerCapabilityReason({
+      headRev: undefined,
+      serializerVersion: RELEASER_SERIALIZER_VERSION,
+      hasSupersede: true,
+    }),
     /cannot resolve/,
   );
 });
@@ -1340,26 +1361,150 @@ test("migration history check parses entries and fails on a renumbered id", () =
   NodeAssert.deepEqual(migrationHistoryViolations(previous, [...previous, [194, "NewIndex"]]), []);
 });
 
+test("lane probe parses prerequisites and eligibility requires all three", () => {
+  const ready = selection.parseLaneProbe(
+    "NODE_MAJOR=26\nPODMAN=/etc/t3-build/bin/podman\nEVIDENCE=yes\n",
+  );
+  NodeAssert.deepEqual(ready, { node24: true, podman: true, evidence: true });
+  const cold = selection.parseLaneProbe("NODE_MAJOR=22\nPODMAN=none\nEVIDENCE=no\n");
+  NodeAssert.deepEqual(cold, { node24: false, podman: false, evidence: false });
+  NodeAssert.deepEqual(
+    selection.laneEligibleHosts([
+      { host: "worker-a", ...ready },
+      { host: "worker-c", ...cold },
+      { host: "worker-b", ...ready },
+    ]),
+    ["worker-a", "worker-b"],
+  );
+});
+
+test("lane submission moves only checks/archive with at least two eligible hosts", () => {
+  NodeAssert.deepEqual(
+    selection.laneSubmission({
+      kind: "checks",
+      preferredHost: "worker-a",
+      eligibleHosts: ["worker-a", "worker-b"],
+    }),
+    { host: "worker-a", stay: false },
+  );
+  NodeAssert.deepEqual(
+    selection.laneSubmission({
+      kind: "archive",
+      preferredHost: "worker-a",
+      eligibleHosts: ["worker-b"],
+    }),
+    { host: "worker-b", stay: true },
+  );
+  NodeAssert.deepEqual(
+    selection.laneSubmission({
+      kind: "browser",
+      preferredHost: "worker-a",
+      eligibleHosts: ["worker-a", "worker-b"],
+    }),
+    { host: "worker-a", stay: true },
+  );
+  NodeAssert.deepEqual(
+    selection.laneSubmission({
+      kind: "android",
+      preferredHost: "worker-a",
+      eligibleHosts: ["worker-a", "worker-b"],
+    }),
+    { host: "worker-a", stay: true },
+  );
+  NodeAssert.deepEqual(
+    selection.laneSubmission({ kind: "checks", preferredHost: "worker-a", eligibleHosts: [] }),
+    { host: "worker-a", stay: true },
+  );
+  // Queue bound: movable lanes omit --queue-minutes so remote-run hopping
+  // engages (a caller bound pins the job); pinned lanes keep the bound as
+  // the named-host affinity control.
+  NodeAssert.equal(selection.laneQueueMinutes({ host: "worker-a", stay: false }, 90), null);
+  NodeAssert.equal(selection.laneQueueMinutes({ host: "worker-a", stay: true }, 90), 90);
+  NodeAssert.equal(
+    selection.laneQueueMinutes(
+      selection.laneSubmission({
+        kind: "browser",
+        preferredHost: "worker-a",
+        eligibleHosts: ["worker-a", "worker-b"],
+      }),
+      90,
+    ),
+    90,
+  );
+});
+
+test("lane actual host parses the last remote-run placement", () => {
+  NodeAssert.equal(
+    selection.laneActualHost(
+      "remote-run: on worker-a in /tmp/x\nremote-run: on worker-b in /tmp/y\n",
+      "worker-a",
+    ),
+    "worker-b",
+  );
+  NodeAssert.equal(selection.laneActualHost("no placement\n", "worker-c"), "worker-c");
+});
+
+test("publicationBegun marks the first public release operation", () => {
+  NodeAssert.equal(selection.publicationBegun("building lanes"), false);
+  NodeAssert.equal(selection.publicationBegun("Publishing fork-x with gh release create"), true);
+  NodeAssert.equal(selection.publicationBegun("Reusing published fork-x: target matches"), true);
+  NodeAssert.equal(selection.publicationBegun("Publishing Android assets for fork-x"), true);
+});
+
+test("pendingForkLaneIds selects only pending lanes of the revision", () => {
+  const jobs = [
+    { state: "pending", label: "fork-archive-abc1234", id: "lane1" },
+    { state: "running", label: "fork-archive-abc1234", id: "lane2" },
+    { state: "pending", label: "fork-android-def5678", id: "lane3" },
+    { state: "pending", label: "other-work", id: "lane4" },
+  ];
+  NodeAssert.deepEqual(selection.pendingForkLaneIds(jobs, "abc1234"), ["lane1"]);
+  NodeAssert.deepEqual(selection.pendingForkLaneIds(undefined, "abc1234"), []);
+});
+
+test("detached release unit inherits the peer and priority env", () => {
+  NodeAssert.ok(selection.DETACHED_ENV_NAMES.includes("T3_RELEASE_PEER_HOSTS"));
+  NodeAssert.ok(selection.DETACHED_ENV_NAMES.includes("REMOTE_RUN_PRIORITY"));
+});
+
 // state:svc.concurrency=pid-alive,pid-dead-recent,pid-dead-quiet,mtime-unknown
 test("workspaceReapable needs a dead pid and a quiet workspace", () => {
   const now = 10 * selection.WORKSPACE_QUIET_MS;
   const quiet = now - selection.WORKSPACE_QUIET_MS;
+  // Live owner: never reapable, however old the files look.
   NodeAssert.equal(
     selection.workspaceReapable({ pidAlive: true, newestMtimeMs: 0, nowMs: now }),
     false,
   );
+  // Owner in another pid namespace: pid invisible here, but files still
+  // change under a running install, so the workspace stays.
   NodeAssert.equal(
     selection.workspaceReapable({ pidAlive: false, newestMtimeMs: now - 1000, nowMs: now }),
     false,
   );
+  // Dead owner and quiet for the whole window: reapable.
   NodeAssert.equal(
     selection.workspaceReapable({ pidAlive: false, newestMtimeMs: quiet, nowMs: now }),
     true,
   );
+  // Unknown newest mtime fails closed.
   NodeAssert.equal(
     selection.workspaceReapable({ pidAlive: false, newestMtimeMs: null, nowMs: now }),
     false,
   );
   NodeAssert.equal(selection.workspaceReapable({ pidAlive: false, nowMs: now }), false);
   NodeAssert.equal(selection.workspaceReapable(undefined), false);
+});
+
+test("archive cache key binds tree lockfile and version", () => {
+  const tree = "a".repeat(40);
+  const lockfile = "b".repeat(40);
+  NodeAssert.equal(
+    selection.archiveCacheKeyParts({ tree, lockfile, version: "0.1.19" }),
+    ["cli-archive-v1", tree, lockfile, "0.1.19"].join("\n"),
+  );
+  NodeAssert.throws(() =>
+    selection.archiveCacheKeyParts({ tree: "short", lockfile, version: "0.1.19" }),
+  );
+  NodeAssert.throws(() => selection.archiveCacheKeyParts({ tree, lockfile, version: "" }));
 });

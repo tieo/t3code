@@ -122,8 +122,8 @@ const {
   publicationKey,
   publishedCliCheckBase,
   releasePriority,
-  REQUIRED_RELEASER_REV,
-  staleCheckoutReason,
+  RELEASER_SERIALIZER_VERSION,
+  serializerCapabilityReason,
   releaseProfile,
   releaseUnitCollision,
   releaseUnitRev,
@@ -132,12 +132,22 @@ const {
   smallValidationKey,
   stepMem,
   checksMemAsk,
+  checksWorkerMem,
   systemdJobsForUnits,
   systemdUnitFromCgroup,
   validationKeyMem,
   pairIpv6FailureIndexes,
   parseMigrationEntries,
   migrationHistoryViolations,
+  parseLaneProbe,
+  laneEligibleHosts,
+  laneSubmission,
+  laneQueueMinutes,
+  laneActualHost,
+  archiveCacheKeyParts,
+  DETACHED_ENV_NAMES,
+  publicationBegun,
+  pendingForkLaneIds,
   workspaceReapable,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
@@ -2018,6 +2028,7 @@ function releaseConnector(
         return;
       }
     }
+    log(`Publishing ${tag} with gh release create`);
     run(
       "gh",
       [
@@ -2231,17 +2242,17 @@ function supersedeOlderReleaseUnits(
  * checkout instead of guessing.
  */
 function assertReleaserCurrent(): void {
-  const git = (args: string[]) =>
-    NodeChildProcess.spawnSync("git", ["-C", HERE, ...args], { encoding: "utf8" });
-  git(["fetch", "--quiet", "origin", "main"]);
-  const head = git(["rev-parse", "HEAD"]).stdout?.trim();
-  const containsRequired =
-    head === REQUIRED_RELEASER_REV ||
-    git(["merge-base", "--is-ancestor", REQUIRED_RELEASER_REV, "HEAD"]).status === 0;
-  const reason = staleCheckoutReason({ headRev: head, containsRequired });
+  const head = NodeChildProcess.spawnSync("git", ["-C", HERE, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).stdout?.trim();
+  const reason = serializerCapabilityReason({
+    headRev: head,
+    serializerVersion: RELEASER_SERIALIZER_VERSION,
+    hasSupersede: typeof supersedeOlderReleaseUnits === "function",
+  });
   if (reason !== undefined) {
     throw new Error(
-      `Refusing to launch: ${reason}. Launch from a checkout at ${REQUIRED_RELEASER_REV.slice(0, 7)} or newer (e.g. a worktree of origin/main); a stale checkout cannot supersede older release units.`,
+      `Refusing to launch: ${reason}. Launch from a checkout whose releaser carries serializer capability ${RELEASER_SERIALIZER_VERSION} (e.g. a worktree of origin/main); a stale checkout cannot supersede older release units.`,
     );
   }
 }
@@ -2371,6 +2382,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       `Release ${sha.slice(0, 7)} cannot start yet; blocking units: ${blockers.join(", ")} (see log above)`,
     );
   }
+  let startedUnit = false;
   if (active()) {
     log(`Following ${unit}, already running`);
   } else {
@@ -2379,16 +2391,9 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     const passed = [...values].flatMap(([name, value]) =>
       name === "rev" ? [] : value === true ? [`--${name}`] : [`--${name}`, value],
     );
-    const inherited = [
-      "PATH",
-      "HOME",
-      "T3CODE_THREAD_ID",
-      "PASEO_AGENT_ID",
-      "FORK_RELEASE_HOST",
-      "FORK_RELEASE_ARCHIVE_HOST",
-    ]
-      .filter((name) => process.env[name])
-      .map((name) => `--setenv=${name}=${process.env[name]}`);
+    const inherited = DETACHED_ENV_NAMES.filter((name) => process.env[name]).map(
+      (name) => `--setenv=${name}=${process.env[name]}`,
+    );
     run("systemd-run", [
       "--user",
       `--unit=${unit}`,
@@ -2408,6 +2413,74 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       ...passed,
     ]);
     log(`Started ${unit}; rerunning this command follows it again`);
+    startedUnit = true;
+  }
+  // Abandoning the launcher (job stop, Ctrl-C) stops the detached unit
+  // too; otherwise it keeps building a revision nobody follows and its
+  // late lane admissions supersede the successor's queued lanes. Only the
+  // launcher that started the unit may stop it: a follower that merely
+  // joined must not kill someone else's publication. Once publishing has
+  // begun the unit finishes on its own instead.
+  if (startedUnit) {
+    const withdrawPendingLanes = (): void => {
+      const rev7 = sha.slice(0, 7);
+      const peers = (process.env.T3_RELEASE_PEER_HOSTS ?? "")
+        .split(",")
+        .map((peer) => peer.trim())
+        .filter(Boolean);
+      const hosts = [...new Set([buildHost, NodeOS.hostname(), ...peers].filter(Boolean))];
+      for (const host of hosts) {
+        const local = host === NodeOS.hostname();
+        const listed = local
+          ? NodeChildProcess.spawnSync("heavy-queue", ["ls", "--json"], {
+              encoding: "utf8",
+              timeout: 15_000,
+            })
+          : NodeChildProcess.spawnSync(
+              "ssh",
+              ["-o", "BatchMode=yes", host, "heavy-queue ls --json"],
+              {
+                encoding: "utf8",
+                timeout: 15_000,
+              },
+            );
+        if (listed.status !== 0) continue;
+        let jobs: unknown;
+        try {
+          jobs = JSON.parse(listed.stdout ?? "{}").jobs;
+        } catch {
+          continue;
+        }
+        for (const id of pendingForkLaneIds(jobs, rev7)) {
+          log(`Withdrawing queued lane ${id} on ${host}`);
+          if (local) {
+            NodeChildProcess.spawnSync("heavy-queue", ["cancel", "--pending-only", id], {
+              timeout: 15_000,
+            });
+          } else {
+            NodeChildProcess.spawnSync(
+              "ssh",
+              ["-o", "BatchMode=yes", host, `heavy-queue cancel --pending-only ${id}`],
+              { timeout: 15_000 },
+            );
+          }
+        }
+      }
+    };
+    for (const signal of ["SIGTERM", "SIGINT"] as const) {
+      process.on(signal, () => {
+        const begun =
+          NodeFS.existsSync(logFile) && publicationBegun(NodeFS.readFileSync(logFile, "utf8"));
+        if (begun) {
+          log(`Launcher ${signal} after publication began; ${unit} finishes on its own`);
+          process.exit(signal === "SIGINT" ? 130 : 143);
+        }
+        log(`Launcher ${signal}: stopping ${unit}`);
+        NodeChildProcess.spawnSync("systemctl", ["--user", "stop", unit], { timeout: 30_000 });
+        withdrawPendingLanes();
+        process.exit(signal === "SIGINT" ? 130 : 143);
+      });
+    }
   }
   let offset = 0;
   const follow = () => {
@@ -2483,11 +2556,11 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
   );
   const asks = hostMemoryAsks(host, profile);
-  const checkMem = values.has("check-mem")
-    ? stringFlag(values, "check-mem")
-    : values.has("mem") || values.has("connector") || values.has("validate-only")
-      ? mem
-      : asks.checks;
+  const checkMem = checksWorkerMem({
+    checkMem: values.has("check-mem") ? stringFlag(values, "check-mem") : undefined,
+    mem: values.has("mem") ? mem : undefined,
+    asksChecks: asks.checks,
+  });
   const dryRun = values.get("dry-run") === true;
   if (values.has("skip-android") && values.get("skip-android") !== true) {
     throw new Error("--skip-android takes no value");
@@ -2543,14 +2616,71 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     const marker = `/var/tmp/fork-release-superseded/${sha.slice(0, 7)}`;
     return probeSuperseded(marker, { host: workerHost, timeoutMs: SUPERSEDED_PROBE_TIMEOUT_MS });
   };
+  const LANE_PROBE_CMD = [
+    "NODEBIN=/etc/t3-build/bin/node",
+    "[ -x $NODEBIN ] || NODEBIN=$(ls -d /nix/store/*-nodejs-*/bin/node /nix/store/*-nodejs-slim-*/bin/node 2>/dev/null | sort -V | tail -1)",
+    "MAJOR=$($NODEBIN --version 2>/dev/null | sed -n 's/^v\\([0-9]*\\)\\..*/\\1/p')",
+    "echo NODE_MAJOR=${MAJOR:-none}",
+    "if [ -x /etc/t3-build/bin/podman ]; then echo PODMAN=/etc/t3-build/bin/podman",
+    "elif command -v podman >/dev/null 2>&1; then echo PODMAN=$(command -v podman)",
+    "else echo PODMAN=none; fi",
+    'if [ -f "$HOME/scratch/fork-release/cache/full-suite-evidence.json" ]; then echo EVIDENCE=yes; else echo EVIDENCE=no; fi',
+  ].join("; ");
+  let laneEligibilityPromise: Promise<ReadonlyArray<string>> | undefined;
+  const eligibleLaneHosts = (): Promise<ReadonlyArray<string>> => {
+    laneEligibilityPromise ??= (async () => {
+      const probes: Array<{ host: string; node24: boolean; podman: boolean; evidence: boolean }> =
+        [];
+      const peers = (process.env.T3_RELEASE_PEER_HOSTS ?? "")
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0);
+      let probeFailed = false;
+      for (const candidate of new Set([host, ...peers])) {
+        try {
+          const out = read(
+            "ssh",
+            ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", candidate, LANE_PROBE_CMD],
+            undefined,
+            undefined,
+            30_000,
+          );
+          const parsed = parseLaneProbe(out);
+          if (!parsed.node24 && !parsed.podman && !parsed.evidence) probeFailed = true;
+          probes.push({ host: candidate, ...parsed });
+        } catch (error) {
+          probeFailed = true;
+          log(
+            `Lane probe failed for ${candidate}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          probes.push({ host: candidate, node24: false, podman: false, evidence: false });
+        }
+      }
+      const eligible = laneEligibleHosts(probes);
+      // A failed probe is transient (ssh under load); do not cache it for the
+      // whole publish. The next lane submission re-probes.
+      if (probeFailed) laneEligibilityPromise = undefined;
+      log(`Lane hosts eligible (Node >= 24, podman, evidence): ${eligible.join(", ") || "none"}`);
+      return eligible;
+    })();
+    return laneEligibilityPromise;
+  };
   const worker = async (
     kind: "checks" | "archive" | "browser" | "android",
     workerHost = host,
     requiredImage?: string,
   ) => {
-    if (!dryRun && (await supersededOnWorker(workerHost))) {
+    const submission =
+      !dryRun && (kind === "checks" || kind === "archive")
+        ? laneSubmission({
+            kind,
+            preferredHost: workerHost,
+            eligibleHosts: await eligibleLaneHosts(),
+          })
+        : { host: workerHost, stay: true };
+    if (!dryRun && (await supersededOnWorker(submission.host))) {
       throw new Error(
-        `release ${sha.slice(0, 7)} superseded on ${workerHost}; aborting remaining phases`,
+        `release ${sha.slice(0, 7)} superseded on ${submission.host}; aborting remaining phases`,
       );
     }
     const archiveOnly = kind === "archive";
@@ -2569,9 +2699,12 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           "remote-run",
           [
             "--host",
-            workerHost,
-            // Every step needs this host's image cache, Android SDK, signing key and outputs.
-            "--stay",
+            submission.host,
+            // Browser and Android lanes stay pinned (timing eligibility, SDK,
+            // signing key, this host's outputs). Checks and archive lanes
+            // submitted without --stay move to an eligible peer when the
+            // preferred host has not started them; prerequisites were probed.
+            ...(submission.stay ? ["--stay"] : []),
             "--mem",
             archiveOnly
               ? stringFlag(values, "mem", asks.archive)
@@ -2587,8 +2720,13 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             // (defer other revs, cancel their pending jobs at admission).
             "--label",
             `fork-${kind === "checks" && values.has("validate-only") ? "validation" : kind}-${sha.slice(0, 7)}`,
-            "--queue-minutes",
-            String(MAX_QUEUE_MINUTES),
+            // A caller queue bound pins the job and disables remote-run
+            // hopping, so movable lanes omit it (bounded hop wait instead);
+            // pinned lanes keep their own bound.
+            ...(() => {
+              const bound = laneQueueMinutes(submission, MAX_QUEUE_MINUTES);
+              return bound === null ? [] : ["--queue-minutes", String(bound)];
+            })(),
             ...(kind === "browser" ? ["--quiet"] : []),
             "--",
             ...(requiredImage !== undefined
@@ -2643,8 +2781,8 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             Object.assign(
               new Error(
                 code === QUEUE_GAVE_UP
-                  ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                  : `remote-run ${kind} on ${workerHost} exited with ${code}`,
+                  ? `${submission.host}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                  : `remote-run ${kind} on ${submission.host} exited with ${code}`,
               ),
               { output: text },
             ),
@@ -2820,7 +2958,80 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const archiveCandidate = values.has("archive-host")
     ? stringFlag(values, "archive-host")
     : process.env.FORK_RELEASE_ARCHIVE_HOST;
+  const repoRoot = NodePath.resolve(HERE, "../..");
+  const archiveCacheIdentity = (): { key: string; version: string } | undefined => {
+    try {
+      const base = read(
+        "git",
+        [
+          "describe",
+          "--tags",
+          "--abbrev=0",
+          "--match",
+          "v[0-9]*.[0-9]*.[0-9]*",
+          "--exclude",
+          "*-preview*",
+          sha,
+        ],
+        repoRoot,
+      );
+      const version = base.slice(1);
+      const parts = archiveCacheKeyParts({
+        tree: read("git", ["rev-parse", `${sha}^{tree}`], repoRoot),
+        lockfile: read("git", ["rev-parse", `${sha}:pnpm-lock.yaml`], repoRoot),
+        version,
+      });
+      const key = NodeCrypto.createHash("sha256").update(parts).digest("hex");
+      return { key, version };
+    } catch {
+      return undefined;
+    }
+  };
+  const archiveCacheDir = (key: string) => `~/scratch/fork-release/cache/archive-cache/${key}`;
+  const gateImageIdPending = "0".repeat(64);
+  const readArchiveCache = (identity: {
+    key: string;
+    version: string;
+  }): { output: string } | undefined => {
+    try {
+      const dir = archiveCacheDir(identity.key);
+      const receipt = JSON.parse(
+        read(
+          "ssh",
+          ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, `cat ${dir}/receipt.json`],
+          undefined,
+          undefined,
+          30_000,
+        ),
+      ) as { key?: string; version?: string; sha256?: string; tag?: string };
+      if (receipt.key !== identity.key || receipt.version !== identity.version) return undefined;
+      if (typeof receipt.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(receipt.sha256))
+        return undefined;
+      const archiveName = `t3-${identity.version}-linux-x64.tar.gz`;
+      const result: BuildResult = {
+        imageId: gateImageIdPending,
+        tag: `fork-v${identity.version}-${sha.slice(0, 7)}`,
+        sha,
+        version: identity.version,
+        outDir: dir,
+        files: ["SHA256SUMS", archiveName],
+      };
+      return { output: RESULT_PREFIX + JSON.stringify(result) };
+    } catch {
+      return undefined;
+    }
+  };
   const buildArchive = async () => {
+    const identity = archiveCacheIdentity();
+    if (identity && !values.has("no-archive-cache") && !values.has("validate-only")) {
+      const cached = readArchiveCache(identity);
+      if (cached) {
+        log(
+          `Reusing cached CLI archive for inputs ${identity.key.slice(0, 12)}; smoke test follows download.`,
+        );
+        return { archiveHost: host, output: cached.output, fromCache: true, identity };
+      }
+    }
     if (
       archiveCandidate &&
       archiveCandidate !== host &&
@@ -2869,7 +3080,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       return JSON.parse(line.slice(RESULT_PREFIX.length));
     };
     let { archiveHost } = archived;
+    archiveHost = laneActualHost(archived.output, archiveHost);
     let result = readArchiveReceipt(archived.output);
+    const fromCache = (archived as { fromCache?: boolean }).fromCache === true;
+    if (fromCache) result = { ...result, imageId: gate.imageId };
     if (
       archiveHost !== host &&
       gate.sha === sha &&
@@ -2915,6 +3129,59 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           localDir: local,
         }),
     );
+    if (fromCache) {
+      const extractDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "fork-release-cache-smoke-"),
+      );
+      try {
+        run("tar", ["-xzf", NodePath.join(local, archiveName), "-C", extractDir]);
+        run(
+          process.execPath,
+          [
+            NodePath.join(repoRoot, "scripts/smoke-cli-archive.ts"),
+            "--dir",
+            extractedRoot(extractDir),
+            "--expect-version",
+            result.version,
+          ],
+          { cwd: repoRoot },
+        );
+        log("Cached archive smoke test passed.");
+      } finally {
+        NodeFS.rmSync(extractDir, { recursive: true, force: true });
+      }
+    }
+    if (!fromCache && !values.has("no-archive-cache") && !values.has("validate-only")) {
+      try {
+        const identity = archiveCacheIdentity();
+        if (identity && identity.version === result.version) {
+          const dir = archiveCacheDir(identity.key);
+          run("ssh", ["-o", "BatchMode=yes", host, `mkdir -p ${dir}`]);
+          run("scp", [
+            "-q",
+            NodePath.join(local, archiveName),
+            NodePath.join(local, "SHA256SUMS"),
+            `${host}:${dir}/`,
+          ]);
+          const receiptPath = NodePath.join(local, "archive-cache-receipt.json");
+          NodeFS.writeFileSync(
+            receiptPath,
+            JSON.stringify({
+              key: identity.key,
+              version: identity.version,
+              sha256: archiveSha256,
+              tag: result.tag,
+            }) + "\n",
+          );
+          run("scp", ["-q", receiptPath, `${host}:${dir}/receipt.json`]);
+          log(`Cached CLI archive under inputs ${identity.key.slice(0, 12)}.`);
+        }
+      } catch (error) {
+        log(
+          `Archive cache store failed (non-fatal): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     if (dryRun) {
       log(`Dry run: ${result.tag} CLI archive built in ${elapsed(start)}, not published`);
     } else {

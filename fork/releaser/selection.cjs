@@ -445,6 +445,17 @@ function checksMemAsk(
 }
 
 /**
+ * Checks worker memory in GiB: an explicit --check-mem wins, then an explicit --mem, else the
+ * computed checks ask the release printed. Validate-only used the plain 8 GiB default before,
+ * submitting workers under a printed 15 GiB ask whose proven peak was 11.83 GiB.
+ */
+function checksWorkerMem({ checkMem, mem, asksChecks }) {
+  if (checkMem !== undefined) return checkMem;
+  if (mem !== undefined) return mem;
+  return asksChecks;
+}
+
+/**
  * The largest memory ask in GiB a release step makes on a batch slice whose MemoryMax is
  * memoryMax bytes: a GiB below the slice, since work outside heavy-queue holds some of the slice
  * and an ask of the whole slice would wait for it to be empty.
@@ -744,24 +755,28 @@ function classifyGateFailure({ exitCode, logText } = {}) {
   };
 }
 
-// Oldest releaser commit a launch may run from. A checkout predating the
-// serializer has no supersede logic at all and would silently bypass
-// coalescing (the 17:58:02 tip launch from e379e2d), so current code refuses
-// to act from such a checkout instead of launching unserialized.
-const REQUIRED_RELEASER_REV = "e906c7187fabfc724c8d77038165f78d22871571";
+// Capability version a launch requires: a checkout predating the serializer
+// has no supersede logic and would bypass coalescing unserialized, so it
+// refuses to launch. Capability, not commit ancestry: rebases rewrite ids.
+const RELEASER_SERIALIZER_VERSION = 1;
 
 /**
  * Why this checkout must refuse to launch, or undefined when it may proceed.
- * `containsRequired` is whether REQUIRED_RELEASER_REV is an ancestor of (or
- * equal to) the checkout's HEAD; unknown ancestry (unresolvable revs) refuses
- * too — an unverified checkout may not launch a tip build.
+ * `serializerVersion` comes from this checkout's own selection.cjs (absent
+ * in predating checkouts) and `hasSupersede` whether this checkout's
+ * release.ts actually carries the supersede capability.
  */
-function staleCheckoutReason({ headRev, containsRequired }) {
+function serializerCapabilityReason({ headRev, serializerVersion, hasSupersede }) {
   if (typeof headRev !== "string" || !/^[a-f0-9]{40}$/.test(headRev)) {
     return "cannot resolve this checkout's revision";
   }
-  if (containsRequired === true) return undefined;
-  return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (${REQUIRED_RELEASER_REV.slice(0, 7)})`;
+  if (typeof serializerVersion !== "number" || serializerVersion < RELEASER_SERIALIZER_VERSION) {
+    return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (capability absent)`;
+  }
+  if (!hasSupersede) {
+    return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (supersede capability missing)`;
+  }
+  return undefined;
 }
 
 // The systemd unit this process runs in, parsed from /proc/self/cgroup, or
@@ -872,6 +887,126 @@ function migrationHistoryViolations(previousEntries, candidateEntries) {
   return violations;
 }
 
+// Probe lines: NODE_MAJOR=<int|none>, PODMAN=<path|none>, EVIDENCE=<yes|no>.
+// A host may take a movable lane (checks/archive) only when Node >= 24, a
+// podman binary, and the evidence file all hold; browser/Android never move.
+function parseLaneProbe(output) {
+  const fields = {};
+  for (const line of String(output).split("\n")) {
+    const match = /^([A-Z_]+)=(.*)$/.exec(line.trim());
+    if (match !== null) fields[match[1]] = match[2].trim();
+  }
+  const major = Number.parseInt(fields.NODE_MAJOR ?? "", 10);
+  return {
+    node24: Number.isFinite(major) && major >= 24,
+    podman: typeof fields.PODMAN === "string" && fields.PODMAN !== "" && fields.PODMAN !== "none",
+    evidence: fields.EVIDENCE === "yes",
+  };
+}
+
+function laneEligibleHosts(probes) {
+  return probes
+    .filter((probe) => probe.node24 && probe.podman && probe.evidence)
+    .map((probe) => probe.host);
+}
+
+/**
+ * Decide a lane submission. Checks and archive lanes may move to an eligible
+ * peer when remote-run has not started them on the preferred host; every
+ * other lane stays pinned. With fewer than two eligible hosts the lane pins
+ * to the submitted host exactly as before.
+ */
+function laneSubmission({ kind, preferredHost, eligibleHosts }) {
+  const movable = kind === "checks" || kind === "archive";
+  const host = eligibleHosts.includes(preferredHost)
+    ? preferredHost
+    : (eligibleHosts[0] ?? preferredHost);
+  const stay = !movable || eligibleHosts.length < 2;
+  return { host, stay };
+}
+
+/**
+ * The --queue-minutes bound for a lane submission, or null for movable
+ * lanes. A caller queue bound disables remote-run host hopping entirely
+ * (it becomes the job's own pin), so movable lanes omit it and inherit
+ * remote-run's bounded hop wait instead; pinned lanes keep the bound.
+ */
+function laneQueueMinutes(submission, bound) {
+  return submission?.stay ? bound : null;
+}
+
+/**
+ * The host a remote-run lane actually started on, from its placement line.
+ * Falls back to the submitted host when no placement line was printed.
+ */
+function laneActualHost(output, fallback) {
+  let actual = fallback;
+  for (const match of String(output).matchAll(/remote-run: on (\S+) in /g)) {
+    actual = match[1];
+  }
+  return actual;
+}
+
+/**
+ * Cache identity of a built CLI archive: the candidate tree, its lockfile
+ * blob and the release version. Identical inputs rebuild byte-identical
+ * staged content; the cached tarball is still verified against its own
+ * SHA256SUMS and smoke-tested after download on a cache hit.
+ */
+function archiveCacheKeyParts({ tree, lockfile, version }) {
+  for (const [name, value] of [
+    ["tree", tree],
+    ["lockfile", lockfile],
+    ["version", version],
+  ]) {
+    if (typeof value !== "string" || value === "") {
+      throw new Error(`archive cache key part ${name} is missing`);
+    }
+  }
+  if (!/^[a-f0-9]{40}$/.test(tree) || !/^[a-f0-9]{40}$/.test(lockfile)) {
+    throw new Error("archive cache key parts tree and lockfile must be git blob hashes");
+  }
+  return ["cli-archive-v1", tree, lockfile, version].join("\n");
+}
+
+// Environment the detached fork-release unit inherits from the launcher.
+// T3_RELEASE_PEER_HOSTS decides lane eligibility inside the unit, so a
+// name missing here silently narrows every lane to the control host.
+const DETACHED_ENV_NAMES = [
+  "PATH",
+  "HOME",
+  "T3CODE_THREAD_ID",
+  "PASEO_AGENT_ID",
+  "FORK_RELEASE_HOST",
+  "FORK_RELEASE_ARCHIVE_HOST",
+  "T3_RELEASE_PEER_HOSTS",
+  "REMOTE_RUN_PRIORITY",
+];
+
+// True once the unit has begun publishing: from the first public release
+// operation on, an abandoned launcher must let the unit finish instead of
+// stopping it between uploads.
+function publicationBegun(logText) {
+  const markers = [
+    "with gh release create",
+    "Reusing published",
+    "Publishing Android assets",
+    "Publishing SHA256SUMS",
+  ];
+  return markers.some((marker) => String(logText ?? "").includes(marker));
+}
+
+// Pending lane ticket ids of one revision, for withdrawal when a release
+// is abandoned before publication.
+function pendingForkLaneIds(jobs, rev7) {
+  if (!Array.isArray(jobs) || typeof rev7 !== "string") return [];
+  const label = new RegExp(`^fork-(?:checks|archive|browser|android|validation)-${rev7}$`);
+  return jobs
+    .filter((job) => job?.state === "pending" && label.test(job.label ?? ""))
+    .map((job) => job.id)
+    .filter((id) => typeof id === "string" && /^[a-z0-9]+$/.test(id));
+}
+
 // Workspace reclamation needs a dead owner pid AND a quiet window with no
 // file change: the pid can sit in another namespace this /proc never shows
 // (container, PrivatePIDs), so pid absence alone deleted live siblings'
@@ -888,11 +1023,20 @@ function workspaceReapable(fields) {
 module.exports = {
   WORKSPACE_QUIET_MS,
   workspaceReapable,
+  DETACHED_ENV_NAMES,
+  publicationBegun,
+  pendingForkLaneIds,
   parseMigrationEntries,
+  parseLaneProbe,
+  laneEligibleHosts,
+  laneSubmission,
+  laneQueueMinutes,
+  laneActualHost,
+  archiveCacheKeyParts,
   migrationHistoryViolations,
   pairIpv6FailureIndexes,
-  REQUIRED_RELEASER_REV,
-  staleCheckoutReason,
+  RELEASER_SERIALIZER_VERSION,
+  serializerCapabilityReason,
   androidAttachPlan,
   attachAndroidAssets,
   mergeSumsEntries,
@@ -919,6 +1063,7 @@ module.exports = {
   selectSuites,
   stepMem,
   checksMemAsk,
+  checksWorkerMem,
   systemdJobsForUnits,
   systemdUnitFromCgroup,
   validationSuites,
