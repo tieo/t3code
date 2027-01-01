@@ -66,3 +66,46 @@ describe("system appearance before the first subscriber", () => {
     unsubscribe();
   });
 });
+
+it("switches the rendered palette per display and restores the regular theme", async () => {
+  const details = Object.assign(new EventTarget(), {
+    currentScreen: { label: "DEL DELL U2415" },
+  });
+  const permission = Object.assign(new EventTarget(), { state: "granted" });
+  const getScreenDetails = vi.fn(async () => details);
+  vi.stubGlobal("getScreenDetails", getScreenDetails);
+  const query = vi
+    .spyOn(navigator.permissions, "query")
+    .mockResolvedValue(permission as PermissionStatus);
+  try {
+    using system = await loadThemeModuleWithSystemDark(false);
+    const { theme } = system;
+    const unsubscribe = theme.subscribeRenderedAppearance(() => {});
+    try {
+      expect(await theme.setOledTheme("__oled")).toBe("saved");
+      await vi.waitFor(() => expect(getScreenDetails).toHaveBeenCalledTimes(2));
+      const move = (label: string) => {
+        details.currentScreen = { label };
+        details.dispatchEvent(new Event("currentscreenchange"));
+      };
+      move("SAM Odyssey G73SH");
+      expect(theme.getThemeSnapshot().activeTheme).toBe("__oled");
+      expect(document.documentElement.style.getPropertyValue("--app-theme-canvas")).toBe("#000000");
+      expect(theme.getRenderedAppearance()).toBe("dark");
+      move("Unknown display");
+      expect(theme.getRenderedAppearance()).toBe("light");
+      move("SAM Odyssey G73SH");
+      permission.state = "denied";
+      permission.dispatchEvent(new Event("change"));
+      expect(theme.getRenderedAppearance()).toBe("light");
+      expect(await theme.setOledTheme(null)).toBe("saved");
+      expect(theme.getThemeSnapshot().oledTheme).toBeNull();
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    query.mockRestore();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  }
+});

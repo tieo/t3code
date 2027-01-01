@@ -58,14 +58,14 @@ export default function FontViewer(props: {
   const readMessages = useEffectEvent(() => m);
   const handleLoad = useEffectEvent(() => props.onLoad?.());
   const gt = useGT();
-  const { theme, resolvedTheme, themeHalves } = useTheme();
+  const { activeTheme, resolvedTheme } = useTheme();
   const [[background, foreground], setColors] = useState(fontColors);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed font preview receives the current palette.
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useTheme applies the selected palette.
     setColors(fontColors());
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Theme values invalidate the palette read from the host DOM.
-  }, [theme, resolvedTheme, themeHalves]);
+  }, [activeTheme, resolvedTheme]);
   const [data, setData] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the font from its URL and abort the request and timeout when the source changes or unmounts.

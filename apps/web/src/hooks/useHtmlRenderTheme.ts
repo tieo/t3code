@@ -12,33 +12,27 @@ import {
   getStandardThemeColors,
   getThemeColorsForMode,
   getThemeDefinition,
-  resolveThemeHalf,
   subscribeToCustomThemes,
   themeColorToHex,
   type ThemeAppearance,
-  type ThemeHalves,
   type ThemePreference,
 } from "../themePalette";
 import { useClientSettings } from "./useSettings";
 import { useTheme } from "./useTheme";
 
-function resolveActiveThemeColors(
-  theme: ThemePreference,
-  halves: ThemeHalves | null,
-  appearance: ThemeAppearance,
-) {
-  const definition = getThemeDefinition(resolveThemeHalf(theme, halves, appearance));
+function resolveActiveThemeColors(theme: ThemePreference, appearance: ThemeAppearance) {
+  const definition = getThemeDefinition(theme);
   return definition === null
     ? getStandardThemeColors(appearance)
     : (getThemeColorsForMode(definition, appearance) ?? definition.colors);
 }
 
 export function useHtmlRenderTheme() {
-  const { theme, resolvedTheme, themeHalves } = useTheme();
+  const { activeTheme, resolvedTheme } = useTheme();
   // Custom and published palettes can be edited in place, under an unchanged preference.
   const colors = useSyncExternalStore(
     subscribeToCustomThemes,
-    () => resolveActiveThemeColors(theme, themeHalves, resolvedTheme),
+    () => resolveActiveThemeColors(activeTheme, resolvedTheme),
     () => getStandardThemeColors(resolvedTheme),
   );
   const sans = useClientSettings((settings) => settings.fontFamilySans);
