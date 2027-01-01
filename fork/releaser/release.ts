@@ -132,6 +132,7 @@ const {
   smallValidationKey,
   stepMem,
   checksMemAsk,
+  checksWorkerMem,
   systemdJobsForUnits,
   systemdUnitFromCgroup,
   validationKeyMem,
@@ -2439,11 +2440,11 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
   );
   const asks = hostMemoryAsks(host, profile);
-  const checkMem = values.has("check-mem")
-    ? stringFlag(values, "check-mem")
-    : values.has("mem") || values.has("connector") || values.has("validate-only")
-      ? mem
-      : asks.checks;
+  const checkMem = checksWorkerMem({
+    checkMem: values.has("check-mem") ? stringFlag(values, "check-mem") : undefined,
+    mem: values.has("mem") ? mem : undefined,
+    asksChecks: asks.checks,
+  });
   const dryRun = values.get("dry-run") === true;
   if (values.has("skip-android") && values.get("skip-android") !== true) {
     throw new Error("--skip-android takes no value");

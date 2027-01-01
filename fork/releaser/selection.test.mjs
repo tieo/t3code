@@ -727,6 +727,20 @@ test("checks ask follows measured peaks, not its own historical asks", () => {
   NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12, 12), 12);
 });
 
+test("checks worker placement follows the computed ask unless explicitly overridden", () => {
+  const { checksMemAsk, checksWorkerMem } = selection;
+  const run = (peakGB, extra = {}) => ({ label: "fork-checks", peakGB, ...extra });
+  // Observed inputs: measured peaks ending at 11.83 GiB print a 15 GiB ask.
+  const ask = checksMemAsk([run(10.38), run(11.83)], [], 12, 23);
+  NodeAssert.equal(ask, 15);
+  // No override: the submitted placement is the printed ask, not the plain 8 GiB default
+  // validate-only used to submit under it.
+  NodeAssert.equal(checksWorkerMem({ asksChecks: ask }), 15);
+  // Explicit overrides still win, check-mem before mem.
+  NodeAssert.equal(checksWorkerMem({ asksChecks: ask, mem: "6" }), "6");
+  NodeAssert.equal(checksWorkerMem({ asksChecks: ask, mem: "6", checkMem: "9" }), "9");
+});
+
 test("checks ask keeps its floor across tiny-diff streaks and recovers from cap-hit OOMs", () => {
   // state:svc.capacity=room,memory-full
   const { checksMemAsk, stepMem } = selection;
