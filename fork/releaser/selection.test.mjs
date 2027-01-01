@@ -1444,6 +1444,24 @@ test("lane actual host parses the last remote-run placement", () => {
   NodeAssert.equal(selection.laneActualHost("no placement\n", "worker-c"), "worker-c");
 });
 
+test("archive download hosts try the lane host, then the control host, then eligible peers", () => {
+  NodeAssert.deepEqual(
+    selection.archiveDownloadHosts("worker-b", "worker-a", ["worker-a", "worker-c", "worker-b"]),
+    ["worker-b", "worker-a", "worker-c"],
+  );
+  NodeAssert.deepEqual(selection.archiveDownloadHosts(undefined, "worker-a", []), ["worker-a"]);
+});
+
+test("live migration entries parse id and name pairs only", () => {
+  NodeAssert.deepEqual(
+    selection.parseLiveMigrationEntries("209\tSubagentThreadIndex\nnot a row\n210\tBackgroundCommandPayloadOuterGuard\n"),
+    [
+      [209, "SubagentThreadIndex"],
+      [210, "BackgroundCommandPayloadOuterGuard"],
+    ],
+  );
+});
+
 test("publicationBegun marks the first public release operation", () => {
   NodeAssert.equal(selection.publicationBegun("building lanes"), false);
   NodeAssert.equal(selection.publicationBegun("Publishing fork-x with gh release create"), true);

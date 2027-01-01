@@ -144,6 +144,8 @@ const {
   laneSubmission,
   laneQueueMinutes,
   laneActualHost,
+  archiveDownloadHosts,
+  parseLiveMigrationEntries,
   archiveCacheKeyParts,
   DETACHED_ENV_NAMES,
   publicationBegun,
@@ -2257,24 +2259,55 @@ function assertReleaserCurrent(): void {
   }
 }
 
-// The last release pinned in dotfiles before the 2026-12-26 migration-184 outage
-// (184_ModelRequests renumbered to 192 by the upstream rebase; live databases failed
-// to boot). Every release must preserve its recorded id+name history; bump this
-// constant when a newer release is pinned.
-const PREVIOUS_PINNED_REV = "ffebd3dab3b4c2dab6f00878247c8e726d501d14";
+// Fallback recorded history: the build serving the fleet when this check was
+// last updated. Live host reads override it; bump this constant when a newer
+// release is pinned everywhere.
+const PREVIOUS_PINNED_REV = "0e5d4a22b61d1a18b584edb597de352dde5d646d";
 
-function assertMigrationHistoryPreserved(sha: string): void {
+function liveMigrationEntries(hosts: ReadonlyArray<string>): Array<[number, string]> {
+  const byId = new Map<number, string>();
+  for (const candidate of hosts) {
+    try {
+      const out = read(
+        "ssh",
+        [
+          "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", candidate,
+          "python3 -c \"import sqlite3,os;db=sqlite3.connect('file:'+os.path.expanduser('~/.local/state/t3code/userdata/statev2.sqlite')+'?mode=ro',uri=True);[print(f'{i}\\t{n}') for i,n in db.execute('SELECT migration_id,name FROM effect_sql_migrations ORDER BY migration_id')]\"",
+        ],
+        undefined,
+        undefined,
+        30_000,
+      );
+      for (const [id, name] of parseLiveMigrationEntries(out)) {
+        const existing = byId.get(id);
+        if (existing !== undefined && existing !== name) {
+          throw new Error(`live hosts disagree on migration ${id}: ${existing} vs ${name}`);
+        }
+        byId.set(id, name);
+      }
+    } catch {
+      // Unreadable host: other hosts or the fallback rev still bound the check.
+    }
+  }
+  return [...byId.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+function assertMigrationHistoryPreserved(sha: string, hosts: ReadonlyArray<string>): void {
   const file = "apps/server/src/persistence/Migrations.ts";
-  const previous = parseMigrationEntries(
-    read("git", ["show", `${PREVIOUS_PINNED_REV}:${file}`], HERE),
-  );
+  const live = liveMigrationEntries(hosts);
+  const previous =
+    live.length > 0
+      ? live
+      : parseMigrationEntries(read("git", ["show", `${PREVIOUS_PINNED_REV}:${file}`], HERE));
+  const source = live.length > 0 ? "live databases" : `pinned ${PREVIOUS_PINNED_REV.slice(0, 7)}`;
   const candidate = parseMigrationEntries(read("git", ["show", `${sha}:${file}`], HERE));
   const violations = migrationHistoryViolations(previous, candidate);
   if (violations.length > 0) {
     throw new Error(
-      `Refusing to release ${sha.slice(0, 7)}: migration history of pinned ${PREVIOUS_PINNED_REV.slice(0, 7)} is moved, renamed or dropped (${violations.join(", ")}). Live databases record these id+name pairs and fail to boot on a mismatch; renumber new migrations above the recorded head instead.`,
+      `Refusing to release ${sha.slice(0, 7)}: migration history of ${source} is moved, renamed or dropped (${violations.join(", ")}). Live databases record these id+name pairs and fail to boot on a mismatch; renumber new migrations above the recorded head instead.`,
     );
   }
+  log(`Migration history preserved against ${source} (head ${previous[previous.length - 1]?.join("_")}).`);
 }
 
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
@@ -2571,7 +2604,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const start = Date.now();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
-  assertMigrationHistoryPreserved(sha);
+  assertMigrationHistoryPreserved(sha, [
+    ...(host ? [host] : []),
+    ...(process.env.T3_RELEASE_PEER_HOSTS ?? "").split(",").map((n) => n.trim()).filter(Boolean),
+  ]);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
   const checkBase = values.has("validate-only")
     ? undefined
@@ -3095,7 +3131,31 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       result = readArchiveReceipt(await worker("archive"));
     }
     const archiveName: string = archiveFromReceipts(sha, gate, result);
-    log(`Downloading ${archiveName} with scp`);
+    const downloadHosts = archiveDownloadHosts(
+      archiveHost,
+      host,
+      await eligibleLaneHosts(),
+    );
+    let scpHost: string | undefined;
+    for (const candidate of downloadHosts) {
+      try {
+        run("ssh", [
+          "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", candidate,
+          `test -f ${result.outDir}/${result.files[0]}`,
+        ]);
+        scpHost = candidate;
+        break;
+      } catch {
+        log(`Archive not on ${candidate}; trying the next host.`);
+      }
+    }
+    if (scpHost === undefined) {
+      throw new Error(
+        `Archive files not found on any download host (${downloadHosts.join(", ")}): ${result.outDir}`,
+      );
+    }
+    archiveHost = scpHost;
+    log(`Downloading ${archiveName} with scp from ${archiveHost}`);
     run("scp", [
       "-q",
       ...result.files.map((f) => `${archiveHost}:${result.outDir}/${f}`),

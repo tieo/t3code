@@ -579,12 +579,17 @@ const migrationEntries = [
   ],
   [208, "LaunchNotices", () => import("./Migrations/208_LaunchNotices.ts")],
   [209, "SubagentThreadIndex", () => import("./Migrations/209_SubagentThreadIndex.ts")],
-  [210, "CardReviewJournal", () => import("./Migrations/210_CardReviewJournal.ts")],
+  [
+    210,
+    "BackgroundCommandPayloadOuterGuard",
+    () => import("./Migrations/210_BackgroundCommandPayloadOuterGuard.ts"),
+  ],
   [
     211,
     "BackgroundCommandIndexJsonValid",
     () => import("./Migrations/211_BackgroundCommandIndexJsonValid.ts"),
   ],
+  [212, "CardReviewJournal", () => import("./Migrations/212_CardReviewJournal.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -592,7 +597,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 140, 149, 159, 163,
-  171, 173, 175, 178, 192, 197, 198, 199, 201, 202, 203, 206,
+  171, 173, 175, 178, 192, 197, 198, 199, 201, 202, 203, 206, 210,
 ]);
 
 // The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
