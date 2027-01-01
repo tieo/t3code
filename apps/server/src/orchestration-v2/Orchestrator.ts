@@ -7032,6 +7032,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A prompt the provider refused before accepting is not stranded: nothing landed,
       // and an immediate continuation would only burn the same refusal. Resend owns it.
       if (turnItems.some((item) => item.id === promptDroppedItemId(run.id))) return;
+      // Background work the failed turn left running already wakes this thread (and Stop
+      // can end it); an immediate continuation would race that work.
+      if (pendingBackgroundTurnItems({ turnItems }).length > 0) return;
       // Preserve live work from the failed run so the user can still stop it.
       if (shell.pendingBackgroundTasks?.some((task) => task.runId === run.id)) return;
       const message = messages.find((candidate) => candidate.id === run.userMessageId);
