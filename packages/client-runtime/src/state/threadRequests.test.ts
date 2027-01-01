@@ -37,7 +37,7 @@ import {
   applyOrchestrationV2ProjectionEvent,
   getProjectionArrayReplacementIndex,
 } from "./orchestrationV2Projection.ts";
-import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { v2MessageRow, v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
@@ -783,6 +783,55 @@ it("applies the same host and project filter to the Cards badge and deck", () =>
     const empty = { ...filter, environmentIds: [otherHost] };
     expect(registry.get(cardsFilteredCountAtom(empty))).toBe(0);
     expect(registry.get(cardsDeckAtom(undefined, empty)).items).toEqual([]);
+  } finally {
+    registry.dispose();
+  }
+});
+
+it("keeps the explicit input summary when the same run has a routine update", () => {
+  const runId = RunId.make("quiet-hours");
+  const summary = "Which hours should the auditor stay quiet?";
+  const routine =
+    "The connect job finished successfully, so there's nothing new: the VPN is up and the build host resolves.";
+  const row = v2MessageRow(routine, 0);
+  if (row.item.type !== "user_message") throw new Error("Missing message fixture");
+  const items = Atom.make<OrchestrationV2ThreadProjection["visibleTurnItems"]>([
+    {
+      ...row,
+      item: {
+        ...row.item,
+        type: "assistant_message",
+        messageId: MessageId.make("vpn-update"),
+        text: routine,
+        streaming: false,
+        runId,
+      },
+    },
+  ]);
+  const details = {
+    visibleTurnItemsAtom: () => items,
+    quietThreadAtom: () => Atom.make(null),
+  };
+  const registry = AtomRegistry.make();
+  try {
+    for (const [kind, expected] of [
+      ["input", summary],
+      ["result", routine],
+    ] as const) {
+      const thread = presentThreadShell(EnvironmentId.make("work"), {
+        ...v2ThreadShell,
+        status: "completed",
+        latestRunId: runId,
+        latestRunCompletedAt: v2Now,
+        attention: { kind, runId, sourceRunId: runId, summary },
+      });
+      const [card] = attentionDeck([thread], () => null, thread.createdAt).items;
+      if (!card) throw new Error("Missing card for the recorded attention vote");
+      expect(registry.get(createAttentionBodyAtom(card, details))).toEqual({
+        text: expected,
+        status: "ready",
+      });
+    }
   } finally {
     registry.dispose();
   }

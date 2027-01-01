@@ -331,11 +331,13 @@ export function createAttentionBodyAtom(
   if (card.kind !== "input" && card.kind !== "result") {
     return Atom.make<AttentionCardBody>({ text: card.preview, status: "ready" });
   }
-  if (
-    card.kind === "input" &&
-    card.thread.pendingBackgroundTasks.some((task) => task.needsUserAction)
-  ) {
-    return Atom.make<AttentionCardBody>({ text: card.preview, status: "ready" });
+  if (card.kind === "input") {
+    if (card.thread.pendingBackgroundTasks.some((task) => task.needsUserAction)) {
+      return Atom.make<AttentionCardBody>({ text: card.preview, status: "ready" });
+    }
+    const attention = card.thread.source.attention;
+    const summary = attention?.kind === "input" ? attention.summary?.trim() : undefined;
+    if (summary) return Atom.make<AttentionCardBody>({ text: summary, status: "ready" });
   }
   return Atom.make<AttentionCardBody>((get) => {
     const structure = get(details.quietThreadAtom(card));
