@@ -345,6 +345,9 @@ export const TurnId = makeEntityId("TurnId");
 export type TurnId = typeof TurnId.Type;
 export const RunId = makeEntityId("RunId");
 export type RunId = typeof RunId.Type;
+
+export const deriveThreadRunId = (threadId: ThreadId, ordinal: number): RunId =>
+  RunId.make(`run:thread:${encodeURIComponent(threadId)}:ordinal:${ordinal}`);
 export const RunAttemptId = makeEntityId("RunAttemptId");
 export type RunAttemptId = typeof RunAttemptId.Type;
 export const NodeId = makeEntityId("NodeId");
