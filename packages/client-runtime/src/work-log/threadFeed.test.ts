@@ -889,6 +889,7 @@ it("keeps populated histories, answers and questions visible after every event i
       const expanded = new Set<RunId>();
       for (const [index, { author, events, runless }] of turns.entries()) {
         const runId = runless ? null : RunId.make(`run-${index}`);
+        let turnHuman = author === "user";
         for (const event of ["prompt", ...events]) {
           const ordinal = history.length;
           const id = TurnItemId.make(`item-${ordinal}`);
@@ -896,6 +897,7 @@ it("keeps populated histories, answers and questions visible after every event i
           let item: OrchestrationV2TurnItem;
           if (event === "prompt" || event === "steer") {
             const human = author === "user" || event === "steer";
+            if (event === "steer") turnHuman = true;
             item = {
               ...userMessage(),
               messageId,
@@ -928,7 +930,7 @@ it("keeps populated histories, answers and questions visible after every event i
                 ? { delivery: "async" }
                 : { phase: event === "final" ? "final_answer" : "commentary" }),
             };
-            if (event !== "commentary") required.push(messageId);
+            if (event === "async" || (event === "final" && turnHuman)) required.push(messageId);
           }
           history.push(projected({ ...item, id, ordinal, runId }, ordinal));
           const feed = buildThreadFeed(history.slice(), { cache });
@@ -2492,7 +2494,7 @@ describe("buildThreadFeed", () => {
       text: "hook",
       createdBy: "system",
     };
-    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user"]);
     const scheduledPrompt: OrchestrationV2TurnItem = {
       ...userMessage(at(7)),
       id: TurnItemId.make("scheduled"),
@@ -2500,7 +2502,7 @@ describe("buildThreadFeed", () => {
       text: "scheduled",
       scheduledTaskId: ScheduledTaskId.make("task-1"),
     };
-    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user"]);
     const otherSessionPrompt: OrchestrationV2TurnItem = {
       ...userMessage(at(8)),
       id: TurnItemId.make("other-session"),
@@ -2516,11 +2518,7 @@ describe("buildThreadFeed", () => {
       text: "other-answer",
       runId: RunId.make("other-run"),
     };
-    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual([
-      "user",
-      "final",
-      "other-answer",
-    ]);
+    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual(["user", "final"]);
     expect(rows([otherSessionPrompt, step, passed, final], "zen")).toEqual(["final"]);
     expect(rows([otherSessionPrompt], "zen")).toEqual(["other-session"]);
     expect(rows([passed], "showAll")).toEqual(["fold", "passed"]);

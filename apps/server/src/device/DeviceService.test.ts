@@ -2137,13 +2137,55 @@ describe("Android boot and stream readiness", () => {
           expect(commands).toEqual(["sh", "node"]);
           expect(requests).toEqual(["/api/devices/boot"]);
         } else {
-          const error = yield* operations.boot(avd).pipe(Effect.flip);
-          expect(error).toMatchObject({ _tag: "DeviceBootError", diagnostics: stderr });
+          const booting = yield* Effect.forkChild(operations.boot(avd));
+          yield* TestClock.adjust(Duration.seconds(60));
+          const error = yield* Fiber.join(booting).pipe(Effect.flip);
+          expect(error).toMatchObject({
+            _tag: "DeviceBootError",
+            diagnostics: expect.stringContaining(stderr),
+          });
           expect(error.message).toContain(stderr);
-          expect(commands).toEqual(["sh"]);
+          expect(error.message).toContain("The emulator did not start");
+          expect(commands).toEqual(["sh", "sh", "sh", "sh"]);
           expect(requests).toEqual([]);
         }
       }),
+  );
+
+  // state:svc.capacity=room,memory-full
+  it.effect("waits out a full host before booting once admission passes", () =>
+    Effect.gen(function* () {
+      const commands: string[] = [];
+      let shCalls = 0;
+      const run: DeviceHost.DeviceHostReady["run"] = (command) =>
+        Effect.sync(() => {
+          commands.push(command);
+          if (command !== "sh") return { code: 0, stdout: "", stderr: "" };
+          shCalls += 1;
+          return shCalls < 3
+            ? { code: 75, stdout: "", stderr: "only 9944 MiB available, scope needs 17871 MiB" }
+            : { code: 0, stdout: "", stderr: "" };
+        });
+      const requests: string[] = [];
+      const operations = makeDeviceHubOperations({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        origin: "http://device.test",
+        http: HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push(new URL(request.url).pathname);
+            return HttpClientResponse.fromWeb(request, Response.json({ ok: true, id: avd.id }));
+          }),
+        ),
+        run,
+        platformAvailable: () => Effect.succeed(true),
+        emulatorUnits: makeEmulatorUnits({ run, nodePath: "node", ownersDir: "/owners" }),
+      });
+      const booting = yield* Effect.forkChild(operations.boot(avd));
+      yield* TestClock.adjust(Duration.seconds(45));
+      expect(yield* Fiber.join(booting)).toBe(avd.id);
+      expect(commands).toEqual(["sh", "sh", "sh", "node"]);
+      expect(requests).toEqual(["/api/devices/boot"]);
+    }),
   );
 
   it.effect("waits for sys.boot_completed=1 beyond the hub boot window and warms serve-emu", () =>

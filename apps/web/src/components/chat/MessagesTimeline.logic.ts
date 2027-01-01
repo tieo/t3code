@@ -1937,10 +1937,16 @@ function timelineRowEntries(
       ? deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null)
       : null;
     const answeringFrom = answering ? lastResponseBoundaryIndex(entries) + 1 : entries.length;
+    const userAnsweredRunIds = new Set<string>();
+    for (const entry of entries) {
+      if (entry.kind !== "work" || entry.entry.questionAnswer === undefined) continue;
+      if (entry.entry.runId) userAnsweredRunIds.add(entry.entry.runId);
+    }
     const visibleIds = finalAnswerMessageIds(entries, {
       answeringFrom,
       answeringRunId,
       revealedMessageId: input.revealedMessageId,
+      userAnsweredRunIds,
       retainedReplyIds: retainedAssistantReplyEntryIds(entries),
       foldRetainedIds: deriveFoldReplies(entries).retained,
       isReasoning: (entry) => entry.kind === "work" && entry.entry.itemType === "reasoning",

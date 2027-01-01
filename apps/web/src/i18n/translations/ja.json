@@ -8654,7 +8654,6 @@
   "a21254b9f28477f8": [["repository"], " の ", ["label"], " アカウント"],
   "a21b972592cbd8b3": "タイポグラフィ テキスト グレースケール アンチエイリアス macOS 細い antialiasing",
   "a21dc78925a16ea3": "デスクトップアプリは準備済みの更新をインストールせずに再開しました。",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " はまだこのデバイスを承認していません。"],
   "a2311e0445c5d648": "使用量の上限がリセットされるまでスレッドをスヌーズします。リセット後にエージェントを続行するには、自動再開を有効にしてください。",
   "a2351e890e06560d": "このファイルはバイナリのため、テキストとして表示できません。",
@@ -12529,6 +12528,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "このビューの名前を入力してください。",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea2aa53884b638f2": "リンク デフォルトのブラウザー アプリ内ブラウザー 外部 開く links",
   "ea2c2eef08b6ce84": "イベントはまだありません。",
   "ea32f6cc2405afb2": "ディスク上のフォルダーを参照",

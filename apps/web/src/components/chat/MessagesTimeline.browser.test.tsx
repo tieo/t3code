@@ -1346,6 +1346,33 @@ describe("MessagesTimeline messages", () => {
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
   });
 
+  it("hides another agent's prompt and final reply in Final answers only, keeping the genuine result", async () => {
+    setup();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "zen" });
+    using _zenSettings: Disposable = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    };
+    const genuineRun = RunId.make("genuine-run");
+    const machineRun = RunId.make("machine-run");
+    await using screen = await renderTimeline([
+      message("Please fix the thing", {}, "genuine-prompt"),
+      message("Genuine final result", { role: "assistant", runId: genuineRun }, "genuine-final"),
+      message(
+        "Other agent prompt marker",
+        { createdBy: "agent", runId: machineRun },
+        "machine-prompt",
+      ),
+      message(
+        "Other agent final marker",
+        { role: "assistant", runId: machineRun },
+        "machine-final",
+      ),
+    ]);
+    expect(screen.text()).toContain("Genuine final result");
+    expect(screen.text()).not.toContain("Other agent prompt marker");
+    expect(screen.text()).not.toContain("Other agent final marker");
+  });
+
   it("renders sanitized raw HTML in assistant messages", async () => {
     await using screen = await renderTimeline([
       message(
