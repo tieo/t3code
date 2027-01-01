@@ -3812,8 +3812,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems)))
         return;
       // Background work the failed turn left running already wakes this thread (and Stop
-      // can end it); a continuation would race that work.
-      if (pendingBackgroundTurnItems({ turnItems }).length > 0) return;
+      // can end it); a continuation would race that work. The records above only loaded
+      // failed errors, so pending work needs its own read.
+      const pendingItems = (
+        yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+          turnItemStatuses: ["pending", "running", "waiting"],
+        })
+      ).turnItems;
+      if (pendingBackgroundTurnItems({ turnItems: pendingItems }).length > 0) return;
       if (yield* projectionStore.hasRunInterruptRequest(threadId, failedRun.id)) return;
       if (Option.isSome(yield* effectOutbox.get(`effect:queue.failure-continue:${failedRun.id}`)))
         return;
@@ -6405,8 +6412,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems)))
       return;
     // Background work the failed turn left running already wakes this thread (and Stop
-    // can end it); a continuation would race that work.
-    if (pendingBackgroundTurnItems({ turnItems }).length > 0) return;
+    // can end it); a continuation would race that work. The records above only loaded
+    // failed errors, so pending work needs its own read.
+    const pendingItems = (
+      yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+        turnItemStatuses: ["pending", "running", "waiting"],
+      })
+    ).turnItems;
+    if (pendingBackgroundTurnItems({ turnItems: pendingItems }).length > 0) return;
     if (yield* projectionStore.hasRunInterruptRequest(threadId, failedRunId)) return;
     if (runtimeRequests.some((request) => request.status === "pending")) return;
     yield* dispatchWithReceipt({

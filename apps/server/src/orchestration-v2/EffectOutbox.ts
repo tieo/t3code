@@ -596,7 +596,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 -- A queue retry rechecks the hold when it runs, and a job results start
                 -- rechecks the queue. A pending timer must not delay a provider wake or an
                 -- explicit start that can supersede it.
-                AND active.effect_type NOT IN ('queue.failure-retry', 'queue.job-results-start')
+                AND active.effect_type NOT IN ('queue.failure-retry', 'queue.job-results-start', 'queue.failure-continue')
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`
