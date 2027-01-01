@@ -392,12 +392,12 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
     case "ThreadManagementProjectionLoadError":
       return ToolFailures.orchestrationFailure(
         error.afterDispatch ? "post_dispatch" : "target",
-        error.message,
+        errorMessage(error),
       );
     case "ThreadManagementDurableRunProjectionError":
-      return ToolFailures.orchestrationFailure("post_dispatch", error.message);
+      return ToolFailures.orchestrationFailure("post_dispatch", errorMessage(error));
     case "ThreadManagementProjectThreadsListError":
-      return failure("orchestration_error", error.message);
+      return failure("orchestration_error", errorMessage(error));
     case "ThreadManagementProviderInstanceDisabledError":
     case "ThreadManagementSettlementRefusedError":
       return failure("invalid_request", error.message);
@@ -414,7 +414,15 @@ function agentStopReason(reason: string | undefined): string {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const message = error instanceof Error ? error.message : String(error);
+  if (typeof error !== "object" || error === null || !("cause" in error)) return message;
+  const cause = (error as { readonly cause?: unknown }).cause;
+  if (cause === undefined) return message;
+  const detail =
+    (cause instanceof Error ? cause.message : String(cause)).split("\n")[0]?.trim() ?? "";
+  return detail === "" || message.includes(detail)
+    ? message
+    : `${message} Cause: ${detail.slice(0, 200)}`;
 }
 
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
