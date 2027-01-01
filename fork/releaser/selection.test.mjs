@@ -1178,40 +1178,43 @@ test("a launcher unit named fork-release-<rev> collides and must not self-follow
 });
 
 test("a checkout predating the serializer refuses to launch, with evidence", () => {
-  const { REQUIRED_RELEASER_REV, REQUIRED_RELEASER_REVS, staleCheckoutReason } = selection;
-  NodeAssert.match(REQUIRED_RELEASER_REV, /^[a-f0-9]{40}$/);
-  // Both lineages satisfy the serializer requirement: the original rev and
-  // its post-rebase squashed equivalent on rebased main.
-  NodeAssert.ok(REQUIRED_RELEASER_REVS.includes(REQUIRED_RELEASER_REV));
-  NodeAssert.ok(REQUIRED_RELEASER_REVS.includes("bc9af81f374c9359564674b0faaf82aab4a833ec"));
-  const stale = "e379e2d98a0ad21ee65bc0a64bbd643d46af2775";
-  // Current checkout (contains the required rev): may launch.
+  const { RELEASER_SERIALIZER_VERSION, serializerCapabilityReason } = selection;
+  const head = "f".repeat(40);
+  // Capability, not commit ancestry: rebased main carries the serializer
+  // under rewritten ids, so any HEAD with the capability may launch.
   NodeAssert.equal(
-    staleCheckoutReason({ headRev: REQUIRED_RELEASER_REV, containsRequired: true }),
+    serializerCapabilityReason({
+      headRev: head,
+      serializerVersion: RELEASER_SERIALIZER_VERSION,
+      hasSupersede: true,
+    }),
     undefined,
   );
-  NodeAssert.equal(
-    staleCheckoutReason({ headRev: "f".repeat(40), containsRequired: true }),
-    undefined,
-  );
-  // The 17:58:02 stale launch (t3/thread-sync-truthful @ e379e2d): refused,
-  // naming both revs.
-  const reason = staleCheckoutReason({ headRev: stale, containsRequired: false });
-  NodeAssert.equal(
-    reason,
-    `checkout at e379e2d predates the releaser serializer (${REQUIRED_RELEASER_REV.slice(0, 7)})`,
-  );
-  // Unverifiable ancestry refuses too, as does an unresolvable HEAD.
+  // A predating checkout (no capability version in its selection.cjs, the
+  // 17:58:02 stale launch shape) refuses, as does version without the
+  // supersede capability or an unresolvable HEAD.
   NodeAssert.match(
-    staleCheckoutReason({ headRev: stale, containsRequired: undefined }),
-    /predates the releaser serializer/,
+    serializerCapabilityReason({ headRev: head, serializerVersion: undefined, hasSupersede: true }),
+    /predates the releaser serializer \(capability absent\)/,
   );
   NodeAssert.match(
-    staleCheckoutReason({ headRev: undefined, containsRequired: true }),
-    /cannot resolve/,
+    serializerCapabilityReason({ headRev: head, serializerVersion: 0, hasSupersede: true }),
+    /capability absent/,
   );
   NodeAssert.match(
-    staleCheckoutReason({ headRev: "main", containsRequired: true }),
+    serializerCapabilityReason({
+      headRev: head,
+      serializerVersion: RELEASER_SERIALIZER_VERSION,
+      hasSupersede: false,
+    }),
+    /supersede capability missing/,
+  );
+  NodeAssert.match(
+    serializerCapabilityReason({
+      headRev: undefined,
+      serializerVersion: RELEASER_SERIALIZER_VERSION,
+      hasSupersede: true,
+    }),
     /cannot resolve/,
   );
 });

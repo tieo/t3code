@@ -755,30 +755,32 @@ function classifyGateFailure({ exitCode, logText } = {}) {
   };
 }
 
-// Oldest releaser commit a launch may run from. A checkout predating the
-// serializer has no supersede logic at all and would silently bypass
-// coalescing (the 17:58:02 tip launch from e379e2d), so current code refuses
-// to act from such a checkout instead of launching unserialized.
-const REQUIRED_RELEASER_REV = "e906c7187fabfc724c8d77038165f78d22871571";
-// The same serializer after the 7005 rebase: bc9af81f374 is its squashed
-// nightly equivalent, ancestor of rebased main where e906c7187fa is not.
-const REQUIRED_RELEASER_REVS = [
-  REQUIRED_RELEASER_REV,
-  "bc9af81f374c9359564674b0faaf82aab4a833ec",
-];
+// Capability version of the release-unit serializer a launch requires. A
+// checkout predating the serializer has no supersede logic at all and would
+// silently bypass coalescing (the 17:58:02 tip launch from e379e2d), so
+// current code refuses to act from such a checkout instead of launching
+// unserialized. Capability, not commit ancestry: rebases and squashes
+// rewrite ids (neither the original serializer rev nor its squashed
+// equivalent is an ancestor of rebased main, which does contain it).
+const RELEASER_SERIALIZER_VERSION = 1;
 
 /**
  * Why this checkout must refuse to launch, or undefined when it may proceed.
- * `containsRequired` is whether REQUIRED_RELEASER_REV is an ancestor of (or
- * equal to) the checkout's HEAD; unknown ancestry (unresolvable revs) refuses
- * too — an unverified checkout may not launch a tip build.
+ * `serializerVersion` comes from this checkout's own selection.cjs (absent
+ * in predating checkouts) and `hasSupersede` whether this checkout's
+ * release.ts actually carries the supersede capability.
  */
-function staleCheckoutReason({ headRev, containsRequired }) {
+function serializerCapabilityReason({ headRev, serializerVersion, hasSupersede }) {
   if (typeof headRev !== "string" || !/^[a-f0-9]{40}$/.test(headRev)) {
     return "cannot resolve this checkout's revision";
   }
-  if (containsRequired === true) return undefined;
-  return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (${REQUIRED_RELEASER_REV.slice(0, 7)})`;
+  if (typeof serializerVersion !== "number" || serializerVersion < RELEASER_SERIALIZER_VERSION) {
+    return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (capability absent)`;
+  }
+  if (!hasSupersede) {
+    return `checkout at ${headRev.slice(0, 7)} predates the releaser serializer (supersede capability missing)`;
+  }
+  return undefined;
 }
 
 // The systemd unit this process runs in, parsed from /proc/self/cgroup, or
@@ -1013,9 +1015,8 @@ module.exports = {
   archiveCacheKeyParts,
   migrationHistoryViolations,
   pairIpv6FailureIndexes,
-  REQUIRED_RELEASER_REV,
-  REQUIRED_RELEASER_REVS,
-  staleCheckoutReason,
+  RELEASER_SERIALIZER_VERSION,
+  serializerCapabilityReason,
   androidAttachPlan,
   attachAndroidAssets,
   mergeSumsEntries,

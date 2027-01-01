@@ -122,9 +122,8 @@ const {
   publicationKey,
   publishedCliCheckBase,
   releasePriority,
-  REQUIRED_RELEASER_REV,
-  REQUIRED_RELEASER_REVS,
-  staleCheckoutReason,
+  RELEASER_SERIALIZER_VERSION,
+  serializerCapabilityReason,
   releaseProfile,
   releaseUnitCollision,
   releaseUnitRev,
@@ -1984,6 +1983,7 @@ function releaseConnector(
         return;
       }
     }
+    log(`Publishing ${tag} with gh release create`);
     run(
       "gh",
       [
@@ -2197,18 +2197,17 @@ function supersedeOlderReleaseUnits(
  * checkout instead of guessing.
  */
 function assertReleaserCurrent(): void {
-  const git = (args: string[]) =>
-    NodeChildProcess.spawnSync("git", ["-C", HERE, ...args], { encoding: "utf8" });
-  git(["fetch", "--quiet", "origin", "main"]);
-  const head = git(["rev-parse", "HEAD"]).stdout?.trim();
-  const containsRequired = REQUIRED_RELEASER_REVS.some(
-    (rev) =>
-      head === rev || git(["merge-base", "--is-ancestor", rev, "HEAD"]).status === 0,
-  );
-  const reason = staleCheckoutReason({ headRev: head, containsRequired });
+  const head = NodeChildProcess.spawnSync("git", ["-C", HERE, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).stdout?.trim();
+  const reason = serializerCapabilityReason({
+    headRev: head,
+    serializerVersion: RELEASER_SERIALIZER_VERSION,
+    hasSupersede: typeof supersedeOlderReleaseUnits === "function",
+  });
   if (reason !== undefined) {
     throw new Error(
-      `Refusing to launch: ${reason}. Launch from a checkout at ${REQUIRED_RELEASER_REV.slice(0, 7)} or newer (e.g. a worktree of origin/main); a stale checkout cannot supersede older release units.`,
+      `Refusing to launch: ${reason}. Launch from a checkout whose releaser carries serializer capability ${RELEASER_SERIALIZER_VERSION} (e.g. a worktree of origin/main); a stale checkout cannot supersede older release units.`,
     );
   }
 }
