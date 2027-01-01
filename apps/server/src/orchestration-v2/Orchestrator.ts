@@ -4462,14 +4462,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       options?.latestRunEnded === true && failedRun?.status === "failed"
         ? failedRun.id
         : options?.failedRunId;
-    const latestFailure = latestRootProviderFailure(failedRun, projection.turnItems);
+    const projectedFailure = latestRootProviderFailure(failedRun, projection.turnItems);
     const oversized =
-      isOversizedProviderRequest(latestFailure) || isSafetyRefusalProviderFailure(latestFailure);
-    const refusedSeat = isStoredSeatFailure(latestFailure);
+      isOversizedProviderRequest(projectedFailure) || isSafetyRefusalProviderFailure(projectedFailure);
+    const refusedSeat = isStoredSeatFailure(projectedFailure);
     const sameRefusedModel =
       refusedSeat && failedRun?.modelSelection.model === modelSelection.model;
+    // A plain queue start after a send committed carries no ended-run context, but a run
+    // dispatched before the latest failure landed still waits behind that failure. Sends
+    // after it decide for themselves at dispatch, and a user's own resume never re-holds.
+    const dispatchedBeforeFailure =
+      options?.userStarted !== true &&
+      options?.endedRunId === undefined &&
+      options?.failedRunId === undefined &&
+      options?.latestRunEnded !== true &&
+      failedRun !== null &&
+      (failedRun.status === "failed" || failedRun.status === "interrupted") &&
+      failedRun.startedAt === null &&
+      DateTime.toEpochMillis(queuedRun.requestedAt) <=
+        DateTime.toEpochMillis(failedRun.completedAt ?? failedRun.updatedAt);
+    // The command projection can omit the failed run's error item, and the helper refuses
+    // interrupted runs; a run dispatched before that failure still needs its class to hold.
+    const latestFailure =
+      projectedFailure ??
+      (dispatchedBeforeFailure && failedRun !== null
+        ? (
+            yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+              turnItemRunIds: [failedRun.id],
+              turnItemTypes: ["error"],
+              turnItemStatuses: ["failed"],
+            })
+          ).turnItems.flatMap((item) =>
+            item.type === "error" && item.runId === failedRun.id && item.nodeId === failedRun.rootNodeId
+              ? [item.failure]
+              : [],
+          )[0]
+        : undefined);
     const failure =
-      (failedRun?.id === failedRunId && (!refusedSeat || sameRefusedModel)) ||
+      ((failedRun?.id === failedRunId || dispatchedBeforeFailure) &&
+        (!refusedSeat || sameRefusedModel)) ||
       ((sameRefusedModel ||
         (oversized && queuedRun.providerThreadId === failedRun?.providerThreadId)) &&
         options?.userStarted !== true &&
@@ -4504,7 +4535,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(oversized && queuedRun.freshContext === true) &&
       failedRun?.providerInstanceId === queuedRun.providerInstanceId &&
       usageLimitSharesQuota;
-    if (worktreeMissing || instanceDisabled || providerFailed) {
+    if (worktreeMissing || instanceDisabled || providerFailed || dispatchedBeforeFailure) {
       if (external !== undefined) return;
       // Holding the next fresh occurrence blocks every later tick of the same task.
       const failedTaskId =
