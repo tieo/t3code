@@ -4139,7 +4139,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   ) {
     const external = options?.externalRecovery;
-    if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+    if (!(yield* projectionStore.canStartQueuedRun(threadId))) {
+      // With nothing queued the queue cannot start, but a just-failed run may still owe the
+      // thread a continuation; the scheduler re-checks every condition itself.
+      if (
+        options?.latestRunEnded === true ||
+        options?.failedRunId !== undefined ||
+        options?.endedRunId !== undefined
+      ) {
+        yield* scheduleFailureContinuation(threadId);
+      }
+      return;
+    }
     const startingQueue = { queuedRunId: options?.queuedRunId };
     const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
       omitOlderCompletedRuns: true,
