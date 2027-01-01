@@ -4041,7 +4041,7 @@ const layerWsRpc = (
                                   : { context: input.initialMessage.context }),
                               },
                             }),
-                        createdBy: "user",
+                        createdBy: input.creationSource === "server" ? "system" : "user",
                         creationSource: input.creationSource ?? "web",
                       });
                     }).pipe(Effect.provide(intakeContext)),
