@@ -8,3 +8,6 @@ cards:
   input_body:
     expectation: When a card requests input with an explicit summary, use that summary as the card body. Result cards continue to show their full answer.
     verification: Replay the Work orchestrator auditor quiet-hours request alongside its routine connection update. Confirm the input card shows the requested decision and a result card still shows its complete body.
+  mobile_pinned_choices:
+    expectation: While a decision is open full-screen on Android, the context and mock scroll above an independently scrollable choices region anchored next to the submission controls. Each choice and the custom answer remain reachable when the keyboard opens or the options exceed their available space.
+    verification: Replay the recorded H4 decision on Mobile and Nitro. Scroll the prompt while checking the choices remain visible, then scroll each long option inside the choice region. Open and close the preview and keyboard, switch questions, and verify draft and submission behavior.
