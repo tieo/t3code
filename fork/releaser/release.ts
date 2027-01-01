@@ -2416,8 +2416,8 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     startedUnit = true;
   }
   // Abandoning the launcher (job stop, Ctrl-C) stops its detached unit too, else that unit's
-  // late lane admissions supersede the successor's queued lanes. Only the starter stops it;
-  // once publishing has begun the unit finishes on its own.
+  // late lane admissions supersede the successor's queued lanes. A follower that merely joined
+  // must not kill someone else's publication, and a unit that began publishing finishes.
   if (startedUnit) {
     const withdrawPendingLanes = (): void => {
       const rev7 = sha.slice(0, 7);
