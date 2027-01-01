@@ -718,8 +718,12 @@ test("a launcher unit named fork-release-<rev> collides and must not self-follow
 });
 
 test("a checkout predating the serializer refuses to launch, with evidence", () => {
-  const { REQUIRED_RELEASER_REV, staleCheckoutReason } = selection;
+  const { REQUIRED_RELEASER_REV, REQUIRED_RELEASER_REVS, staleCheckoutReason } = selection;
   NodeAssert.match(REQUIRED_RELEASER_REV, /^[a-f0-9]{40}$/);
+  // Both lineages satisfy the serializer requirement: the original rev and
+  // its post-rebase squashed equivalent on rebased main.
+  NodeAssert.ok(REQUIRED_RELEASER_REVS.includes(REQUIRED_RELEASER_REV));
+  NodeAssert.ok(REQUIRED_RELEASER_REVS.includes("bc9af81f374c9359564674b0faaf82aab4a833ec"));
   const stale = "e379e2d98a0ad21ee65bc0a64bbd643d46af2775";
   // Current checkout (contains the required rev): may launch.
   NodeAssert.equal(
@@ -959,6 +963,11 @@ test("lane actual host parses the last remote-run placement", () => {
     "worker-b",
   );
   NodeAssert.equal(selection.laneActualHost("no placement\n", "worker-c"), "worker-c");
+});
+
+test("detached release unit inherits the peer and priority env", () => {
+  NodeAssert.ok(selection.DETACHED_ENV_NAMES.includes("T3_RELEASE_PEER_HOSTS"));
+  NodeAssert.ok(selection.DETACHED_ENV_NAMES.includes("REMOTE_RUN_PRIORITY"));
 });
 
 test("archive cache key binds tree lockfile and version", () => {

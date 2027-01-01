@@ -79,6 +79,7 @@ const {
   publishedCliCheckBase,
   releasePriority,
   REQUIRED_RELEASER_REV,
+  REQUIRED_RELEASER_REVS,
   staleCheckoutReason,
   releaseProfile,
   releaseUnitCollision,
@@ -100,6 +101,7 @@ const {
   laneSubmission,
   laneActualHost,
   archiveCacheKeyParts,
+  DETACHED_ENV_NAMES,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
 interface BuildResult {
@@ -1928,9 +1930,10 @@ function assertReleaserCurrent(): void {
     NodeChildProcess.spawnSync("git", ["-C", HERE, ...args], { encoding: "utf8" });
   git(["fetch", "--quiet", "origin", "main"]);
   const head = git(["rev-parse", "HEAD"]).stdout?.trim();
-  const containsRequired =
-    head === REQUIRED_RELEASER_REV ||
-    git(["merge-base", "--is-ancestor", REQUIRED_RELEASER_REV, "HEAD"]).status === 0;
+  const containsRequired = REQUIRED_RELEASER_REVS.some(
+    (rev) =>
+      head === rev || git(["merge-base", "--is-ancestor", rev, "HEAD"]).status === 0,
+  );
   const reason = staleCheckoutReason({ headRev: head, containsRequired });
   if (reason !== undefined) {
     throw new Error(
@@ -2072,14 +2075,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     const passed = [...values].flatMap(([name, value]) =>
       name === "rev" ? [] : value === true ? [`--${name}`] : [`--${name}`, value],
     );
-    const inherited = [
-      "PATH",
-      "HOME",
-      "T3CODE_THREAD_ID",
-      "PASEO_AGENT_ID",
-      "FORK_RELEASE_HOST",
-      "FORK_RELEASE_ARCHIVE_HOST",
-    ]
+    const inherited = DETACHED_ENV_NAMES
       .filter((name) => process.env[name])
       .map((name) => `--setenv=${name}=${process.env[name]}`);
     run("systemd-run", [
@@ -2101,6 +2097,16 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       ...passed,
     ]);
     log(`Started ${unit}; rerunning this command follows it again`);
+  }
+  // Abandoning the launcher (job stop, Ctrl-C) stops the detached unit
+  // too; otherwise it keeps building a revision nobody follows and its
+  // late lane admissions supersede the successor's queued lanes.
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.on(signal, () => {
+      log(`Launcher ${signal}: stopping ${unit}`);
+      NodeChildProcess.spawnSync("systemctl", ["--user", "stop", unit], { timeout: 30_000 });
+      process.exit(signal === "SIGINT" ? 130 : 143);
+    });
   }
   let offset = 0;
   const follow = () => {
