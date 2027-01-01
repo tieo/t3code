@@ -371,13 +371,17 @@ export function PendingUserInputCard(props: {
   const theme = useTheme();
   const m = useMessages();
   const { request } = props;
-  const visible = request.questions.slice(props.questionIndex, props.questionIndex + 1);
+  const question = request.questions[props.questionIndex];
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
   const missing = nextMissingQuestion(request.questions, drafts, props.questionIndex);
+  if (!question) return null;
+  const draft = drafts[question.id];
+  const recommendation = decisionRecommendation(question);
+  const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
   return (
     <View layout={{ flex: 1, gap: 8 }}>
       {canRespond ? null : (
@@ -388,182 +392,182 @@ export function PendingUserInputCard(props: {
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         isNestedScrollingEnabled
-        layout={{ flex: 1 }}
+        layout={{ flex: 1, minHeight: 0 }}
       >
-        <ScrollViewContent layout={{ gap: 10 }}>
-          {visible.map((question) => {
-            const draft = drafts[question.id];
-            const recommendation = decisionRecommendation(question);
-            const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
-            return (
-              <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
-                <MessageMarkdown threadRef={props.threadRef} text={question.question} />
-                {!question.decision &&
-                question.header.trim() &&
-                question.header.trim() !== question.question.trim() ? (
-                  <Text fontSize={14} fontWeight="medium" color={theme.secondary}>
-                    {question.header}
-                  </Text>
-                ) : null}
-                {question.decision ? (
-                  <MessageMarkdown threadRef={props.threadRef} text={question.decision.context} />
-                ) : null}
-                {question.decision?.htmlRender ? (
-                  <TimelineHtmlRender
-                    decision
-                    key={question.decision.htmlRender.attachmentId}
-                    canQuote={false}
-                    citeItemId={undefined}
-                    environmentId={props.threadRef.environmentId}
-                    threadId={props.threadRef.threadId}
-                    render={question.decision.htmlRender}
-                  />
-                ) : null}
-                {hint ? (
-                  <Text fontSize={14} color={theme.secondary}>
-                    {hint}
-                  </Text>
-                ) : null}
-                <GroupedSection>
-                  {question.options.map((option, index) => {
-                    const value = option.value ?? option.label.trim();
-                    const selected = isPendingUserInputOptionSelected(question, draft, value);
-                    const description =
-                      option.description !== option.label ? option.description : undefined;
-                    const title = [option.label, description].filter(Boolean).join(", ");
-                    const isRecommendation =
-                      recommendation !== undefined && index + 1 === recommendation.choice;
-                    const accessibleTitle = isRecommendation
-                      ? `${title}, ${m(msg`Recommended ${{ percent: recommendation.confidence }} %`)}`
-                      : title;
-                    const selection = selected
-                      ? m(msg`${{ title: accessibleTitle }} (selected)`)
-                      : m(msg`${{ title: accessibleTitle }} (not selected)`);
-                    return (
-                      <View key={value}>
-                        <View
-                          layout={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            minHeight: 56,
-                            gap: 12,
-                            paddingLeft: 16,
-                            paddingRight: 16,
-                            paddingTop: 12,
-                            paddingBottom: 12,
-                          }}
-                          style={{ opacity: disabled ? 0.45 : 1 }}
-                        >
-                          <View layout={{ flex: 1, gap: 2 }}>
-                            <View
-                              layout={{
-                                flexDirection: "row",
-                                flexWrap: "wrap",
-                                alignItems: "center",
-                                gap: 8,
-                              }}
-                            >
-                              <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
-                                {question.decision ? `${index + 1}. ${option.label}` : option.label}
-                              </Text>
-                              {isRecommendation ? (
-                                <View
-                                  layout={{
-                                    paddingLeft: 6,
-                                    paddingRight: 6,
-                                    paddingTop: 2,
-                                    paddingBottom: 2,
-                                  }}
-                                  style={{ background: theme.subtle, cornerRadius: 6 }}
-                                >
-                                  <Text fontSize={12} fontWeight="bold" color={theme.primaryText}>
-                                    {`${recommendation.confidence} %`}
-                                  </Text>
-                                </View>
-                              ) : null}
-                            </View>
-                            {description ? (
-                              <Text
-                                fontSize={14}
-                                lineHeight={20}
-                                color={theme.secondary}
-                                numberOfLines={0}
-                              >
-                                {description}
-                              </Text>
-                            ) : null}
-                            {isRecommendation ? (
-                              <Text
-                                fontSize={14}
-                                lineHeight={20}
-                                color={theme.secondary}
-                                numberOfLines={0}
-                              >
-                                {recommendation.reason}
-                              </Text>
-                            ) : null}
-                          </View>
-                          <View layout={{ width: 24, alignItems: "center" }}>
-                            {selected ? (
-                              <Icon name="checkmark" size={18} color={theme.primaryText} />
-                            ) : null}
-                          </View>
-                          {disabled ? null : (
-                            <MenuOverlay
-                              items={[]}
-                              onSelect={NOOP_SELECT}
-                              accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
-                              onPress={() =>
-                                selectUserInputOption(props.threadRef, request, question, value)
-                              }
-                            />
-                          )}
-                        </View>
-                        {option.preview ? (
-                          <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
-                            <MessageMarkdown threadRef={props.threadRef} text={option.preview} />
+        <ScrollViewContent layout={{ gap: 8, paddingTop: 4 }}>
+          <MessageMarkdown threadRef={props.threadRef} text={question.question} />
+          {!question.decision &&
+          question.header.trim() &&
+          question.header.trim() !== question.question.trim() ? (
+            <Text fontSize={14} fontWeight="medium" color={theme.secondary}>
+              {question.header}
+            </Text>
+          ) : null}
+          {question.decision ? (
+            <MessageMarkdown threadRef={props.threadRef} text={question.decision.context} />
+          ) : null}
+          {question.decision?.htmlRender ? (
+            <TimelineHtmlRender
+              decision
+              key={question.decision.htmlRender.attachmentId}
+              canQuote={false}
+              citeItemId={undefined}
+              environmentId={props.threadRef.environmentId}
+              threadId={props.threadRef.threadId}
+              render={question.decision.htmlRender}
+            />
+          ) : null}
+          {hint ? (
+            <Text fontSize={14} color={theme.secondary}>
+              {hint}
+            </Text>
+          ) : null}
+        </ScrollViewContent>
+      </ScrollView>
+      <ScrollView
+        key={question.id}
+        contentInsetAdjustmentBehavior="never"
+        isNestedScrollingEnabled
+        layout={{ flex: undefined, flexShrink: 1, maxHeight: "45%" }}
+      >
+        <ScrollViewContent layout={{ gap: 8 }}>
+          <GroupedSection>
+            {question.options.map((option, index) => {
+              const value = option.value ?? option.label.trim();
+              const selected = isPendingUserInputOptionSelected(question, draft, value);
+              const description =
+                option.description !== option.label ? option.description : undefined;
+              const title = [option.label, description].filter(Boolean).join(", ");
+              const isRecommendation =
+                recommendation !== undefined && index + 1 === recommendation.choice;
+              const accessibleTitle = isRecommendation
+                ? `${title}, ${m(msg`Recommended ${{ percent: recommendation.confidence }} %`)}`
+                : title;
+              const selection = selected
+                ? m(msg`${{ title: accessibleTitle }} (selected)`)
+                : m(msg`${{ title: accessibleTitle }} (not selected)`);
+              return (
+                <View key={value}>
+                  <View
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      minHeight: 56,
+                      gap: 12,
+                      paddingLeft: 16,
+                      paddingRight: 16,
+                      paddingTop: 12,
+                      paddingBottom: 12,
+                    }}
+                    style={{ opacity: disabled ? 0.45 : 1 }}
+                  >
+                    <View layout={{ flex: 1, gap: 2 }}>
+                      <View
+                        layout={{
+                          flexDirection: "row",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <Text fontSize={16} color={theme.foreground} numberOfLines={0}>
+                          {question.decision ? `${index + 1}. ${option.label}` : option.label}
+                        </Text>
+                        {isRecommendation ? (
+                          <View
+                            layout={{
+                              paddingLeft: 6,
+                              paddingRight: 6,
+                              paddingTop: 2,
+                              paddingBottom: 2,
+                            }}
+                            style={{ background: theme.subtle, cornerRadius: 6 }}
+                          >
+                            <Text fontSize={12} fontWeight="bold" color={theme.primaryText}>
+                              {`${recommendation.confidence} %`}
+                            </Text>
                           </View>
                         ) : null}
                       </View>
-                    );
-                  })}
-                </GroupedSection>
-                {question.allowCustomAnswer !== false ? (
-                  <TextInput
-                    multiline
-                    defaultValue={draft?.customAnswer ?? ""}
-                    placeholder={
-                      question.decision
-                        ? draft?.selectedOptionValues?.length
-                          ? m(msg("Add a note"))
-                          : m(msg("Your own answer"))
-                        : question.options.length === 0
-                          ? m(msg("Type your answer"))
-                          : m(msg("Or type a custom answer"))
-                    }
-                    onTextChanged={(change) =>
-                      setUserInputCustomAnswer(props.threadRef, request, question, change.text)
-                    }
-                    layout={{
-                      minHeight: 48,
-                      maxHeight: 140,
-                      height: undefined,
-                      paddingLeft: 14,
-                      paddingRight: 14,
-                      paddingTop: 12,
-                      paddingBottom: 12,
-                      borderWidth: 1,
-                    }}
-                    style={{
-                      background: theme.inputBackground,
-                      cornerRadius: 16,
-                      borderColor: theme.inputBorder,
-                    }}
-                  />
-                ) : null}
-              </View>
-            );
-          })}
+                      {description ? (
+                        <Text
+                          fontSize={14}
+                          lineHeight={20}
+                          color={theme.secondary}
+                          numberOfLines={0}
+                        >
+                          {description}
+                        </Text>
+                      ) : null}
+                      {isRecommendation ? (
+                        <Text
+                          fontSize={14}
+                          lineHeight={20}
+                          color={theme.secondary}
+                          numberOfLines={0}
+                        >
+                          {recommendation.reason}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <View layout={{ width: 24, alignItems: "center" }}>
+                      {selected ? (
+                        <Icon name="checkmark" size={18} color={theme.primaryText} />
+                      ) : null}
+                    </View>
+                    {disabled ? null : (
+                      <MenuOverlay
+                        items={[]}
+                        onSelect={NOOP_SELECT}
+                        accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
+                        onPress={() =>
+                          selectUserInputOption(props.threadRef, request, question, value)
+                        }
+                      />
+                    )}
+                  </View>
+                  {option.preview ? (
+                    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
+                      <MessageMarkdown threadRef={props.threadRef} text={option.preview} />
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </GroupedSection>
+          {question.allowCustomAnswer !== false ? (
+            <TextInput
+              multiline
+              defaultValue={draft?.customAnswer ?? ""}
+              placeholder={
+                question.decision
+                  ? draft?.selectedOptionValues?.length
+                    ? m(msg("Add a note"))
+                    : m(msg("Your own answer"))
+                  : question.options.length === 0
+                    ? m(msg("Type your answer"))
+                    : m(msg("Or type a custom answer"))
+              }
+              onTextChanged={(change) =>
+                setUserInputCustomAnswer(props.threadRef, request, question, change.text)
+              }
+              layout={{
+                minHeight: 48,
+                maxHeight: 140,
+                height: undefined,
+                paddingLeft: 14,
+                paddingRight: 14,
+                paddingTop: 12,
+                paddingBottom: 12,
+                borderWidth: 1,
+              }}
+              style={{
+                background: theme.inputBackground,
+                cornerRadius: 16,
+                borderColor: theme.inputBorder,
+              }}
+            />
+          ) : null}
         </ScrollViewContent>
       </ScrollView>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
