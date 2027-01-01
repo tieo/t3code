@@ -18,6 +18,7 @@ export interface AttentionCard extends ScopedThreadRef {
   readonly snoozed: boolean;
   readonly kind: "question" | "approval" | "input" | "result" | "plan" | "guest";
   readonly requestId: RuntimeRequestId | null;
+  readonly reviewSource?: { readonly id: string; readonly questionId: string | undefined };
   readonly questionIndex: number;
   readonly guest?: { message: ThreadGuestMessage; name: string | null };
   readonly requests: PendingThreadRequests | null;
@@ -120,6 +121,13 @@ export function attentionDeck(
       ]);
       if (seen.has(key)) return;
       seen.add(key);
+      const reviewSourceId =
+        guest?.message.id ??
+        requestId ??
+        (kind === "input" || kind === "result"
+          ? (source.attention?.sourceRunId ?? source.attention?.runId)
+          : undefined) ??
+        latestRun?.runId;
       items.push({
         key,
         kind,
@@ -132,6 +140,7 @@ export function attentionDeck(
         requestId,
         questionIndex,
         requests,
+        ...(reviewSourceId ? { reviewSource: { id: reviewSourceId, questionId } } : {}),
         ...(guest ? { guest } : {}),
       });
     };
@@ -214,6 +223,7 @@ export function createCardsAtoms(
   const globalDeck = createAttentionDeckAtom(sources);
   return {
     cardsCountAtom: createAttentionCountAtom(globalDeck),
+    cardReviewDeckAtom: globalDeck,
     cardsDeckAtom: (scope?: ScopedThreadRef) => {
       const source = scope ? createAttentionDeckAtom({ ...sources, scope }) : globalDeck;
       // Only an open deck needs to load answers missing from the sidebar summary.

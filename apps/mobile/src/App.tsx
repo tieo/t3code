@@ -1,3 +1,4 @@
+import { installCardsReview } from "./state/attention-deck";
 import { installPersonalSettingsSync } from "./state/personalSettingsSync";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -297,6 +298,7 @@ const appServiceDisposers = [
   installAppearanceRuntime(),
   installAgentThreadRowLayout(),
   installPersonalSettingsSync(),
+  installCardsReview(),
   installSubscriptionUsageRefresh(),
   installErrorReporting(),
   installThreadOutboxDelivery(),

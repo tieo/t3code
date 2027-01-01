@@ -1,3 +1,4 @@
+import { installCardsReview } from "./state/attention-deck.ts";
 import { installPersonalSettingsSync } from "./state/personalSettingsSync.ts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
@@ -174,6 +175,7 @@ export function App() {
   // Restore unsent threads once navigation mounts.
   useEffect(() => {
     const stopSettingsSync = installPersonalSettingsSync();
+    const stopCardsReview = installCardsReview();
     installAppLinks();
     void restoreUnsentNewChats();
     // iOS can suspend the app before a debounced draft save runs.
@@ -198,6 +200,7 @@ export function App() {
       stopDraftFlush();
       stopAgentRowLayout();
       stopSettingsSync();
+      stopCardsReview();
       stopErrorReporting();
       stopModelPicks();
       stopShortcuts();

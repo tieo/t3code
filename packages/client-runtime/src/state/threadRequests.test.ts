@@ -6,6 +6,7 @@ import {
   createAttentionCountAtom,
 } from "./attentionDeck.ts";
 import { installClientErrorReporting } from "../errorReporting.ts";
+import { installCardReviewCapture } from "./cardReviewCapture.ts";
 import { presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
@@ -27,6 +28,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import { togglePendingUserInputOptionSelection } from "./pendingUserInput.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -917,4 +919,99 @@ it("shows each pending guest message even on a settled thread", () => {
       () => null,
     ).loading,
   ).toBe(true);
+});
+
+it("hands each observed card to the review inbox even if the card disappears during delivery", async () => {
+  const review = EnvironmentId.make("review-host");
+  const source = EnvironmentId.make("source-host");
+  const makeCard = (ordinal: number) => {
+    const runId = RunId.make(`run:${ordinal}`);
+    return presentThreadShell(source, {
+      ...v2ThreadShell,
+      status: "completed",
+      latestRunId: runId,
+      latestRunCompletedAt: v2Now,
+      attention: { kind: "result", runId, sourceRunId: runId, summary: `Result ${ordinal}` },
+    });
+  };
+  const registry = AtomRegistry.make();
+  const deckAtom = Atom.make(attentionDeck([makeCard(1)], () => null, DateTime.formatIso(v2Now)));
+  const firstWrite = Promise.withResolvers<boolean>();
+  const secondWrite = Promise.withResolvers<void>();
+  const record = vi
+    .fn<Parameters<typeof installCardReviewCapture>[0]["record"]>()
+    .mockReturnValueOnce(firstWrite.promise)
+    .mockImplementationOnce(async () => {
+      secondWrite.resolve();
+      return true;
+    });
+  const stop = installCardReviewCapture({
+    registry,
+    surface: "mobile",
+    deckAtom,
+    enabledEnvironments: Atom.make([review]),
+    record,
+  });
+  try {
+    expect(record.mock.calls[0]?.[0]).toMatchObject({
+      environmentId: review,
+      input: { environmentId: source, sourceId: "run:1", kind: "result" },
+    });
+    registry.set(
+      deckAtom,
+      attentionDeck([makeCard(2)], () => null, DateTime.formatIso(v2Now)),
+    );
+    registry.set(deckAtom, { items: [], loading: false });
+    firstWrite.resolve(true);
+    await secondWrite.promise;
+    expect(record.mock.calls[1]?.[0]).toMatchObject({
+      environmentId: review,
+      input: { environmentId: source, sourceId: "run:2", kind: "result" },
+    });
+    expect(record).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    registry.dispose();
+  }
+});
+
+it("restores a closed card from the client outbox with an empty deck", async () => {
+  const review = EnvironmentId.make("review-host");
+  const source = EnvironmentId.make("source-host");
+  const observation = {
+    environmentId: review,
+    input: {
+      environmentId: source,
+      cardKey: "card:closed",
+      threadId: ThreadId.make("thread:source"),
+      sourceId: "request:closed",
+      surface: "mobile",
+      kind: "question",
+    },
+  };
+  const registry = AtomRegistry.make();
+  const savedEmpty = Promise.withResolvers<void>();
+  const record = vi
+    .fn<Parameters<typeof installCardReviewCapture>[0]["record"]>()
+    .mockResolvedValue(true);
+  const stop = installCardReviewCapture({
+    registry,
+    surface: "mobile",
+    deckAtom: Atom.make(attentionDeck([], () => null, DateTime.formatIso(v2Now))),
+    enabledEnvironments: Atom.make([review]),
+    record,
+    storage: {
+      load: async () => JSON.stringify([observation]),
+      save: async (contents) => {
+        if (contents === "[]") savedEmpty.resolve();
+      },
+    },
+  });
+  try {
+    await savedEmpty.promise;
+    expect(record.mock.calls).toEqual([[observation]]);
+  } finally {
+    stop();
+    registry.dispose();
+  }
 });

@@ -2380,6 +2380,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:secrets:store-pasted",
       tag: WS_METHODS.secretsStorePasted,
     }),
+    recordCardReview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:card-review:record",
+      tag: WS_METHODS.cardReviewRecord,
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,
