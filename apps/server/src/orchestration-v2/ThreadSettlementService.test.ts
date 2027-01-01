@@ -275,6 +275,8 @@ describe("threadWaitsOnBackgroundWork", () => {
         NOW_MS,
       ),
     ).toBe(true);
+    // An earlier run's record is not a wait under this completed run: its command may be
+    // terminated with only the stale poll record left, and it must not re-snooze the thread.
     expect(
       ThreadSettlementService.threadWaitsOnBackgroundWork(
         shell({
@@ -290,10 +292,10 @@ describe("threadWaitsOnBackgroundWork", () => {
         }),
         NOW_MS,
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("waits on earlier-run commands still pending with no poll evidence", () => {
+  it("does not wait on earlier-run commands under a later completed run", () => {
     expect(
       ThreadSettlementService.threadWaitsOnBackgroundWork(
         shell({
@@ -302,12 +304,13 @@ describe("threadWaitsOnBackgroundWork", () => {
             taskId: `task-${run}`,
             kind: "command" as const,
             description: "earlier command",
+            awaited: true,
             runId: RunId.make(run),
           })),
         }),
         NOW_MS,
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("waits on a subagent still running for the thread", () => {
@@ -461,6 +464,54 @@ describe("threadWaitSnoozeUntil", () => {
         NOW_MS,
       )?.signal,
     ).toBe("pr-watch");
+  });
+
+  it("snoozes a completed thread whose latest run left its command running", () => {
+    expect(
+      ThreadSettlementService.threadWaitSnoozeUntil(
+        shell({
+          status: "completed",
+          latestRunId: RunId.make("run:latest"),
+          latestRunCompletedAt: at(-60_000),
+          pendingBackgroundTasks: [
+            {
+              taskId: "work-latest",
+              kind: "command",
+              awaited: true,
+              runId: RunId.make("run:latest"),
+            },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toEqual({
+      untilMs: NOW_MS - 60_000 + ThreadSettlementService.WAITING_SNOOZE_TOTAL_MS,
+      signal: "background-wake",
+    });
+  });
+
+  it("does not recreate a snooze from a stale command record of an ended run", () => {
+    // Explicit unsnooze, then a later run completes: lastSnoozeWakeAt predates that
+    // completion, so only the run scoping keeps the ended run's waiter from re-snoozing.
+    expect(
+      ThreadSettlementService.threadWaitSnoozeUntil(
+        shell({
+          status: "completed",
+          latestRunId: RunId.make("run:564"),
+          latestRunCompletedAt: at(-60_000),
+          lastSnoozeWakeAt: at(-120_000),
+          pendingBackgroundTasks: [
+            {
+              taskId: "work-558",
+              kind: "command",
+              awaited: true,
+              runId: RunId.make("run:558"),
+            },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBeNull();
   });
 
   it("keeps answers visible without a wake and never hides a decision behind a wait", () => {
@@ -1422,6 +1473,50 @@ describe("delegated limit recovery sweep", () => {
           snoozeReason: "signal:job",
         }),
       ]);
+    }),
+  );
+
+  it.effect("does not re-snooze on a job that ended before the latest run completed", () =>
+    Effect.gen(function* () {
+      const result = yield* runInitialSweep({
+        jobs: [
+          {
+            jobId: "stale-build",
+            label: "Stale build",
+            running: false,
+            wake: "pending",
+            endedAtMs: NOW_MS - 120_000,
+          },
+        ],
+        candidates: [
+          shell({
+            id: ThreadId.make("stale"),
+            status: "completed",
+            latestRunId: runId,
+            latestRunCompletedAt: at(-60_000),
+            lastSnoozeWakeAt: at(-180_000),
+            pendingBackgroundTasks: [
+              {
+                taskId: "work-old",
+                kind: "command",
+                awaited: true,
+                runId: RunId.make("run:earlier"),
+              },
+            ],
+          }),
+          shell({
+            id: ThreadId.make("user-paused"),
+            status: "completed",
+            latestRunId: runId,
+            latestRunCompletedAt: at(-60_000),
+            snoozedAt: at(-30_000),
+            snoozeReason: "user decision",
+            snoozedUntil: at(60 * 60 * 1_000),
+          }),
+        ],
+      });
+      expect(result.dispatched).toEqual([]);
+      expect(result.warnings).toEqual([]);
     }),
   );
 

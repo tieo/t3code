@@ -348,8 +348,14 @@ export function threadWaitsOnBackgroundWork(
   if (thread.latestRunId === null || thread.latestRunCompletedAt === null) return false;
   if (threadHasQueuedTurnStart(thread, nowMs)) return false;
   const lastTurn = shellLastTurn(thread);
-  return (thread.pendingBackgroundTasks ?? []).some((task) =>
-    backgroundTaskOwesWake(task, lastTurn, nowMs),
+  return (thread.pendingBackgroundTasks ?? []).some(
+    (task) =>
+      // A record tied to an ended earlier run never recreates a wait under a later completed
+      // run: a terminated command leaves its poll record pending, and any later run completing
+      // after an explicit unsnooze would otherwise re-park the thread on it. Work with no run
+      // to attribute (a still-running subagent) has no ended run, so it keeps counting.
+      (task.runId === undefined || String(task.runId) === String(thread.latestRunId)) &&
+      backgroundTaskOwesWake(task, lastTurn, nowMs),
   );
 }
 
@@ -845,7 +851,15 @@ export const make = Effect.gen(function* () {
           const until = toMillis(thread.snoozedUntil);
           const automatic = automaticReasons.has(thread.snoozeReason ?? "");
           const jobs = yield* projections.getThreadJobHolds(id);
-          const jobPending = jobs.some(jobHoldsCompletion);
+          // Same run scoping as background tasks: a job that ended before the latest run
+          // completed is stale evidence for a new wait, however long its wake stays owed.
+          // Its wake still delivers through the jobs sweep; it just cannot re-park the thread.
+          const completedMs = toMillis(thread.latestRunCompletedAt) ?? 0;
+          const jobPending = jobs.some(
+            (job) =>
+              job.running ||
+              (jobHoldsCompletion(job) && (job.endedAtMs === null || job.endedAtMs >= completedMs)),
+          );
           const wakeFailed = jobs.some(
             (job) =>
               job.wake === "failed" &&
