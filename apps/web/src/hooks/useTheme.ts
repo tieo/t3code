@@ -1,8 +1,10 @@
 import * as Function from "effect/Function";
 import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
+import { requestScreenAccess, supportsOledDisplay, trackOledDisplay } from "../oledDisplay";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -10,6 +12,8 @@ import {
   canonicalThemePreference,
   isKnownThemePreference,
   getThemePreferenceMode,
+  getThemeDefinition,
+  getThemeModes,
   getThemePreviewAppearance,
   parseThemeHalves,
   resolveDesktopTheme,
@@ -29,6 +33,8 @@ import {
 type Theme = ThemePreference;
 type ThemeSnapshot = {
   theme: Theme;
+  activeTheme: Theme;
+  oledTheme: Theme | null;
   resolvedTheme: ThemeAppearance;
   systemDark: boolean;
   followSystem: boolean;
@@ -39,9 +45,12 @@ type ThemeSnapshot = {
 type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 
 const STORAGE_KEY = "t3code:theme";
+const OLED_THEME_STORAGE_KEY = "t3code:oled-theme";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   theme: "system",
+  activeTheme: "system",
+  oledTheme: null,
   resolvedTheme: "light",
   systemDark: false,
   followSystem: true,
@@ -128,6 +137,8 @@ let listeners: Array<() => void> = [];
 let lastSnapshot: ThemeSnapshot | null = null;
 let lastDesktopTheme: "light" | "dark" | "system" | null = null;
 let lastAppliedTheme: ThemeSnapshot | null = null;
+let oledDisplay = false;
+let oledTracking: AbortController | undefined;
 let loggedThemeReadFailure = false;
 
 function emitChange() {
@@ -317,7 +328,7 @@ function applyTheme(
   if (preservePreview && document.documentElement.dataset?.themeId === THEME_PREVIEW_ID) {
     return;
   }
-  const { theme, resolvedTheme, themeHalves } = snapshot;
+  const { activeTheme, resolvedTheme } = snapshot;
   if (lastAppliedTheme === snapshot) {
     syncDesktopTheme(snapshot);
     return;
@@ -326,7 +337,7 @@ function applyTheme(
   if (suppressTransitions) {
     document.documentElement.classList.add("no-transitions");
   }
-  applyThemePalette(resolveThemeHalf(theme, themeHalves, resolvedTheme), resolvedTheme);
+  applyThemePalette(activeTheme, resolvedTheme);
   document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
   lastAppliedTheme = snapshot;
   syncBrowserChromeTheme();
@@ -409,6 +420,36 @@ function getSnapshot(): ThemeSnapshot {
   return lastSnapshot ?? readSnapshot();
 }
 
+function readOledTheme(onReadFailure: (() => void) | undefined): Theme | null {
+  if (!supportsOledDisplay()) return null;
+  try {
+    const id = window.localStorage.getItem(OLED_THEME_STORAGE_KEY);
+    const definition = id === null ? null : getThemeDefinition(id);
+    return definition !== null && getThemeModes(definition).includes("dark") ? id : null;
+  } catch {
+    onReadFailure?.();
+    return null;
+  }
+}
+
+function updateOledDisplay(next: boolean): void {
+  if (oledDisplay === next) return;
+  oledDisplay = next;
+  applyTheme(readSnapshot(), { suppressTransitions: true });
+  emitChange();
+}
+
+function syncOledTracking(): void {
+  if (getSnapshot().oledTheme === null) {
+    oledTracking?.abort();
+    oledTracking = undefined;
+    updateOledDisplay(false);
+  } else if (oledTracking === undefined) {
+    oledTracking = new AbortController();
+    void trackOledDisplay(oledTracking.signal, updateOledDisplay);
+  }
+}
+
 // Paint and notify subscribers from the same storage read.
 function readSnapshot({
   onReadFailure,
@@ -419,16 +460,18 @@ function readSnapshot({
   const systemDark = followSystem ? getSystemDark() : false;
   const themeHalves = readStoredThemeHalves(onReadFailure);
 
-  const resolvedTheme = resolveThemeAppearance(
-    theme,
-    systemDark,
-    followSystem,
-    appearanceMode,
-    themeHalves,
-  );
+  const oledTheme = readOledTheme(onReadFailure);
+  const oledOverride = oledDisplay ? oledTheme : null;
+  const resolvedTheme =
+    oledOverride === null
+      ? resolveThemeAppearance(theme, systemDark, followSystem, appearanceMode, themeHalves)
+      : "dark";
+  const activeTheme = oledOverride ?? resolveThemeHalf(theme, themeHalves, resolvedTheme);
   if (
     lastSnapshot &&
     lastSnapshot.theme === theme &&
+    lastSnapshot.activeTheme === activeTheme &&
+    lastSnapshot.oledTheme === oledTheme &&
     lastSnapshot.resolvedTheme === resolvedTheme &&
     lastSnapshot.systemDark === systemDark &&
     lastSnapshot.followSystem === followSystem &&
@@ -438,7 +481,16 @@ function readSnapshot({
     return lastSnapshot;
   }
 
-  lastSnapshot = { theme, resolvedTheme, systemDark, followSystem, appearanceMode, themeHalves };
+  lastSnapshot = {
+    theme,
+    activeTheme,
+    oledTheme,
+    resolvedTheme,
+    systemDark,
+    followSystem,
+    appearanceMode,
+    themeHalves,
+  };
   return lastSnapshot;
 }
 
@@ -456,14 +508,17 @@ function handleStorageChange(e: StorageEvent) {
     e.key === STORAGE_KEY ||
     e.key === THEME_FOLLOW_SYSTEM_STORAGE_KEY ||
     e.key === THEME_APPEARANCE_MODE_STORAGE_KEY ||
-    e.key === THEME_HALVES_STORAGE_KEY
+    e.key === THEME_HALVES_STORAGE_KEY ||
+    e.key === OLED_THEME_STORAGE_KEY
   ) {
     applyTheme(readSnapshot(), { suppressTransitions: true });
+    if (e.key === OLED_THEME_STORAGE_KEY) syncOledTracking();
     emitChange();
   } else if (e.key === CUSTOM_THEMES_STORAGE_KEY || e.key === null) {
     invalidateCustomThemes();
     lastAppliedTheme = null;
     applyTheme(readSnapshot(), { suppressTransitions: true });
+    syncOledTracking();
     emitChange();
   }
 }
@@ -481,11 +536,14 @@ function subscribe(listener: () => void): () => void {
     removeWindowListeners = () => {
       mq?.removeEventListener("change", handleSystemAppearanceChange);
       window.removeEventListener("storage", handleStorageChange);
+      oledTracking?.abort();
+      oledTracking = undefined;
     };
     // Changes made while nothing listened (e.g. since first paint) fired no event.
     const previous = lastSnapshot;
     const next = readSnapshot();
     applyTheme(next, { suppressTransitions: true });
+    syncOledTracking();
     if (next !== previous) emitChange();
   }
 
@@ -649,7 +707,32 @@ export function refreshTheme({ preservePreview = false } = {}): void {
   if (typeof window === "undefined") return;
   lastAppliedTheme = null;
   applyTheme(readSnapshot(), { suppressTransitions: true, preservePreview });
+  if (removeWindowListeners) syncOledTracking();
   emitChange();
+}
+
+export async function setOledTheme(next: Theme | null): Promise<"saved" | "permission" | "failed"> {
+  if (!supportsOledDisplay()) return "failed";
+  if (next !== null) {
+    const definition = getThemeDefinition(next);
+    if (definition === null || !getThemeModes(definition).includes("dark")) return "failed";
+    try {
+      await requestScreenAccess();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "NotAllowedError") return "permission";
+      reportClientError({ kind: "oled-display-access-failed", error });
+      return "failed";
+    }
+  }
+  try {
+    if (next === null) window.localStorage.removeItem(OLED_THEME_STORAGE_KEY);
+    else window.localStorage.setItem(OLED_THEME_STORAGE_KEY, next);
+  } catch (error) {
+    reportClientError({ kind: "oled-theme-preference-write-failed", error });
+    return "failed";
+  }
+  refreshTheme({ preservePreview: true });
+  return "saved";
 }
 
 export function useTheme() {
@@ -668,6 +751,8 @@ export function useTheme() {
 
   return {
     theme,
+    activeTheme: snapshot.activeTheme,
+    oledTheme: snapshot.oledTheme,
     setTheme,
     setAppearanceMode,
     setFollowSystem,
