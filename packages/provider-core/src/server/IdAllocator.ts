@@ -18,6 +18,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
+  deriveThreadRunId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- derive ids are synchronous, so the hash must be too.
@@ -309,7 +310,7 @@ export const derive: IdAllocatorV2Derive = {
   subagentThread: makeDeriveSubagentThread(new Set()),
   // OpenCode re-derives run IDs on resume. Roots and attempts are allocated only
   // at creation and read from the saved run, so they can omit the nested thread ID.
-  run: (input) => RunId.make(joinId("run", "thread", input.threadId, "ordinal", input.ordinal)),
+  run: (input) => deriveThreadRunId(input.threadId, input.ordinal),
   runAttempt: (input) =>
     RunAttemptId.make(joinId("run-attempt", compactDigest(input.runId), input.attemptOrdinal)),
   rootNode: (input) => NodeId.make(joinId("node", "run", compactDigest(input.runId))),
