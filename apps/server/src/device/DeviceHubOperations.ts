@@ -31,6 +31,11 @@ const ANDROID_BOOT_POLL_INTERVAL = Duration.millis(1_500);
 // Cold serve-emu startup (ffmpeg probe + scrcpy-server + capture start) can outlast the client's 15 s frame timer.
 const ANDROID_BOOT_WARMUP_TIMEOUT = Duration.seconds(60);
 const ANDROID_STREAM_POLL_INTERVAL = Duration.seconds(2);
+// Admission exit 75 means this host has no room for the scope right now (another emulator
+// or a release build holds it); waiting briefly lets that room free instead of failing the
+// open at once. Other admission failures are check failures and fail immediately.
+const EMULATOR_ADMISSION_RETRIES = 3;
+const EMULATOR_ADMISSION_RETRY_INTERVAL = Duration.seconds(15);
 const ANDROID_MAX_WARMUP_FAILURES = 2;
 const ANDROID_EXIT_PROBE_TIMEOUT = Duration.seconds(2);
 // Reserve two exit-confirmation probes plus their gap inside each deadline so exit checks never overshoot it.
@@ -515,7 +520,7 @@ export const makeDeviceHubOperations = (options: {
         !device.physical &&
         !device.booted
       ) {
-        const admission = yield* run(
+        let admission = yield* run(
           "sh",
           [
             "-c",
@@ -523,14 +528,28 @@ export const makeDeviceHubOperations = (options: {
           ],
           { timeoutMs: 10_000, maxOutputBytes: 4_096 },
         );
+        for (
+          let attempt = 0;
+          admission.code === 75 && attempt < EMULATOR_ADMISSION_RETRIES;
+          attempt++
+        ) {
+          yield* Effect.sleep(EMULATOR_ADMISSION_RETRY_INTERVAL);
+          admission = yield* run(
+            "sh",
+            [
+              "-c",
+              "if command -v t3-emulator-admission >/dev/null 2>&1; then exec t3-emulator-admission; fi",
+            ],
+            { timeoutMs: 10_000, maxOutputBytes: 4_096 },
+          );
+        }
         if (admission.code !== 0) {
           return yield* new DeviceBootError({
             hostId,
             deviceId: device.id,
             reason: "launch_failed",
             diagnostics: boundDiagnostics(
-              admission.stderr.trim() ||
-                `The emulator admission check exited with code ${admission.code}.`,
+              `${admission.stderr.trim() || `The emulator admission check exited with code ${admission.code}.`} The emulator did not start; report this failure to the user or the owning session instead of continuing as if it had opened.`,
             ),
             cause: admission,
           });
