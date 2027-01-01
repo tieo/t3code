@@ -209,6 +209,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "delegated-tasks.stop": "control",
   "provider-thread.rollback": "control",
   "queue.failure-retry": "control",
+  "queue.failure-continue": "control",
   "queue.job-results-start": "control",
   "provider-turn.start": "turns",
   "provider-turn.restart": "turns",
