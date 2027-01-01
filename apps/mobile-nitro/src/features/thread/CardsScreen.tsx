@@ -234,24 +234,26 @@ export function CardsScreen() {
             ) : null}
           </View>
           {card.kind === "question" && question ? (
-            <PendingUserInputCard
-              key={card.key}
-              threadRef={card}
-              request={question}
-              canOperate={canOperate}
-              questionIndex={card.questionIndex}
-              onQuestion={(questionIndex) => {
-                const target = items.find(
-                  (item) =>
-                    item.threadId === card.threadId &&
-                    item.environmentId === card.environmentId &&
-                    item.requestId === card.requestId &&
-                    item.kind === "question" &&
-                    item.questionIndex === questionIndex,
-                );
-                if (target) setKey(target.key);
-              }}
-            />
+            <View layout={{ flex: 1, overflow: "hidden" }}>
+              <PendingUserInputCard
+                key={card.key}
+                threadRef={card}
+                request={question}
+                canOperate={canOperate}
+                questionIndex={card.questionIndex}
+                onQuestion={(questionIndex) => {
+                  const target = items.find(
+                    (item) =>
+                      item.threadId === card.threadId &&
+                      item.environmentId === card.environmentId &&
+                      item.requestId === card.requestId &&
+                      item.kind === "question" &&
+                      item.questionIndex === questionIndex,
+                  );
+                  if (target) setKey(target.key);
+                }}
+              />
+            </View>
           ) : (
             <KeyboardInset key={card.key} layout={{ flex: 1 }}>
               <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
