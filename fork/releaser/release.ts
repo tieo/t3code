@@ -146,6 +146,8 @@ const {
   laneActualHost,
   archiveCacheKeyParts,
   DETACHED_ENV_NAMES,
+  publicationBegun,
+  pendingForkLaneIds,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
 interface BuildResult {
@@ -2336,6 +2338,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       `Release ${sha.slice(0, 7)} cannot start yet; blocking units: ${blockers.join(", ")} (see log above)`,
     );
   }
+  let startedUnit = false;
   if (active()) {
     log(`Following ${unit}, already running`);
   } else {
@@ -2366,16 +2369,65 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       ...passed,
     ]);
     log(`Started ${unit}; rerunning this command follows it again`);
+    startedUnit = true;
   }
   // Abandoning the launcher (job stop, Ctrl-C) stops the detached unit
   // too; otherwise it keeps building a revision nobody follows and its
-  // late lane admissions supersede the successor's queued lanes.
-  for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    process.on(signal, () => {
-      log(`Launcher ${signal}: stopping ${unit}`);
-      NodeChildProcess.spawnSync("systemctl", ["--user", "stop", unit], { timeout: 30_000 });
-      process.exit(signal === "SIGINT" ? 130 : 143);
-    });
+  // late lane admissions supersede the successor's queued lanes. Only the
+  // launcher that started the unit may stop it: a follower that merely
+  // joined must not kill someone else's publication. Once publishing has
+  // begun the unit finishes on its own instead.
+  if (startedUnit) {
+    const withdrawPendingLanes = (): void => {
+      const rev7 = sha.slice(0, 7);
+      const peers = (process.env.T3_RELEASE_PEER_HOSTS ?? "")
+        .split(",")
+        .map((peer) => peer.trim())
+        .filter(Boolean);
+      const hosts = [...new Set([buildHost, NodeOS.hostname(), ...peers].filter(Boolean))];
+      for (const host of hosts) {
+        const local = host === NodeOS.hostname();
+        const listed = local
+          ? NodeChildProcess.spawnSync("heavy-queue", ["ls", "--json"], { encoding: "utf8", timeout: 15_000 })
+          : NodeChildProcess.spawnSync("ssh", ["-o", "BatchMode=yes", host, "heavy-queue ls --json"], {
+              encoding: "utf8",
+              timeout: 15_000,
+            });
+        if (listed.status !== 0) continue;
+        let jobs: unknown;
+        try {
+          jobs = JSON.parse(listed.stdout ?? "{}").jobs;
+        } catch {
+          continue;
+        }
+        for (const id of pendingForkLaneIds(jobs, rev7)) {
+          log(`Withdrawing queued lane ${id} on ${host}`);
+          if (local) {
+            NodeChildProcess.spawnSync("heavy-queue", ["cancel", "--pending-only", id], { timeout: 15_000 });
+          } else {
+            NodeChildProcess.spawnSync(
+              "ssh",
+              ["-o", "BatchMode=yes", host, `heavy-queue cancel --pending-only ${id}`],
+              { timeout: 15_000 },
+            );
+          }
+        }
+      }
+    };
+    for (const signal of ["SIGTERM", "SIGINT"] as const) {
+      process.on(signal, () => {
+        const begun =
+          NodeFS.existsSync(logFile) && publicationBegun(NodeFS.readFileSync(logFile, "utf8"));
+        if (begun) {
+          log(`Launcher ${signal} after publication began; ${unit} finishes on its own`);
+          process.exit(signal === "SIGINT" ? 130 : 143);
+        }
+        log(`Launcher ${signal}: stopping ${unit}`);
+        NodeChildProcess.spawnSync("systemctl", ["--user", "stop", unit], { timeout: 30_000 });
+        withdrawPendingLanes();
+        process.exit(signal === "SIGINT" ? 130 : 143);
+      });
+    }
   }
   let offset = 0;
   const follow = () => {
