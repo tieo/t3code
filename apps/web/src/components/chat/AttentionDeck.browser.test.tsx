@@ -1,7 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
 import { attentionDeck } from "@t3tools/client-runtime/state/attention-deck";
+import { installCardReviewCapture } from "@t3tools/client-runtime/state/card-review-capture";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -96,9 +97,10 @@ it("keeps the fourth answer while finding missing questions within its own reque
 });
 
 // state:ui.content=ready,empty
-it("renders Markdown and composer icon controls for result cards", async () => {
+it("shows and journals a result while keeping the failed screenshot out of Cards", async () => {
   const base = makeThreadFixture();
   const runId = RunId.make("result-1");
+  const failed = MessageId.make("original-screenshot");
   const thread = {
     ...base,
     title: "Real Markdown result card",
@@ -115,6 +117,8 @@ it("renders Markdown and composer icon controls for result cards", async () => {
       ...base.source,
       latestRunId: runId,
       latestRunCompletedAt: base.source.createdAt,
+      unansweredMessageIds: [failed],
+      unansweredMessagePreviews: { [failed]: "55409.png" },
       attention: {
         kind: "result" as const,
         runId,
@@ -143,12 +147,26 @@ it("renders Markdown and composer icon controls for result cards", async () => {
       ),
     ],
   });
+  const review = Promise.withResolvers<string>();
+  const stop = installCardReviewCapture({
+    registry,
+    surface: "web",
+    deckAtom: Atom.make(deck),
+    enabledEnvironments: Atom.make([thread.environmentId]),
+    record: async ({ input }) => {
+      review.resolve(input.sourceId);
+      return true;
+    },
+  });
   try {
     await using _screen = await render(
       <RegistryContext value={registry}>
         <AttentionDeckView deck={deck} onClose={() => {}} />
       </RegistryContext>,
     );
+    await expect.element(page.getByText("1 / 1")).toBeVisible();
+    await expect.element(page.getByText("55409.png")).not.toBeInTheDocument();
+    expect(await review.promise).toBe(runId);
     await expect.element(page.getByRole("button", { name: "Settle" })).toBeEnabled();
     await expect.element(page.getByRole("button", { name: "Close" })).toBeEnabled();
     expect(document.querySelector("[data-slot='composer-shell']")).not.toBeNull();
@@ -158,6 +176,7 @@ it("renders Markdown and composer icon controls for result cards", async () => {
     expect(document.querySelector("strong")?.textContent).toBe("Cards");
     expect(document.querySelector("code")?.textContent).toBe("b4162f86b0a");
   } finally {
+    stop();
     registry.dispose();
   }
 });
