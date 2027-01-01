@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { isMachineLocalUrlHost } from "@t3tools/shared/hostClassification";
+import { collectHttpQuotaSources } from "@t3tools/shared/usageLimits";
 import { parseUrl } from "@t3tools/shared/url";
 import { type M, mSource, msg } from "gt-i18n";
 
@@ -34,6 +35,12 @@ import type { AtomCommandResult } from "./state/runtime.ts";
 
 type UsageSources = ServerSettings["usageLimitSources"];
 export type UsageSourceKind = UsageLimitSourceConfig["kind"];
+
+export function collectMobileHttpQuotaSources(
+  presentations: Parameters<typeof collectHttpQuotaSources>[0],
+): ReturnType<typeof collectHttpQuotaSources> {
+  return collectHttpQuotaSources(presentations).filter(({ id }) => id !== "stay-seated");
+}
 
 export const usageSourceKindLabel = (kind: UsageSourceKind, resolve: M = mSource): string =>
   kind === "http" ? resolve(msg("HTTP quota source")) : resolve(msg("CLIProxyAPI hub"));
