@@ -83,6 +83,7 @@ describe("runMigrations", () => {
   );
 
   // state:svc.host=same-host,other-host
+  // state:svc.data=legacy-shape,current
   it.effect("continues a database recorded by the deployed 204-206 line", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -104,6 +105,7 @@ describe("runMigrations", () => {
           [207, "SharedSessionSubagentIndexes"],
           [208, "LaunchNotices"],
           [209, "SubagentThreadIndex"],
+          [210, "BackgroundCommandPayloadOuterGuard"],
         ],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -329,6 +331,7 @@ describe("runMigrations", () => {
   );
 
   // state:shell-read=targeted,global
+  // state:svc.data=legacy-shape,current
   it.effect(
     "seeks recent shell background commands in the sparse index, past malformed output",
     () =>
@@ -357,8 +360,10 @@ describe("runMigrations", () => {
       `;
         // Spelled as in ProjectionStore's completed-command branch so the partial index serves it.
         const backgroundRunning = `
-        CASE WHEN json_valid(json_extract(payload_json, '$.output'))
-          THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+        CASE WHEN json_valid(payload_json)
+          THEN CASE WHEN json_valid(json_extract(payload_json, '$.output'))
+            THEN json_extract(json_extract(payload_json, '$.output'), '$.execution_state')
+          END
         END = 'background_running'`;
         // The 2026-12-28T22:12:00Z cutoff is a real-data sample: no sampled poll fell inside it,
         // while the early cutoff returns the 2020 poll, so historical wakes are preserved.
