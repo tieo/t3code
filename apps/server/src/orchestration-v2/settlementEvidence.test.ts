@@ -117,6 +117,25 @@ describe("settlement evidence gate", () => {
     expect(result.refusals.map((r) => r.kind)).toContain("relay-promise");
   });
 
+  // state:svc.data=current,legacy-shape
+  it("allows a past-tense landed-by-another-session prerequisite, refuses future promises", () => {
+    // Forum-crawl thread: done report whose prerequisite fix was landed by
+    // another session meanwhile; the thread's own cut is deployed and verified.
+    expect(
+      gate(
+        "Done. The cut is committed, released, verified live, and recorded. Another session landed the equivalent fix on dotfiles main meanwhile; my duplicate fix commit was discarded and the deploy requeued. It reported live with the pin at 602f5e1.",
+      ).allowed,
+    ).toBe(true);
+    expect(
+      gate("Another session fixed and deployed the prerequisite; the fix is live and verified.").allowed,
+    ).toBe(true);
+    // Genuine relay promises stay refused.
+    expect(gate("Another session will deploy it once the gate clears.").allowed).toBe(false);
+    expect(gate("Another session promised to ship it.").allowed).toBe(false);
+    expect(gate("That thread is going to land the fix.").allowed).toBe(false);
+    expect(gate("Another session has to deploy it first.").allowed).toBe(false);
+  });
+
   it("refuses an open blocker but allows resolved or explicit-none blocker statements", () => {
     // True-positive open blockers
     expect(gate("Done except the deploy blocker remains.").allowed).toBe(false);
