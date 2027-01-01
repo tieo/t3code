@@ -133,7 +133,7 @@ function makeExecutorLayer(input: {
   ).pipe(Layer.provide(Layer.merge(baseRuntime, overrides)));
 }
 
-it.effect("a red host and cooldown preserve the final provider attempt until healthy", () =>
+it.effect("the final provider attempt reaches the start on a red host instead of deferring", () =>
   Effect.gen(function* () {
     // state:svc.capacity=room,cpu-loaded
     let health = classifyHostHealth(48, 12);
@@ -159,22 +159,12 @@ it.effect("a red host and cooldown preserve the final provider attempt until hea
       const { id, commandId, request } = staleStartEffect();
       yield* outbox.enqueue([{ id, commandId, request, threadId }]);
       yield* worker.runOnce();
+      // The final attempt is spent at the provider start even on a red host, so
+      // the run terminalizes there instead of stranded in starting.
+      assert.equal(attempts, 1);
       yield* TestClock.adjust("5 seconds");
       health = classifyHostHealth(1, 12);
       assert.isTrue(yield* worker.runOnce());
-      assert.equal(attempts, 1);
-      health = classifyHostHealth(48, 12);
-      for (let i = 0; i < 5; i++) {
-        yield* TestClock.adjust("60 seconds");
-        assert.isTrue(yield* worker.runOnce());
-        const pending = Option.getOrThrow(yield* outbox.get(id));
-        assert.equal(pending.status, "pending");
-        assert.equal(pending.attemptCount, 1);
-      }
-      assert.equal(attempts, 1);
-      health = classifyHostHealth(1, 12);
-      yield* TestClock.adjust("60 seconds");
-      yield* worker.drain(3);
       assert.equal(attempts, 2);
       assert.equal(Option.getOrThrow(yield* outbox.get(id)).status, "succeeded");
     }).pipe(Effect.provide(workerLayer));
