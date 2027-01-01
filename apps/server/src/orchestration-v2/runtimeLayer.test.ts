@@ -3663,6 +3663,125 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       );
     }),
   );
+
+  // state:agent.session=running,queued
+  it.effect("cancelling a run releases its live question cards but keeps durable and unrelated ones", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const live = {
+        type: "live",
+        providerSessionId: ProviderSessionId.make("cancel-cards-session"),
+      } as const;
+      const createThread = (name: string) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`cancel-cards-${name}:create`),
+          threadId: ThreadId.make(`cancel-cards-${name}`),
+          projectId: ProjectId.make(`cancel-cards-${name}:project`),
+          title: "Cancel cards",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+      const send = (threadId: ThreadId, key: string, queued: boolean) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:message:${key}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:message:${key}`),
+          text: `Message ${key}`,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
+        });
+      const cancelRun = Effect.fn(function* (threadId: ThreadId, runId: RunId) {
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.id === runId,
+        )!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${runId}:cancelled-card`),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: { ...run, status: "cancelled", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      });
+
+      // Live card owned by the cancelled run: released with the run.
+      const liveThreadId = ThreadId.make("cancel-cards-live");
+      yield* createThread("live");
+      yield* send(liveThreadId, "only", false);
+      const liveRun = (yield* orchestrator.getThreadProjection(liveThreadId)).runs.find(
+        (run) => run.status === "starting",
+      )!;
+      const liveSeed = yield* seedPendingQuestion(liveThreadId, liveRun.id, live);
+      yield* cancelRun(liveThreadId, liveRun.id);
+      yield* send(liveThreadId, "after", false);
+      const liveAfter = yield* orchestrator.getThreadProjection(liveThreadId);
+      assert.equal(
+        liveAfter.runtimeRequests.find((request) => request.id === liveSeed.requestId)?.status,
+        "cancelled",
+      );
+      assert.equal(
+        liveAfter.nodes.find((node) => node.id === liveSeed.nodeId)?.status,
+        "cancelled",
+      );
+      assert.equal(
+        liveAfter.turnItems.find((item) => item.id === liveSeed.itemId)?.status,
+        "cancelled",
+      );
+
+      // Message-capable card is an intentionally durable decision: it stays pending.
+      const durableThreadId = ThreadId.make("cancel-cards-durable");
+      yield* createThread("durable");
+      yield* send(durableThreadId, "only", false);
+      const durableRun = (yield* orchestrator.getThreadProjection(durableThreadId)).runs.find(
+        (run) => run.status === "starting",
+      )!;
+      const durableSeed = yield* seedPendingQuestion(durableThreadId, durableRun.id, {
+        type: "message",
+      });
+      yield* cancelRun(durableThreadId, durableRun.id);
+      yield* send(durableThreadId, "after", false);
+      const durableAfter = yield* orchestrator.getThreadProjection(durableThreadId);
+      assert.equal(
+        durableAfter.runtimeRequests.find((request) => request.id === durableSeed.requestId)
+          ?.status,
+        "pending",
+      );
+
+      // A live card owned by a different, still-queued run is unrelated: it stays pending.
+      const unrelatedThreadId = ThreadId.make("cancel-cards-unrelated");
+      yield* createThread("unrelated");
+      yield* send(unrelatedThreadId, "first", false);
+      yield* send(unrelatedThreadId, "second", true);
+      const unrelatedRuns = (yield* orchestrator.getThreadProjection(unrelatedThreadId)).runs;
+      const unrelatedFirst = unrelatedRuns.find((run) => run.status === "starting")!;
+      const unrelatedSecond = unrelatedRuns.find((run) => run.status === "queued")!;
+      const unrelatedSeed = yield* seedPendingQuestion(unrelatedThreadId, unrelatedSecond.id, live);
+      yield* cancelRun(unrelatedThreadId, unrelatedFirst.id);
+      yield* send(unrelatedThreadId, "third", true);
+      const unrelatedAfter = yield* orchestrator.getThreadProjection(unrelatedThreadId);
+      assert.equal(
+        unrelatedAfter.runtimeRequests.find((request) => request.id === unrelatedSeed.requestId)
+          ?.status,
+        "pending",
+      );
+    }),
+  );
 });
 
 it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {

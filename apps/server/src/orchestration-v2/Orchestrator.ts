@@ -6932,6 +6932,114 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // Cancelling a run ends its turn without a provider terminal event on some paths
+  // (adapter finish), so the ingestor's dismiss-on-ended-turn never runs and the run's
+  // live question cards stay pending until the provider session eventually closes.
+  // Release run-owned live requests here, at the run transition that obsoletes them.
+  // Message-capable requests are durable decisions answered by a later message, and a
+  // request whose provider turn already ended was either dismissed by the ingestor or
+  // deliberately retained by the provider; both stay untouched, as do requests owned
+  // by other runs.
+  const releaseRunOwnedRuntimeRequests = Effect.fn("Orchestrator.releaseRunOwnedRuntimeRequests")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run) {
+      if (run.status !== "cancelled" && run.status !== "interrupted") return;
+      const { runtimeRequests } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runtimeRequests"],
+        { runtimeRequestStatuses: ["pending"] },
+      );
+      const live = runtimeRequests.filter(
+        (request) => request.responseCapability.type === "live",
+      );
+      if (live.length === 0) return;
+      const { nodes, turnItems, providerTurns } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["nodes", "turnItems", "providerTurns"],
+        {
+          nodeIds: live.map((request) => request.nodeId),
+          turnItemRequestIds: live.map((request) => request.id),
+          turnItemTypes: ["approval_request", "user_input_request"],
+          turnItemStatuses: ["pending", "running", "waiting"],
+          providerTurnIds: live.flatMap((request) =>
+            request.providerTurnId === null ? [] : [request.providerTurnId],
+          ),
+        },
+      );
+      const nodeById = new Map(nodes.map((node) => [node.id, node]));
+      const endedTurnIds = new Set(
+        providerTurns
+          .filter(
+            (turn) =>
+              turn.status === "completed" ||
+              turn.status === "interrupted" ||
+              turn.status === "failed" ||
+              turn.status === "cancelled",
+          )
+          .map((turn) => turn.id),
+      );
+      const owned = live.filter(
+        (request) =>
+          nodeById.get(request.nodeId)?.runId === run.id &&
+          (request.providerTurnId === null || !endedTurnIds.has(request.providerTurnId)),
+      );
+      if (owned.length === 0) return;
+      const now = yield* DateTime.now;
+      yield* writeSystemEvents(
+        owned.flatMap((request) => {
+          const node = nodeById.get(request.nodeId);
+          return [
+            {
+              type: "runtime-request.updated" as const,
+              threadId,
+              nodeId: request.nodeId,
+              occurredAt: now,
+              payload: {
+                ...request,
+                status: "cancelled" as const,
+                responseCapability: {
+                  type: "not_resumable" as const,
+                  reason: "Run was cancelled before this runtime request was resolved.",
+                },
+                resolvedAt: now,
+              },
+            },
+            ...(node === undefined
+              ? []
+              : [
+                  {
+                    type: "node.updated" as const,
+                    threadId,
+                    nodeId: node.id,
+                    runId: run.id,
+                    occurredAt: now,
+                    payload: { ...node, status: "cancelled" as const, completedAt: now },
+                  },
+                ]),
+            ...turnItems.flatMap((item) =>
+              "requestId" in item && item.requestId === request.id
+                ? [
+                    {
+                      type: "turn-item.updated" as const,
+                      threadId,
+                      ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                      runId: run.id,
+                      occurredAt: now,
+                      payload: {
+                        ...item,
+                        status: "cancelled" as const,
+                        completedAt: now,
+                        updatedAt: now,
+                      },
+                    },
+                  ]
+                : [],
+            ),
+          ];
+        }),
+      );
+    },
+  );
+
   const resumeQueuedRuns = Effect.gen(function* () {
     const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
     let resumed = 0;
@@ -25637,6 +25745,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 recoverFailedStartDelivery(threadId, run).pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning("Failed to recover a never-started delivery", {
+                      threadId,
+                      runId: run.id,
+                      cause,
+                    }),
+                  ),
+                ),
+              ),
+              Effect.andThen(
+                releaseRunOwnedRuntimeRequests(threadId, run).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to release a cancelled run's runtime requests", {
                       threadId,
                       runId: run.id,
                       cause,
