@@ -1,3 +1,5 @@
+import { appAtomRegistry } from "../../state/registry.ts";
+import { chooseThreadSnooze } from "./useThreadTitleMenu.ts";
 import { cardsDeckAtom } from "../../state/attention-deck.ts";
 import { Composer } from "./Composer.tsx";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
@@ -13,14 +15,14 @@ import {
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -30,17 +32,17 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { settleThread, snoozeThread, unsnoozeThread } from "../home/threadListActions.ts";
+import { settleThread, unsnoozeThread } from "../home/threadListActions.ts";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 
 export function CardsScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const scope = useRoute().params as DetailRoutes["Cards"];
+  const { scope, filter } = (useRoute().params as DetailRoutes["Cards"]) ?? {};
   const m = useMessages();
   const theme = useTheme();
   const insets = useSafeArea("top", "left", "right");
   const bottom = useBottomInset();
-  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
+  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope, filter), [scope, filter]));
   const [now] = useState(() => new Date().toISOString());
   const [snoozed, setSnoozed] = useState(false);
   const [key, setKey] = useState<string | null>(null);
@@ -209,7 +211,12 @@ export function CardsScreen() {
                   <Pressable
                     layout={{ padding: 10 }}
                     accessibilityTitle={m(msg("Snooze thread"))}
-                    onPress={() => void snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)}
+                    onPress={() => {
+                      const presets =
+                        appAtomRegistry.get(serverEnvironment.configValueAtom(card.environmentId))
+                          ?.settings.snoozePresets ?? DEFAULT_UNIFIED_SETTINGS.snoozePresets;
+                      void chooseThreadSnooze(card.thread, presets, m);
+                    }}
                   >
                     <Icon name="clock" size={18} color={theme.icon} />
                   </Pressable>

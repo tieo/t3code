@@ -10,14 +10,15 @@ import { environmentSummaries } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
-const { cardsCountAtom, cardsDeckAtom, cardReviewDeckAtom } = createCardsAtoms({
-  threadShellsAtom: environmentThreadShells.threadShellsAtom,
-  visibleTurnItemsAtom: environmentThreadDetails.visibleTurnItemsAtom,
-  quietThreadAtom: environmentThreadDetails.quietThreadAtom,
-  pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
-});
+const { cardsCountAtom, cardsDeckAtom, cardsFilteredCountAtom, cardReviewDeckAtom } =
+  createCardsAtoms({
+    threadShellsAtom: environmentThreadShells.threadShellsAtom,
+    visibleTurnItemsAtom: environmentThreadDetails.visibleTurnItemsAtom,
+    quietThreadAtom: environmentThreadDetails.quietThreadAtom,
+    pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+  });
 
-export { cardsCountAtom, cardsDeckAtom };
+export { cardsCountAtom, cardsDeckAtom, cardsFilteredCountAtom };
 
 export function installCardsReview(surface: "web" | "desktop") {
   return installCardReviewCapture({

@@ -1,3 +1,4 @@
+import { attentionDeckFilter } from "@t3tools/client-runtime/state/attention-deck";
 import { CardsButton } from "./CardsButton";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -866,6 +867,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   const header = (
     <WorkspaceListHeader
+      cardsFilter={attentionDeckFilter(threadScope.environmentIds, threadScope.projectRefs)}
       accessibilityLabel={gt`${{ appName: "T3 Code" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
@@ -974,7 +976,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList
-                ListHeaderComponent={CardsButton}
+                ListHeaderComponent={
+                  <CardsButton
+                    filter={attentionDeckFilter(
+                      threadScope.environmentIds,
+                      threadScope.projectRefs,
+                    )}
+                  />
+                }
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}

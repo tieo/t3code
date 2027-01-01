@@ -9,6 +9,7 @@ import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   type AttentionCard,
   type AttentionDeck,
+  type AttentionDeckFilter,
   attentionCardPreview,
   attentionCardLabel,
   cardKinds,
@@ -22,7 +23,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
@@ -51,7 +51,7 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { useClientSettings, useEnvironmentSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import type { ShortcutMatchContext } from "~/keybindings";
@@ -75,7 +75,9 @@ import { environmentThreadDetails, startComposerTurn } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatMarkdown from "../ChatMarkdown";
+import { ThreadSnoozeMenuItems } from "../ThreadSnoozeMenuItems";
 import { Button } from "../ui/button";
+import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
@@ -113,12 +115,14 @@ const rowIcons = {
 
 export default function AttentionDeckDialog({
   scope,
+  filter,
   onClose,
 }: {
   scope?: ScopedThreadRef;
+  filter?: AttentionDeckFilter | undefined;
   onClose: () => void;
 }) {
-  const deck = useAtomValue(cardsDeckAtom(scope));
+  const deck = useAtomValue(cardsDeckAtom(scope, filter));
   return <AttentionDeckView deck={deck} onClose={onClose} />;
 }
 
@@ -142,14 +146,16 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
       if (!wide) setList(false);
     }
   };
-  const triage = async (action: "settle" | "snooze" | "wake") => {
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
+  const triage = async (action: "settle" | "wake" | { snoozedUntil: string }) => {
     if (!card) return;
     const ref = { environmentId: card.environmentId, threadId: card.threadId };
     const result = await (action === "settle"
       ? settleThread(ref)
-      : action === "snooze"
-        ? snoozeThread(ref, INDEFINITE_SNOOZE_UNTIL)
-        : unsnoozeThread(ref));
+      : action === "wake"
+        ? unsnoozeThread(ref)
+        : snoozeThread(ref, action.snoozedUntil));
     if (result._tag === "Failure")
       toastManager.add({ type: "error", title: gt`Could not update thread` });
   };
@@ -255,22 +261,28 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
                 <TooltipPopup>{gt`Unsnooze`}</TooltipPopup>
               </Tooltip>
             ) : card && canSnooze(card.thread, { now }) ? (
-              <Tooltip>
-                <TooltipTrigger
+              <Menu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
+                <MenuTrigger
                   render={
                     <Button
                       size="icon-sm"
                       variant="ghost"
                       aria-label={gt`Snooze thread`}
                       disabled={!allowed}
-                      onClick={() => void triage("snooze")}
                     />
                   }
                 >
                   <AlarmClockIcon className="size-4" aria-hidden="true" />
-                </TooltipTrigger>
-                <TooltipPopup>{gt`Snooze thread`}</TooltipPopup>
-              </Tooltip>
+                </MenuTrigger>
+                <MenuPopup side="bottom" align="end">
+                  <ThreadSnoozeMenuItems
+                    open={snoozeMenuOpen}
+                    environmentId={card.environmentId}
+                    timestampFormat={timestampFormat}
+                    onSnooze={(choice) => void triage(choice)}
+                  />
+                </MenuPopup>
+              </Menu>
             ) : null}
             {card && card.kind === "result" ? (
               <Tooltip>
