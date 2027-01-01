@@ -1,3 +1,8 @@
+import { threadTitleSnoozes } from "@t3tools/client-runtime/state/thread-list";
+import * as Dialog from "../../components/ui/Dialog";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
+import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar";
@@ -12,10 +17,11 @@ import {
   attentionPage,
   createAttentionBodyAtom,
   type AttentionCard,
+  type AttentionDeckFilter,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
@@ -44,7 +50,9 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const NO_SIDE_CHAT = async () => false;
 
-export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadRef }>) {
+export function CardsScreen({
+  route,
+}: StaticScreenProps<{ scope?: ScopedThreadRef; filter?: AttentionDeckFilter | undefined }>) {
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
@@ -53,7 +61,8 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   const { bottom } = useSafeAreaInsets();
   const keyboard = useKeyboardState((s) => s.isVisible);
   const scope = route.params?.scope;
-  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope), [scope]));
+  const filter = route.params?.filter;
+  const deck = useAtomValue(useMemo(() => cardsDeckAtom(scope, filter), [scope, filter]));
   const actions = useThreadListActions();
   const [now] = useState(() => new Date().toISOString());
   const [snoozed, setSnoozed] = useState(false);
@@ -70,6 +79,35 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
   );
   const select = (i: number) => setKey(items.at(i % items.length)?.key ?? null);
 
+  const [customSnoozeKey, setCustomSnoozeKey] = useState<string | null>(null);
+  const openSnooze = (target: AttentionCard) => {
+    if (target.snoozed) {
+      void actions.unsnoozeThread(target.thread);
+      return;
+    }
+    const presets =
+      appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId))?.settings
+        .snoozePresets ?? DEFAULT_UNIFIED_SETTINGS.snoozePresets;
+    void Dialog.choose(gt`Snooze until`, [
+      ...threadTitleSnoozes(new Date(), presets, m).map(({ title, subtitle, pick }) => ({
+        text: [title, subtitle].filter(Boolean).join(" · "),
+        onPress: () => {
+          const until = pick();
+          if (until) void actions.snoozeThread(target.thread, until);
+          else
+            Dialog.alert(
+              gt`Could not snooze thread`,
+              gt`That snooze time has passed. Choose another time.`,
+            );
+        },
+      })),
+      {
+        text: gt({ context: "custom snooze time" })`Custom…`,
+        onPress: () => setCustomSnoozeKey(target.key),
+      },
+    ]);
+  };
+
   const isResult = card !== null && card.kind === "result";
   const canSnoozeCard =
     card !== null && canOperate && (card.snoozed || canSnooze(card.thread, { now }));
@@ -81,10 +119,7 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
       barActions.push({
         icon: "clock",
         accessibilityLabel: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
-        onPress: () =>
-          void (card.snoozed
-            ? actions.unsnoozeThread(card.thread)
-            : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+        onPress: () => openSnooze(card),
       });
     }
     barActions.push({
@@ -109,10 +144,7 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
     barActions.push({
       icon: "clock",
       accessibilityLabel: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
-      onPress: () =>
-        void (card.snoozed
-          ? actions.unsnoozeThread(card.thread)
-          : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+      onPress: () => openSnooze(card),
     });
   }
 
@@ -145,10 +177,7 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
         id: "snooze-card",
         title: card.snoozed ? gt`Unsnooze` : gt`Snooze thread`,
         icon: "clock",
-        onPress: () =>
-          void (card.snoozed
-            ? actions.unsnoozeThread(card.thread)
-            : actions.snoozeThread(card.thread, INDEFINITE_SNOOZE_UNTIL)),
+        onPress: () => openSnooze(card),
       });
     }
   }
@@ -276,6 +305,12 @@ export function CardsScreen({ route }: StaticScreenProps<{ scope?: ScopedThreadR
           </View>
         </Modal>
       )}
+      {card && canOperate && customSnoozeKey === card.key && canSnoozeCard && !card.snoozed ? (
+        <CustomSnoozeSheet
+          onClose={() => setCustomSnoozeKey(null)}
+          onSnooze={(until) => void actions.snoozeThread(card.thread, until)}
+        />
+      ) : null}
       <AppBar
         title={card ? card.title : gt`Cards`}
         subtitle={subtitle}

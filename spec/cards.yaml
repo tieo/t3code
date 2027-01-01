@@ -1,0 +1,7 @@
+cards:
+  active_filter:
+    expectation: When Chats has a host or project filter, the Cards button counts and opens only cards allowed by the same scope. An explicitly empty scope yields an empty deck. A thread-specific entry opens that thread.
+    verification: Exercise the same linked-host and project filters through Chats and Cards on desktop, Mobile and Nitro. Check the badge, the opened deck, and its unfiltered neighbor.
+  snooze:
+    expectation: When a snoozable card's clock is pressed, offer the source environment's normal presets and custom snooze picker. Snooze the selected thread only after confirming a choice. Cancelling leaves the selected card in place. The wake action on a snoozed card remains immediate.
+    verification: Open the normal picker from the card on each client, choose a preset and a custom time, and verify the wake deadline. Cancel and verify no mutation. Open the snoozed deck and wake the same thread.

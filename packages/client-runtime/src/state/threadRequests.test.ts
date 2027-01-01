@@ -1,9 +1,11 @@
 import {
   attentionCardLabel,
   attentionDeck,
+  attentionDeckFilter,
   attentionPage,
   createAttentionBodyAtom,
   createAttentionCountAtom,
+  createCardsAtoms,
 } from "./attentionDeck.ts";
 import { installClientErrorReporting } from "../errorReporting.ts";
 import { installCardReviewCapture } from "./cardReviewCapture.ts";
@@ -17,6 +19,7 @@ import {
   ThreadId,
   NodeId,
   ProviderSessionId,
+  ProjectId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
@@ -741,6 +744,48 @@ it("counts every question across requests and environments without duplicating a
     items: [],
     loading: true,
   });
+});
+
+it("applies the same host and project filter to the Cards badge and deck", () => {
+  const home = EnvironmentId.make("home");
+  const otherHost = EnvironmentId.make("other");
+  const runId = RunId.make("review");
+  const base = presentThreadShell(home, {
+    ...v2ThreadShell,
+    status: "completed",
+    latestRunId: runId,
+    latestRunCompletedAt: v2Now,
+    attention: { kind: "result", runId, sourceRunId: runId, summary: "Review the results." },
+  });
+  const other = { ...base, environmentId: otherHost };
+  const sibling = {
+    ...base,
+    id: ThreadId.make("sibling"),
+    projectId: ProjectId.make("sibling-project"),
+  };
+  const { cardsCountAtom, cardsDeckAtom, cardsFilteredCountAtom } = createCardsAtoms({
+    threadShellsAtom: Atom.make([base, other, sibling]),
+    pendingRequestsAtom: () => Atom.make(null),
+    quietThreadAtom: () => Atom.make(null),
+    visibleTurnItemsAtom: () => Atom.make([]),
+  });
+  const registry = AtomRegistry.make();
+  try {
+    expect(registry.get(cardsCountAtom)).toBe(3);
+    const filter = attentionDeckFilter(
+      [home],
+      [{ environmentId: home, projectId: base.projectId }],
+    )!;
+    expect(registry.get(cardsFilteredCountAtom(filter))).toBe(1);
+    expect(registry.get(cardsDeckAtom(undefined, filter)).items.map((card) => card.thread)).toEqual(
+      [base],
+    );
+    const empty = { ...filter, environmentIds: [otherHost] };
+    expect(registry.get(cardsFilteredCountAtom(empty))).toBe(0);
+    expect(registry.get(cardsDeckAtom(undefined, empty)).items).toEqual([]);
+  } finally {
+    registry.dispose();
+  }
 });
 
 it("includes a request for a reply without a runtime question and leaves routine work out", () => {

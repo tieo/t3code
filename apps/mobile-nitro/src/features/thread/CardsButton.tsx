@@ -13,7 +13,7 @@ export function CardsButton(props: { scope: ScopedThreadRef }) {
       fullWidth
       label={m(msg("Cards"))}
       icon="square.stack.3d.up"
-      onPress={() => navigation.push("Cards", props.scope)}
+      onPress={() => navigation.push("Cards", { scope: props.scope })}
     />
   );
 }

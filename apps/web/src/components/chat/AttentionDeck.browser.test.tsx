@@ -7,7 +7,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { environmentSession } from "~/state/session";
@@ -175,6 +175,11 @@ it("shows and journals a result while keeping the failed screenshot out of Cards
     expect(document.querySelector("nav")?.textContent).not.toContain("`");
     expect(document.querySelector("strong")?.textContent).toBe("Cards");
     expect(document.querySelector("code")?.textContent).toBe("b4162f86b0a");
+    await page.getByRole("button", { name: "Snooze thread" }).click();
+    await expect.element(page.getByRole("menuitem", { name: "Custom…" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("menuitem", { name: "Custom…" })).not.toBeInTheDocument();
+    await expect.element(page.getByText("1 / 1")).toBeVisible();
   } finally {
     stop();
     registry.dispose();

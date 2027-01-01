@@ -63,34 +63,43 @@ export function useThreadTitleMenu(
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id === settle.id) return void Actions.settleThread(thread);
       if (id !== snooze.id || !menu.snooze) return;
-      const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
-      const index = await chooseOption(snooze.title, [
-        ...choices.map(({ title, subtitle }) => ({
-          title: [title, subtitle].filter(Boolean).join(" · "),
-          selected: false,
-        })),
-        { title: m(msg({ context: "custom snooze time" })`Custom…`), selected: false },
-      ]);
-      const preset = choices[index];
-      const until = index === choices.length ? await Actions.chooseCustomSnooze() : preset?.pick();
-      if (!until) {
-        if (preset)
-          alert(
-            m(msg("Could not snooze thread")),
-            m(msg("That snooze time has passed. Choose another time.")),
-          );
-        return;
-      }
-      // Another client can schedule recovery while the picker is open.
-      const current = appAtomRegistry.get(
-        environmentThreadShells.threadShellAtom({ environmentId, threadId: thread.id }),
-      );
-      const live = current && threadTitleActions(current, new Date().toISOString());
-      if (!current || !live || live.primary === "unsnoozeThread") {
-        alert(m(msg("Could not snooze thread")), m(msg("This action is unavailable.")));
-        return;
-      }
-      await Actions.snoozeThread(current, until);
+      await chooseThreadSnooze(thread, config.settings.snoozePresets, m);
     },
   };
+}
+
+export async function chooseThreadSnooze(
+  thread: EnvironmentThreadShell,
+  presets: Parameters<typeof threadTitleSnoozes>[1],
+  m: ReturnType<typeof useMessages>,
+) {
+  const { environmentId } = thread;
+  const choices = threadTitleSnoozes(new Date(), presets, m);
+  const index = await chooseOption(m(msg("Snooze until")), [
+    ...choices.map(({ title, subtitle }) => ({
+      title: [title, subtitle].filter(Boolean).join(" · "),
+      selected: false,
+    })),
+    { title: m(msg({ context: "custom snooze time" })`Custom…`), selected: false },
+  ]);
+  const preset = choices[index];
+  const until = index === choices.length ? await Actions.chooseCustomSnooze() : preset?.pick();
+  if (!until) {
+    if (preset)
+      alert(
+        m(msg("Could not snooze thread")),
+        m(msg("That snooze time has passed. Choose another time.")),
+      );
+    return;
+  }
+  // Another client can schedule recovery while the picker is open.
+  const current = appAtomRegistry.get(
+    environmentThreadShells.threadShellAtom({ environmentId, threadId: thread.id }),
+  );
+  const live = current && threadTitleActions(current, new Date().toISOString());
+  if (!current || !live || live.primary === "unsnoozeThread") {
+    alert(m(msg("Could not snooze thread")), m(msg("This action is unavailable.")));
+    return;
+  }
+  await Actions.snoozeThread(current, until);
 }

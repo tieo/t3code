@@ -69,7 +69,12 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   return (
     <AppBar
       title="T3 Code"
-      trailing={<CardsToolbarButton onPress={() => navigation.navigate("Cards", {})} />}
+      trailing={
+        <CardsToolbarButton
+          filter={props.cardsFilter}
+          onPress={() => navigation.navigate("Cards", { filter: props.cardsFilter })}
+        />
+      }
       titleContent={
         <WorkspaceBrandTitle
           accessibilityLabel={props.accessibilityLabel}

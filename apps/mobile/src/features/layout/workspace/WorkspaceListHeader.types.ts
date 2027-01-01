@@ -1,3 +1,4 @@
+import type { AttentionDeckFilter } from "@t3tools/client-runtime/state/attention-deck";
 import type { AppBarMenuItem } from "../../../components/ui/AppBar.types";
 
 /** The header of the workspace thread list, on Home and in the sidebar column. */
@@ -13,6 +14,7 @@ export interface WorkspaceListHeaderProps {
     readonly placeholder: string;
     readonly accessibilityLabel: string;
   };
+  readonly cardsFilter?: AttentionDeckFilter | undefined;
   readonly filter: {
     readonly customized: boolean;
     readonly items: ReadonlyArray<AppBarMenuItem>;

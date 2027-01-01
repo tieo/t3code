@@ -1,3 +1,4 @@
+import { attentionDeckFilter } from "@t3tools/client-runtime/state/attention-deck";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { use, useEffect } from "react";
@@ -272,6 +273,7 @@ export function HomeThreadsScreen({
         />
       ) : (
         <WorkspaceListHeader
+          cardsFilter={attentionDeckFilter(shownEnvironmentIds, projectFilter.projectRefs)}
           accessibilityLabel={gt`T3 Code, Threads`}
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           search={search}
