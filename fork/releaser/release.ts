@@ -2524,6 +2524,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         .split(",")
         .map((name) => name.trim())
         .filter((name) => name.length > 0);
+      let probeFailed = false;
       for (const candidate of new Set([host, ...peers])) {
         try {
           const out = read(
@@ -2533,12 +2534,21 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             undefined,
             30_000,
           );
-          probes.push({ host: candidate, ...parseLaneProbe(out) });
-        } catch {
+          const parsed = parseLaneProbe(out);
+          if (!parsed.node24 && !parsed.podman && !parsed.evidence) probeFailed = true;
+          probes.push({ host: candidate, ...parsed });
+        } catch (error) {
+          probeFailed = true;
+          log(
+            `Lane probe failed for ${candidate}: ${error instanceof Error ? error.message : String(error)}`,
+          );
           probes.push({ host: candidate, node24: false, podman: false, evidence: false });
         }
       }
       const eligible = laneEligibleHosts(probes);
+      // A failed probe is transient (ssh under load); do not cache it for the
+      // whole publish. The next lane submission re-probes.
+      if (probeFailed) laneEligibilityPromise = undefined;
       log(`Lane hosts eligible (Node >= 24, podman, evidence): ${eligible.join(", ") || "none"}`);
       return eligible;
     })();
