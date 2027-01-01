@@ -1467,6 +1467,35 @@ test("detached release unit inherits the peer and priority env", () => {
   NodeAssert.ok(selection.DETACHED_ENV_NAMES.includes("REMOTE_RUN_PRIORITY"));
 });
 
+// state:svc.concurrency=pid-alive,pid-dead-recent,pid-dead-quiet,mtime-unknown
+test("workspaceReapable needs a dead pid and a quiet workspace", () => {
+  const now = 10 * selection.WORKSPACE_QUIET_MS;
+  const quiet = now - selection.WORKSPACE_QUIET_MS;
+  // Live owner: never reapable, however old the files look.
+  NodeAssert.equal(
+    selection.workspaceReapable({ pidAlive: true, newestMtimeMs: 0, nowMs: now }),
+    false,
+  );
+  // Owner in another pid namespace: pid invisible here, but files still
+  // change under a running install, so the workspace stays.
+  NodeAssert.equal(
+    selection.workspaceReapable({ pidAlive: false, newestMtimeMs: now - 1000, nowMs: now }),
+    false,
+  );
+  // Dead owner and quiet for the whole window: reapable.
+  NodeAssert.equal(
+    selection.workspaceReapable({ pidAlive: false, newestMtimeMs: quiet, nowMs: now }),
+    true,
+  );
+  // Unknown newest mtime fails closed.
+  NodeAssert.equal(
+    selection.workspaceReapable({ pidAlive: false, newestMtimeMs: null, nowMs: now }),
+    false,
+  );
+  NodeAssert.equal(selection.workspaceReapable({ pidAlive: false, nowMs: now }), false);
+  NodeAssert.equal(selection.workspaceReapable(undefined), false);
+});
+
 test("archive cache key binds tree lockfile and version", () => {
   const tree = "a".repeat(40);
   const lockfile = "b".repeat(40);

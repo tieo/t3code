@@ -148,6 +148,7 @@ const {
   DETACHED_ENV_NAMES,
   publicationBegun,
   pendingForkLaneIds,
+  workspaceReapable,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
 interface BuildResult {
@@ -1206,6 +1207,39 @@ async function alternateArchiveImage(
   return matchingReleaseImage(checkImage, desktopImage) ? desktopImage : undefined;
 }
 
+// Newest mtime inside a workspace, or null when it cannot be told (entry
+// cap hit, stat failed): the caller then keeps the workspace. A running
+// build changes files constantly, so any recent mtime proves liveness
+// regardless of pid namespaces.
+function newestMtimeMs(root: string): number | null {
+  let newest: number | null = null;
+  let seen = 0;
+  const stack = [root];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    let stat: NodeFS.Stats;
+    try {
+      stat = NodeFS.lstatSync(current);
+    } catch {
+      return null;
+    }
+    newest = newest === null ? stat.mtimeMs : Math.max(newest, stat.mtimeMs);
+    if (!stat.isDirectory()) continue;
+    let entries: string[];
+    try {
+      entries = NodeFS.readdirSync(current);
+    } catch {
+      return null;
+    }
+    for (const entry of entries) {
+      seen += 1;
+      if (seen > 200_000) return null;
+      stack.push(NodePath.join(current, entry));
+    }
+  }
+  return newest;
+}
+
 function build(values: Map<string, string | true>): void {
   const sha = stringFlag(values, "sha");
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
@@ -1220,13 +1254,23 @@ function build(values: Map<string, string | true>): void {
 
   const builds = NodePath.join(root, "builds");
   NodeFS.mkdirSync(builds, { recursive: true });
-  // SIGKILL skips finally. Each worker owns a unique directory on this host,
-  // so another release can reclaim it once its process is gone.
+  // SIGKILL skips finally. Reclaim only via workspaceReapable: dead owner
+  // pid plus 30 minutes without a file change, since the owner pid can sit
+  // in a namespace this /proc never shows and pid absence alone deleted
+  // live siblings' workspaces under a running install.
   for (const name of NodeFS.readdirSync(builds)) {
     const owner = /^worker-(\d+)-[a-zA-Z0-9]{6}$/.exec(name);
     const legacy = /^[a-f0-9]{12}-(\d{13})$/.exec(name);
     if (owner) {
-      if (NodeFS.existsSync(`/proc/${owner[1]}`)) continue;
+      if (
+        !workspaceReapable({
+          pidAlive: NodeFS.existsSync(`/proc/${owner[1]}`),
+          newestMtimeMs: newestMtimeMs(NodePath.join(builds, name)),
+          nowMs: Date.now(),
+        })
+      ) {
+        continue;
+      }
     } else if (!legacy || Date.now() - Number(legacy[1]) <= 24 * 60 * 60 * 1000) {
       continue;
     }
@@ -2347,9 +2391,9 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     const passed = [...values].flatMap(([name, value]) =>
       name === "rev" ? [] : value === true ? [`--${name}`] : [`--${name}`, value],
     );
-    const inherited = DETACHED_ENV_NAMES
-      .filter((name) => process.env[name])
-      .map((name) => `--setenv=${name}=${process.env[name]}`);
+    const inherited = DETACHED_ENV_NAMES.filter((name) => process.env[name]).map(
+      (name) => `--setenv=${name}=${process.env[name]}`,
+    );
     run("systemd-run", [
       "--user",
       `--unit=${unit}`,
@@ -2388,11 +2432,18 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       for (const host of hosts) {
         const local = host === NodeOS.hostname();
         const listed = local
-          ? NodeChildProcess.spawnSync("heavy-queue", ["ls", "--json"], { encoding: "utf8", timeout: 15_000 })
-          : NodeChildProcess.spawnSync("ssh", ["-o", "BatchMode=yes", host, "heavy-queue ls --json"], {
+          ? NodeChildProcess.spawnSync("heavy-queue", ["ls", "--json"], {
               encoding: "utf8",
               timeout: 15_000,
-            });
+            })
+          : NodeChildProcess.spawnSync(
+              "ssh",
+              ["-o", "BatchMode=yes", host, "heavy-queue ls --json"],
+              {
+                encoding: "utf8",
+                timeout: 15_000,
+              },
+            );
         if (listed.status !== 0) continue;
         let jobs: unknown;
         try {
@@ -2403,7 +2454,9 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
         for (const id of pendingForkLaneIds(jobs, rev7)) {
           log(`Withdrawing queued lane ${id} on ${host}`);
           if (local) {
-            NodeChildProcess.spawnSync("heavy-queue", ["cancel", "--pending-only", id], { timeout: 15_000 });
+            NodeChildProcess.spawnSync("heavy-queue", ["cancel", "--pending-only", id], {
+              timeout: 15_000,
+            });
           } else {
             NodeChildProcess.spawnSync(
               "ssh",

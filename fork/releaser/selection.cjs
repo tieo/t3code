@@ -755,13 +755,9 @@ function classifyGateFailure({ exitCode, logText } = {}) {
   };
 }
 
-// Capability version of the release-unit serializer a launch requires. A
-// checkout predating the serializer has no supersede logic at all and would
-// silently bypass coalescing (the 17:58:02 tip launch from e379e2d), so
-// current code refuses to act from such a checkout instead of launching
-// unserialized. Capability, not commit ancestry: rebases and squashes
-// rewrite ids (neither the original serializer rev nor its squashed
-// equivalent is an ancestor of rebased main, which does contain it).
+// Capability version a launch requires: a checkout predating the serializer
+// has no supersede logic and would bypass coalescing unserialized, so it
+// refuses to launch. Capability, not commit ancestry: rebases rewrite ids.
 const RELEASER_SERIALIZER_VERSION = 1;
 
 /**
@@ -1004,16 +1000,29 @@ function publicationBegun(logText) {
 // is abandoned before publication.
 function pendingForkLaneIds(jobs, rev7) {
   if (!Array.isArray(jobs) || typeof rev7 !== "string") return [];
-  const label = new RegExp(
-    `^fork-(?:checks|archive|browser|android|validation)-${rev7}$`,
-  );
+  const label = new RegExp(`^fork-(?:checks|archive|browser|android|validation)-${rev7}$`);
   return jobs
     .filter((job) => job?.state === "pending" && label.test(job.label ?? ""))
     .map((job) => job.id)
     .filter((id) => typeof id === "string" && /^[a-z0-9]+$/.test(id));
 }
 
+// Workspace reclamation needs a dead owner pid AND a quiet window with no
+// file change: the pid can sit in another namespace this /proc never shows
+// (container, PrivatePIDs), so pid absence alone deleted live siblings'
+// workspaces under a running install. Unknown newest-mtime fails closed.
+const WORKSPACE_QUIET_MS = 30 * 60 * 1000;
+function workspaceReapable(fields) {
+  const { pidAlive, newestMtimeMs, nowMs } = fields ?? {};
+  if (pidAlive) return false;
+  if (typeof newestMtimeMs !== "number" || !Number.isFinite(newestMtimeMs)) return false;
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs)) return false;
+  return newestMtimeMs <= nowMs - WORKSPACE_QUIET_MS;
+}
+
 module.exports = {
+  WORKSPACE_QUIET_MS,
+  workspaceReapable,
   DETACHED_ENV_NAMES,
   publicationBegun,
   pendingForkLaneIds,
