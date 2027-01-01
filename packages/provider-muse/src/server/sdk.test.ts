@@ -72,11 +72,19 @@ describe("Muse SDK host", () => {
         PATH: "/bin",
         MUSE_TEST: "yes",
         MUSE_NO_AUTO_UPDATE: "1",
+        MUSE_EXPERIMENTAL_GOAL_REMINDER: "off",
       });
       expect(read).not.toHaveBeenCalled();
       expect(Object.keys(source)).toContain(key);
     },
   );
+
+  it("keeps an explicit goal-reminder setting instead of forcing it off", () => {
+    expect(
+      makeMuseEnvironment({ PATH: "/bin", MUSE_EXPERIMENTAL_GOAL_REMINDER: "on" })
+        .MUSE_EXPERIMENTAL_GOAL_REMINDER,
+    ).toBe("on");
+  });
 
   it("selects full access explicitly and keeps other runtime modes sandboxed", async () => {
     for (const mode of ["approval-required", "auto-accept-edits", "auto", "full-access"] as const) {

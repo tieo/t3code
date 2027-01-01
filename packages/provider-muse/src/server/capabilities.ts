@@ -10,6 +10,12 @@ export function makeMuseEnvironment(
         .map((key) => [key, environment[key]]),
     ),
     MUSE_NO_AUTO_UPDATE: "1",
+    // The harness goal-reminder cannot see T3 jobs and reinvokes the model at
+    // turn end while a job is armed; the job's terminal receipt resumes the
+    // thread once instead. An explicit operator setting wins.
+    ...(environment.MUSE_EXPERIMENTAL_GOAL_REMINDER
+      ? {}
+      : { MUSE_EXPERIMENTAL_GOAL_REMINDER: "off" }),
   };
 }
 

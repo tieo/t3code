@@ -118,6 +118,7 @@ describe("Muse history discovery", () => {
             PATH: "/host/bin",
             XDG_DATA_HOME: xdg ?? "/host/data",
             MUSE_NO_AUTO_UPDATE: "1",
+            MUSE_EXPERIMENTAL_GOAL_REMINDER: "off",
             MISE_OFFLINE: "1",
           },
           readOnly: true,
