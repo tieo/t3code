@@ -3045,6 +3045,430 @@ it.live("moves a dispatched first delegate and delivers one result to its parent
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+// state:svc.concurrency=settled-predecessor,active-predecessor
+it.live("ready queued-head placement: pending messages retained in order, exactly once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        undefined,
+        idleProbes,
+      );
+      const release = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.await(release),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          handoffAutoAccept: true,
+          providerInstances: {
+            [modelSelection.instanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              seatGroup: "personal",
+            },
+          },
+        },
+        overloadedProbes,
+        undefined,
+        true,
+      );
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:ready-head-first"),
+        threadId,
+        messageId: MessageId.make("message:ready-head-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:ready-head-second"),
+        threadId,
+        messageId: MessageId.make("message:ready-head-second"),
+        text: "Second request.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:ready-head-third"),
+        threadId,
+        messageId: MessageId.make("message:ready-head-third"),
+        text: "Third request.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      // Settle the predecessor; the ready queued head then places, with
+      // every message retained across the handoff.
+      yield* Deferred.succeed(release, undefined);
+      const source = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.thread.handoff?.state === "departed",
+      ).pipe(
+        Effect.timeout("20 seconds"),
+        Effect.tapError((cause) => Effect.logError("Ready queued head did not move", { cause })),
+      );
+      const moved = source.thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("queued head did not move");
+      const target = yield* idle(b.orchestrator, moved.threadId).pipe(
+        Effect.timeout("20 seconds"),
+        Effect.tapError((cause) => Effect.logError("Moved queued head did not finish", { cause })),
+      );
+      // Every pending message retained in order, exactly once. The import
+      // remaps IDs by ordinal, so retention is checked on text and count.
+      expect(
+        target.messages.filter((message) => message.role === "user").map((message) => message.text),
+      ).toEqual(["First request.", "Second request.", "Third request."]);
+      // First two turns ran locally (placement hysteresis stays for the
+      // second), the ready queued head placed and ran on the destination.
+      expect((yield* Ref.get(turns)).map((turn) => turn.threadId)).toEqual([
+        threadId,
+        threadId,
+        moved.threadId,
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("ready queued-head placement: an active predecessor keeps the thread immovable", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        undefined,
+        idleProbes,
+      );
+      const release = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.await(release),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          handoffAutoAccept: true,
+          providerInstances: {
+            [modelSelection.instanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              seatGroup: "personal",
+            },
+          },
+        },
+        overloadedProbes,
+        undefined,
+        true,
+      );
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:active-first"),
+        threadId,
+        messageId: MessageId.make("message:active-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:active-second"),
+        threadId,
+        messageId: MessageId.make("message:active-second"),
+        text: "Second request.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* a.handoff.balance();
+      yield* a.handoff.balance();
+      const held = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(held.thread.handoff).toBeUndefined();
+      expect(held.runs.at(-1)?.status).toBe("queued");
+      yield* Deferred.succeed(release, undefined);
+      yield* idle(a.orchestrator, threadId);
+      // The first turn ran locally; what runs after the predecessor settles is
+      // the positive case, not this control.
+      expect((yield* Ref.get(turns))[0]?.threadId).toBe(threadId);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("ready queued-head placement: an external-path prompt stays local", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        turns,
+        undefined,
+        undefined,
+        idleProbes,
+      );
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          handoffAutoAccept: true,
+          providerInstances: {
+            [modelSelection.instanceId]: {
+              driver: ProviderDriverKind.make("codex"),
+              seatGroup: "personal",
+            },
+          },
+        },
+        overloadedProbes,
+        undefined,
+        true,
+      );
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:external-first"),
+        threadId,
+        messageId: MessageId.make("message:external-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:external-second"),
+        threadId,
+        messageId: MessageId.make("message:external-second"),
+        text: "Read the records in /var/lib/local/sessions.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const done = yield* idle(a.orchestrator, threadId);
+      expect(done.thread.handoff).toBeUndefined();
+      expect((yield* Ref.get(turns)).map((turn) => turn.threadId)).toEqual([threadId, threadId]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("human priority: a ready human head preempts an automatic turn-end check", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { laptopRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const gate = yield* Deferred.make<void>();
+      const turnCount = yield* Ref.make(0);
+      const holdSecondTurn = Ref.updateAndGet(turnCount, (n) => n + 1).pipe(
+        Effect.flatMap((n) => (n === 2 ? Deferred.await(gate) : Effect.void)),
+      );
+      const a = yield* makeLaptop(laptopRepo, turns, holdSecondTurn);
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-first"),
+        threadId,
+        messageId: MessageId.make("message:priority-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId: CommandId.make("server:turn-end-check:priority"),
+        threadId,
+        messageId: MessageId.make("message:turn-end-check:1:c=codeguard"),
+        text: "[T3 Code turn check, not the user]\n\nCheck it.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running" && run.ordinal === 2),
+      );
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-human"),
+        threadId,
+        messageId: MessageId.make("message:priority-human"),
+        text: "Human follow-up.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const queued = yield* a.orchestrator.getThreadProjection(threadId);
+      const humanRequestedAt = queued.runs[2]!.requestedAt;
+      yield* a.handoff.balance();
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "interrupted"),
+      );
+      yield* Deferred.succeed(gate, undefined);
+      const done = yield* idle(a.orchestrator, threadId).pipe(Effect.timeout("20 seconds"));
+      const check = done.runs[1]!;
+      const human = done.runs[2]!;
+      expect(check.status).not.toBe("completed");
+      expect(human.status).toBe("completed");
+      expect(human.startedAt).not.toBeNull();
+      expect(
+        DateTime.toEpochMillis(human.startedAt!) - DateTime.toEpochMillis(humanRequestedAt),
+      ).toBeLessThan(60_000);
+      const captured = yield* Ref.get(turns);
+      expect(captured.length).toBeGreaterThanOrEqual(2);
+      expect(captured.every((turn) => turn.threadId === threadId)).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("human priority: an active human turn is never preempted", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { laptopRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const gate = yield* Deferred.make<void>();
+      const a = yield* makeLaptop(laptopRepo, turns, Deferred.await(gate));
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-active-first"),
+        threadId,
+        messageId: MessageId.make("message:priority-active-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-active-second"),
+        threadId,
+        messageId: MessageId.make("message:priority-active-second"),
+        text: "Second request.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* a.handoff.balance();
+      const held = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(held.turnItems.some((item) => item.type === "run_interrupt_request")).toBe(false);
+      expect(held.runs[0]?.status).toBe("running");
+      expect(held.runs[1]?.status).toBe("queued");
+      yield* Deferred.succeed(gate, undefined);
+      yield* idle(a.orchestrator, threadId);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("human priority: an automatic head does not preempt an automatic check", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { laptopRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const gate = yield* Deferred.make<void>();
+      const turnCount = yield* Ref.make(0);
+      const holdSecondTurn = Ref.updateAndGet(turnCount, (n) => n + 1).pipe(
+        Effect.flatMap((n) => (n === 2 ? Deferred.await(gate) : Effect.void)),
+      );
+      const a = yield* makeLaptop(laptopRepo, turns, holdSecondTurn);
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:priority-auto-first"),
+        threadId,
+        messageId: MessageId.make("message:priority-auto-first"),
+        text: "First request.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      for (const depth of [1, 2]) {
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          commandId: CommandId.make(`server:turn-end-check:auto-${depth}`),
+          threadId,
+          messageId: MessageId.make(`message:turn-end-check:${depth}:c=codeguard`),
+          text: "[T3 Code turn check, not the user]\n\nCheck it.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running" && run.ordinal === 2),
+      );
+      yield* a.handoff.balance();
+      const held = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(held.turnItems.some((item) => item.type === "run_interrupt_request")).toBe(false);
+      expect(held.runs[1]?.status).toBe("running");
+      yield* Deferred.succeed(gate, undefined);
+      yield* idle(a.orchestrator, threadId);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a pending move settled too early departs on the watcher tick, no later turn needed", () =>
   Effect.scoped(
     Effect.gen(function* () {
