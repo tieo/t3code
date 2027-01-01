@@ -343,7 +343,6 @@ export function reportMissingAttentionCardBody(input: {
   readonly threadId: string;
   readonly cardKey: string;
   readonly cardKind: string;
-  readonly hasUnansweredMessageId: boolean;
   readonly hasSourceRunId: boolean;
   readonly messageCount: number;
   readonly visibleItemCount: number;
@@ -361,7 +360,6 @@ export function reportMissingAttentionCardBody(input: {
       tags: {
         thread: input.threadId,
         cardKind: input.cardKind,
-        hasUnansweredMessageId: String(input.hasUnansweredMessageId),
         hasSourceRunId: String(input.hasSourceRunId),
         messageCount: String(input.messageCount),
         visibleItemCount: String(input.visibleItemCount),
