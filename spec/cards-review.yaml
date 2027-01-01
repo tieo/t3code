@@ -1,0 +1,16 @@
+cards_review:
+  admission:
+    expectation: Cards shows a current request for the user's action or an explicit result ready for review. A failed prompt belongs to thread recovery until an actionable request or result exists.
+    verification: Replay an unanswered screenshot and an unanswered text message alongside an actionable question and an explicit result. Repeat with a recovery run in progress and with the owning thread settled.
+  capture:
+    expectation: When a card appears in Cards, the review feed retains one record for that card, regardless of how quickly it is answered, replaced, dismissed, or snoozed.
+    verification: Compare independently observed Cards entries against retained review records for questions, approvals, input, results, plans, and guest messages. Answer a question before delivery and verify its record persists.
+  context:
+    expectation: A review record identifies the source environment, thread, turn or request, card kind, and the content or artifact references shown in Cards. It records display failures and excludes credentials and secret values.
+    verification: Review a screenshot reference, a decision with an inline visual, an approval, and a result whose source content could not load.
+  delivery:
+    expectation: Each retained card reaches the Cards review thread automatically, with acknowledgement and retry after interruption.
+    verification: Interrupt delivery across a client restart and a server restart. Verify every card arrives, acknowledgement survives, and duplicate observations from several devices produce one review item.
+  correction:
+    expectation: When review identifies a recurring issue, the owning Cards session uses the record to fix the shared card rules, tooling, or rendering and verifies the relevant recurrence.
+    verification: Replay a real bad card and a nearby valid card against the common mechanism. Verify future sessions use the corrected mechanism without per-thread reminders.
