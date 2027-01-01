@@ -2233,10 +2233,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const LANE_PROBE_CMD = [
     "NODEBIN=/etc/t3-build/bin/node",
     "[ -x $NODEBIN ] || NODEBIN=$(ls -d /nix/store/*-nodejs-*/bin/node /nix/store/*-nodejs-slim-*/bin/node 2>/dev/null | sort -V | tail -1)",
-    "MAJOR=$($NODEBIN --version 2>/dev/null | sed -n 's/^v\\([0-9]*\\..*/\\1/p')",
+    "MAJOR=$($NODEBIN --version 2>/dev/null | sed -n 's/^v\\([0-9]*\\)\\..*/\\1/p')",
     "echo NODE_MAJOR=${MAJOR:-none}",
-    "if [ -x /etc/t3-build/bin/podman ]; then echo PODMAN=/etc/t3-build/bin/podman;",
-    "elif command -v podman >/dev/null 2>&1; then echo PODMAN=$(command -v podman);",
+    "if [ -x /etc/t3-build/bin/podman ]; then echo PODMAN=/etc/t3-build/bin/podman",
+    "elif command -v podman >/dev/null 2>&1; then echo PODMAN=$(command -v podman)",
     "else echo PODMAN=none; fi",
     'if [ -f "$HOME/scratch/fork-release/cache/full-suite-evidence.json" ]; then echo EVIDENCE=yes; else echo EVIDENCE=no; fi',
   ].join("; ");
