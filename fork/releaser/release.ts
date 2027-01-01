@@ -139,6 +139,11 @@ const {
   pairIpv6FailureIndexes,
   parseMigrationEntries,
   migrationHistoryViolations,
+  parseLaneProbe,
+  laneEligibleHosts,
+  laneSubmission,
+  laneActualHost,
+  archiveCacheKeyParts,
 } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
 interface BuildResult {
@@ -2500,14 +2505,61 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     const marker = `/var/tmp/fork-release-superseded/${sha.slice(0, 7)}`;
     return probeSuperseded(marker, { host: workerHost, timeoutMs: SUPERSEDED_PROBE_TIMEOUT_MS });
   };
+  const LANE_PROBE_CMD = [
+    "NODEBIN=/etc/t3-build/bin/node",
+    "[ -x $NODEBIN ] || NODEBIN=$(ls -d /nix/store/*-nodejs-*/bin/node /nix/store/*-nodejs-slim-*/bin/node 2>/dev/null | sort -V | tail -1)",
+    "MAJOR=$($NODEBIN --version 2>/dev/null | sed -n 's/^v\\([0-9]*\\..*/\\1/p')",
+    "echo NODE_MAJOR=${MAJOR:-none}",
+    "if [ -x /etc/t3-build/bin/podman ]; then echo PODMAN=/etc/t3-build/bin/podman;",
+    "elif command -v podman >/dev/null 2>&1; then echo PODMAN=$(command -v podman);",
+    "else echo PODMAN=none; fi",
+    'if [ -f "$HOME/scratch/fork-release/cache/full-suite-evidence.json" ]; then echo EVIDENCE=yes; else echo EVIDENCE=no; fi',
+  ].join("; ");
+  let laneEligibilityPromise: Promise<ReadonlyArray<string>> | undefined;
+  const eligibleLaneHosts = (): Promise<ReadonlyArray<string>> => {
+    laneEligibilityPromise ??= (async () => {
+      const probes: Array<{ host: string; node24: boolean; podman: boolean; evidence: boolean }> =
+        [];
+      const peers = (process.env.T3_RELEASE_PEER_HOSTS ?? "")
+        .split(",")
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0);
+      for (const candidate of new Set([host, ...peers])) {
+        try {
+          const out = read(
+            "ssh",
+            ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", candidate, LANE_PROBE_CMD],
+            undefined,
+            undefined,
+            30_000,
+          );
+          probes.push({ host: candidate, ...parseLaneProbe(out) });
+        } catch {
+          probes.push({ host: candidate, node24: false, podman: false, evidence: false });
+        }
+      }
+      const eligible = laneEligibleHosts(probes);
+      log(`Lane hosts eligible (Node >= 24, podman, evidence): ${eligible.join(", ") || "none"}`);
+      return eligible;
+    })();
+    return laneEligibilityPromise;
+  };
   const worker = async (
     kind: "checks" | "archive" | "browser" | "android",
     workerHost = host,
     requiredImage?: string,
   ) => {
-    if (!dryRun && (await supersededOnWorker(workerHost))) {
+    const submission =
+      !dryRun && (kind === "checks" || kind === "archive")
+        ? laneSubmission({
+            kind,
+            preferredHost: workerHost,
+            eligibleHosts: await eligibleLaneHosts(),
+          })
+        : { host: workerHost, stay: true };
+    if (!dryRun && (await supersededOnWorker(submission.host))) {
       throw new Error(
-        `release ${sha.slice(0, 7)} superseded on ${workerHost}; aborting remaining phases`,
+        `release ${sha.slice(0, 7)} superseded on ${submission.host}; aborting remaining phases`,
       );
     }
     const archiveOnly = kind === "archive";
@@ -2526,9 +2578,12 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           "remote-run",
           [
             "--host",
-            workerHost,
-            // Every step needs this host's image cache, Android SDK, signing key and outputs.
-            "--stay",
+            submission.host,
+            // Browser and Android lanes stay pinned (timing eligibility, SDK,
+            // signing key, this host's outputs). Checks and archive lanes
+            // submitted without --stay move to an eligible peer when the
+            // preferred host has not started them; prerequisites were probed.
+            ...(submission.stay ? ["--stay"] : []),
             "--mem",
             archiveOnly
               ? stringFlag(values, "mem", asks.archive)
@@ -2600,8 +2655,8 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             Object.assign(
               new Error(
                 code === QUEUE_GAVE_UP
-                  ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                  : `remote-run ${kind} on ${workerHost} exited with ${code}`,
+                  ? `${submission.host}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                  : `remote-run ${kind} on ${submission.host} exited with ${code}`,
               ),
               { output: text },
             ),
@@ -2777,7 +2832,80 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const archiveCandidate = values.has("archive-host")
     ? stringFlag(values, "archive-host")
     : process.env.FORK_RELEASE_ARCHIVE_HOST;
+  const repoRoot = NodePath.resolve(HERE, "../..");
+  const archiveCacheIdentity = (): { key: string; version: string } | undefined => {
+    try {
+      const base = read(
+        "git",
+        [
+          "describe",
+          "--tags",
+          "--abbrev=0",
+          "--match",
+          "v[0-9]*.[0-9]*.[0-9]*",
+          "--exclude",
+          "*-preview*",
+          sha,
+        ],
+        repoRoot,
+      );
+      const version = base.slice(1);
+      const parts = archiveCacheKeyParts({
+        tree: read("git", ["rev-parse", `${sha}^{tree}`], repoRoot),
+        lockfile: read("git", ["rev-parse", `${sha}:pnpm-lock.yaml`], repoRoot),
+        version,
+      });
+      const key = NodeCrypto.createHash("sha256").update(parts).digest("hex");
+      return { key, version };
+    } catch {
+      return undefined;
+    }
+  };
+  const archiveCacheDir = (key: string) => `~/scratch/fork-release/cache/archive-cache/${key}`;
+  const gateImageIdPending = "0".repeat(64);
+  const readArchiveCache = (identity: {
+    key: string;
+    version: string;
+  }): { output: string } | undefined => {
+    try {
+      const dir = archiveCacheDir(identity.key);
+      const receipt = JSON.parse(
+        read(
+          "ssh",
+          ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, `cat ${dir}/receipt.json`],
+          undefined,
+          undefined,
+          30_000,
+        ),
+      ) as { key?: string; version?: string; sha256?: string; tag?: string };
+      if (receipt.key !== identity.key || receipt.version !== identity.version) return undefined;
+      if (typeof receipt.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(receipt.sha256))
+        return undefined;
+      const archiveName = `t3-${identity.version}-linux-x64.tar.gz`;
+      const result: BuildResult = {
+        imageId: gateImageIdPending,
+        tag: `fork-v${identity.version}-${sha.slice(0, 7)}`,
+        sha,
+        version: identity.version,
+        outDir: dir,
+        files: ["SHA256SUMS", archiveName],
+      };
+      return { output: RESULT_PREFIX + JSON.stringify(result) };
+    } catch {
+      return undefined;
+    }
+  };
   const buildArchive = async () => {
+    const identity = archiveCacheIdentity();
+    if (identity && !values.has("no-archive-cache") && !values.has("validate-only")) {
+      const cached = readArchiveCache(identity);
+      if (cached) {
+        log(
+          `Reusing cached CLI archive for inputs ${identity.key.slice(0, 12)}; smoke test follows download.`,
+        );
+        return { archiveHost: host, output: cached.output, fromCache: true, identity };
+      }
+    }
     if (
       archiveCandidate &&
       archiveCandidate !== host &&
@@ -2826,7 +2954,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       return JSON.parse(line.slice(RESULT_PREFIX.length));
     };
     let { archiveHost } = archived;
+    archiveHost = laneActualHost(archived.output, archiveHost);
     let result = readArchiveReceipt(archived.output);
+    const fromCache = (archived as { fromCache?: boolean }).fromCache === true;
+    if (fromCache) result = { ...result, imageId: gate.imageId };
     if (
       archiveHost !== host &&
       gate.sha === sha &&
@@ -2872,6 +3003,59 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           localDir: local,
         }),
     );
+    if (fromCache) {
+      const extractDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "fork-release-cache-smoke-"),
+      );
+      try {
+        run("tar", ["-xzf", NodePath.join(local, archiveName), "-C", extractDir]);
+        run(
+          process.execPath,
+          [
+            NodePath.join(repoRoot, "scripts/smoke-cli-archive.ts"),
+            "--dir",
+            extractedRoot(extractDir),
+            "--expect-version",
+            result.version,
+          ],
+          { cwd: repoRoot },
+        );
+        log("Cached archive smoke test passed.");
+      } finally {
+        NodeFS.rmSync(extractDir, { recursive: true, force: true });
+      }
+    }
+    if (!fromCache && !values.has("no-archive-cache") && !values.has("validate-only")) {
+      try {
+        const identity = archiveCacheIdentity();
+        if (identity && identity.version === result.version) {
+          const dir = archiveCacheDir(identity.key);
+          run("ssh", ["-o", "BatchMode=yes", host, `mkdir -p ${dir}`]);
+          run("scp", [
+            "-q",
+            NodePath.join(local, archiveName),
+            NodePath.join(local, "SHA256SUMS"),
+            `${host}:${dir}/`,
+          ]);
+          const receiptPath = NodePath.join(local, "archive-cache-receipt.json");
+          NodeFS.writeFileSync(
+            receiptPath,
+            JSON.stringify({
+              key: identity.key,
+              version: identity.version,
+              sha256: archiveSha256,
+              tag: result.tag,
+            }) + "\n",
+          );
+          run("scp", ["-q", receiptPath, `${host}:${dir}/receipt.json`]);
+          log(`Cached CLI archive under inputs ${identity.key.slice(0, 12)}.`);
+        }
+      } catch (error) {
+        log(
+          `Archive cache store failed (non-fatal): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     if (dryRun) {
       log(`Dry run: ${result.tag} CLI archive built in ${elapsed(start)}, not published`);
     } else {
