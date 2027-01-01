@@ -84,6 +84,8 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
+import * as CardReviewDelivery from "../cards/CardReviewDelivery.ts";
+import * as CardReviewJournal from "../cards/CardReviewJournal.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -490,6 +492,10 @@ export const layerProduction = Layer.mergeAll(
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
+  CardReviewJournal.layer,
+  CardReviewDelivery.layer.pipe(
+    Layer.provide(Layer.merge(CardReviewJournal.layer, layerThreadManagementProvided)),
+  ),
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   NetworkRecoveryWorker.layer.pipe(
     Layer.provide(

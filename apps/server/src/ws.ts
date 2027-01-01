@@ -168,6 +168,7 @@ import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Config from "effect/Config";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -208,6 +209,8 @@ import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as CardReviewJournal from "./cards/CardReviewJournal.ts";
+import { CardReviewWriteError } from "@t3tools/contracts/cardReview";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
@@ -2347,6 +2350,7 @@ export const layerServerConfigWsRpc = (options: {
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
+      const reviewInbox = yield* Config.String("T3CODE_CARDS_REVIEW_THREAD").pipe(Config.option);
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
@@ -2552,6 +2556,8 @@ export const layerServerConfigWsRpc = (options: {
           pastedSecretReferences: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
+            cardReview: featureFlags.cardReview,
+            cardReviewInbox: featureFlags.cardReview && Option.isSome(reviewInbox),
           },
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
@@ -3552,6 +3558,9 @@ const layerWsRpc = (
           new WorkflowRequestError({ message: error.message });
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
+        const cardReviewJournal = yield* CardReviewJournal.CardReviewJournal;
+        const { cardReview } = yield* FeatureFlags.FeatureFlags;
+        const reviewInbox = yield* Config.String("T3CODE_CARDS_REVIEW_THREAD").pipe(Config.option);
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
         const issues = yield* IssueService.IssueService;
@@ -4248,6 +4257,20 @@ const layerWsRpc = (
               Effect.map((file) => ({ file })),
             ),
           [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
+          [WS_METHODS.cardReviewRecord]: (input) =>
+            cardReview && Option.isSome(reviewInbox)
+              ? cardReviewJournal.record(input).pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Card review journal write failed", cause),
+                  ),
+                  Effect.mapError(
+                    () =>
+                      new CardReviewWriteError({
+                        message: "Could not store the card review record.",
+                      }),
+                  ),
+                )
+              : Effect.fail(new CardReviewWriteError({ message: "Card review is disabled." })),
           [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.listWebhookDeliveries(input)),

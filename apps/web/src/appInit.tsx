@@ -1,3 +1,4 @@
+import { installCardsReview } from "./state/attention-deck";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -355,6 +356,7 @@ export function startAppServices(): AppRouter {
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();
   startPersonalSettingsSync();
+  installCardsReview(isElectron ? "desktop" : "web");
   startModelPreferencesMigration();
   startFollowingWorkspaceDefaults();
   startGitHubStarPromptSync();
