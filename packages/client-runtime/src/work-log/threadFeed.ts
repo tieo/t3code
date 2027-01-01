@@ -2580,6 +2580,17 @@ export function deriveThreadFeedPresentation(
     finalAnswerIds(start === 0 ? feed : feed.slice(start)),
     foldBackgroundUpdates,
   );
+  const userAnsweredRunIds = new Set<string>();
+  if (zen) {
+    for (const entry of feed) {
+      if (entry.type !== "activity-group") continue;
+      for (const activity of entry.activities) {
+        if (activity.workEntry.questionAnswer === undefined) continue;
+        const runId = feedEntryRunId(entry);
+        if (runId) userAnsweredRunIds.add(runId);
+      }
+    }
+  }
   const visibleMessageIds = zen
     ? finalAnswerMessageIds(feed, {
         start,
@@ -2588,6 +2599,7 @@ export function deriveThreadFeedPresentation(
           : feed.length,
         answeringRunId: answering ? activeRunId : null,
         revealedMessageId,
+        userAnsweredRunIds,
         foldRetainedIds: foldRetainedAssistantIds,
         isReasoning: (entry) =>
           entry.type === "activity-group" &&

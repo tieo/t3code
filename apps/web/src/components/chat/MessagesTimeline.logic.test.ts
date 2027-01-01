@@ -1798,7 +1798,7 @@ describe("v2 run and attempt history", () => {
       ...hook,
       message: { ...hook.message, createdBy: "system" },
     };
-    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user", "final"]);
+    expect(rows([user, machineAuthored, final], "zen")).toEqual(["user"]);
     const scheduled = message("scheduled", "user", 7) as Extract<
       TimelineEntry,
       { kind: "message" }
@@ -1807,7 +1807,7 @@ describe("v2 run and attempt history", () => {
       ...scheduled,
       message: { ...scheduled.message, scheduledTaskId: ScheduledTaskId.make("task-1") },
     };
-    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user", "final"]);
+    expect(rows([user, scheduledPrompt, final], "zen")).toEqual(["user"]);
     const otherSession = message("other-session", "user", 8) as Extract<
       TimelineEntry,
       { kind: "message" }
@@ -1828,11 +1828,7 @@ describe("v2 run and attempt history", () => {
       ...otherAnswerEntry,
       message: { ...otherAnswerEntry.message, runId: RunId.make("other-run") },
     };
-    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual([
-      "user",
-      "final",
-      "other-answer",
-    ]);
+    expect(rows([user, final, otherSessionPrompt, otherAnswer], "zen")).toEqual(["user", "final"]);
     expect(rows([otherSessionPrompt, step, passed, final], "zen")).toEqual(["final"]);
     expect(rows([otherSessionPrompt], "zen")).toEqual(["other-session"]);
     const unassigned = command("idle", "idle", 8, null);

@@ -572,6 +572,7 @@ export function finalAnswerMessageIds<T extends FinalAnswerEntry>(
     readonly answeringRunId: string | null;
     readonly revealedMessageId: string | null | undefined;
     readonly retainedReplyIds?: ReadonlySet<string>;
+    readonly userAnsweredRunIds?: ReadonlySet<string>;
     readonly foldRetainedIds: ReadonlySet<string>;
     readonly isReasoning: (entry: T) => boolean;
   },
@@ -580,6 +581,9 @@ export function finalAnswerMessageIds<T extends FinalAnswerEntry>(
   const terminal = new Map<string, string>();
   let runlessResponse = 0;
   let awaitingSteerReply = false;
+  let promptHuman: boolean | null = null;
+  const promptHumanByRun = new Map<string, boolean>();
+  const userAnsweredRunIds = options.userAnsweredRunIds ?? new Set<string>();
   let candidate: string | null = null;
   for (let index = options.start ?? 0; index < entries.length; index += 1) {
     const entry = entries[index]!;
@@ -594,6 +598,8 @@ export function finalAnswerMessageIds<T extends FinalAnswerEntry>(
       const human =
         message.scheduledTaskId === undefined &&
         (message.createdBy === undefined || message.createdBy === "user");
+      promptHuman = human || messageIsTurnCheckPrompt(message);
+      if (message.runId) promptHumanByRun.set(message.runId, promptHuman);
       if (human) visible.add(message.id);
       awaitingSteerReply =
         human &&
@@ -610,14 +616,26 @@ export function finalAnswerMessageIds<T extends FinalAnswerEntry>(
       candidate = message.id;
       awaitingSteerReply = false;
     }
+    // A machine-started turn's answer hides with its prompt; the prompt's
+    // author is the last user message before this reply.
+    const runHuman =
+      message.runId && userAnsweredRunIds.has(message.runId)
+        ? true
+        : message.runId
+          ? promptHumanByRun.get(message.runId)
+          : undefined;
+    const machineAnswer = runHuman !== undefined ? !runHuman : promptHuman === false;
     if (
-      (item?.type === "assistant_message" && item.phase === "final_answer") ||
-      options.retainedReplyIds?.has(entry.id)
+      !machineAnswer &&
+      ((item?.type === "assistant_message" && item.phase === "final_answer") ||
+        options.retainedReplyIds?.has(entry.id))
     )
       visible.add(message.id);
     // Providers without phases identify their answer only by its position in a settled run.
     const key = message.runId ?? `runless:${runlessResponse}`;
-    if (
+    if (machineAnswer) {
+      terminal.delete(key);
+    } else if (
       index >= options.answeringFrom ||
       (options.answeringRunId !== null && message.runId === options.answeringRunId)
     ) {
