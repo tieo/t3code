@@ -21,6 +21,7 @@ import {
   makeThreadSearchKey,
   leadFor,
   searchChildParentTitle,
+  searchThreadTitleIndex,
   nextShownOrder,
   type ShownOrder,
   threadSearchMatchKey,
@@ -144,6 +145,41 @@ it("asks environments that omit older settled threads for their rows, with the c
   registry.get(search.results(makeThreadSearchKey([envB], "needle", scope)));
   expect(inputs).toEqual([[envB, { query: "needle", projectIds: [projectB] }]]);
 
+  registry.dispose();
+});
+
+it("asks for child titles without a settled cutoff and accepts older servers' message-only result", () => {
+  const inputs: OrchestrationV2SearchThreadsInput[] = [];
+  const registry = AtomRegistry.make();
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: (environmentId, input) => {
+      inputs.push(input);
+      return Atom.make(
+        AsyncResult.success({
+          matches: [],
+          ...(environmentId === envA
+            ? {
+                snapshotSequence: 4,
+                threads: [{ id: ThreadId.make("child") } as OrchestrationV2ThreadShell],
+              }
+            : {}),
+        }),
+      );
+    },
+    labelPrefix: "test:child-search",
+  });
+  const scope = { includeChildTitles: true };
+  expect(registry.get(search.results(makeThreadSearchKey([envA, envB], "", scope))).rows).toEqual(
+    [],
+  );
+  expect(inputs).toEqual([]);
+  const result = registry.get(search.results(makeThreadSearchKey([envA, envB], "ui", scope)));
+  expect(inputs).toEqual([
+    { query: "ui", titlesOnly: true, includeChildTitles: true },
+    { query: "ui", titlesOnly: true, includeChildTitles: true },
+  ]);
+  expect(result.failed).toBe(false);
+  expect(result.rows.map(({ environmentId }) => environmentId)).toEqual([envA]);
   registry.dispose();
 });
 
@@ -380,8 +416,17 @@ it("finds delegated and subagent threads by a typed title search, and no child w
   expect(isSearchChildThread(delegated)).toBe(true);
   expect(isSearchChildThread(subagent)).toBe(true);
   expect(isSearchChildThread(sideChat)).toBe(false);
-  expect(searchChildParentTitle(delegated, threads)).toBe("Parent thread");
-  expect(searchChildParentTitle(subagent, threads)).toBe("Parent thread");
+  const scopedThreads = [{ ...parent, environmentId: envB, title: "Other host" }, ...threads];
+  const titles = searchThreadTitleIndex(scopedThreads);
+  expect(searchThreadTitleIndex(scopedThreads)).toBe(titles);
+  expect(searchChildParentTitle(delegated, titles)).toBe("Parent thread");
+  expect(searchChildParentTitle(subagent, titles)).toBe("Parent thread");
+  expect(
+    searchChildParentTitle(
+      { ...subagent, searchParentTitle: "Hidden parent" },
+      searchThreadTitleIndex([scopedThreads[0]!]),
+    ),
+  ).toBe("Hidden parent");
 
   // No query and an empty query list no child thread.
   expect(ids(filterSearchableThreads(threads))).toEqual([parent.id]);

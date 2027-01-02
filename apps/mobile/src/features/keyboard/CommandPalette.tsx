@@ -8,6 +8,7 @@ import {
   leadFor,
   nextShownOrder,
   searchChildParentTitle,
+  searchThreadTitleIndex,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -303,11 +304,10 @@ export function CommandPalette(props: {
         : undefined,
     [environments.length, savedConnectionsById, searchEnvironmentIds],
   );
-  const search = useThreadSearch(
-    searchEnvironmentIds,
-    query.startsWith(">") ? "" : query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
+  const search = useThreadSearch(searchEnvironmentIds, query.startsWith(">") ? "" : query, {
+    includeChildTitles: true,
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+  });
   // Without providers, so a provider status push leaves the palette alone.
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const startTriage = useStartTriage();
@@ -578,7 +578,7 @@ export function CommandPalette(props: {
       const environment =
         savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
       const parentTitle = isSearchChildThread(thread)
-        ? searchChildParentTitle(thread, threads)
+        ? searchChildParentTitle(thread, searchThreadTitleIndex(threads))
         : null;
       return {
         key: scopedThreadKey(thread.environmentId, thread.id),

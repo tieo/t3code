@@ -16,6 +16,7 @@ import {
   leadFor,
   nextShownOrder,
   searchChildParentTitle,
+  searchThreadTitleIndex,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -362,11 +363,10 @@ function OpenCommandPaletteContent() {
     [labelByEnvironmentId, presentations.length, searchEnvironmentIds],
   );
 
-  const search = useThreadSearch(
-    searchEnvironmentIds,
-    query.startsWith(">") ? "" : query,
-    environmentLabels ? { environmentLabels } : {},
-  );
+  const search = useThreadSearch(searchEnvironmentIds, query.startsWith(">") ? "" : query, {
+    includeChildTitles: true,
+    ...(environmentLabels ? { environmentLabels } : {}),
+  });
 
   const draftEnvironmentId = activeRoute.name === "NewChat" ? (draft?.environmentId ?? null) : null;
   const triageEnvironmentId = pickTriageEnvironment({
@@ -649,7 +649,7 @@ function OpenCommandPaletteContent() {
       const environment =
         labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
       const parentTitle = isSearchChildThread(thread)
-        ? searchChildParentTitle(thread, threads)
+        ? searchChildParentTitle(thread, searchThreadTitleIndex(threads))
         : null;
       return {
         key: scopedKey(thread.environmentId, thread.id),

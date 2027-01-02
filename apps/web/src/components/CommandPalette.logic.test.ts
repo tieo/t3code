@@ -207,6 +207,10 @@ describe("buildThreadActionItems", () => {
         },
       }),
     ];
+    // A render can index the snapshot once, even when many children match.
+    threads.find = () => {
+      throw new Error("Parent lookup scanned the thread snapshot");
+    };
     const build = (searchQuery: string) =>
       buildThreadActionItems({
         threads,
@@ -227,6 +231,9 @@ describe("buildThreadActionItems", () => {
       `thread:${LOCAL_ENVIRONMENT_ID}:${subagentId}`,
     );
     expect(found.find((item) => item.title === "Load the fixtures")?.description).toContain(
+      "Subagent of Parent",
+    );
+    expect(found.find((item) => item.title === "Load the schema")?.description).toContain(
       "Subagent of Parent",
     );
     expect(build("invoice").map((item) => item.title)).toEqual(["Parent"]);

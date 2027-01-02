@@ -1137,6 +1137,63 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
 });
 
 it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
+  it.effect("returns matching child shells and their parent titles without a settled cutoff", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:child-search");
+      const parent = ThreadId.make("thread:child-search-parent");
+      const child = ThreadId.make("thread:child-search-child");
+      const delegate = ThreadId.make("thread:child-search-delegate");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(parent, project, { title: "Hidden parent", settledAt: at(1) }),
+          thread(child, project, { title: "Subagent: /root/café_review", subagentOf: parent }),
+          thread(delegate, project, {
+            title: "Cafe review followup",
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("remote"),
+              threadId: parent,
+              title: "Remote parent",
+            },
+          }),
+          thread(ThreadId.make("thread:child-search-side"), project, {
+            title: "Cafe review",
+            sideChatOf: parent,
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const run = (query: string, includeChildTitles = true) => {
+        const request = { query, includeChildTitles, titlesOnly: true, projectIds: [project] };
+        return ThreadSearch.searchThreadsWithOlderSettledRows({
+          request,
+          search: search.search,
+          searchOlderSettled: search.searchOlderSettled,
+          sql,
+          readThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "active", threadIds }),
+          latestSequence: Effect.succeed(7),
+        });
+      };
+      const found = yield* run('"cafe review"');
+      assert.deepEqual(found.matches, []);
+      assert.equal(found.snapshotSequence, 7);
+      assert.sameMembers(found.threads?.map(({ id }) => id) ?? [], [child, delegate]);
+      assert.propertyVal(
+        found.threads?.find(({ id }) => id === child),
+        "searchParentTitle",
+        "Hidden parent",
+      );
+      assert.isUndefined((yield* run("cafe", false)).threads);
+      assert.deepEqual((yield* run("  ")).threads ?? [], []);
+      assert.deepEqual((yield* search.searchThreads({ query: "cafe" })).matches, []);
+    }),
+  );
+
   it.effect("adds older settled rows to message hits, or alone for titles only", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

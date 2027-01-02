@@ -17,7 +17,9 @@ import {
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
 import {
+  filterSearchableThreads,
   insertLead,
+  isSearchChildThread,
   threadSearchMatchKey,
   threadSearchSubject,
   type ThreadSearchShell,
@@ -121,6 +123,21 @@ export type ThreadListSectionSorters<T extends PartitionableThread> = ReturnType
   typeof createMemoizedSectionThreadSorters<T>
 >;
 
+function threadListScope(options: FilterVisibleThreadListOptions) {
+  const environmentId = options.environmentId ?? null;
+  // null lists every host; an empty list is a filter that hides every host.
+  const environmentIds = options.environmentIds == null ? null : new Set(options.environmentIds);
+  const keepThreadKey = options.keepThreadKey ?? null;
+  const scopedProjectKeys = options.scopedProjectKeys ?? null;
+  return (thread: VisibleThreadListThread) =>
+    (environmentId === null || thread.environmentId === environmentId) &&
+    (((environmentIds === null || environmentIds.has(thread.environmentId)) &&
+      (scopedProjectKeys === null ||
+        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`))) ||
+      (keepThreadKey !== null &&
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === keepThreadKey));
+}
+
 /**
  * Visible threads for a thread list: unarchived, not shown under a listed parent
  * (subagents, side chats, or delegated tasks in `delegatedUnderParent`), within
@@ -132,14 +149,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   options: FilterVisibleThreadListOptions = {},
 ): T[] {
   const delegatedUnderParent = options.delegatedUnderParent ?? EMPTY_KEYS;
-  const environmentId = options.environmentId ?? null;
-  // null lists every host; an empty list is a filter that hides every host.
-  const environmentIds = options.environmentIds == null ? null : new Set(options.environmentIds);
-  const keepThreadKey = options.keepThreadKey ?? null;
-  const kept = (thread: T) =>
-    keepThreadKey !== null &&
-    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === keepThreadKey;
-  const scopedProjectKeys = options.scopedProjectKeys ?? null;
+  const inScope = threadListScope(options);
   const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
@@ -148,11 +158,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
         thread.lineage,
         delegatedUnderParent,
       ) &&
-      (environmentId === null || thread.environmentId === environmentId) &&
-      (((environmentIds === null || environmentIds.has(thread.environmentId)) &&
-        (scopedProjectKeys === null ||
-          scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`))) ||
-        kept(thread)),
+      inScope(thread),
   );
   // Only a continuation the list shows hides its source; otherwise both would vanish.
   const movedCopies = movedThreadCopyKeys(listed);
@@ -163,6 +169,31 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
         threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
       ),
   );
+}
+
+/** Adds child title matches from the shell to the list's ordinary search candidates. */
+export function threadListSearchCandidates(
+  listed: readonly EnvironmentThreadShell[],
+  threads: readonly EnvironmentThreadShell[],
+  query: string,
+  scope: FilterVisibleThreadListOptions,
+): EnvironmentThreadShell[] {
+  if (foldSearchQuery(query).length === 0) return filterSearchableThreads(listed);
+  const inScope = threadListScope(scope);
+  const listedKeys = new Set(
+    listed.map((thread) =>
+      threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
+    ),
+  );
+  const children = threads.filter(
+    (thread) =>
+      isSearchChildThread(thread) &&
+      inScope(thread) &&
+      !listedKeys.has(
+        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      ),
+  );
+  return filterSearchableThreads([...listed, ...children], query);
 }
 
 export function resolveThreadListSection(input: {

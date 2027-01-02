@@ -52,22 +52,33 @@ export function threadFamilyRead(
  * shell deltas carry every change; a family copy read before the shell removed that thread is
  * stale.
  */
-function threadFamilyRowsMissingFromShell(input: {
+function mergeMountedThreadRows(input: {
   readonly shellThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }): ReadonlyArray<OrchestrationV2ThreadShell> {
   const present = new Set<ThreadId>(input.shellThreads.map((thread) => thread.id));
   const missing: OrchestrationV2ThreadShell[] = [];
+  const parentTitles = new Map<ThreadId, string>();
   for (const family of input.families) {
     for (const thread of family.threads) {
-      if (present.has(thread.id)) continue;
       if ((input.removedAt.get(thread.id) ?? -1) > family.snapshotSequence) continue;
+      if (thread.searchParentTitle !== undefined) {
+        parentTitles.set(thread.id, thread.searchParentTitle);
+      }
+      if (present.has(thread.id)) continue;
       present.add(thread.id);
       missing.push(thread);
     }
   }
-  return missing;
+  const rows = missing.length === 0 ? input.shellThreads : [...input.shellThreads, ...missing];
+  if (parentTitles.size === 0) return rows;
+  return rows.map((row) => {
+    const searchParentTitle = parentTitles.get(row.id);
+    return searchParentTitle === undefined || row.searchParentTitle === searchParentTitle
+      ? row
+      : { ...row, searchParentTitle };
+  });
 }
 
 /**
@@ -309,23 +320,25 @@ export function createThreadFamilyAtoms<R, ER, E>(
             : undefined;
         if (previous !== null && replaced !== undefined) {
           if (previous.merged !== previous.snapshot) {
+            const row = snapshot.threads[replaced]!;
+            const searchParentTitle = previous.merged.threads[replaced]?.searchParentTitle;
             merged = {
               ...snapshot,
               threads: replaceShellArrayAt(
                 previous.merged.threads,
                 replaced,
-                snapshot.threads[replaced]!,
+                searchParentTitle === undefined ? row : { ...row, searchParentTitle },
               ),
             };
           }
           return { snapshot, removedAt: state.removedAt, families, merged };
         }
-        const extras = threadFamilyRowsMissingFromShell({
+        const threads = mergeMountedThreadRows({
           shellThreads: snapshot.threads,
           removedAt: state.removedAt,
           families,
         });
-        if (extras.length > 0) merged = { ...snapshot, threads: [...snapshot.threads, ...extras] };
+        if (threads !== snapshot.threads) merged = { ...snapshot, threads };
       }
       return { snapshot, removedAt: state.removedAt, families, merged };
     });
