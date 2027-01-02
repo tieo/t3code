@@ -510,7 +510,10 @@ function useThreadListSearchMatches(input: {
         : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
     [projectRefs],
   );
-  const search = useThreadSearch(input.environmentIds, input.query, scope);
+  const search = useThreadSearch(input.environmentIds, input.query, {
+    ...scope,
+    includeChildTitles: true,
+  });
   const hasMatches = search.matches.length > 0;
   const subjectByKey = useMemo(
     () =>
@@ -591,7 +594,7 @@ function HiddenInboxObserver(props: { readonly searching: boolean }) {
 function HiddenInboxThreads(props: { readonly searching: boolean }) {
   const shells = useAtomValue(
     props.searching
-      ? environmentThreadShells.liveNavigationThreadShellsAtom
+      ? environmentThreadShells.visibleThreadShellsAtom
       : steadyNavigationThreadShellsAtom,
   );
   const launching = useAtomValue(launchingChatsAtom);

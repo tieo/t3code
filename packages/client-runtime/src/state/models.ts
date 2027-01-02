@@ -227,6 +227,7 @@ export interface EnvironmentThreadShell {
   readonly linkOrigin: OrchestrationV2ThreadShell["linkOrigin"] | null;
   /** The thread in a linked environment that delegated this one, if one did. */
   readonly delegatedFrom: OrchestrationV2ThreadShell["delegatedFrom"] | null;
+  readonly searchParentTitle?: string;
   /** A move to a linked environment: waiting, under way, done, or failed. */
   readonly handoff: NonNullable<OrchestrationV2ThreadShell["handoff"]> | null;
   /** The thread in a linked environment that this one continues, if it was moved here. */
@@ -436,6 +437,9 @@ export function presentThreadShell(
     forkedFrom: thread.forkedFrom,
     linkOrigin: thread.linkOrigin ?? null,
     delegatedFrom: thread.delegatedFrom ?? null,
+    ...(thread.searchParentTitle === undefined
+      ? {}
+      : { searchParentTitle: thread.searchParentTitle }),
     handoff: thread.handoff ?? null,
     movedFrom: thread.movedFrom,
     workflowRun: thread.workflowRun ?? null,

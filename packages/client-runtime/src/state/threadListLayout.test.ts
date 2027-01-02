@@ -33,6 +33,44 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
 
+it("finds nested children by title only within the typed list's project and host scope", () => {
+  const parent = { ...active!, title: "Parent", group: null };
+  const native = {
+    ...parent,
+    id: ThreadId.make("native-child"),
+    title: "Needle native",
+    lineage: {
+      parentThreadId: parent.id,
+      rootThreadId: parent.id,
+      relationshipToParent: "subagent" as const,
+    },
+  };
+  const delegated = {
+    ...parent,
+    id: ThreadId.make("remote-child"),
+    title: "Needle delegate",
+    settledOverride: "settled" as const,
+    delegatedFrom: {
+      environmentId: parent.environmentId,
+      threadId: parent.id,
+      title: parent.title,
+    },
+  };
+  const otherHost = { ...native, environmentId: EnvironmentId.make("another-host") };
+  const input = {
+    threads: [parent, native, delegated, otherHost],
+    environmentId: parent.environmentId,
+    delegatedUnderParent: new Set([`${delegated.environmentId}\u0000${delegated.id}`]),
+    projectRefs: [{ environmentId: parent.environmentId, projectId: parent.projectId }],
+    now: NOW,
+  };
+  const list = (searchQuery: string) =>
+    buildThreadListItems({ ...input, searchQuery }).items.map(({ thread }) => thread.id);
+  expect(list("")).toEqual([parent.id]);
+  expect(list("Needle").sort()).toEqual([native.id, delegated.id].sort());
+  expect(list("Parent")).toEqual([parent.id]);
+});
+
 it("collapses uncertain turns without losing search, selection, a new run or open requests", () => {
   const runId = RunId.make("disputed");
   const thread = {

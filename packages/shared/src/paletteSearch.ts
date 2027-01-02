@@ -4,6 +4,7 @@ import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts/orchestratio
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
 import { graphemeCutIndex } from "./String.ts";
+import { foldLatinDiacritics } from "./path.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
 // A vowel sign or accent; variation selectors follow emoji ("⚠️"), not letters.
@@ -382,6 +383,30 @@ function foldQueryWords(query: string): string {
 export function foldSearchQuery(query: string): string {
   const words = foldQueryWords(query);
   return words.length > 0 && isExactQuery(query) ? `"${words}"` : words;
+}
+
+export function formatSubagentDisplayTitle(title: string): string {
+  const displayTitle = title.replace(/^Subagent:\s*/i, "");
+  const path = /^\/root\/(?:[^/]+\/)*([^/]+)\/?$/u.exec(displayTitle);
+  if (path === null) return displayTitle;
+
+  const name = path[1]!.replace(/[_\s]+/gu, " ").trim();
+  return name.replace(/(^|\s)\S/gu, (letter) => letter.toUpperCase()) || displayTitle;
+}
+
+/** The words a typed title filter requires, with a quoted phrase kept together. */
+export function threadTitleSearchWords(query: string): ReadonlyArray<string> {
+  const needle = foldSearchQuery(foldLatinDiacritics(query));
+  return needle.length === 0
+    ? []
+    : needle.startsWith('"')
+      ? [needle.slice(1, -1)]
+      : needle.split(" ");
+}
+
+export function threadTitleMatchesWords(title: string, words: ReadonlyArray<string>): boolean {
+  const folded = foldWords(foldLatinDiacritics(title));
+  return words.every((word) => folded.includes(word));
 }
 
 /** The words of a folded exact query, or null when the query is not exact. */

@@ -1,0 +1,4 @@
+thread_search:
+  typed_child_titles:
+    expectation: When a user types a matching thread title in the command palette or thread list on web, Mobile, or Nitro, show the delegated or subagent thread with its parent label. The result remains available when the child and its parent are outside the live shell.
+    verification: Search by child title with and without a settled cutoff. Verify the parent label, host and project scope, and older server responses. Clear the query and verify child results disappear from recents. Check that project landing, settled paging, and agent search continue to return top-level threads.

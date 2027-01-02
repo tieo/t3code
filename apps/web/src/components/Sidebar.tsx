@@ -49,6 +49,7 @@ import {
   deriveThreadListShelves,
   threadAttentionMove,
   partitionThreadList,
+  threadListSearchCandidates,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
   canLeadThreadList,
@@ -64,7 +65,6 @@ import {
   threadGroupPinTargets,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
-  filterSearchableThreads,
   groupProjectIdsByEnvironment,
   leadFor,
   nextShownOrder,
@@ -1529,6 +1529,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : undefined;
   const threadSearch = useThreadSearch(searchEnvironmentIds, threadSearchQuery, {
+    includeChildTitles: true,
     ...(shownProjectGroups === null || shownProjectGroups.length === 0
       ? {}
       : {
@@ -1737,7 +1738,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
   const searchCandidates = isSearchingThreads
-    ? filterSearchableThreads(searchableThreads, threadSearchQuery)
+    ? threadListSearchCandidates(searchableThreads, listedThreads, threadSearchQuery, {
+        environmentIds: scopedEnvironmentIds,
+        scopedProjectKeys,
+      })
     : searchableThreads;
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
     const key = `${thread.environmentId}:${thread.projectId}` as const;
@@ -3669,7 +3673,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          searchCandidates.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
         const threadProjectGroup = projectGroupsRef.current.find((group) =>
           group.memberProjectRefs.some(

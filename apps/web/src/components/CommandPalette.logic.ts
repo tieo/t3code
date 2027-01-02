@@ -19,6 +19,7 @@ import {
   insertLead,
   isSearchChildThread,
   searchChildParentTitle,
+  searchThreadTitleIndex,
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
@@ -480,6 +481,7 @@ export type BuildThreadActionItemsThread = Pick<
       | "opens"
       | "latestUserAuthoredMessageAt"
       | "delegatedFrom"
+      | "searchParentTitle"
       | "handoff"
       | "movedFrom"
       | "settledOverride"
@@ -500,7 +502,10 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     icon: ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
     renderTrailingContent?: (thread: TThread) => ReactNode;
-    renderDescription?: (thread: TThread, meta: { projectTitle: string | undefined }) => ReactNode;
+    renderDescription?: (
+      thread: TThread,
+      meta: { projectTitle: string | undefined; parentTitle: string | null },
+    ) => ReactNode;
     runThread: (thread: TThread) => Promise<void>;
     /** Makes the environment searchable; pass it only with two or more environments. */
     environmentLabelOf?: (thread: TThread) => string | null;
@@ -520,8 +525,11 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 
-    if (isSearchChildThread(thread)) {
-      const parentTitle = searchChildParentTitle(thread, input.threads);
+    const isChild = isSearchChildThread(thread);
+    const parentTitle = isChild
+      ? searchChildParentTitle(thread, searchThreadTitleIndex(input.threads))
+      : null;
+    if (isChild) {
       descriptionParts.push(
         parentTitle ? resolve(msg`Subagent of ${{ parentTitle }}`) : resolve(msg("Subagent")),
       );
@@ -542,7 +550,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     const leadingContent = input.renderLeadingContent?.(thread);
     const trailingContent = input.renderTrailingContent?.(thread);
     const description = input.renderDescription
-      ? input.renderDescription(thread, { projectTitle })
+      ? input.renderDescription(thread, { projectTitle, parentTitle })
       : descriptionParts.join(` · `);
 
     return Object.assign(
