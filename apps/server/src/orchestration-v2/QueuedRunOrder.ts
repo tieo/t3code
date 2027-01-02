@@ -138,13 +138,9 @@ export function queuedRunsInDeliveryOrder(
     }
     ordered = prioritizeCardAnswers(interleaved, projection.messages);
   }
-  // A direct human message never waits behind queued agent runs: the person is in the room
-  // now, and every automatic delivery behind them still arrives in its own turn afterwards.
-  // Provider wakes keep the front (their turn already runs), leading job receipts stay ahead
-  // of the first human message so jobResultStart carries them in the same turn, card answers
-  // keep prioritizeCardAnswers's ordering, held/continuation runs never jump ahead, and a
-  // queue placed by hand keeps that placement. Unheld human runs only pass non-user runs so
-  // an earlier user message (even if held) is never overtaken by a later user message.
+  // A direct human message never waits behind queued agent runs. Provider wakes keep the
+  // front, leading job receipts and card answers keep their ordering, and held or
+  // hand-placed runs never move; unheld human runs only pass non-user runs.
   if (hasExplicitQueuePlacement(queued)) return ordered;
   const wakeIds = new Set(providerWakes.map((run) => run.id));
   const isHumanRun = (run: OrchestrationV2Run) => {
