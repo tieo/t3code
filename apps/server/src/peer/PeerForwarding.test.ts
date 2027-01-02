@@ -802,8 +802,6 @@ it.effect("an agent here works on a linked environment's threads within its own 
             threadId: boxThread,
             runtimeMode: "auto",
             link: `t3-thread://v2/${box.environmentId}/${boxThread}`,
-            settledAt: null,
-            snoozedUntil: null,
           },
         ],
       });
@@ -815,7 +813,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         nextCursor: null,
       });
       expect(JSON.stringify(threads.structuredContent)).not.toMatch(
-        /"(latestRunId|settled|snoozed|pinned)"/,
+        /"(latestRunId|settled|settledAt|snoozed|snoozedUntil|pinned)"/,
       );
 
       // An older version there or here refuses a row without every field, so the link carries them.
