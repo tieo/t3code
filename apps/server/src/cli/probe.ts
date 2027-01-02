@@ -77,14 +77,7 @@ const STEP_TIMEOUTS: Record<ProbeStep, Duration.Duration> = {
   cleanup: Duration.seconds(15),
 };
 
-/**
- * Host load stretches every provider answer by roughly the queue depth: at a load
- * average of four per core a healthy turn start needs about four times its idle
- * bound (measured 36-48 s answers against the 30 s bound on a host at load
- * 40-50 on 12 cores, rolling back healthy deploys). Bounds therefore scale with
- * measured load per core, capped at fourfold, so a loaded host does not read as
- * a dead server while a truly silent one still fails every step.
- */
+// Allow for scheduler delays under load while keeping a finite deadline at every step.
 export const probeTimeoutScale = (loadPerCore: number): number =>
   Math.min(4, Math.max(1, loadPerCore));
 
