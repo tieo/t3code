@@ -1,3 +1,4 @@
+// provider-specific: the probe command defaults to Claude Haiku because it measures Claude CLI startup latency
 import * as NodeOS from "node:os";
 
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
