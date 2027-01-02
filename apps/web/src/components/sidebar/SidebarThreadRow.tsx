@@ -907,8 +907,7 @@ export function resolveSidebarThreadStatus(
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
-          heldStartReason:
-            heldStart === null ? null : startDeferralReasonText(heldStart.reason),
+          heldStartReason: heldStart === null ? null : startDeferralReasonText(heldStart.reason),
         });
   return { status, topStatus, isWoke, isUnread };
 }

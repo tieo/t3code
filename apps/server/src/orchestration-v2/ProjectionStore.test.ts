@@ -2255,10 +2255,7 @@ it.effect("shells carry a starting run's start deferral until it clears", () =>
     const heldSqlShell = (yield* store.getShellSnapshot()).threads.find(
       (row) => row.id === threadId,
     )!;
-    for (const shell of [
-      heldSqlShell,
-      ProjectionStore.threadShellFromProjection(heldProjection),
-    ]) {
+    for (const shell of [heldSqlShell, ProjectionStore.threadShellFromProjection(heldProjection)]) {
       assert.equal(shell.activityRunStatus, "starting");
       assert.equal(shell.startDeferral?.reason, "local_turn_limit");
     }

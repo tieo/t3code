@@ -1683,8 +1683,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     goalActive: thread.goal?.status === "active",
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
-    heldStartLabel:
-      status === "waiting" ? heldStartDeferralLabel(thread, m) : null,
+    heldStartLabel: status === "waiting" ? heldStartDeferralLabel(thread, m) : null,
   });
   const limitResetAt = status === "limited" ? limitedThreadContinuesAt(thread) : null;
   // Subscribing to the boolean re-renders a row once when its reset passes, not every minute.

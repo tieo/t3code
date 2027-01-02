@@ -7468,7 +7468,11 @@ describe("thread list rows", () => {
       branch: null,
       worktreePath: null,
       activeProviderThreadId: null,
-      lineage: { rootThreadId: ThreadId.make(id), parentThreadId: null, relationshipToParent: null },
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
       forkedFrom: null,
       createdBy: "user",
       creationSource: "web",
@@ -7497,7 +7501,17 @@ describe("thread list rows", () => {
   const item = (id: string, extra: Partial<OrchestrationV2ThreadShell>) =>
     OrchestratorMcpService.listItemFromShell(scope, shell(id, extra), nowMs, false);
   const rowFor = (value: ReturnType<typeof item>) =>
-    OrchestratorMcpService.threadListRowFor({ thread: ThreadId.make("thread:caller") }, projectId, value);
+    OrchestratorMcpService.threadListRowFor(
+      {
+        thread: {
+          threadId: ThreadId.make("thread:caller"),
+          providerSessionId: "session:caller",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      },
+      projectId,
+      value,
+    );
 
   it("shapes probe, running, pending-question and snoozed threads with attention, card and held start", () => {
     const probe = item("thread:probe", {
@@ -7538,7 +7552,10 @@ describe("thread list rows", () => {
     assert.isUndefined(running.card);
     assert.isTrue(question.card);
     assert.isTrue(question.waitingForInput);
-    assert.deepEqual(held.startDeferral, { reason: "local_turn_limit", retryAt: "2027-01-02T00:00:00.000Z" });
+    assert.deepEqual(held.startDeferral, {
+      reason: "local_turn_limit",
+      retryAt: "2027-01-02T00:00:00.000Z",
+    });
     assert.isTrue(snoozed.snoozed);
 
     const items = [probe, running, question, held, snoozed];

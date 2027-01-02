@@ -114,7 +114,11 @@ export type HeldStartDeferral = {
 export function heldStartDeferral(
   thread: Pick<ThreadListStatusInput, "runtime" | "source" | "startDeferral">,
 ): HeldStartDeferral | null {
-  if (thread.runtime !== null && thread.runtime !== undefined && thread.runtime.status !== "starting") {
+  if (
+    thread.runtime !== null &&
+    thread.runtime !== undefined &&
+    thread.runtime.status !== "starting"
+  ) {
     return null;
   }
   const held =

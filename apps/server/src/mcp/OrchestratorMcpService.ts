@@ -1418,9 +1418,7 @@ export function listItemFromShell(
       ? {
           attention: {
             kind: shell.attention.kind,
-            ...(shell.attention.summary === undefined
-              ? {}
-              : { summary: shell.attention.summary }),
+            ...(shell.attention.summary === undefined ? {} : { summary: shell.attention.summary }),
           },
         }
       : {}),
