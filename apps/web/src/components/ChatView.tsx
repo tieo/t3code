@@ -451,6 +451,7 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
+  deriveRecentProviderTurnUsage,
   hasDismissedResumeCompaction,
   keptProviderTurns,
   latestProviderTurnTokenUsage,
@@ -800,6 +801,10 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection ? keptProviderTurns(serverProjection) : [],
     serverProjection,
     activeProviderThread,
+  );
+  const activeRecentProviderTurns = deriveRecentProviderTurnUsage(
+    serverProjection ? keptProviderTurns(serverProjection) : [],
+    activeProviderThread?.id,
   );
   const serverConversationRows = useQuietThreadVisibleTurnItemsValue(
     routeThreadDetailRef,
@@ -5091,6 +5096,9 @@ export default function ChatView(props: ChatViewProps) {
                     model: activeUsageModel,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: contextWindowIsSelectedProviders ? activeContextWindow : null,
+                    recentTurns: contextWindowIsSelectedProviders
+                      ? activeRecentProviderTurns
+                      : null,
                   }}
                   taskList={detailsTaskList}
                 />

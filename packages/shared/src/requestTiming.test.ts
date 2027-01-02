@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   startupMs,
   summarizeModelTimings,
+  summarizePooledTimings,
   summarizeStat,
   tokensPerSecond,
   type TurnTimingSample,
@@ -74,5 +75,25 @@ describe("request timing", () => {
       ["b", 1],
     ]);
     expect(models[0]?.tokensPerSecond?.median).toBe(10);
+  });
+
+  it("pools windowed samples across models for the cross-model figure", () => {
+    const pooled = summarizePooledTimings(
+      [
+        sample({ model: "a", outputTokens: 100 }),
+        sample({ model: "a", outputTokens: 10_000 }),
+        sample({ model: "b", outputTokens: 500 }),
+      ],
+      1,
+    );
+    expect(pooled.turns).toBe(2);
+    expect(pooled.tokensPerSecond).toEqual({ median: 30, p90: 46, samples: 2 });
+    expect(pooled.startupMs?.samples).toBe(2);
+  });
+
+  it("pools to no rate when no turn in any window reports tokens", () => {
+    const pooled = summarizePooledTimings([sample({ outputTokens: undefined })]);
+    expect(pooled.turns).toBe(1);
+    expect(pooled.tokensPerSecond).toBeNull();
   });
 });
