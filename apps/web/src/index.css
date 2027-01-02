@@ -286,6 +286,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-check-draw: check-draw 200ms ease-out;
   /* The voice level's bars grow in once when its capsule appears. */
   --animate-voice-level-in: voice-level-in 240ms ease-out;
+  --animate-desktop-cards-unfold: desktop-cards-unfold 340ms cubic-bezier(0.2, 0.8, 0.25, 1) both;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -3088,4 +3089,13 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+@keyframes desktop-cards-unfold {
+  from {
+    clip-path: inset(100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
 }

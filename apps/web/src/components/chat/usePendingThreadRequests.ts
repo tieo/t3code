@@ -286,7 +286,11 @@ export function usePendingThreadRequests(input: {
   readonly serverProjection: {
     readonly thread: Pick<ThreadStructure["thread"], "id" | "modelSelection">;
   } | null;
-  readonly deck?: { questionIndex: number; next: (index: number) => void };
+  readonly deck?: {
+    questionIndex: number;
+    next: (index: number) => void;
+    submit?: (answer: () => Promise<unknown>) => void;
+  };
   /** The thread's pending requests, read apart from `serverProjection` so tool calls leave it be. */
   readonly pendingRequests: PendingThreadRequests | null;
   readonly supportsQuestionAttachments: boolean;
@@ -749,7 +753,10 @@ export function usePendingThreadRequests(input: {
         return;
       }
       if (activePendingResolvedAnswers) {
-        void onRespondToUserInput(activePendingUserInput.requestId, activePendingResolvedAnswers);
+        const requestId = activePendingUserInput.requestId;
+        const submit = () => onRespondToUserInput(requestId, activePendingResolvedAnswers);
+        if (input.deck?.submit) input.deck.submit(submit);
+        else void submit();
       }
       return;
     }

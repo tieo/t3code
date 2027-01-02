@@ -589,6 +589,7 @@ export interface ChatComposerProps {
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
   pendingUserInputs: PendingUserInput[];
+  cardsQuestionIndex?: number;
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
 
@@ -876,6 +877,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadId,
     activePendingUserInput: incomingPendingUserInputs[0] ?? null,
     supportsQuestionAttachments,
+    questionIndex: props.cardsQuestionIndex,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
@@ -898,9 +900,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     incomingPendingApproval && !heldRequestIds.has(incomingPendingApproval.requestId)
       ? incomingPendingApproval
       : null;
-  const holdingUserInput = incomingPendingUserInputs[0]
-    ? heldRequestIds.has(incomingPendingUserInputs[0].requestId)
-    : false;
+  const holdingUserInput =
+    props.cardsQuestionIndex === undefined && incomingPendingUserInputs[0]
+      ? heldRequestIds.has(incomingPendingUserInputs[0].requestId)
+      : false;
   const pendingUserInputs = holdingUserInput ? [] : incomingPendingUserInputs;
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
@@ -1685,7 +1688,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isDecisionNote =
     activePendingProgress?.activeQuestion?.decision &&
     activePendingProgress.selectedOptionValues.length > 0;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const showComposerTopDrawer =
+    props.cardsQuestionIndex === undefined && pendingUserInputs.length > 0;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
@@ -2556,7 +2560,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const pendingPrimaryAction = activePendingProgress
     ? {
         questionIndex: activePendingProgress.questionIndex,
-        isLastQuestion: activePendingProgress.isLastQuestion,
+        isLastQuestion:
+          props.cardsQuestionIndex === undefined
+            ? activePendingProgress.isLastQuestion
+            : Boolean(activePendingResolvedAnswers),
         canAdvance:
           activePendingProgress.canAdvance &&
           !attachmentBlockReason &&
