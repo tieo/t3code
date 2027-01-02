@@ -595,7 +595,6 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
   ),
 );
 
-it.effect("a worker inherits full access and tool overrides when an agent requests approvals", () =>
 it.effect("a launch refusing a sent attachment says how to prepare a fresh upload", () =>
   Effect.scoped(
     Effect.gen(function* () {

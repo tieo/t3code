@@ -3728,6 +3728,7 @@
   "72c4913365ddfd69": "ACP-åtgärden misslyckades.",
   "72cd46bcad05b934": "sedan",
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
+  "72e1d4b0e671f81b": ["Subagent of ", ["parentTitle"]],
   "72eea7fa7943b0d7": "Den här anslutningen kan inte svara på godkännanden.",
   "72fcf8a60ce58eb4": "Mörkt",
   "72ff7998c0bc5796": "Checkar ut filer",
@@ -4005,7 +4006,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "I meddelanden",
   "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]],
   "7b24d6356be51736": "Starta diktering",
@@ -5058,6 +5058,7 @@
   "9993eae2878cea04": "Komprimerar kontext",
   "99944d312e54b4b7": "Lös alla diskussioner innan du mergar.",
   "999562c318a5feab": [["count", "plural", { "one": [["count"], " dag"], "other": [["count"], " dagar"] }]],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "grenprefix",
   "99bc9942d9be21fe": "Install ntfy to get alerts",
   "99cbd8bf436ad5dd": "Visa i aktivitet",
@@ -5347,7 +5348,6 @@
   "a20baba0c6f9c47f": "Anslut en miljö",
   "a2195e7a986c1341": "Väntar",
   "a21dc78925a16ea3": "Skrivbordsappen startade igen utan att installera den förberedda uppdateringen.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "a23040dd4c83ab42": [["count", "plural", { "one": [["count"], " visad"], "other": [["count"], " visade"] }]],
   "a23adc330fb9a3a3": "Visa mindre",
@@ -7765,6 +7765,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Ange ett namn för den här vyn.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea32f6cc2405afb2": "Bläddra till en mapp på disken",
   "ea335a9d9bd63e36": ["Automatisering: ", ["summary"]],
   "ea43bceb3c7ca3df": "Kunde inte registrera mobil enhet hos reläet.",
@@ -8484,7 +8485,5 @@
   "fff08167428f5fd4": ["Förklara den här ", ["term", "select", { "cr": "ändringsbegäran", "mr": "MR:en", "other": "PR:en" }]],
   "fff1c3d17603f394": "Leverantören accepterar ett granskar-id men kan inte lista kandidater.",
   "fffe0c4762768026": "Återställ alla",
-  "fffee9da1a1944db": "Enhetsinställningen sparades. Uppdatera äldre miljöservrar för att tillämpa inställningen där.",
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "Enhetsinställningen sparades. Uppdatera äldre miljöservrar för att tillämpa inställningen där."
 }

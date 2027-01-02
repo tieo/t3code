@@ -3868,6 +3868,7 @@
   "72c4913365ddfd69": "ACP の操作に失敗しました。",
   "72cd46bcad05b934": "前",
   "72dea87608e4858d": [["version"], " に更新"],
+  "72e1d4b0e671f81b": ["Subagent of ", ["parentTitle"]],
   "72eea7fa7943b0d7": "この接続では承認に応答できません。",
   "72fcf8a60ce58eb4": "ダーク",
   "72ff7998c0bc5796": "ファイルをチェックアウトしています",
@@ -4160,7 +4161,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "メッセージ内",
   "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]],
   "7b24d6356be51736": "音声入力を開始",
@@ -5239,6 +5239,7 @@
   "9993eae2878cea04": "コンテキストを圧縮しています",
   "99944d312e54b4b7": "マージする前にすべてのディスカッションを解決してください。",
   "999562c318a5feab": [["count", "plural", { "other": [["count"], " 日"] }]],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "ブランチのプレフィックス",
   "99bc9942d9be21fe": "Install ntfy to get alerts",
   "99cbd8bf436ad5dd": "アクティビティに表示",
@@ -5545,7 +5546,6 @@
   "a20baba0c6f9c47f": "環境を接続",
   "a2195e7a986c1341": "送信待ち",
   "a21dc78925a16ea3": "デスクトップアプリは準備済みの更新をインストールせずに再開しました。",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " はまだこのデバイスを承認していません。"],
   "a23040dd4c83ab42": [["count", "plural", { "other": [["count"], " 件を確認済み"] }]],
   "a23adc330fb9a3a3": "表示を減らす",
@@ -7992,6 +7992,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "このビューの名前を入力してください。",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea32f6cc2405afb2": "ディスク上のフォルダーを参照",
   "ea335a9d9bd63e36": ["自動化: ", ["summary"]],
   "ea43bceb3c7ca3df": "リレーにモバイルデバイスを登録できませんでした。",
@@ -8734,7 +8735,5 @@
   "fff08167428f5fd4": [["term", "select", { "cr": "この変更リクエストを説明", "mr": "この MR を説明", "other": "この PR を説明" }]],
   "fff1c3d17603f394": "このプロバイダーはレビュアー ID を受け付けますが、候補を一覧表示できません。",
   "fffe0c4762768026": "すべてリセット",
-  "fffee9da1a1944db": "デバイスの設定を保存しました。古い環境サーバーにも設定を適用するには、サーバーを更新してください。",
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "デバイスの設定を保存しました。古い環境サーバーにも設定を適用するには、サーバーを更新してください。"
 }

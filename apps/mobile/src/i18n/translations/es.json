@@ -3816,6 +3816,7 @@
   "72c4913365ddfd69": "Falló la operación ACP.",
   "72cd46bcad05b934": "atrás",
   "72dea87608e4858d": ["Actualizar a ", ["version"]],
+  "72e1d4b0e671f81b": ["Subagent of ", ["parentTitle"]],
   "72eea7fa7943b0d7": "Esta conexión no puede responder a aprobaciones.",
   "72fcf8a60ce58eb4": "Oscuro",
   "72ff7998c0bc5796": "Haciendo checkout de archivos",
@@ -4093,7 +4094,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "En los mensajes",
   "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]],
   "7b24d6356be51736": "Iniciar dictado",
@@ -5186,6 +5186,7 @@
   "9993eae2878cea04": "Compactando el contexto",
   "99944d312e54b4b7": "Resuelve todas las conversaciones antes de fusionar.",
   "999562c318a5feab": [["count", "plural", { "one": [["count"], " día"], "other": [["count"], " días"] }]],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "prefijo de ramas",
   "99bc9942d9be21fe": "Install ntfy to get alerts",
   "99cbd8bf436ad5dd": "Mostrar en la actividad",
@@ -5488,7 +5489,6 @@
   "a20baba0c6f9c47f": "Conectar un entorno",
   "a2195e7a986c1341": "Pendiente",
   "a21dc78925a16ea3": "La app de escritorio se reanudó sin instalar la actualización preparada.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
   "a23040dd4c83ab42": [["count", "plural", { "one": [["count"], " visto"], "other": [["count"], " vistos"] }]],
   "a23adc330fb9a3a3": "Mostrar menos",
@@ -7966,6 +7966,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Escribe un nombre para esta vista.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea32f6cc2405afb2": "Explorar una carpeta del disco",
   "ea335a9d9bd63e36": ["Automatización: ", ["summary"]],
   "ea43bceb3c7ca3df": "No se pudo registrar el dispositivo móvil en el relay.",
@@ -8718,7 +8719,5 @@
   "fff08167428f5fd4": ["Explicar esta ", ["term", "select", { "cr": "solicitud de cambios", "mr": "MR", "other": "PR" }]],
   "fff1c3d17603f394": "Este proveedor acepta un ID de revisor, pero no puede listar candidatos.",
   "fffe0c4762768026": "Restablecer todo",
-  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia.",
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "Se guardó la preferencia del dispositivo. Actualiza los servidores de entornos antiguos para aplicarles la preferencia."
 }

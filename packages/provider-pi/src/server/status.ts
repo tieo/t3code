@@ -451,10 +451,6 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
-  readAccount: (
-    activeProvider: string | undefined,
-  ) => Effect.Effect<Pick<ServerProviderAuth, "email" | "emailUnavailable">> = () =>
-    Effect.succeed({}),
   onExtensionFreeModels?: (slugs: ReadonlySet<string>) => Effect.Effect<void>,
   readAccount: (
     activeProvider: string | undefined,

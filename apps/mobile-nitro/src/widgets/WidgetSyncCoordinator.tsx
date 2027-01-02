@@ -35,7 +35,6 @@ import {
   syncHomeWidgetEdits,
 } from "./homeWidgetsRuntime.ts";
 import { createWidgetTheme } from "./widgetTheme.ts";
-import { parseMobileCustomThemes } from "@t3tools/shared/mobileTheme";
 
 // Defer initial widget IPC/disk work past cold launch (<500ms) and coalesce bursts during hydration.
 const INITIAL_WIDGET_PUBLISH_DELAY_MS = 750;

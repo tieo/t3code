@@ -3829,6 +3829,7 @@
   "72c4913365ddfd69": "L’opération ACP a échoué.",
   "72cd46bcad05b934": "il y a",
   "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
+  "72e1d4b0e671f81b": ["Subagent of ", ["parentTitle"]],
   "72eea7fa7943b0d7": "Cette connexion ne peut pas répondre aux approbations.",
   "72fcf8a60ce58eb4": "Sombre",
   "72ff7998c0bc5796": "Extraction des fichiers",
@@ -4119,7 +4120,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "Dans les messages",
   "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]],
   "7b24d6356be51736": "Démarrer la dictée",
@@ -5209,6 +5209,7 @@
   "9993eae2878cea04": "Compactage du contexte",
   "99944d312e54b4b7": "Résolvez toutes les discussions avant de fusionner.",
   "999562c318a5feab": [["count", "plural", { "one": [["count"], " jour"], "other": [["count"], " jours"] }]],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "préfixe de branche",
   "99bc9942d9be21fe": "Install ntfy to get alerts",
   "99cbd8bf436ad5dd": "Afficher dans l’activité",
@@ -5509,7 +5510,6 @@
   "a20baba0c6f9c47f": "Connecter un environnement",
   "a2195e7a986c1341": "En attente",
   "a21dc78925a16ea3": "L’app de bureau a repris sans installer la mise à jour préparée.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "a23040dd4c83ab42": [["count", "plural", { "one": [["count"], " consulté"], "other": [["count"], " consultés"] }]],
   "a23adc330fb9a3a3": "Afficher moins",
@@ -7985,6 +7985,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea32f6cc2405afb2": "Parcourir un dossier sur le disque",
   "ea335a9d9bd63e36": ["Automatisation : ", ["summary"]],
   "ea43bceb3c7ca3df": "Impossible d’inscrire l’appareil mobile auprès du relais.",
@@ -8738,7 +8739,5 @@
   "fff08167428f5fd4": ["Expliquer cette ", ["term", "select", { "cr": "demande de modification", "mr": "MR", "other": "PR" }]],
   "fff1c3d17603f394": "Ce fournisseur accepte un ID de relecteur mais ne peut pas lister les candidats.",
   "fffe0c4762768026": "Tout réinitialiser",
-  "fffee9da1a1944db": "La préférence de l’appareil a été enregistrée. Mettez à jour les anciens serveurs d’environnement pour l’y appliquer.",
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "La préférence de l’appareil a été enregistrée. Mettez à jour les anciens serveurs d’environnement pour l’y appliquer."
 }

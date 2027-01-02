@@ -4082,6 +4082,7 @@
   "72c4913365ddfd69": "Operacja ACP nie powiodła się.",
   "72cd46bcad05b934": "temu",
   "72dea87608e4858d": ["Zaktualizuj do ", ["version"]],
+  "72e1d4b0e671f81b": ["Subagent of ", ["parentTitle"]],
   "72eea7fa7943b0d7": "To połączenie nie może odpowiadać na zatwierdzenia.",
   "72fcf8a60ce58eb4": "Ciemny",
   "72ff7998c0bc5796": "Wykonywanie checkoutu plików",
@@ -4407,7 +4408,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "W wiadomościach",
   "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]],
   "7b24d6356be51736": "Rozpocznij dyktowanie",
@@ -5549,6 +5549,7 @@
   "9993eae2878cea04": "Kompaktowanie kontekstu",
   "99944d312e54b4b7": "Rozwiąż wszystkie dyskusje przed scaleniem.",
   "999562c318a5feab": [["count", "plural", { "one": [["count"], " dzień"], "other": [["count"], " dni"] }]],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "prefiks gałęzi",
   "99bc9942d9be21fe": "Install ntfy to get alerts",
   "99cbd8bf436ad5dd": "Pokazuj w aktywności",
@@ -5865,7 +5866,6 @@
   "a20baba0c6f9c47f": "Połącz środowisko",
   "a2195e7a986c1341": "Oczekujące",
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez zainstalowania przygotowanej aktualizacji.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "a23040dd4c83ab42": [["count", "plural", { "few": [["count"], " obejrzane"], "many": [["count"], " obejrzanych"], "one": [["count"], " obejrzany"], "other": [["count"], " obejrzanych"] }]],
   "a23adc330fb9a3a3": "Pokaż mniej",
@@ -8580,6 +8580,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Podaj nazwę tego widoku.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea32f6cc2405afb2": "Przeglądaj folder na dysku",
   "ea335a9d9bd63e36": ["Automatyzacja: ", ["summary"]],
   "ea43bceb3c7ca3df": "Nie udało się zarejestrować urządzenia mobilnego w relayu.",
@@ -9360,7 +9361,5 @@
   "fff08167428f5fd4": ["Wyjaśnij ten ", ["term", "select", { "cr": "zgłoszenie zmiany", "mr": "MR", "other": "PR" }]],
   "fff1c3d17603f394": "Ten dostawca przyjmuje identyfikator recenzenta, ale nie może wyświetlić listy kandydatów.",
   "fffe0c4762768026": "Resetuj wszystkie",
-  "fffee9da1a1944db": "Preferencja urządzenia została zapisana. Zaktualizuj starsze serwery środowisk, aby zastosować tam to ustawienie.",
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "Preferencja urządzenia została zapisana. Zaktualizuj starsze serwery środowisk, aby zastosować tam to ustawienie."
 }

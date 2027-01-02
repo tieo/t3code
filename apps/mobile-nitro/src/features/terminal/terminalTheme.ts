@@ -4,7 +4,6 @@ import {
   getMobileThemeColors,
   getMobileThemeVariables,
   themeColorToNativeColor,
-  type MobileCustomTheme,
   type MobileThemeChoice,
 } from "@t3tools/shared/mobileTheme";
 

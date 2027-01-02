@@ -3546,6 +3546,7 @@
   "72c4913365ddfd69": "ACP 작업에 실패했습니다.",
   "72cd46bcad05b934": "전",
   "72dea87608e4858d": [["version"], "(으)로 업데이트"],
+  "72e1d4b0e671f81b": ["Subagent of ", ["parentTitle"]],
   "72eea7fa7943b0d7": "이 연결로는 승인에 응답할 수 없습니다.",
   "72fcf8a60ce58eb4": "다크",
   "72ff7998c0bc5796": "파일 체크아웃 중",
@@ -3825,7 +3826,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "메시지 내",
   "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]],
   "7b24d6356be51736": "받아쓰기 시작",
@@ -4806,6 +4806,7 @@
   "9993eae2878cea04": "컨텍스트 압축 중",
   "99944d312e54b4b7": "병합하기 전에 모든 토론을 해결하세요.",
   "999562c318a5feab": [["count", "plural", { "other": [["count"], "일"] }]],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "브랜치 접두사",
   "99bc9942d9be21fe": "Install ntfy to get alerts",
   "99cbd8bf436ad5dd": "활동에 표시",
@@ -5072,7 +5073,6 @@
   "a20baba0c6f9c47f": "환경 연결",
   "a2195e7a986c1341": "전송 대기 중",
   "a21dc78925a16ea3": "준비된 업데이트를 설치하지 않고 데스크톱 앱이 다시 시작되었습니다.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], "에서 아직 이 기기를 승인하지 않았습니다."],
   "a23040dd4c83ab42": [["count", "plural", { "other": [["count"], "개 확인함"] }]],
   "a23adc330fb9a3a3": "간략히 보기",
@@ -7339,6 +7339,7 @@
     ["status", "select", { "completed": "풀 리퀘스트 지켜보기 중지 완료", "declined": "풀 리퀘스트 지켜보기 중지 거부됨", "failed": "풀 리퀘스트 지켜보기 중지 실패", "inProgress": "풀 리퀘스트 지켜보기 중지 중", "other": "풀 리퀘스트 지켜보기 중지 중", "stopped": "풀 리퀘스트 지켜보기 중지 중지됨" }]
   ],
   "ea21c65daf87e2cb": "이 보기의 이름을 입력하세요.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea32f6cc2405afb2": "디스크의 폴더 탐색",
   "ea335a9d9bd63e36": ["자동화: ", ["summary"]],
   "ea43bceb3c7ca3df": "릴레이 모바일 기기를 등록할 수 없습니다.",
@@ -8004,7 +8005,5 @@
   "fff08167428f5fd4": ["이 ", ["term", "select", { "cr": "변경 요청", "mr": "MR", "other": "PR" }], " 설명"],
   "fff1c3d17603f394": "이 제공자는 검토자 ID를 받지만 후보를 나열할 수 없습니다.",
   "fffe0c4762768026": "모두 재설정",
-  "fffee9da1a1944db": "기기 설정이 저장되었습니다. 이전 환경 서버에도 설정을 적용하려면 해당 서버를 업데이트하세요.",
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "기기 설정이 저장되었습니다. 이전 환경 서버에도 설정을 적용하려면 해당 서버를 업데이트하세요."
 }

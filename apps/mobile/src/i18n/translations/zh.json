@@ -3464,6 +3464,7 @@
   "72c4913365ddfd69": "ACP 操作失败。",
   "72cd46bcad05b934": "前",
   "72dea87608e4858d": ["更新到 ", ["version"]],
+  "72e1d4b0e671f81b": ["Subagent of ", ["parentTitle"]],
   "72eea7fa7943b0d7": "此连接无法响应批准请求。",
   "72fcf8a60ce58eb4": "深色",
   "72ff7998c0bc5796": "正在检出文件",
@@ -3732,7 +3733,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "消息内容",
   "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]],
   "7b24d6356be51736": "开始听写",
@@ -4679,6 +4679,7 @@
   "9993eae2878cea04": "正在压缩上下文",
   "99944d312e54b4b7": "合并前请解决所有讨论。",
   "999562c318a5feab": [["count", "plural", { "other": [["count"], " 天"] }]],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "分支前缀",
   "99bc9942d9be21fe": "Install ntfy to get alerts",
   "99cbd8bf436ad5dd": "在活动中显示",
@@ -4945,7 +4946,6 @@
   "a20baba0c6f9c47f": "连接环境",
   "a2195e7a986c1341": "待发送",
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " 尚未批准此设备。"],
   "a23040dd4c83ab42": [["count", "plural", { "other": ["已查看 ", ["count"], " 个"] }]],
   "a23adc330fb9a3a3": "收起",
@@ -7124,6 +7124,7 @@
   "ea130b171ebcb8cd": "下载已取消",
   "ea1c80c93d70dc13": [["status", "select", { "completed": "已停止关注 PR", "declined": "已拒绝停止关注 PR", "failed": "停止关注 PR 失败", "inProgress": "正在取消关注 PR", "other": "正在取消关注 PR", "stopped": "已停止取消关注 PR" }]],
   "ea21c65daf87e2cb": "请输入此视图的名称。",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea32f6cc2405afb2": "浏览磁盘上的文件夹",
   "ea335a9d9bd63e36": ["自动化：", ["summary"]],
   "ea43bceb3c7ca3df": "无法通过中继注册移动设备。",
@@ -7783,7 +7784,5 @@
   "fff08167428f5fd4": ["解释此 ", ["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }]],
   "fff1c3d17603f394": "此提供方接受审查者 ID，但无法列出候选人。",
   "fffe0c4762768026": "全部重置",
-  "fffee9da1a1944db": "设备偏好已保存。请更新旧版环境服务器，以在这些环境中应用此设置。",
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "设备偏好已保存。请更新旧版环境服务器，以在这些环境中应用此设置。"
 }

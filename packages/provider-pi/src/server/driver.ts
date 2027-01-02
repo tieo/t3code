@@ -178,6 +178,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
           processEnv,
           probeCwd,
           host.compatibility,
+          (listed) => Ref.set(extensionFreeModels, { listed, rejected: new Set<string>() }),
           (activeProvider) =>
             usageAccess.pipe(
               Effect.flatMap((allowed) =>
@@ -191,7 +192,6 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, pathService),
             ),
-          (listed) => Ref.set(extensionFreeModels, { listed, rejected: new Set<string>() }),
         ),
       ),
       Effect.map(stampIdentity),

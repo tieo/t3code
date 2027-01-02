@@ -150,7 +150,6 @@ import {
   restartCancelledBackgroundWorkNote,
   shellsKeptRunning,
   restoreDroppedRestartNotes,
-  shellsKeptRunning,
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";

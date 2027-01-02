@@ -3808,6 +3808,7 @@
   "72c4913365ddfd69": "A operação ACP falhou.",
   "72cd46bcad05b934": "atrás",
   "72dea87608e4858d": ["Atualizar para ", ["version"]],
+  "72e1d4b0e671f81b": ["Subagent of ", ["parentTitle"]],
   "72eea7fa7943b0d7": "Esta conexão não pode responder a aprovações.",
   "72fcf8a60ce58eb4": "Escuro",
   "72ff7998c0bc5796": "Fazendo checkout dos arquivos",
@@ -4087,7 +4088,6 @@
       }
     ]
   ],
-  "7afdc432e9496e65": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "7b073faf6d51f8a6": "Nas mensagens",
   "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]],
   "7b24d6356be51736": "Iniciar ditado",
@@ -5179,6 +5179,7 @@
   "9993eae2878cea04": "Compactando o contexto",
   "99944d312e54b4b7": "Resolva todas as discussões antes de mesclar.",
   "999562c318a5feab": [["count", "plural", { "one": [["count"], " dia"], "other": [["count"], " dias"] }]],
+  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "99bb2928628f0d6e": "prefixo de branch",
   "99bc9942d9be21fe": "Install ntfy to get alerts",
   "99cbd8bf436ad5dd": "Mostrar na atividade",
@@ -5479,7 +5480,6 @@
   "a20baba0c6f9c47f": "Conectar um ambiente",
   "a2195e7a986c1341": "Pendente",
   "a21dc78925a16ea3": "O app para desktop voltou sem instalar a atualização preparada.",
-  "a2242748002b29fa": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, messages sent for you by hooks or scheduled tasks, and notifications. Approvals, questions, and errors always show.",
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "a23040dd4c83ab42": [["count", "plural", { "one": [["count"], " visto"], "other": [["count"], " vistos"] }]],
   "a23adc330fb9a3a3": "Mostrar menos",
@@ -7940,6 +7940,7 @@
     ]
   ],
   "ea21c65daf87e2cb": "Digite um nome para esta visualização.",
+  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
   "ea32f6cc2405afb2": "Procurar uma pasta no disco",
   "ea335a9d9bd63e36": ["Automação: ", ["summary"]],
   "ea43bceb3c7ca3df": "Não foi possível registrar o dispositivo móvel no relay.",
@@ -8682,7 +8683,5 @@
   "fff08167428f5fd4": ["Explicar ", ["term", "select", { "cr": "esta solicitação de alteração", "mr": "este MR", "other": "este PR" }]],
   "fff1c3d17603f394": "Este provedor aceita um ID de revisor, mas não consegue listar candidatos.",
   "fffe0c4762768026": "Redefinir tudo",
-  "fffee9da1a1944db": "A preferência do dispositivo foi salva. Atualize os servidores de ambientes antigos para aplicar a configuração neles.",
-  "99a8f6c430d56862": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show.",
-  "ea249d71a304b367": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply, prompts sent for you by hooks, scheduled tasks, or other agents and their replies, and notifications. Approvals, questions, and errors always show."
+  "fffee9da1a1944db": "A preferência do dispositivo foi salva. Atualize os servidores de ambientes antigos para aplicar a configuração neles."
 }
