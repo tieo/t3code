@@ -383,8 +383,9 @@ function hitMemoryLimit(record) {
 }
 
 /**
- * Release step memory ask in GiB: 1.25x the highest recent peak (half-GiB steps), capped by the
- * batch slice ceiling. A run killed at its cgroup cap escalates to at least fallback or 1.25x cap.
+ * Release step memory ask in GiB: the highest recent peak (half-GiB steps), capped by the batch
+ * slice ceiling. heavy-queue stops a job only at 1.5x its ask, which is the margin. A run killed
+ * at its cgroup cap escalates to at least fallback or 1.25x cap.
  */
 function stepMem(
   records,
@@ -404,7 +405,7 @@ function stepMem(
   const capped = matched.filter(hitMemoryLimit);
   if (matched.length < 2 && capped.length === 0) return Math.min(fallback, ceiling);
   const needs = matched.map((record) => {
-    const base = Math.ceil(record.peakGB * 1.25 * 2) / 2;
+    const base = Math.ceil(record.peakGB * 2) / 2;
     if (!hitMemoryLimit(record)) return base;
     const hitCap = Math.max(record.memoryLimitGiB ?? 0, record.peakGB);
     return Math.max(fallback, Math.ceil(hitCap * 1.25 * 2) / 2);
