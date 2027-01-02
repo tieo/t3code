@@ -896,6 +896,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
           });
+        if (input.revokePlacement) {
+          const imports = yield* ThreadImportService.ThreadImportService;
+          return yield* imports
+            .revokePlacement(input)
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "OrchestratorMcpFailure" ? error : unavailable(),
+              ),
+            );
+        }
         if (
           input.completedCommandSummary !== undefined &&
           (!input.source.handoffId.startsWith("place-") ||

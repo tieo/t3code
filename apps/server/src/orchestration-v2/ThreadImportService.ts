@@ -14,7 +14,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   threadMoveMessageId,
-  type OrchestratorMcpFailure,
+  OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
   type OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts/orchestratorMcp";
@@ -31,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { CommandReceiptStoreV2 } from "./CommandReceiptStore.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
@@ -93,6 +94,9 @@ type WorkspaceFailure = OrchestratorMcpFailure | ThreadHandoffError;
 export class ThreadImportService extends Context.Service<
   ThreadImportService,
   {
+    readonly revokePlacement: (
+      input: OrchestratorMcpThreadImportInput,
+    ) => Effect.Effect<never, OrchestratorMcpFailure | ThreadImportWriteError>;
     readonly importThread: (
       input: OrchestratorMcpThreadImportInput & {
         readonly projectId: ProjectId;
@@ -129,6 +133,7 @@ export const importedThreadId = (
 type ImportInput = Parameters<ThreadImportService["Service"]["importThread"]>[0];
 
 const make = Effect.gen(function* () {
+  const receipts = yield* CommandReceiptStoreV2;
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const crypto = yield* Digest.Digest;
@@ -168,10 +173,47 @@ const make = Effect.gen(function* () {
       }
     });
 
+  // The acceptance receipt and the imported thread commit together. A rejection
+  // competes for the same key even after a restart or a delayed delivery.
+  const placementKey = (threadId: ThreadId, revision: string) => ({
+    commandId: CommandId.make(`command:thread-import:${threadId}:placement`),
+    commandType: `placement:${revision}`,
+    threadId,
+  });
+  const revokePlacement = Effect.fn("ThreadImportService.revokePlacement")(function* (
+    input: OrchestratorMcpThreadImportInput,
+  ) {
+    const threadId = yield* importedThreadId(crypto, input.source);
+    if (!input.source.handoffId.startsWith("place-") || !input.placementRevision)
+      return yield* new ThreadImportWriteError({ threadId, cause: "Missing placement identity" });
+    const key = placementKey(threadId, input.placementRevision);
+    const receipt = yield* sink
+      .commitRejectedCommand({
+        ...key,
+        rejectedAt: yield* DateTime.now,
+        error: "revoked",
+      })
+      .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
+    if (
+      receipt.status !== "rejected" ||
+      receipt.commandType !== key.commandType ||
+      receipt.threadId !== threadId
+    )
+      return yield* new ThreadImportWriteError({ threadId, cause: "Placement already claimed" });
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: `Placement revoked: ${input.source.handoffId}`,
+    });
+  });
+
   const runImport = Effect.fn("ThreadImportService.runImport")(function* (
     threadId: ThreadId,
     input: ImportInput,
   ) {
+    const guarded =
+      input.source.handoffId.endsWith("-v2") && input.source.handoffId.startsWith("place-");
+    if (guarded && !input.placementRevision)
+      return yield* new ThreadImportWriteError({ threadId, cause: "Missing placement revision" });
     const existing = yield* threads
       .getThreadShell(threadId)
       .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
@@ -227,51 +269,78 @@ const make = Effect.gen(function* () {
         lastVisitedAt: null,
         deletedAt: null,
       };
-      landed = yield* sink
-        .write({
-          events: [
-            {
-              id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
-              type: "thread.created",
-              threadId,
-              providerInstanceId: input.modelSelection.instanceId,
-              occurredAt: now,
-              payload: thread,
-            },
-            ...historyEvents(threadId, input.messages, input.messageAttachments),
-          ],
-        })
-        .pipe(
-          Effect.as(null),
-          // A concurrent retry may have written the same events first.
-          Effect.catchCause((cause) =>
-            threads.getThreadShell(threadId).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.filterOrElse(
-                (raced): raced is NonNullable<typeof raced> => raced !== null,
-                () => Effect.failCause(cause),
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
+          type: "thread.created",
+          threadId,
+          providerInstanceId: input.modelSelection.instanceId,
+          occurredAt: now,
+          payload: thread,
+        },
+        ...historyEvents(threadId, input.messages, input.messageAttachments),
+      ];
+      const placement = input.placementRevision && placementKey(threadId, input.placementRevision);
+      const write = placement
+        ? sink
+            .commitCommand({
+              ...placement,
+              acceptedAt: now,
+              events,
+              effects: [],
+            })
+            .pipe(
+              Effect.filterOrFail(
+                ({ committed }) => committed,
+                () => new ThreadImportWriteError({ threadId, cause: "Placement already decided" }),
               ),
+              Effect.asVoid,
+            )
+        : sink.write({ events }).pipe(Effect.asVoid);
+      landed = yield* write.pipe(
+        Effect.as(null),
+        // A concurrent retry may have written the same events first.
+        Effect.catchCause((cause) =>
+          threads.getThreadShell(threadId).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.filterOrElse(
+              (raced): raced is NonNullable<typeof raced> => raced !== null,
+              () => Effect.failCause(cause),
             ),
           ),
-          // The checkout was made for a thread that now does not exist.
-          Effect.tapError(() => workspace?.undo ?? Effect.void),
-          // An interrupt can land after the write committed; the thread then owns the checkout.
-          Effect.onInterrupt(() =>
-            threads.getThreadShell(threadId).pipe(
-              Effect.flatMap((written) =>
-                written === null
-                  ? (workspace?.undo ?? Effect.void)
-                  : (workspace?.commit ?? Effect.void),
-              ),
-              // A lookup that fails says nothing about the write: keep the checkout.
-              Effect.ignore,
+        ),
+        // The checkout was made for a thread that now does not exist.
+        Effect.tapError(() => workspace?.undo ?? Effect.void),
+        // An interrupt can land after the write committed; the thread then owns the checkout.
+        Effect.onInterrupt(() =>
+          threads.getThreadShell(threadId).pipe(
+            Effect.flatMap((written) =>
+              written === null
+                ? (workspace?.undo ?? Effect.void)
+                : (workspace?.commit ?? Effect.void),
             ),
+            // A lookup that fails says nothing about the write: keep the checkout.
+            Effect.ignore,
           ),
-          Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
-        );
+        ),
+        Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
+      );
     }
     // A retry, or the loser of a race, continues the thread only as the import that made it.
     if (landed !== null) {
+      if (input.placementRevision) {
+        const key = placementKey(threadId, input.placementRevision);
+        const receipt = yield* receipts
+          .getByCommandId(key.commandId)
+          .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
+        if (
+          Option.isNone(receipt) ||
+          receipt.value.status !== "accepted" ||
+          receipt.value.commandType !== key.commandType ||
+          receipt.value.threadId !== threadId
+        )
+          return yield* new ThreadImportWriteError({ threadId, cause: "Placement inputs changed" });
+      }
       if (landed.projectId !== input.projectId) {
         return yield* new ThreadImportProjectMismatchError({
           threadId,
@@ -292,6 +361,7 @@ const make = Effect.gen(function* () {
   const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
     "ThreadImportService.importThread",
   )(function* (input) {
+    if (input.revokePlacement) return yield* revokePlacement(input);
     const threadId = yield* importedThreadId(crypto, input.source);
     const start = yield* FiberMap.runtime(running)<never>();
     // Nothing yields from this lookup to `start`, so only one import runs per thread.
@@ -367,7 +437,7 @@ const make = Effect.gen(function* () {
           );
   };
 
-  return ThreadImportService.of({ importThread });
+  return ThreadImportService.of({ importThread, revokePlacement });
 });
 
 export const layer = Layer.effect(ThreadImportService, make);

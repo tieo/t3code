@@ -1504,31 +1504,84 @@ it.live("a thread outside git does not arrive without its files", () =>
       yield* linkTo(a.links, b, "full-access");
       yield* seedThread(a, laptopFolder);
 
-      // The picker offers no destination it would refuse once accepted.
-      expect((yield* a.handoff.options(threadId)).options).toEqual([
-        {
-          environmentId: box.environmentId,
-          label: "Box",
-          projectId: null,
-          reason: "This thread's folder is not a Git repository with a commit, so it cannot move.",
-        },
-      ]);
-      const started = yield* Effect.result(
+      const options = yield* a.handoff.options(threadId);
+      expect(options.options[0]?.reason).toBeNull();
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") throw new Error("expected departure");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const cwd = there.thread.worktreePath ?? boxFolder;
+      expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("# findings\n");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("an agent moving to a named CAD project keeps the live destination files", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const laptopFolder = path.join(root, "laptop-scratch");
+      const boxFolder = path.join(root, "box-scratch");
+      yield* fileSystem.makeDirectory(laptopFolder);
+      yield* fileSystem.makeDirectory(boxFolder);
+      yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopFolder, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopFolder);
+
+      yield* fileSystem.writeFileString(path.join(boxFolder, "Van.solidcraft"), "destination");
+      const moved = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        autoAccepted: true,
+        projectId: ProjectId.make("project:box"),
+      });
+      if (moved.state !== "departed") throw new Error("expected departure");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.projectId).toBe("project:box");
+      expect(yield* fileSystem.readFileString(path.join(boxFolder, "Van.solidcraft"))).toBe(
+        "destination",
+      );
+      expect(yield* fileSystem.exists(path.join(boxFolder, "notes.md"))).toBe(false);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("an automatic move failure reaches the agent without a retry banner", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+      const laptopFolder = path.join(root, "laptop-scratch");
+      const boxFolder = path.join(root, "box-scratch");
+      yield* fileSystem.makeDirectory(laptopFolder);
+      yield* fileSystem.makeDirectory(boxFolder);
+      yield* fileSystem.writeFileString(path.join(laptopFolder, "notes.md"), "# findings\n");
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopFolder, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopFolder);
+
+      yield* git(laptopFolder, ["init", "--quiet", "--initial-branch=main"]);
+      const result = yield* Effect.result(
         a.handoff.start({
           threadId,
           environmentId: box.environmentId,
+          autoAccepted: true,
           projectId: ProjectId.make("project:box"),
         }),
       );
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
-      // Either the move is refused, or the thread arrives with the folder's files.
-      if (moved?.state !== "departed") {
-        expect(started._tag).toBe("Failure");
-        return;
-      }
-      const there = yield* idle(b.orchestrator, moved.threadId);
-      const cwd = there.thread.worktreePath ?? boxFolder;
-      expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+      expect(result._tag).toBe("Failure");
+      const here = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(here.messages.some((message) => message.notification?.outcome === "failed")).toBe(
+        true,
+      );
+      expect(here.thread.handoff).toBeUndefined();
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -2572,7 +2625,7 @@ it.live("handoffAutoAccept: a project id from this machine is refused, a failed 
       const woken = yield* until(a.orchestrator, threadId, (projection) =>
         projection.messages.some((message) => message.notification?.outcome === "failed"),
       );
-      expect(woken.thread.handoff).toMatchObject({ state: "failed" });
+      expect(woken.thread.handoff).toBeUndefined();
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

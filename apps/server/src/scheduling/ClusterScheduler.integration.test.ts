@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type HostNodeSnapshot, ZERO_HOST_PSI } from "@t3tools/contracts/environment";
@@ -12,7 +12,10 @@ import * as Path from "effect/Path";
 import { placeDelegate } from "../peer/RemoteDelegation.ts";
 import * as PullProtocol from "../peer/handoff/PullProtocol.ts";
 import { chooseHost, type PlacementWorkload } from "./ClusterPlacement.ts";
-import { buildLocalHostNodeSnapshot } from "./ClusterSchedulerTag.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ConnectingTurns } from "./RunPlacement.ts";
+import { makeHostWork, buildLocalHostNodeSnapshot } from "./ClusterSchedulerTag.ts";
 
 const NOW_MS = 1_766_600_000_000;
 
@@ -96,6 +99,35 @@ function makeClusterNodes(desktopUiActive: boolean): Array<HostNodeSnapshot> {
 }
 
 describe("ClusterScheduler Stage 3 integration", () => {
+  it.effect("counts the provider reservations once across the running projection transition", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // Recorded worker mix: four running turns, 21 queued and eight managed jobs.
+      yield* sql`CREATE TEMP TABLE orchestration_v2_projection_runs (run_id TEXT, status TEXT, payload_json TEXT)`;
+      yield* sql`CREATE TABLE IF NOT EXISTS t3_jobs (state TEXT)`;
+      yield* sql`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 25)
+        INSERT INTO orchestration_v2_projection_runs SELECT 'run-' || i, CASE WHEN i <= 4 THEN 'running' ELSE 'queued' END, '{}' FROM n`;
+      yield* sql`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 8)
+        INSERT INTO t3_jobs SELECT 'running' FROM n`;
+      const connecting = yield* ConnectingTurns;
+      const sample = yield* makeHostWork;
+      expect(yield* sample).toEqual({ activeRuns: 33, occupiedTurns: 4 });
+      yield* sql`ALTER TABLE t3_jobs ADD COLUMN worker_environment_id TEXT`;
+      yield* sql`INSERT INTO t3_jobs VALUES ('running', 'other-worker')`;
+      yield* sql`ALTER TABLE t3_jobs ADD COLUMN capacity_json TEXT`;
+      yield* sql`INSERT INTO t3_jobs VALUES ('running', NULL, '{}')`;
+      connecting.add(RunId.make("run-4"));
+      connecting.add(RunId.make("run-5"));
+      expect(yield* sample).toEqual({ activeRuns: 33, occupiedTurns: 5 });
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='running' WHERE run_id='run-5'`;
+      connecting.clear();
+      expect(yield* sample).toEqual({ activeRuns: 33, occupiedTurns: 5 });
+    }).pipe(
+      Effect.provideService(ConnectingTurns, new Set<RunId>()),
+      Effect.provide(SqlitePersistence.layerMemory),
+    ),
+  );
+
   it("spills a resumed turn at the loaded host limit before applying warm locality", () => {
     const nodes = makeClusterNodes(true);
     const full = { ...nodes[0]!, activeRuns: 6, loadAverage: 12.9 };
@@ -121,10 +153,29 @@ describe("ClusterScheduler Stage 3 integration", () => {
         environmentId: ENV_HUB,
       });
     }
-    expect(chooseHost(workload, [full, nodes[3]!], NOW_MS).kind).toBe("queue");
+    // The desktop host is eligible at the hub limit even while uiActive is true.
+    expect(chooseHost(workload, [full, nodes[3]!], NOW_MS)).toMatchObject({
+      kind: "place",
+      environmentId: ENV_DESKTOP,
+    });
+    expect(chooseHost(workload, [{ ...nodes[3]!, availableTurnSlots: 0 }], NOW_MS).kind).toBe(
+      "queue",
+    );
+    // Pressure held is published as draining on the host snapshot.
+    expect(chooseHost(workload, [{ ...nodes[3]!, draining: true }], NOW_MS).kind).toBe("queue");
+    // A memory-limited worker deferred at load 15.66 on 24 cores.
+    const limited = { ...nodes[1]!, activeRuns: 54, loadAverage: 15.66, availableTurnSlots: 0 };
+    for (const kind of ["new_thread", "resumed_thread", "subagent"] as const) {
+      expect(chooseHost({ ...workload, kind }, [limited, spare], NOW_MS)).toMatchObject({
+        kind: "place",
+        environmentId: ENV_OVERFLOW,
+      });
+    }
+    expect(chooseHost({ ...workload, kind: "job" }, [limited], NOW_MS).kind).toBe("place");
+    expect(chooseHost(workload, [{ ...full, availableTurnSlots: 1 }], NOW_MS).kind).toBe("place");
   });
 
-  it("spills 12 turns + 4 heavy jobs across worker and overflow with zero desktop hits while uiActive and zero stalled static reservations", () => {
+  it("spills 12 turns + 4 heavy jobs across the cluster with desktop eligible while uiActive and zero stalled static reservations", () => {
     const nodes = makeClusterNodes(true);
     const placements: Array<{
       readonly workload: PlacementWorkload["kind"];
@@ -158,12 +209,11 @@ describe("ClusterScheduler Stage 3 integration", () => {
       );
       expect(decision.kind).toBe("place");
       if (decision.kind !== "place") continue;
-      expect(decision.environmentId).not.toBe(ENV_DESKTOP);
       placements.push({ workload: "job", host: decision.environmentId });
       applyLoad(decision.environmentId, 4, 15);
     }
 
-    // 12 turns (new_thread + subagent) spilling across worker -> overflow -> hub, never desktop
+    // 12 turns (new_thread + subagent) spilling across worker -> overflow -> hub -> desktop
     for (let i = 0; i < 12; i++) {
       const kind = i % 2 === 0 ? "new_thread" : "subagent";
       const decision = chooseHost(
@@ -179,35 +229,48 @@ describe("ClusterScheduler Stage 3 integration", () => {
       );
       expect(decision.kind).toBe("place");
       if (decision.kind !== "place") continue;
-      expect(decision.environmentId).not.toBe(ENV_DESKTOP);
       placements.push({ workload: kind, host: decision.environmentId });
       applyLoad(decision.environmentId, 1.5, 6);
     }
 
     expect(placements).toHaveLength(16);
-    expect(placements.filter((entry) => entry.host === ENV_DESKTOP)).toHaveLength(0);
     // Worker takes initial load and overflow receives spillover once worker warms up.
     expect(placements.some((entry) => entry.host === ENV_WORKER)).toBe(true);
     expect(placements.some((entry) => entry.host === ENV_OVERFLOW)).toBe(true);
 
-    // Once user steps away (uiActive = false), desktop joins the overflow pool.
+    // Desktop is eligible while uiActive is true when it has spare capacity.
     const desktopIndex = nodes.findIndex((node) => node.environmentId === ENV_DESKTOP);
-    nodes[desktopIndex] = { ...nodes[desktopIndex]!, uiActive: false };
-    const awayDecision = chooseHost(
-      {
-        kind: "job",
-        weight: "heavy",
-        minMemGiB: 4,
-        seatGroup: "personal",
-        currentHostId: ENV_HUB,
-      },
-      nodes,
-      NOW_MS,
-    );
-    expect(awayDecision.kind).toBe("place");
-    if (awayDecision.kind === "place") {
-      expect(awayDecision.environmentId).toBe(ENV_DESKTOP);
-    }
+    const desktopWhileActive = { ...nodes[desktopIndex]!, uiActive: true };
+    expect(desktopWhileActive.uiActive).toBe(true);
+    expect(
+      chooseHost(
+        {
+          kind: "job",
+          weight: "heavy",
+          minMemGiB: 4,
+          seatGroup: "personal",
+          currentHostId: ENV_HUB,
+        },
+        [desktopWhileActive],
+        NOW_MS,
+      ),
+    ).toMatchObject({ kind: "place", environmentId: ENV_DESKTOP });
+    // And it stays eligible once the user steps away (uiActive = false).
+    const desktopAway = { ...nodes[desktopIndex]!, uiActive: false };
+    expect(desktopAway.uiActive).toBe(false);
+    expect(
+      chooseHost(
+        {
+          kind: "job",
+          weight: "heavy",
+          minMemGiB: 4,
+          seatGroup: "personal",
+          currentHostId: ENV_HUB,
+        },
+        [desktopAway],
+        NOW_MS,
+      ),
+    ).toMatchObject({ kind: "place", environmentId: ENV_DESKTOP });
   });
 
   it("enforces work-seat isolation and pinning across all workloads", () => {

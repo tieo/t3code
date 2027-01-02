@@ -1111,6 +1111,9 @@ export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessa
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
+  /** A top-level field makes older importers refuse a guarded placement. */
+  placementRevision: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+  revokePlacement: Schema.optionalKey(Schema.Literal(true)),
   group: Schema.optional(ThreadGroup),
   /** Set when the thread was pinned, with its place among the pins. */
   pin: Schema.optional(
@@ -1684,6 +1687,7 @@ export const OrchestratorMcpJobStartInput = Schema.Struct({
 export type OrchestratorMcpJobStartInput = typeof OrchestratorMcpJobStartInput.Type;
 
 export const OrchestratorMcpJobStartResult = Schema.Struct({
+  environmentId: Schema.optionalKey(EnvironmentId),
   jobId: T3JobId,
   outputPath: TrimmedNonEmptyString,
   maxRunMinutes: PositiveInt,
@@ -1702,6 +1706,7 @@ export const T3JobStatus = Schema.Literals([
 export type T3JobStatus = typeof T3JobStatus.Type;
 
 export const OrchestratorMcpJobListInput = Schema.Struct({
+  jobId: Schema.optional(T3JobId),
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: Schema.optional(ThreadId),
   statuses: Schema.optional(Schema.Array(T3JobStatus).check(Schema.isMaxLength(6))),
@@ -1710,6 +1715,9 @@ export const OrchestratorMcpJobListInput = Schema.Struct({
 export type OrchestratorMcpJobListInput = typeof OrchestratorMcpJobListInput.Type;
 
 const OrchestratorMcpJobListItem = Schema.Struct({
+  waitReason: Schema.optionalKey(Schema.String),
+  retryAt: Schema.optionalKey(IsoDateTime),
+  environmentId: Schema.optionalKey(EnvironmentId),
   jobId: T3JobId,
   label: Schema.NullOr(Schema.String),
   threadId: ThreadId,

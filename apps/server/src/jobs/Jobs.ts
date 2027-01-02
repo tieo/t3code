@@ -48,6 +48,10 @@ import {
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestratorMcpFailure,
+  OrchestratorMcpJobListInput,
+  OrchestratorMcpJobListResult,
+  OrchestratorMcpJobStopInput,
+  OrchestratorMcpJobStopResult,
   OrchestratorMcpJobStartInput,
   OrchestratorMcpJobStartResult,
   T3_JOB_DEFAULT_EXECUTION_MINUTES,
@@ -103,9 +107,26 @@ interface JobRow {
   readonly wake: "pending" | "sent" | "none" | "failed";
   readonly wake_attempts: number;
   readonly receipt_only_on_success: number;
+  readonly remote_owner: number;
+  readonly worker_environment_id: string | null;
+  readonly worker_output_path: string | null;
+  readonly worker_job_id: string | null;
+  readonly capacity_json: string | null;
+  readonly wait_reason: string | null;
+  readonly retry_at: string | null;
+}
+
+interface CapacityWait {
+  readonly memoryGiB: number;
+  readonly executionMinutes: number;
+  readonly thread?: McpInvocationContext.McpThreadCaller | undefined;
+  readonly linkedEnvironments?: boolean | undefined;
+  readonly runtimeModeCeiling?: McpInvocationContext.McpInvocationScope["runtimeModeCeiling"];
 }
 
 interface ListedJob {
+  readonly waitReason?: string;
+  readonly retryAt?: string;
   readonly jobId: T3JobId;
   readonly label: string | null;
   readonly threadId: ThreadId;
@@ -144,6 +165,7 @@ export interface JobsShape {
   >;
   /** Lists active and recent jobs, running first and newest first within each group. */
   readonly list: (input?: {
+    readonly jobId?: T3JobId | undefined;
     readonly threadId?: ThreadId | undefined;
     readonly statuses?: ReadonlyArray<JobState> | undefined;
     readonly limit?: number | undefined;
@@ -347,6 +369,32 @@ const RemoteJobStartTool = Tool.make("t3_job_start", {
   failureMode: "return",
 });
 
+const RemoteJobListTool = Tool.make("t3_job_list", {
+  parameters: OrchestratorMcpJobListInput,
+  success: OrchestratorMcpJobListResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+});
+
+const RemoteJobStopTool = Tool.make("t3_job_stop", {
+  parameters: OrchestratorMcpJobStopInput,
+  success: OrchestratorMcpJobStopResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+});
+
+const jobServiceScope = (
+  environmentId: EnvironmentId,
+  threadId: string,
+): McpInvocationContext.McpInvocationScope => ({
+  environmentId,
+  requestNamespace: `job:${threadId}`,
+  thread: undefined,
+  client: undefined,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 0,
+});
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -386,9 +434,80 @@ const make = Effect.gen(function* () {
     );
   }
 
+  if (!columns.some(({ name }) => name === "remote_owner")) {
+    // Older workers created a running job without a wake only for linked
+    // callers. An explicit stop also clears wake, but always sets stop_reason.
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`ALTER TABLE t3_jobs ADD COLUMN remote_owner INTEGER NOT NULL DEFAULT 0`;
+          yield* sql`UPDATE t3_jobs SET remote_owner = 1
+        WHERE state = 'running' AND wake = 'none' AND stop_reason IS NULL`;
+        }),
+      )
+      .pipe(Effect.mapError(storageError("upgrade")));
+  }
+
+  if (!columns.some(({ name }) => name === "worker_environment_id")) {
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`ALTER TABLE t3_jobs ADD COLUMN worker_environment_id TEXT`;
+          yield* sql`ALTER TABLE t3_jobs ADD COLUMN worker_output_path TEXT`;
+        }),
+      )
+      .pipe(Effect.mapError(storageError("upgrade")));
+  }
+
+  if (!columns.some(({ name }) => name === "capacity_json")) {
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`ALTER TABLE t3_jobs ADD COLUMN capacity_json TEXT`;
+          yield* sql`ALTER TABLE t3_jobs ADD COLUMN worker_job_id TEXT`;
+          yield* sql`ALTER TABLE t3_jobs ADD COLUMN wait_reason TEXT`;
+          yield* sql`ALTER TABLE t3_jobs ADD COLUMN retry_at TEXT`;
+        }),
+      )
+      .pipe(Effect.mapError(storageError("upgrade")));
+  }
+
+  const workerLink = Effect.fn("Jobs.workerLink")(function* (row: JobRow) {
+    if (
+      Option.isNone(serverEnvOption) ||
+      Option.isNone(forwardingOption) ||
+      row.worker_environment_id === null
+    ) {
+      return yield* new JobsError({ reason: "launch", detail: "No link to the job worker." });
+    }
+    return {
+      peer: forwardingOption.value,
+      scope: jobServiceScope(yield* serverEnvOption.value.getEnvironmentId, row.thread_id),
+      environmentId: EnvironmentId.make(row.worker_environment_id),
+    };
+  });
+
+  const fromWorker = <A>(call: Effect.Effect<A, OrchestratorMcpFailure>) =>
+    call.pipe(
+      Effect.timeout("5 seconds"),
+      Effect.mapError(
+        (cause) =>
+          new JobsError({
+            reason: "launch",
+            detail: `Job worker unavailable: ${cause.message}`,
+            cause,
+          }),
+      ),
+    );
+
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
-  const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
+  const newJobId = () => `t3job-${NodeCrypto.randomBytes(6).toString("hex")}` as T3JobId;
+
+  const startAttempt = Effect.fn("Jobs.startAttempt")(function* (
+    input: Parameters<JobsShape["start"]>[0],
+    pending?: JobRow,
+  ) {
     const validateCwd = Effect.try({
       try: () => {
         if (!NodePath.isAbsolute(input.cwd) || !NodeFS.statSync(input.cwd).isDirectory()) {
@@ -432,24 +551,23 @@ const make = Effect.gen(function* () {
       input.placement === "capacity"
         ? (input.executionMinutes ?? Math.min(T3_JOB_DEFAULT_EXECUTION_MINUTES, maxRunMinutes))
         : undefined;
+    const jobId = pending ? (pending.job_id as T3JobId) : newJobId();
+    const dir = NodePath.join(jobsDir, jobId);
+    const budget = (executionMinutes ?? maxRunMinutes) * 60_000;
+    const remaining = pending
+      ? Math.min(
+          budget,
+          pending.max_run_ms - (epochMillis(yield* now) - epochMillis(pending.created_at)),
+        )
+      : budget;
     // Unified cluster placement for capacity jobs: pick the best host via live memAvailableGiB + PSI
     // and execute via PeerForwarding in a transient systemd scope (no static 15 GB reservations).
     if (input.placement === "capacity" && Option.isSome(schedulerOption)) {
       const hereId = Option.isSome(serverEnvOption)
         ? yield* serverEnvOption.value.getEnvironmentId
         : undefined;
-      const jobScope: McpInvocationContext.McpInvocationScope | undefined =
-        input.scope ??
-        (hereId === undefined
-          ? undefined
-          : {
-              environmentId: hereId,
-              requestNamespace: `job:${input.threadId}`,
-              thread: undefined,
-              client: undefined,
-              capabilities: new Set(["orchestration"]),
-              issuedAt: 0,
-            });
+      const jobScope =
+        input.scope ?? (hereId === undefined ? undefined : jobServiceScope(hereId, input.threadId));
       // A host can win placement without having this job's cwd (a checkout
       // that exists only here): its start then rejects the cwd. Exclude such
       // hosts and choose again instead of failing the start outright.
@@ -477,10 +595,39 @@ const make = Effect.gen(function* () {
           });
         }
         if (decision.kind === "queue") {
-          return yield* new JobsError({
-            reason: "launch",
-            detail: `Cluster is at capacity for job placement (${decision.reason}); retry after ${Math.ceil(decision.retryAfterMs / 1000)}s.`,
-          });
+          // A linked client cannot use this server's links on a later pass.
+          if (input.scope?.client !== undefined || input.allowRemoteCaller || hereId === undefined)
+            return yield* new JobsError({
+              reason: "launch",
+              detail: `Cluster is at capacity for job placement (${decision.reason}).`,
+            });
+          const wait: CapacityWait = {
+            memoryGiB: workload.minMemGiB,
+            executionMinutes: executionMinutes!,
+            thread: input.scope?.thread,
+            linkedEnvironments: input.scope?.linkedEnvironments,
+            runtimeModeCeiling: input.scope?.runtimeModeCeiling,
+          };
+          const retryAt = DateTime.formatIso(
+            DateTime.add(yield* DateTime.now, { milliseconds: decision.retryAfterMs }),
+          );
+          const record =
+            sql`INSERT INTO t3_jobs (job_id,thread_id,label,command,cwd,dir,state,max_run_ms,
+            created_at,wake,receipt_only_on_success,capacity_json,wait_reason,retry_at)
+            VALUES (${jobId},${input.threadId},${input.label ?? null},${input.command},${input.cwd},${dir},
+              'running',${maxRunMinutes * 60_000},${yield* now},'pending',${input.receiptOnlyOnSuccess === false ? 0 : 1},
+              ${JSON.stringify(wait)},${decision.reason},${retryAt})
+            ON CONFLICT(job_id) DO UPDATE SET wait_reason=excluded.wait_reason,retry_at=excluded.retry_at,
+              capacity_json=excluded.capacity_json WHERE state='running' AND stop_reason IS NULL`.pipe(
+              Effect.mapError(storageError("retain a waiting")),
+            );
+          yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
+          return {
+            jobId,
+            outputPath: NodePath.join(dir, JOB_FILES.output),
+            maxRunMinutes,
+            executionMinutes: wait.executionMinutes,
+          };
         }
         if (
           hereId === undefined ||
@@ -490,6 +637,17 @@ const make = Effect.gen(function* () {
         ) {
           break;
         }
+        // An unknown reply must never cause a second launch. Consume the
+        // pending ticket before sending, under the same lock as stop.
+        if (pending) {
+          if (remaining < 60_000)
+            return yield* new JobsError({
+              reason: "launch",
+              detail: "Less than one worker minute remains.",
+            });
+          yield* sql`UPDATE t3_jobs SET capacity_json=NULL,wait_reason=NULL,retry_at=NULL
+            WHERE job_id=${jobId}`.pipe(Effect.mapError(storageError("claim")));
+        }
         const forwarded = yield* forwardingOption.value
           .call(jobScope, RemoteJobStartTool, decision.environmentId, {
             threadId: input.threadId,
@@ -497,7 +655,7 @@ const make = Effect.gen(function* () {
             cwd: input.cwd,
             placement: "local",
             ...(input.label === undefined ? {} : { label: input.label }),
-            maxRunMinutes,
+            maxRunMinutes: Math.floor(remaining / 60_000),
             ...(input.receiptOnlyOnSuccess === undefined
               ? {}
               : { receiptOnlyOnSuccess: input.receiptOnlyOnSuccess }),
@@ -507,8 +665,27 @@ const make = Effect.gen(function* () {
             Effect.catchCause((cause) => Effect.succeed({ _tag: "Left" as const, cause })),
           );
         if (forwarded._tag === "Right") {
+          // The worker has no local owner to wake. Keep the receipt on the
+          // origin so thread tending and restart recovery see the same job.
+          const { jobId: workerId, outputPath } = forwarded.right;
+          if (pending) {
+            yield* sql`UPDATE t3_jobs SET worker_job_id=${workerId},worker_environment_id=${decision.environmentId},
+              worker_output_path=${outputPath} WHERE job_id=${jobId}`.pipe(
+              Effect.mapError(storageError("record the worker of")),
+            );
+          } else {
+            yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, state,
+              max_run_ms, created_at, wake, receipt_only_on_success, worker_environment_id, worker_output_path)
+            VALUES (${workerId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
+              ${NodePath.join(jobsDir, workerId)}, 'running', ${maxRunMinutes * 60_000}, ${yield* now}, 'pending',
+              ${input.receiptOnlyOnSuccess === false ? 0 : 1}, ${decision.environmentId}, ${outputPath})`.pipe(
+              Effect.mapError(storageError("record the worker of")),
+            );
+          }
           return {
             ...forwarded.right,
+            jobId: pending ? jobId : workerId,
+            maxRunMinutes,
             ...(executionMinutes === undefined ? {} : { executionMinutes }),
             environmentId: decision.environmentId,
           };
@@ -528,13 +705,11 @@ const make = Effect.gen(function* () {
         ruledOut.push(decision.environmentId);
       }
     }
-    const jobId = `t3job-${NodeCrypto.randomBytes(6).toString("hex")}` as T3JobId;
-    const dir = NodePath.join(jobsDir, jobId);
     const spec: JobSpec = {
       platform,
       command: input.command,
       cwd: input.cwd,
-      maxRunMs: maxRunMinutes * 60_000,
+      maxRunMs: remaining,
       outputCapBytes: JOB_OUTPUT_CAP_BYTES,
     };
     yield* Effect.try({
@@ -551,14 +726,16 @@ const make = Effect.gen(function* () {
       survivesRestart: true,
     });
     const initialWake = input.allowRemoteCaller === true ? "none" : "pending";
-    const record =
-      sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
-        max_run_ms, created_at, wake, receipt_only_on_success)
+    const record = pending
+      ? sql`UPDATE t3_jobs SET unit=${launch.unit ?? null},capacity_json=NULL,wait_reason=NULL,retry_at=NULL
+          WHERE job_id=${jobId}`.pipe(Effect.mapError(storageError("claim")))
+      : sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
+        max_run_ms, created_at, wake, receipt_only_on_success, remote_owner)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
         ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, ${initialWake},
-        ${input.receiptOnlyOnSuccess === false ? 0 : 1})`.pipe(
-        Effect.mapError(storageError("record")),
-      );
+        ${input.receiptOnlyOnSuccess === false ? 0 : 1}, ${input.allowRemoteCaller === true ? 1 : 0})`.pipe(
+          Effect.mapError(storageError("record")),
+        );
     yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
     yield* Effect.try({
       try: () => {
@@ -590,6 +767,7 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const start: JobsShape["start"] = (input) => startAttempt(input);
   const readJob = (jobId: string) =>
     sql<JobRow>`SELECT * FROM t3_jobs WHERE job_id = ${jobId}`.pipe(
       Effect.map((rows) => rows[0]),
@@ -601,6 +779,7 @@ const make = Effect.gen(function* () {
     const statuses =
       input?.statuses !== undefined && input.statuses.length > 0 ? input.statuses : undefined;
     const predicates = [
+      ...(input?.jobId === undefined ? [] : [sql`job_id = ${input.jobId}`]),
       ...(input?.threadId === undefined ? [] : [sql`thread_id = ${input.threadId}`]),
       ...(statuses === undefined ? [] : [sql.in("state", statuses)]),
     ];
@@ -622,10 +801,16 @@ const make = Effect.gen(function* () {
         label: row.label,
         threadId: ThreadId.make(row.thread_id),
         status: row.state,
+        ...(row.wait_reason && row.retry_at
+          ? { waitReason: row.wait_reason, retryAt: row.retry_at }
+          : {}),
         startedAt: row.created_at,
         endedAt: row.ended_at,
         exitCode: row.exit_code,
-        outputPath: NodePath.join(row.dir, JOB_FILES.output),
+        outputPath: row.worker_output_path ?? NodePath.join(row.dir, JOB_FILES.output),
+        ...(row.worker_environment_id === null
+          ? {}
+          : { environmentId: EnvironmentId.make(row.worker_environment_id) }),
       })),
     };
   });
@@ -635,6 +820,23 @@ const make = Effect.gen(function* () {
    * every process in it. Neither signals a pid, which may belong to another process by now.
    */
   const requestStop = Effect.fn("Jobs.requestStop")(function* (row: JobRow) {
+    if (row.capacity_json !== null) {
+      yield* sql`UPDATE t3_jobs SET state='stopped',ended_at=${yield* now},capacity_json=NULL,
+        wait_reason=NULL,retry_at=NULL WHERE job_id=${row.job_id} AND state='running'`.pipe(
+        Effect.mapError(storageError("stop")),
+      );
+      yield* releaseJob(row);
+      return;
+    }
+    if (row.worker_environment_id !== null) {
+      const { peer, scope, environmentId } = yield* workerLink(row);
+      yield* fromWorker(
+        peer.call(scope, RemoteJobStopTool, environmentId, {
+          jobId: (row.worker_job_id ?? row.job_id) as T3JobId,
+        }),
+      );
+      return;
+    }
     yield* Effect.try({
       try: () => NodeFS.writeFileSync(NodePath.join(row.dir, JOB_FILES.stop), ""),
       catch: storageError("ask to stop"),
@@ -642,12 +844,16 @@ const make = Effect.gen(function* () {
     if (row.unit !== null) yield* agentScope.stop(row.unit);
   });
 
-  const stop: JobsShape["stop"] = Effect.fn("Jobs.stop")(function* (input) {
+  const stopNow: JobsShape["stop"] = Effect.fn("Jobs.stop")(function* (input) {
     const row = yield* readJob(input.jobId);
     if (row === undefined || (input.threadId !== undefined && row.thread_id !== input.threadId))
       return yield* new JobsError({ reason: "not_found", detail: `No job ${input.jobId} here.` });
     // A job that already ended keeps its wake; the next sweep records and sends it.
-    if (row.state !== "running" || NodeFS.existsSync(NodePath.join(row.dir, JOB_FILES.status)))
+    if (
+      row.state !== "running" ||
+      (row.worker_environment_id === null &&
+        NodeFS.existsSync(NodePath.join(row.dir, JOB_FILES.status)))
+    )
       return { state: "ended" as const };
     yield* sql`UPDATE t3_jobs SET stop_reason = 'agent', wake = 'none'
       WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
@@ -678,6 +884,7 @@ const make = Effect.gen(function* () {
     update: { state: JobState; exitCode: number | null; endedAt: string },
   ) =>
     sql`UPDATE t3_jobs SET state = ${update.state}, exit_code = ${update.exitCode},
+        capacity_json=NULL,wait_reason=NULL,retry_at=NULL,
         ended_at = ${update.endedAt},
         wake = CASE WHEN receipt_only_on_success = 1 AND ${update.state} = 'exited'
           THEN 'none' ELSE wake END
@@ -690,7 +897,95 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const checkOwner = Effect.fn("Jobs.checkOwner")(function* (row: JobRow) {
+    // The origin owns the thread. This worker still enforces the runner's
+    // deadline, reports its terminal state and handles explicit stops.
+    if (row.remote_owner === 1) return;
+    const thread = yield* projections
+      .findThread(ThreadId.make(row.thread_id))
+      .pipe(Effect.mapError(storageError("read the thread of")));
+    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) {
+      if (row.stop_reason === null)
+        yield* sql`UPDATE t3_jobs SET stop_reason = 'thread_closed', wake = 'none'
+          WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
+          Effect.mapError(storageError("update")),
+        );
+      yield* requestStop(row);
+    }
+  });
+
+  const retryCapacity = Effect.fn("Jobs.retryCapacity")(function* (row: JobRow, json: string) {
+    if (row.stop_reason !== null) return yield* requestStop(row);
+    const time = yield* now;
+    if (epochMillis(time) - epochMillis(row.created_at) >= row.max_run_ms)
+      return yield* finish(row, { state: "timed_out", exitCode: null, endedAt: time });
+    if (row.retry_at && row.retry_at > time) return;
+    if (Option.isNone(serverEnvOption) || Option.isNone(schedulerOption)) return;
+    const wait = JSON.parse(json) as CapacityWait;
+    const threadId = ThreadId.make(row.thread_id);
+    const scope = jobServiceScope(yield* serverEnvOption.value.getEnvironmentId, threadId);
+    const attempt = yield* Effect.result(
+      startAttempt(
+        {
+          threadId,
+          command: row.command,
+          cwd: row.cwd,
+          placement: "capacity",
+          memoryGiB: wait.memoryGiB,
+          executionMinutes: wait.executionMinutes,
+          maxRunMinutes: row.max_run_ms / 60_000,
+          receiptOnlyOnSuccess: row.receipt_only_on_success === 1,
+          label: row.label ?? undefined,
+          scope: {
+            ...scope,
+            thread: wait.thread,
+            linkedEnvironments: wait.linkedEnvironments,
+            runtimeModeCeiling: wait.runtimeModeCeiling,
+          },
+        },
+        row,
+      ),
+    );
+    if (attempt._tag === "Failure") {
+      yield* Effect.logWarning("Could not start a waiting T3 job", {
+        jobId: row.job_id,
+        error: attempt.failure.message,
+      });
+      yield* finish(row, { state: "failed", exitCode: null, endedAt: yield* now });
+    }
+  });
+
   const settleRunning = Effect.fn("Jobs.settleRunning")(function* (row: JobRow) {
+    if (row.capacity_json !== null) return yield* retryCapacity(row, row.capacity_json);
+    if (row.worker_environment_id !== null) {
+      const { peer, scope, environmentId } = yield* workerLink(row);
+      const threadId = ThreadId.make(row.thread_id);
+      const { jobs } = yield* fromWorker(
+        peer.call(scope, RemoteJobListTool, environmentId, {
+          threadId,
+          jobId: (row.worker_job_id ?? row.job_id) as T3JobId,
+          limit: 100,
+        }),
+      );
+      const result = jobs.find(
+        (job) => job.jobId === (row.worker_job_id ?? row.job_id) && job.threadId === threadId,
+      );
+      if (result === undefined) {
+        return yield* new JobsError({
+          reason: "not_found",
+          detail: `Missing worker receipt for ${row.job_id} on ${environmentId}.`,
+        });
+      }
+      if (result.status !== "running" && result.endedAt !== null) {
+        return yield* finish(row, {
+          state: result.status,
+          exitCode: result.exitCode,
+          endedAt: result.endedAt,
+        });
+      }
+      if (row.stop_reason !== null) return yield* requestStop(row);
+      return yield* checkOwner(row);
+    }
     const statusPath = NodePath.join(row.dir, JOB_FILES.status);
     const status = readJson<JobStatus>(statusPath);
     if (status !== undefined) {
@@ -717,29 +1012,22 @@ const make = Effect.gen(function* () {
       if (NodeFS.existsSync(statusPath)) return;
       return yield* finish(row, { state: "lost", exitCode: null, endedAt: yield* now });
     }
-    const thread = yield* projections
-      .findThread(ThreadId.make(row.thread_id))
-      .pipe(Effect.mapError(storageError("read the thread of")));
-    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) {
-      if (row.stop_reason === null)
-        yield* sql`UPDATE t3_jobs SET stop_reason = 'thread_closed', wake = 'none'
-          WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
-          Effect.mapError(storageError("update")),
-        );
-      yield* requestStop(row);
-    }
+    yield* checkOwner(row);
   });
 
   const wakeCommand = (row: JobRow) => {
-    const outputPath = NodePath.join(row.dir, JOB_FILES.output);
+    const outputPath = row.worker_output_path ?? NodePath.join(row.dir, JOB_FILES.output);
     const text = jobWakeText({
       jobId: row.job_id,
       label: row.label,
       state: row.state,
       exitCode: row.exit_code,
       durationMs: epochMillis(row.ended_at ?? row.created_at) - epochMillis(row.created_at),
-      outputPath,
-      tail: outputTail(outputPath),
+      outputPath:
+        row.worker_environment_id === null
+          ? outputPath
+          : `${row.worker_environment_id}:${outputPath}`,
+      tail: row.worker_environment_id === null ? outputTail(outputPath) : "",
     });
     // Both wake paths share the receipt, including across a crash before updating the job.
     return {
@@ -772,6 +1060,7 @@ const make = Effect.gen(function* () {
 
   // Check wake backoff and consume the receipt between sweeps.
   const sweepLock = Semaphore.makeUnsafe(1);
+  const stop: JobsShape["stop"] = (input) => stopNow(input).pipe(sweepLock.withPermits(1));
   const resumeFromReceipt: JobsShape["resumeFromReceipt"] = Effect.fn("Jobs.resumeFromReceipt")(
     function* (input) {
       const [row] = yield* sql<JobRow>`
@@ -926,15 +1215,18 @@ const make = Effect.gen(function* () {
     const running = yield* sql<JobRow>`SELECT * FROM t3_jobs WHERE state = 'running'`.pipe(
       Effect.mapError(storageError("read")),
     );
-    yield* Effect.forEach(running, (row) =>
-      settleRunning(row).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not check a T3 job", {
-            jobId: row.job_id,
-            error: error.message,
-          }),
+    yield* Effect.forEach(
+      running,
+      (row) =>
+        settleRunning(row).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not check a T3 job", {
+              jobId: row.job_id,
+              error: error.message,
+            }),
+          ),
         ),
-      ),
+      { concurrency: 4, discard: true },
     );
     const owed = yield* sql<JobRow>`
       SELECT * FROM t3_jobs WHERE state != 'running' AND wake = 'pending'
