@@ -2992,6 +2992,18 @@ function shellAttention(
   };
 }
 
+// Automatic placement is server work. Keep the reservation in the stored
+// thread for recovery, and publish the destination only after it commits.
+function shellHandoff(handoff: OrchestrationV2AppThread["handoff"]) {
+  if (
+    !handoff ||
+    ("autoAccepted" in handoff && handoff.autoAccepted) ||
+    ("placementRunId" in handoff && handoff.placementRunId)
+  )
+    return {};
+  return { handoff };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -3154,7 +3166,7 @@ export function threadShellFromProjection(
     ...(projection.thread.workflowRun === undefined
       ? {}
       : { workflowRun: projection.thread.workflowRun }),
-    ...(projection.thread.handoff === undefined ? {} : { handoff: projection.thread.handoff }),
+    ...shellHandoff(projection.thread.handoff),
     ...(projection.thread.movedFrom === undefined
       ? {}
       : { movedFrom: projection.thread.movedFrom }),
@@ -3513,7 +3525,7 @@ function shellFromState(input: {
     ...(input.state.thread.workflowRun === undefined
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
-    ...(input.state.thread.handoff === undefined ? {} : { handoff: input.state.thread.handoff }),
+    ...shellHandoff(input.state.thread.handoff),
     ...(input.state.thread.movedFrom === undefined
       ? {}
       : { movedFrom: input.state.thread.movedFrom }),

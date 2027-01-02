@@ -438,6 +438,9 @@ export const HostNodeSnapshot = Schema.Struct({
   memAvailableGiB: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
   psi: HostPsiSnapshot,
   activeRuns: NonNegativeInt,
+  /** Slots for automatic turns after running and connecting providers reserve memory. */
+  availableTurnSlots: Schema.optionalKey(NonNegativeInt),
+  placementReceipts: Schema.optionalKey(Schema.Literal(true)),
   uiActive: Schema.Boolean,
   draining: Schema.Boolean,
 });

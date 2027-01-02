@@ -268,22 +268,57 @@ describe("ClusterPlacement.chooseHost property tests", () => {
     );
   });
 
-  it("enforces desktop protection whenever uiActive is true for non-interactive workloads", () => {
-    fc.assert(
-      fc.property(
-        arbCluster,
-        arbWorkload.filter((w) => w.kind !== "user_local_interactive"),
-        (nodes, workload) => {
-          const decision = chooseHost(workload, nodes, NOW_MS);
-          if (decision.kind === "place") {
-            const chosen = nodes.find((n) => n.environmentId === decision.environmentId);
-            expect(chosen).toBeDefined();
-            expect(chosen!.roles.includes("desktop") && chosen!.uiActive).toBe(false);
-          }
-        },
-      ),
-      { numRuns: 300 },
-    );
+  it("places non-interactive workloads on a desktop host with uiActive true and spare capacity", () => {
+    const desktop = makeHealthyNode("desktop-1", {
+      roles: ["desktop"],
+      uiActive: true,
+      availableTurnSlots: 2,
+    });
+    for (const kind of ["new_thread", "resumed_thread", "subagent", "job"] as const) {
+      expect(
+        chooseHost(
+          {
+            kind,
+            weight: kind === "job" ? "heavy" : "light",
+            minMemGiB: 2,
+            seatGroup: "personal",
+          },
+          [desktop],
+          NOW_MS,
+        ),
+      ).toEqual({
+        kind: "place",
+        environmentId: desktop.environmentId,
+        reason: "lowest_score",
+      });
+    }
+  });
+
+  it("still skips a desktop host with uiActive true when it has no turn slots or is held under pressure", () => {
+    const workload: PlacementWorkload = {
+      kind: "new_thread",
+      weight: "light",
+      minMemGiB: 2,
+      seatGroup: "personal",
+    };
+    const noSlots = makeHealthyNode("desktop-no-slots", {
+      roles: ["desktop"],
+      uiActive: true,
+      availableTurnSlots: 0,
+    });
+    expect(chooseHost(workload, [noSlots], NOW_MS).kind).toBe("queue");
+    // Pressure held is published as draining on the host snapshot.
+    const held = makeHealthyNode("desktop-held", {
+      roles: ["desktop"],
+      uiActive: true,
+      draining: true,
+    });
+    expect(chooseHost(workload, [held], NOW_MS).kind).toBe("queue");
+    const worker = makeHealthyNode("worker-1");
+    expect(chooseHost(workload, [noSlots, held, worker], NOW_MS)).toMatchObject({
+      kind: "place",
+      environmentId: worker.environmentId,
+    });
   });
 
   it("allows user_local_interactive workloads on an active desktop host", () => {
@@ -301,7 +336,11 @@ describe("ClusterPlacement.chooseHost property tests", () => {
       [desktop],
       NOW_MS,
     );
-    expect(remoteDecision.kind).toBe("queue");
+    expect(remoteDecision).toEqual({
+      kind: "place",
+      environmentId: desktop.environmentId,
+      reason: "lowest_score",
+    });
 
     const localDecision = chooseHost(
       {
