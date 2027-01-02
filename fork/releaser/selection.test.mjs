@@ -1501,7 +1501,9 @@ test("archive download hosts try the lane host, then the control host, then elig
 
 test("live migration entries parse id and name pairs only", () => {
   NodeAssert.deepEqual(
-    selection.parseLiveMigrationEntries("209\tSubagentThreadIndex\nnot a row\n210\tBackgroundCommandPayloadOuterGuard\n"),
+    selection.parseLiveMigrationEntries(
+      "209\tSubagentThreadIndex\nnot a row\n210\tBackgroundCommandPayloadOuterGuard\n",
+    ),
     [
       [209, "SubagentThreadIndex"],
       [210, "BackgroundCommandPayloadOuterGuard"],

@@ -2303,7 +2303,11 @@ function liveMigrationEntries(hosts: ReadonlyArray<string>): Array<[number, stri
       const out = read(
         "ssh",
         [
-          "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", candidate,
+          "-o",
+          "BatchMode=yes",
+          "-o",
+          "ConnectTimeout=10",
+          candidate,
           "python3 -c \"import sqlite3,os;db=sqlite3.connect('file:'+os.path.expanduser('~/.local/state/t3code/userdata/statev2.sqlite')+'?mode=ro',uri=True);[print(f'{i}\\t{n}') for i,n in db.execute('SELECT migration_id,name FROM effect_sql_migrations ORDER BY migration_id')]\"",
         ],
         undefined,
@@ -2339,7 +2343,9 @@ function assertMigrationHistoryPreserved(sha: string, hosts: ReadonlyArray<strin
       `Refusing to release ${sha.slice(0, 7)}: migration history of ${source} is moved, renamed or dropped (${violations.join(", ")}). Live databases record these id+name pairs and fail to boot on a mismatch; renumber new migrations above the recorded head instead.`,
     );
   }
-  log(`Migration history preserved against ${source} (head ${previous[previous.length - 1]?.join("_")}).`);
+  log(
+    `Migration history preserved against ${source} (head ${previous[previous.length - 1]?.join("_")}).`,
+  );
 }
 
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
@@ -2637,7 +2643,10 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
   assertMigrationHistoryPreserved(sha, [
     ...(host ? [host] : []),
-    ...(process.env.T3_RELEASE_PEER_HOSTS ?? "").split(",").map((n) => n.trim()).filter(Boolean),
+    ...(process.env.T3_RELEASE_PEER_HOSTS ?? "")
+      .split(",")
+      .map((n) => n.trim())
+      .filter(Boolean),
   ]);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
   const checkBase = values.has("validate-only")
@@ -3162,16 +3171,16 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       result = readArchiveReceipt(await worker("archive"));
     }
     const archiveName: string = archiveFromReceipts(sha, gate, result);
-    const downloadHosts = archiveDownloadHosts(
-      archiveHost,
-      host,
-      await eligibleLaneHosts(),
-    );
+    const downloadHosts = archiveDownloadHosts(archiveHost, host, await eligibleLaneHosts());
     let scpHost: string | undefined;
     for (const candidate of downloadHosts) {
       try {
         run("ssh", [
-          "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", candidate,
+          "-o",
+          "BatchMode=yes",
+          "-o",
+          "ConnectTimeout=10",
+          candidate,
           `test -f ${result.outDir}/${result.files[0]}`,
         ]);
         scpHost = candidate;

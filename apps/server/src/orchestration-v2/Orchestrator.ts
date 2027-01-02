@@ -3820,17 +3820,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.worktreePath === null
       )
         return;
-      if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems)))
-        return;
+      if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems))) return;
       // Background work the failed turn left running already wakes this thread (and Stop
       // can end it); a continuation would race that work. The records above only loaded
       // failed errors, so pending work needs its own read.
-      const pendingItems = (
-        yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-          turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
-          turnItemStatuses: ["pending", "running", "waiting"],
-        })
-      ).turnItems;
+      const pendingItems = (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+        turnItemStatuses: ["pending", "running", "waiting"],
+      })).turnItems;
       if (pendingBackgroundTurnItems({ turnItems: pendingItems }).length > 0) return;
       if (yield* projectionStore.hasRunInterruptRequest(threadId, failedRun.id)) return;
       if (Option.isSome(yield* effectOutbox.get(`effect:queue.failure-continue:${failedRun.id}`)))
@@ -4464,7 +4461,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : options?.failedRunId;
     const projectedFailure = latestRootProviderFailure(failedRun, projection.turnItems);
     const oversized =
-      isOversizedProviderRequest(projectedFailure) || isSafetyRefusalProviderFailure(projectedFailure);
+      isOversizedProviderRequest(projectedFailure) ||
+      isSafetyRefusalProviderFailure(projectedFailure);
     const refusedSeat = isStoredSeatFailure(projectedFailure);
     const sameRefusedModel =
       refusedSeat && failedRun?.modelSelection.model === modelSelection.model;
@@ -4487,14 +4485,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const latestFailure =
       projectedFailure ??
       (dispatchedBeforeFailure && failedRun !== null
-        ? (
-            yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-              turnItemRunIds: [failedRun.id],
-              turnItemTypes: ["error"],
-              turnItemStatuses: ["failed"],
-            })
-          ).turnItems.flatMap((item) =>
-            item.type === "error" && item.runId === failedRun.id && item.nodeId === failedRun.rootNodeId
+        ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunIds: [failedRun.id],
+            turnItemTypes: ["error"],
+            turnItemStatuses: ["failed"],
+          })).turnItems.flatMap((item) =>
+            item.type === "error" &&
+            item.runId === failedRun.id &&
+            item.nodeId === failedRun.rootNodeId
               ? [item.failure]
               : [],
           )[0]
@@ -6454,17 +6452,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     if (latestExecutedRun(runs)?.id !== failedRun.id) return;
-    if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems)))
-      return;
+    if (!failureContinuationEligible(latestRootProviderFailure(failedRun, turnItems))) return;
     // Background work the failed turn left running already wakes this thread (and Stop
     // can end it); a continuation would race that work. The records above only loaded
     // failed errors, so pending work needs its own read.
-    const pendingItems = (
-      yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-        turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
-        turnItemStatuses: ["pending", "running", "waiting"],
-      })
-    ).turnItems;
+    const pendingItems = (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+      turnItemStatuses: ["pending", "running", "waiting"],
+    })).turnItems;
     if (pendingBackgroundTurnItems({ turnItems: pendingItems }).length > 0) return;
     if (yield* projectionStore.hasRunInterruptRequest(threadId, failedRunId)) return;
     if (runtimeRequests.some((request) => request.status === "pending")) return;
