@@ -14,7 +14,6 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 
-import { memoryStartLimit } from "../orchestration-v2/hostHealth.ts";
 import { ConnectingTurns } from "./RunPlacement.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type { PlacementDecision, PlacementWorkload } from "./ClusterPlacement.ts";
@@ -142,7 +141,6 @@ export function buildLocalHostNodeSnapshot(input: {
   };
   readonly loadAverage?: number | undefined;
   readonly activeRuns: number | undefined;
-  readonly occupiedTurns?: number | undefined;
   readonly draining: boolean;
   readonly providers?: ReadonlyArray<UsableProviderSeatInput> | undefined;
 }): HostNodeSnapshot {
@@ -193,15 +191,6 @@ export function buildLocalHostNodeSnapshot(input: {
     memAvailableGiB,
     psi: input.resources.psi ?? ZERO_HOST_PSI,
     activeRuns: Math.max(0, Math.floor(input.activeRuns ?? 0)),
-    ...(input.occupiedTurns === undefined
-      ? {}
-      : {
-          availableTurnSlots: Math.max(
-            0,
-            Math.min(maxConcurrentRuns, memoryStartLimit(input.resources.availableMemoryBytes)) -
-              input.occupiedTurns,
-          ),
-        }),
     uiActive: input.resources.uiActive === true,
     draining: input.draining || input.activeRuns === undefined,
   };

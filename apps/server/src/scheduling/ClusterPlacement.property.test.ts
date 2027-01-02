@@ -294,7 +294,7 @@ describe("ClusterPlacement.chooseHost property tests", () => {
     }
   });
 
-  it("still skips a desktop host with uiActive true when it has no turn slots or is held under pressure", () => {
+  it("places a turn on a desktop host with no turn slots left or held under pressure", () => {
     const workload: PlacementWorkload = {
       kind: "new_thread",
       weight: "light",
@@ -306,19 +306,22 @@ describe("ClusterPlacement.chooseHost property tests", () => {
       uiActive: true,
       availableTurnSlots: 0,
     });
-    expect(chooseHost(workload, [noSlots], NOW_MS).kind).toBe("queue");
-    // Pressure held is published as draining on the host snapshot.
+    expect(chooseHost(workload, [noSlots], NOW_MS)).toMatchObject({
+      kind: "place",
+      environmentId: noSlots.environmentId,
+    });
+    // Pressure held is published as draining on the host snapshot; turns ignore it.
     const held = makeHealthyNode("desktop-held", {
       roles: ["desktop"],
       uiActive: true,
       draining: true,
     });
-    expect(chooseHost(workload, [held], NOW_MS).kind).toBe("queue");
-    const worker = makeHealthyNode("worker-1");
-    expect(chooseHost(workload, [noSlots, held, worker], NOW_MS)).toMatchObject({
+    expect(chooseHost(workload, [held], NOW_MS)).toMatchObject({
       kind: "place",
-      environmentId: worker.environmentId,
+      environmentId: held.environmentId,
     });
+    const worker = makeHealthyNode("worker-1");
+    expect(chooseHost(workload, [noSlots, held, worker], NOW_MS).kind).toBe("place");
   });
 
   it("allows user_local_interactive workloads on an active desktop host", () => {
@@ -382,7 +385,10 @@ describe("ClusterPlacement.chooseHost property tests", () => {
         if (decision.kind === "place") {
           const chosen = nodes.find((n) => n.environmentId === decision.environmentId);
           expect(chosen).toBeDefined();
-          expect(chosen!.draining).toBe(false);
+          // Draining refuses jobs and remote delegate launches; local turn
+          // starts may place on a draining host.
+          if (workload.kind === "job" || workload.kind === "subagent")
+            expect(chosen!.draining).toBe(false);
           expect(NOW_MS - chosen!.sampledAtMs).toBeLessThanOrEqual(MAX_SNAPSHOT_AGE_MS);
           expect(chosen!.psi.memory.full10).toBeLessThan(MAX_MEMORY_FULL_PSI);
           expect(chosen!.memAvailableGiB).toBeGreaterThanOrEqual(
