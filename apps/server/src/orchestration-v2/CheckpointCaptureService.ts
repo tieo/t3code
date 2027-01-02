@@ -454,9 +454,90 @@ export const layer: Layer.Layer<
       );
     });
 
+    const settleEndedRunAfterCaptureFailure = Effect.fn(
+      "CheckpointCaptureService.settleEndedRunAfterCaptureFailure",
+    )(function* (input: { readonly threadId: ThreadId; readonly runId: RunId }) {
+      yield* threadCommands.withLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const run = yield* projections.getRun(input.threadId, input.runId);
+          if (
+            run?.status !== "waiting" ||
+            run.activeAttemptId === null ||
+            run.rootNodeId === null
+          ) {
+            return;
+          }
+          const { rootNodeId } = run;
+          const { nodes, providerTurns } = yield* projections.getRunProviderRecords(
+            input.threadId,
+            run.id,
+            rootNodeId,
+          );
+          const rootNode = nodes[0];
+          const turn = providerTurns.findLast(
+            (candidate) =>
+              candidate.runAttemptId === run.activeAttemptId && candidate.nodeId === rootNodeId,
+          );
+          if (rootNode === undefined || turn?.status !== "completed" || turn.completedAt === null) {
+            return;
+          }
+          // Stop owns its own settlement and must keep its queue holds.
+          if (yield* projections.hasRunInterruptRequest(input.threadId, run.id)) return;
+
+          const commandId = CommandId.make(`command:checkpoint-capture-failed:settle:${run.id}`);
+          const now = yield* DateTime.now;
+          const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
+            run;
+          const common = {
+            threadId: input.threadId,
+            runId: run.id,
+            nodeId: rootNode.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+          };
+          yield* eventSink.commitCommand({
+            commandId,
+            threadId: input.threadId,
+            commandType: "checkpoint.capture-failed.settle",
+            acceptedAt: now,
+            effects: [],
+            events: [
+              {
+                ...common,
+                id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
+                type: "node.updated",
+                payload: { ...rootNode, status: "completed", completedAt: turn.completedAt },
+              },
+              {
+                ...common,
+                id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
+                type: "run.updated",
+                payload: {
+                  ...runWithoutDelegatedCompletion,
+                  status: "completed",
+                  completedAt: turn.completedAt,
+                },
+              },
+            ],
+          });
+        }),
+      );
+    });
+
     return CheckpointCaptureServiceV2.of({
       execute: Effect.fn("CheckpointCaptureServiceV2.execute")(function (input) {
         return execute(input).pipe(
+          Effect.tapError(() =>
+            settleEndedRunAfterCaptureFailure(input).pipe(
+              Effect.catch((cause) =>
+                Effect.logError("Failed to settle an ended run after checkpoint failure", {
+                  ...input,
+                  cause,
+                }),
+              ),
+            ),
+          ),
           Effect.mapError((cause) =>
             isCheckpointCaptureExecutionError(cause)
               ? cause
