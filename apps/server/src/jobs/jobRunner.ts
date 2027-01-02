@@ -16,7 +16,21 @@ export const JOB_FILES = {
   stop: "stop",
   /** The server's runner launch attempts, so a refused launch is retried at a bounded rate. */
   launch: "launch.json",
+  /** The launcher's stderr (the scope wrapper, before the runner starts). */
+  launchLog: "launch.log",
+  /** The launcher ended before the runner recorded itself: the job never started. */
+  launchFailure: "launch-failure.json",
+  /** The owner was woken quoting the refused launch, so the notice goes out once. */
+  launchNotice: "launch-notice.json",
 } as const;
+
+/** Written by the server when the launcher refuses or dies before the runner starts. */
+export interface JobLaunchFailure {
+  readonly exitCode: number | null;
+  readonly signal: string | null;
+  readonly error?: string;
+  readonly at: string;
+}
 
 export interface JobSpec {
   /** The server's HostProcess.Platform, so the runner needs no runtime lookup of its own. */

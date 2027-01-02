@@ -40,6 +40,7 @@ import { forkParked } from "../serverActivation.ts";
 import { withJobRegistration } from "../workspace/workspaceLease.ts";
 import {
   JOB_FILES,
+  type JobLaunchFailure,
   type JobRunnerRecord,
   type JobSpec,
   type JobStatus,
@@ -324,7 +325,9 @@ const jobWakeText = (input: {
           ? "was stopped at its time limit"
           : input.state === "stopped"
             ? "was stopped from outside T3"
-            : "ended without reporting its result (its runner died, for example in an out-of-memory kill or a reboot)";
+            : input.state === "queued" || input.state === "running"
+              ? "could not start yet: its launch was refused and it is queued to be relaunched until its deadline"
+              : "ended without reporting its result (its runner died, for example in an out-of-memory kill or a reboot)";
   return [
     `T3 job ${name} ${how} after ${formatDuration(input.durationMs)}. Full output: ${input.outputPath}`,
     ...(tail.length === 0 ? [] : ["Last lines:", "```", tail, "```"]),
@@ -400,6 +403,55 @@ const make = Effect.gen(function* () {
   }
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  // Assigned once the sweep is defined below; a refused launch forks it to settle at once.
+  let sweepOnce: Effect.Effect<void, JobsError> | undefined;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+
+  /**
+   * A launcher ending before the runner records itself (a refused frozen-slice launch)
+   * drops launch-failure.json, puts the refusal in output.log and forks the sweep.
+   * A late runner record still wins over the marker.
+   */
+  const watchLaunch = (child: NodeChildProcess.ChildProcess, dir: string) => {
+    const launchLogPath = NodePath.join(dir, JOB_FILES.launchLog);
+    let launchEnded = false;
+    const noteLaunchFailure = (exitCode: number | null, signal: string | null, error?: string) => {
+      if (launchEnded) return;
+      launchEnded = true;
+      try {
+        if (
+          NodeFS.existsSync(NodePath.join(dir, JOB_FILES.runner)) ||
+          NodeFS.existsSync(NodePath.join(dir, JOB_FILES.status))
+        )
+          return;
+        const failure: JobLaunchFailure = {
+          exitCode,
+          signal,
+          ...(error === undefined ? {} : { error }),
+          // oxlint-disable-next-line effecttsgo/global-date -- a child-process callback outside the Effect runtime
+          at: new Date().toISOString(),
+        };
+        NodeFS.writeFileSync(NodePath.join(dir, JOB_FILES.launchFailure), JSON.stringify(failure));
+        const launchLog = NodeFS.readFileSync(launchLogPath, "utf8").trim();
+        if (launchLog.length > 0) {
+          NodeFS.appendFileSync(NodePath.join(dir, JOB_FILES.output), `${launchLog}\n`);
+        }
+      } catch {
+        return;
+      }
+      if (sweepOnce !== undefined) runFork(sweepOnce.pipe(Effect.ignore));
+    };
+    child.on("error", (error) => noteLaunchFailure(null, null, error.message));
+    child.on("close", (code, signal) => {
+      if (code === 0 && signal === null) return;
+      noteLaunchFailure(code, signal);
+    });
+  };
+
+  /** Opens the launch log a launcher's stderr lands in, returning its fd for the spawn. */
+  const openLaunchLog = (dir: string) =>
+    NodeFS.openSync(NodePath.join(dir, JOB_FILES.launchLog), "w");
 
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
     const validateCwd = Effect.try({
@@ -575,14 +627,22 @@ const make = Effect.gen(function* () {
     yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
     yield* Effect.try({
       try: () => {
-        const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
-          cwd: dir,
-          env,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        child.on("error", () => {});
+        const launchLogFd = openLaunchLog(dir);
+        let child: NodeChildProcess.ChildProcess;
+        try {
+          child = NodeChildProcess.spawn(launch.command, [...launch.args], {
+            cwd: dir,
+            env,
+            detached: true,
+            stdio: ["ignore", "ignore", launchLogFd],
+            windowsHide: true,
+          });
+        } catch (cause) {
+          NodeFS.closeSync(launchLogFd);
+          throw cause;
+        }
+        NodeFS.closeSync(launchLogFd);
+        watchLaunch(child, dir);
         child.unref();
       },
       catch: (cause) =>
@@ -745,15 +805,23 @@ const make = Effect.gen(function* () {
     const spawned = yield* Effect.result(
       Effect.try({
         try: () => {
-          NodeChildProcess.spawn(launch.command, [...launch.args], {
-            cwd: row.dir,
-            env,
-            detached: true,
-            stdio: "ignore",
-            windowsHide: true,
-          })
-            .on("error", () => {})
-            .unref();
+          const launchLogFd = openLaunchLog(row.dir);
+          let child: NodeChildProcess.ChildProcess;
+          try {
+            child = NodeChildProcess.spawn(launch.command, [...launch.args], {
+              cwd: row.dir,
+              env,
+              detached: true,
+              stdio: ["ignore", "ignore", launchLogFd],
+              windowsHide: true,
+            });
+          } catch (cause) {
+            NodeFS.closeSync(launchLogFd);
+            throw cause;
+          }
+          NodeFS.closeSync(launchLogFd);
+          watchLaunch(child, row.dir);
+          child.unref();
         },
         catch: storageError("launch the queued runner for"),
       }),
@@ -797,14 +865,27 @@ const make = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const createdMs = epochMillis(row.created_at);
     const runner = readJson<JobRunnerRecord>(NodePath.join(row.dir, JOB_FILES.runner));
+    // The launcher itself reported its refusal (mydrfqlo-1c98614a): no runner is coming, so
+    // queue and relaunch at once instead of waiting out the start grace, and wake the owner
+    // quoting the refusal while the job stays queued. A runner record still wins over the
+    // marker, and past the deadline the lost settle below applies with the refusal in output.
+    const launchFailure = readJson<JobLaunchFailure>(
+      NodePath.join(row.dir, JOB_FILES.launchFailure),
+    );
     const pastDeadline = nowMs - createdMs > row.max_run_ms + DEADLINE_GRACE_MS;
     if (runner !== undefined && row.state === "queued" && runnerAlive(runner)) {
       yield* sql`UPDATE t3_jobs SET state = 'running'
         WHERE job_id = ${row.job_id} AND state = 'queued'`.pipe(
         Effect.mapError(storageError("update")),
       );
-    } else if (runner === undefined && !pastDeadline && nowMs - createdMs > RUNNER_START_GRACE_MS) {
-      return yield* relaunchRunner(row, nowMs);
+    } else if (
+      runner === undefined &&
+      !pastDeadline &&
+      (launchFailure !== undefined || nowMs - createdMs > RUNNER_START_GRACE_MS)
+    ) {
+      yield* relaunchRunner(row, nowMs);
+      if (launchFailure !== undefined) yield* noticeLaunchRefusal(row);
+      return;
     }
     const gone =
       runner === undefined ? nowMs - createdMs > RUNNER_START_GRACE_MS : !runnerAlive(runner);
@@ -829,7 +910,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const wakeCommand = (row: JobRow) => {
+  const wakeCommand = (row: JobRow, notice = false) => {
     const outputPath = NodePath.join(row.dir, JOB_FILES.output);
     const text = jobWakeText({
       jobId: row.job_id,
@@ -840,18 +921,23 @@ const make = Effect.gen(function* () {
       outputPath,
       tail: outputTail(outputPath),
     });
-    // Both wake paths share the receipt, including across a crash before updating the job.
+    // The terminal paths share a receipt, including across a crash before updating the job.
+    // A refused-launch notice is not the job's end, so it carries its own receipt ids and
+    // never consumes the terminal wake the job still owes when it ends.
+    const suffix = notice ? ":launch-refused" : "";
     return {
       type: "message.dispatch",
-      commandId: CommandId.make(`command:t3-job:${row.job_id}`),
+      commandId: CommandId.make(`command:t3-job:${row.job_id}${suffix}`),
       threadId: ThreadId.make(row.thread_id),
-      messageId: MessageId.make(`message:t3-job:${row.job_id}`),
+      messageId: MessageId.make(`message:t3-job:${row.job_id}${suffix}`),
       text,
       attachments: [],
       notification: {
         source: { kind: "command" },
         outcome: row.state === "exited" ? "completed" : "failed",
-        summary: `T3 job ${row.label ?? row.job_id} ended`,
+        summary: notice
+          ? `T3 job ${row.label ?? row.job_id} launch refused, queued for relaunch`
+          : `T3 job ${row.label ?? row.job_id} ended`,
         detail: text,
       },
       dispatchMode: { type: "queue_after_active" },
@@ -915,6 +1001,48 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+  });
+
+  /**
+   * The owner hears about a refused launch at once, quoting the refusal in output.log,
+   * while the job itself stays queued for relaunch. Once only: launch-notice.json records
+   * the notice, and a failed dispatch is retried by the next sweep instead of recorded.
+   */
+  const noticeLaunchRefusal = Effect.fn("Jobs.noticeLaunchRefusal")(function* (row: JobRow) {
+    const noticePath = NodePath.join(row.dir, JOB_FILES.launchNotice);
+    if (NodeFS.existsSync(noticePath)) return;
+    const notedAt = yield* now;
+    const writeNotice = Effect.try({
+      try: () => NodeFS.writeFileSync(noticePath, notedAt),
+      catch: storageError("record the launch notice for"),
+    }).pipe(Effect.ignore);
+    if (row.wake === "none") return yield* writeNotice;
+    const thread = yield* projections
+      .findThread(ThreadId.make(row.thread_id))
+      .pipe(Effect.mapError(storageError("read the thread of")));
+    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null)
+      return yield* writeNotice;
+    const sent = yield* Effect.exit(
+      threads.dispatch(wakeCommand(row, true)).pipe(
+        Effect.mapError(
+          (cause) =>
+            new JobsError({
+              reason: "storage",
+              detail: `Could not wake thread ${row.thread_id} for job ${row.job_id}.`,
+              cause,
+            }),
+        ),
+      ),
+    );
+    if (sent._tag === "Failure") {
+      yield* Effect.logWarning("Could not wake a thread for its job's refused launch", {
+        jobId: row.job_id,
+        threadId: row.thread_id,
+        cause: sent.cause,
+      });
+      return;
+    }
+    yield* writeNotice;
   });
 
   const wake = Effect.fn("Jobs.wake")(function* (row: JobRow) {
@@ -1063,6 +1191,7 @@ const make = Effect.gen(function* () {
     );
     yield* prune();
   }).pipe(sweepLock.withPermits(1), Effect.withSpan("Jobs.sweep"));
+  sweepOnce = sweep;
 
   yield* sweep.pipe(
     Effect.catch((error) => Effect.logWarning("T3 job sweep failed", { error: error.message })),
