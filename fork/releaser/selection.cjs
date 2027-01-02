@@ -801,7 +801,7 @@ const CARDS_ADMISSION_SCREENS = [
 const CARDS_ADMISSION_NITRO = "apps/mobile-nitro/src/features/thread/CardsScreen.tsx";
 const CARDS_ADMISSION_NITRO_REQUEST_CARDS =
   "apps/mobile-nitro/src/features/thread/RequestCards.tsx";
-const CARDS_ADMISSION_KEYBOARD_INSET = '<KeyboardInset layout={{ flex: 1, gap: 8 }}>';
+const CARDS_ADMISSION_KEYBOARD_INSET = "<KeyboardInset layout={{ flex: 1, gap: 8 }}>";
 const CARDS_ADMISSION_PREVIEW_CLIP = '<View layout={{ flex: 1, overflow: "hidden" }}>';
 const CARDS_ADMISSION_MIGRATIONS = "apps/server/src/persistence/Migrations.ts";
 const CARDS_ADMISSION_MIGRATION_NAMES = [

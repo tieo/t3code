@@ -127,7 +127,8 @@ describe("settlement evidence gate", () => {
       ).allowed,
     ).toBe(true);
     expect(
-      gate("Another session fixed and deployed the prerequisite; the fix is live and verified.").allowed,
+      gate("Another session fixed and deployed the prerequisite; the fix is live and verified.")
+        .allowed,
     ).toBe(true);
     // Genuine relay promises stay refused.
     expect(gate("Another session will deploy it once the gate clears.").allowed).toBe(false);
