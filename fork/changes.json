@@ -93,7 +93,7 @@
     },
     {
       "id": "waiting-snooze",
-      "summary": "Turn and job events keep questions and review results visible. A disagreement about a result stays searchable in the collapsed Maybe group. Moving it corrects matching receipts in the same thread. Automatic snoozes name the job, background wake, pull request watch or usage reset. A one-shot deadline bounds a lost wake and startup reconciles persisted reasons. Routine unattended completions pass the settlement evidence gate. Agent MCP snoozes require a reason.",
+      "summary": "Turn and job events keep questions and review results visible. A completion that declares nothing stays listed in Active; routine ones stay searchable but unlisted. Moving a routine receipt into the list corrects matching receipts in the same thread. Automatic snoozes name the job, background wake, pull request watch or usage reset. A one-shot deadline bounds a lost wake and startup reconciles persisted reasons. Routine unattended completions pass the settlement evidence gate. Agent MCP snoozes require a reason.",
       "terms": [
         "auto snooze waiting thread",
         "done means needs me",

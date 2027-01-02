@@ -1,6 +1,5 @@
 import {
   ProjectId,
-  deriveThreadRunId,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -228,7 +227,9 @@ export type PartitionableThread = Pick<
 
 export function threadAttentionMove(
   thread: PartitionableThread,
-): import("@t3tools/contracts/orchestrationV2").ThreadAttentionMove | null {
+):
+  | (import("@t3tools/contracts/orchestrationV2").ThreadAttentionMove & { readonly to: "result" })
+  | null {
   const attention = thread.source?.attention;
   if (
     !attention ||
