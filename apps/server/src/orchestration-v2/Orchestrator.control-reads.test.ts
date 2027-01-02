@@ -4709,6 +4709,80 @@ it.effect("keeps a sidebar correction through replay and rejects a late declarat
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "accepts a marker attention declaration after completion and strips the marker line",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:attention-marker");
+      const runId = RunId.make("run:attention-marker");
+      const { run } = yield* seedActiveThread(threadId, runId);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make(`message:${threadId}:reply`);
+      yield* projections.apply({
+        id: EventId.make(`event:${messageId}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: messageId,
+          threadId,
+          runId,
+          nodeId: run.rootNodeId,
+          createdBy: "agent",
+          creationSource: "server",
+          role: "assistant",
+          text: 'The report is ready.\n::t3-attention{"vote":"result","summary":"The report is ready to inspect."}',
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const completedAt = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("attention-marker:completed"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: completedAt,
+        payload: { ...run, status: "completed", completedAt },
+      });
+      const attentionDeclaration = {
+        runId,
+        vote: "result" as const,
+        summary: "The report is ready to inspect.",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("declare-marker"),
+        threadId,
+        attentionDeclaration,
+        attentionDeclarationAfterCompletion: true,
+      });
+      const [candidate] = yield* projections.getSettlementCandidates(threadId);
+      assert.deepEqual(candidate?.attentionDeclaration, attentionDeclaration);
+      const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+        messageRunIds: [runId],
+      });
+      assert.equal(messages[0]?.text, "The report is ready.");
+      // The same declaration without the marker flag is still refused after completion.
+      assert.isTrue(
+        Exit.isFailure(
+          yield* Effect.exit(
+            orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("declare-late"),
+              threadId,
+              attentionDeclaration: { ...attentionDeclaration, vote: "nothing" as const },
+            }),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("guarded tending refuses stale and mismatched snoozes at the same clock tick", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

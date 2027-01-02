@@ -11,7 +11,6 @@ import {
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2Command,
-  ThreadAttentionVote,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
@@ -43,6 +42,7 @@ import type * as ThreadManagement from "../../../orchestration-v2/ThreadManageme
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
+import { validateAttentionDeclaration } from "../../../orchestration-v2/attentionMarker.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadTending from "../../../orchestration-v2/ThreadTending.ts";
@@ -56,42 +56,6 @@ const compactWindowSupported = Effect.fn("mcp.compactWindowSupported")(function*
   const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
   return driver === undefined ? null : driverSupportsCompactWindow(driver);
 });
-const ATTENTION_SUMMARY_MAX_CHARS = 400;
-
-export function validateAttentionDeclaration(input: {
-  readonly vote: typeof ThreadAttentionVote.Type;
-  readonly summary?: string | undefined;
-  readonly hasPendingUserInputCard: boolean;
-}):
-  | { readonly ok: true; readonly summary?: string }
-  | { readonly ok: false; readonly message: string } {
-  if (input.vote === "nothing") return { ok: true };
-  const normalized = input.summary?.replace(/\s+/gu, " ").trim() ?? "";
-  if (normalized.length > ATTENTION_SUMMARY_MAX_CHARS) {
-    return {
-      ok: false,
-      message: `\`summary\` must be ${ATTENTION_SUMMARY_MAX_CHARS} characters or fewer (1-2 plain standalone sentences).`,
-    };
-  }
-  if (input.vote === "input") {
-    if (!normalized && !input.hasPendingUserInputCard) {
-      return {
-        ok: false,
-        message:
-          "vote 'input' requires a plain standalone `summary` stating the exact question or action needed from the user (prefer `ask_decision` for decisions). If waiting on another session or reporting status, vote 'nothing'.",
-      };
-    }
-    return normalized ? { ok: true, summary: normalized } : { ok: true };
-  }
-  if (!normalized) {
-    return {
-      ok: false,
-      message:
-        "vote 'result' requires a plain standalone `summary` stating what new answer, change, or deliverable is ready for the user to inspect. If this turn only answered an agent, relayed status, or waits on another session, vote 'nothing'.",
-    };
-  }
-  return { ok: true, summary: normalized };
-}
 
 function cutQueuedText(text: string, limit: number) {
   const kept = graphemePrefixByCodePoints(text, limit);

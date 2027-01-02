@@ -846,10 +846,16 @@ export const make = Effect.gen(function* () {
           // completed is stale evidence for a new wait, however long its wake stays owed.
           // Its wake still delivers through the jobs sweep; it just cannot re-park the thread.
           const completedMs = toMillis(thread.latestRunCompletedAt) ?? 0;
+          const declaration = thread.attentionDeclaration;
           const jobPending = jobs.some(
             (job) =>
               job.running ||
-              (jobHoldsCompletion(job) && (job.endedAtMs === null || job.endedAtMs >= completedMs)),
+              (jobHoldsCompletion(job) &&
+                (job.endedAtMs === null || job.endedAtMs >= completedMs)) ||
+              (declaration !== undefined &&
+                declaration.runId === thread.latestRunId &&
+                declaration.parkOnJobId === job.jobId &&
+                jobHoldsCompletion(job)),
           );
           const wakeFailed = jobs.some(
             (job) =>

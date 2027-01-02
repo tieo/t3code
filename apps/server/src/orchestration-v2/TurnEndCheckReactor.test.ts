@@ -400,3 +400,124 @@ it.effect("records the text a turn end hook puts in front of each provider", () 
     ),
   );
 });
+
+it.effect("dispatches the end-of-reply attention marker as a declaration", () => {
+  const replies: Record<string, string> = {
+    "t-marker":
+      'The report is ready.\n::t3-attention{"vote":"result","summary":"The report is ready to inspect.","parkOnJobId":"t3job-0123456789ab"}',
+    "t-invalid": 'The report is ready.\n::t3-attention{"vote":"result"}',
+    "t-badjson": "The report is ready.\n::t3-attention{not json}",
+    "t-plain": "The report is ready.",
+  };
+  const dispatched: Array<Record<string, unknown>> = [];
+  const warnings: Array<unknown> = [];
+  const records = (thread: string) => ({
+    thread: {
+      id: thread,
+      providerInstanceId: "claudeAgent",
+      projectId: "project",
+      worktreePath: undefined,
+      archivedAt: null,
+      deletedAt: null,
+      lineage: { type: "root", parentThreadId: null },
+      attentionDeclaration: undefined,
+    },
+    runs: [],
+    messages: [{ id: "answer", text: replies[thread], streaming: false, role: "assistant" }],
+    turnItems: [
+      {
+        ordinal: 0,
+        type: "user_message",
+        inputIntent: "turn_start",
+        createdBy: "user",
+        text: "go",
+      },
+      { ordinal: 1, type: "assistant_message", messageId: "answer", text: replies[thread] },
+    ],
+  });
+  const layers = Layer.mergeAll(
+    Layer.succeed(Orchestrator.OrchestratorV2, {
+      dispatch: (command: Record<string, unknown>) =>
+        Effect.sync(() => void dispatched.push(command)),
+      streamDomainEvents: Stream.empty,
+    } as never),
+    Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+      getThreadRecords: (thread: string) => Effect.succeed(records(thread)),
+      getThreadJobHolds: () => Effect.succeed([]),
+    } as never),
+    Layer.succeed(ProjectStore.ProjectStoreV2, { get: () => Effect.succeedNone } as never),
+    Layer.succeed(ProcessRunner, {
+      run: () => Effect.succeed({ code: 0, timedOut: false, stdout: "", stderr: "" }),
+    } as never),
+    Layer.succeed(HookTextRecorder, { record: () => Effect.void }),
+    NodeServices.layer,
+  );
+  const completed = (thread: string) => ({
+    type: "run.updated" as const,
+    threadId: thread,
+    payload: {
+      id: `run-${thread}`,
+      status: "completed",
+      userMessageId: `message-${thread}`,
+      providerInstanceId: "claudeAgent",
+    },
+  });
+  return Effect.gen(function* () {
+    const reactor = yield* TurnEndCheckReactor;
+    for (const thread of Object.keys(replies)) {
+      yield* reactor.handle(completed(thread) as never);
+    }
+    assert.deepStrictEqual(warnings, [
+      ["attention marker carries no usable declaration"],
+      ["attention marker carries no usable declaration"],
+    ]);
+    const byThread = (thread: string) =>
+      dispatched.filter((command) => command.threadId === thread);
+    assert.deepStrictEqual(byThread("t-marker"), [
+      {
+        type: "thread.metadata.update",
+        commandId: "server:attention-marker:run-t-marker",
+        threadId: "t-marker",
+        attentionDeclarationAfterCompletion: true,
+        attentionDeclaration: {
+          runId: "run-t-marker",
+          vote: "result",
+          summary: "The report is ready to inspect.",
+          parkOnJobId: "t3job-0123456789ab",
+        },
+      },
+    ]);
+    // A marker that carries no usable declaration still strips, with no declaration attached.
+    assert.deepStrictEqual(
+      byThread("t-invalid").map((command) => [
+        command.attentionDeclarationAfterCompletion,
+        command.attentionDeclaration,
+      ]),
+      [[true, undefined]],
+    );
+    assert.deepStrictEqual(
+      byThread("t-badjson").map((command) => [
+        command.attentionDeclarationAfterCompletion,
+        command.attentionDeclaration,
+      ]),
+      [[true, undefined]],
+    );
+    assert.deepStrictEqual(byThread("t-plain"), []);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        turnEndCheckLayer.pipe(Layer.provide(layers)),
+        Logger.layer(
+          [
+            Logger.make((options) => {
+              if (options.logLevel === "Warn") {
+                warnings.push([options.message].flat().slice(0, 1));
+              }
+            }),
+          ],
+          { mergeWithExisting: false },
+        ),
+      ),
+    ),
+  );
+});

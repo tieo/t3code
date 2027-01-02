@@ -26,7 +26,7 @@ export const t3CodeOrchestrationSections = (
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
 
-End every turn, even a one-line acknowledgement, with one \`t3_thread_attention\` call before replying. Vote \`input\` (with a standalone \`summary\` of the ask; prefer \`ask_decision\` for decisions) when the human must answer or act, \`result\` (with a standalone \`summary\` of what is ready) for a new answer or change for the human to inspect, or \`nothing\` for routine receipts, agent relays, or waits on other sessions.
+End every reply, even a one-line acknowledgement, with one marker line: \`::t3-attention{"vote":"result","summary":"..."}\` (JSON). Vote \`input\` (with a standalone \`summary\` of the ask; prefer \`ask_decision\` for decisions) when the human must answer or act, \`result\` (with a standalone \`summary\` of what is ready) for a new answer or change for the human to inspect, or \`nothing\` for routine receipts, agent relays, or waits on other sessions. Waiting on a job you started: add its \`t3job-...\` id as \`parkOnJobId\`. The marker leaves your visible reply and records the same vote as \`t3_thread_attention\`; use that tool only when the turn has no reply text.
 
 - ${
     nativeSubagents

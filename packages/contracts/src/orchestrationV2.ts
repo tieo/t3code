@@ -653,6 +653,8 @@ export const ThreadAttentionDeclaration = Schema.Struct({
   runId: RunId,
   vote: ThreadAttentionVote,
   summary: Schema.optional(ThreadAttentionSummary),
+  /** The thread job this turn waits on, when the declaration names one. */
+  parkOnJobId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 });
 export const ThreadAttentionMove = Schema.Struct({
   runId: RunId,
@@ -4305,6 +4307,8 @@ export const OrchestrationV2Command = Schema.Union([
     expectedEmpty: Schema.optional(Schema.Boolean),
     attentionMove: Schema.optional(ThreadAttentionMove),
     attentionDeclaration: Schema.optional(ThreadAttentionDeclaration),
+    /** Server-only: the declaration came from the completed run's end-of-reply marker. */
+    attentionDeclarationAfterCompletion: Schema.optional(Schema.Boolean),
     attention: Schema.optional(ThreadAttention),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),
