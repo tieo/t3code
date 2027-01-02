@@ -80,11 +80,6 @@ function hasExplicitQueuePlacement(queued: ReadonlyArray<OrchestrationV2Run>): b
   return queued.some((run, index) => index > 0 && run.ordinal < queued[index - 1]!.ordinal);
 }
 
-/** A direct human message: sent by the user, not by a scheduled task. */
-function isDirectHumanMessage(message: OrchestrationV2ConversationMessage | undefined): boolean {
-  return message?.createdBy === "user" && message.scheduledTaskId === undefined;
-}
-
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {
@@ -145,18 +140,61 @@ export function queuedRunsInDeliveryOrder(
   }
   // A direct human message never waits behind queued agent runs: the person is in the room
   // now, and every automatic delivery behind them still arrives in its own turn afterwards.
-  // Provider wakes keep the front (their turn already runs), and a queue the user placed by
-  // hand keeps that placement. Human runs keep their relative delivery order.
+  // Provider wakes keep the front (their turn already runs), leading job receipts stay ahead
+  // of the first human message so jobResultStart carries them in the same turn, card answers
+  // keep prioritizeCardAnswers's ordering, held/continuation runs never jump ahead, and a
+  // queue placed by hand keeps that placement. Unheld human runs only pass non-user runs so
+  // an earlier user message (even if held) is never overtaken by a later user message.
   if (hasExplicitQueuePlacement(queued)) return ordered;
   const wakeIds = new Set(providerWakes.map((run) => run.id));
-  const isHumanRun = (run: OrchestrationV2Run) =>
-    !wakeIds.has(run.id) && isDirectHumanMessage(messageById.get(run.userMessageId));
+  const isHumanRun = (run: OrchestrationV2Run) => {
+    if (wakeIds.has(run.id)) return false;
+    const message = messageById.get(run.userMessageId);
+    return (
+      message !== undefined &&
+      message.createdBy === "user" &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      message.scheduledTaskId === undefined &&
+      !message.id.startsWith("message:info-answer:") &&
+      run.queueHeld !== true &&
+      run.explicitQueue !== true &&
+      run.steerWhenReadyRunId === undefined &&
+      run.restartContinuationOfRunId === undefined &&
+      run.manualContinuationOfRunId === undefined &&
+      run.usageLimitContinuationOfRunId === undefined &&
+      run.freshContext !== true
+    );
+  };
+  const isNonUserRun = (run: OrchestrationV2Run) => {
+    const message = messageById.get(run.userMessageId);
+    return message?.createdBy !== "user" || message.scheduledTaskId !== undefined;
+  };
   if (!ordered.some(isHumanRun)) return ordered;
-  return [
-    ...ordered.filter((run) => wakeIds.has(run.id)),
-    ...ordered.filter(isHumanRun),
-    ...ordered.filter((run) => !wakeIds.has(run.id) && !isHumanRun(run)),
-  ];
+  const wakes = ordered.filter((run) => wakeIds.has(run.id));
+  const nonWakes = ordered.filter((run) => !wakeIds.has(run.id));
+  const leadingJobReceipts: OrchestrationV2Run[] = [];
+  for (const run of nonWakes) {
+    if (jobReceipt(run, messageById.get(run.userMessageId)) !== undefined) {
+      leadingJobReceipts.push(run);
+    } else {
+      break;
+    }
+  }
+  const leadingReceiptIds = new Set(leadingJobReceipts.map((run) => run.id));
+  const prioritized = nonWakes.filter((run) => !leadingReceiptIds.has(run.id));
+  for (let i = 0; i < prioritized.length; i += 1) {
+    if (!isHumanRun(prioritized[i]!)) continue;
+    let target = i;
+    while (target > 0 && isNonUserRun(prioritized[target - 1]!)) {
+      target -= 1;
+    }
+    if (target !== i) {
+      const [run] = prioritized.splice(i, 1);
+      prioritized.splice(target, 0, run!);
+    }
+  }
+  return [...wakes, ...leadingJobReceipts, ...prioritized];
 }
 
 function prioritizeCardAnswers(

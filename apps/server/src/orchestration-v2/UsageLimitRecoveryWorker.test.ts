@@ -460,7 +460,7 @@ describe("limitRecoveryCommand arming", () => {
             const waiting = siblings.find((item) => item.id !== task.id)!;
             const pending = yield* orchestrator.getThreadProjection(waiting.childThreadId!);
             assert.equal(pending.runs[0]?.status, "starting");
-            assert.equal(pending.runs[0]?.startDeferral?.reason, "concurrency_cap");
+            assert.isUndefined(pending.runs[0]?.startDeferral);
             yield* orchestrator.dispatch(sibling);
             assert.deepEqual(
               (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.map(
