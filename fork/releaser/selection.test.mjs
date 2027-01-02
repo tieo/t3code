@@ -796,6 +796,7 @@ test("a step asks a GiB less than its batch slice holds at most", () => {
   NodeAssert.equal(askCeiling(""), Number.POSITIVE_INFINITY);
 });
 
+// state:svc.capacity=cpu-loaded,quota-exhausted
 test("checks CPU ask scales up to the batch slice quota without exceeding it", () => {
   const { cpuAskCeiling, checksCpuAsk } = selection;
   NodeAssert.equal(cpuAskCeiling("12s\n"), 12);
@@ -814,6 +815,35 @@ test("checks CPU ask scales up to the batch slice quota without exceeding it", (
   NodeAssert.equal(checksCpuAsk(cpuAskCeiling("12s"), 6, 6), 6);
   NodeAssert.equal(checksCpuAsk(cpuAskCeiling("infinity"), 6, 6), 6);
   NodeAssert.equal(checksCpuAsk(cpuAskCeiling("6s"), 6, 6), 6);
+});
+
+test("browser receipt reuse requires the newest receipt at the sha to have passed", () => {
+  const { browserReceiptReusable } = selection;
+  const sha = "a".repeat(40);
+  const pass = {
+    stage: "@t3tools/web:browser",
+    sha,
+    reused: false,
+    exitCode: 0,
+    counts: { pass: 1485, fail: 0, skip: 0 },
+    finishedAt: "2027-01-01T01:54:52.917Z",
+  };
+  NodeAssert.equal(browserReceiptReusable([pass], sha), pass);
+  NodeAssert.equal(browserReceiptReusable([], sha), undefined);
+  NodeAssert.equal(browserReceiptReusable([{ ...pass, sha: "b".repeat(40) }], sha), undefined);
+  NodeAssert.equal(browserReceiptReusable([{ ...pass, reused: true }], sha), undefined);
+  NodeAssert.equal(
+    browserReceiptReusable([{ ...pass, counts: { pass: 0, fail: 0 } }], sha),
+    undefined,
+  );
+  // A newer failing rerun disqualifies the older pass.
+  const fail = {
+    ...pass,
+    exitCode: 1,
+    counts: { pass: 1484, fail: 1, skip: 0 },
+    finishedAt: "2027-01-02T00:00:00.000Z",
+  };
+  NodeAssert.equal(browserReceiptReusable([pass, fail], sha), undefined);
 });
 
 test("Android builds are skipped only when no mobile inputs or transitive workspace deps changed", () => {

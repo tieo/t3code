@@ -111,6 +111,7 @@ const {
   androidReceiptCandidates,
   archiveFromReceipts,
   askCeiling,
+  browserReceiptReusable,
   checksCpuAsk,
   classifyGateFailure,
   cpuAskCeiling,
@@ -1734,10 +1735,13 @@ function hostMemoryAsks(host: string | undefined, profile: string) {
   const ceiling = askCeiling(ceilingText);
   // Fast-profile checks are install plus the scoped gate (suites deferred); measured
   // admission waits at an 8-core ask exceeded the work itself, so cap fast at 6.
+  // The safe/full fallback is WORKER_CPUS: with an infinite host quota the ask is
+  // the fallback, and an 8-core ask never admits (rc75) on a host whose worker
+  // lanes run at WORKER_CPUS.
   const checksCpu = checksCpuAsk(
     cpuAskCeiling(cpuQuotaText),
     profile === "fast" ? 6 : MAX_CHECKS_CPUS,
-    profile === "fast" ? 6 : BUILD_CPUS,
+    profile === "fast" ? 6 : WORKER_CPUS,
   );
   let asked: number[] = [];
   try {
@@ -2283,6 +2287,20 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   const buildHost = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const profile = releaseProfile(values.get("profile"), values.has("full"));
   const priority = releasePriority(values.get("priority"));
+  // Post-publication validation queues behind whatever owns the host; it never
+  // supersedes another lane (and never tombstones another release).
+  const validateOnly = values.has("validate-only");
+  let supersedeLogged = false;
+  const supersede = (
+    ...args: Parameters<typeof supersedeOlderReleaseUnits>
+  ): string[] => {
+    if (!validateOnly) return supersedeOlderReleaseUnits(...args);
+    if (!supersedeLogged) {
+      supersedeLogged = true;
+      log("Validate-only: queueing instead of superseding other release units.");
+    }
+    return [];
+  };
   let runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${profile === "fast" ? "" : `-${profile}`}${priority === "p0" ? "-p0" : ""}${values.has("dry-run") ? "-trial" : ""}`;
   let unit = `fork-release-${runId}`;
   const stateDir = NodePath.join(NodeOS.homedir(), ".cache", "fork-release");
@@ -2314,7 +2332,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       `Launcher unit ${ownUnit} collides with the release unit ${unit}; running in-process instead of following itself`,
     );
     const blocked = [
-      ...supersedeOlderReleaseUnits(
+      ...supersede(
         sha,
         `${ownUnit}`,
         values.has("connector"),
@@ -2323,7 +2341,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       ),
       ...(buildHost === undefined || buildHost === NodeOS.hostname()
         ? []
-        : supersedeOlderReleaseUnits(
+        : supersede(
             sha,
             `${ownUnit}`,
             values.has("connector"),
@@ -2342,7 +2360,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   // One tip build at a time on this host: supersede older same-kind units
   // (also when merely following our own), and never start beside a newer one.
   const blockers = [
-    ...supersedeOlderReleaseUnits(
+    ...supersede(
       sha,
       `${unit}.service`,
       values.has("connector"),
@@ -2351,7 +2369,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     ),
     ...(buildHost === undefined || buildHost === NodeOS.hostname()
       ? []
-      : supersedeOlderReleaseUnits(
+      : supersede(
           sha,
           `${unit}.service`,
           values.has("connector"),
@@ -2420,8 +2438,9 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   // late lane admissions supersede the successor's queued lanes. Only the
   // launcher that started the unit may stop it: a follower that merely
   // joined must not kill someone else's publication. Once publishing has
-  // begun the unit finishes on its own instead.
-  if (startedUnit) {
+  // begun the unit finishes on its own instead. A follower still handles
+  // the signal so its wait ends with a result line, not a bare SIGTERM.
+  {
     const withdrawPendingLanes = (): void => {
       const rev7 = sha.slice(0, 7);
       const peers = (process.env.T3_RELEASE_PEER_HOSTS ?? "")
@@ -2469,6 +2488,12 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     };
     for (const signal of ["SIGTERM", "SIGINT"] as const) {
       process.on(signal, () => {
+        if (!startedUnit) {
+          log(
+            `Follower ${signal}: ${unit} continues on its own; rerunning this command follows it again`,
+          );
+          process.exit(signal === "SIGINT" ? 130 : 143);
+        }
         const begun =
           NodeFS.existsSync(logFile) && publicationBegun(NodeFS.readFileSync(logFile, "utf8"));
         if (begun) {
@@ -2679,9 +2704,17 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           })
         : { host: workerHost, stay: true };
     if (!dryRun && (await supersededOnWorker(submission.host))) {
-      throw new Error(
-        `release ${sha.slice(0, 7)} superseded on ${submission.host}; aborting remaining phases`,
-      );
+      // A tombstone means a newer lane took the host. Validation of an already
+      // published release must queue behind it, not die: its result is still owed.
+      if (values.has("validate-only")) {
+        log(
+          `Release ${sha.slice(0, 7)} has a superseded marker on ${submission.host}; validate-only queues instead of aborting.`,
+        );
+      } else {
+        throw new Error(
+          `release ${sha.slice(0, 7)} superseded on ${submission.host}; aborting remaining phases`,
+        );
+      }
     }
     const archiveOnly = kind === "archive";
     const stage = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
@@ -2830,6 +2863,39 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   };
   const browserTests = async (checks: Promise<string>) => {
     if (!browserElsewhere) return;
+    // Post-publication validation reruns the browser lane only when no earlier
+    // run at this sha passed it: the newest receipt on the host is the proof.
+    if (!dryRun && values.has("validate-only")) {
+      try {
+        const listing = read(
+          "ssh",
+          [
+            host,
+            `ls -t ~/scratch/fork-release/receipts/*-${sha.slice(0, 7)}/*_t3tools_web_browser-*.json 2>/dev/null | head -5`,
+          ],
+          undefined,
+          undefined,
+          30_000,
+        );
+        const newest = listing.split("\n").filter(Boolean)[0];
+        if (newest) {
+          const receipt = browserReceiptReusable(
+            [JSON.parse(read("ssh", [host, `cat ${newest}`], undefined, undefined, 30_000))],
+            sha,
+          );
+          if (receipt) {
+            log(
+              `Web browser tests already passed at ${sha.slice(0, 7)} (receipt ${receipt.finishedAt}); skipping the rerun.`,
+            );
+            return;
+          }
+        }
+      } catch (error) {
+        log(
+          `No reusable browser receipt read (${error instanceof Error ? error.message : String(error)}); running the browser lane.`,
+        );
+      }
+    }
     const output = await worker("browser");
     const line = output.split("\n").find((entry) => entry.startsWith(BROWSER_PREFIX));
     if (!line) throw new Error(`Web browser tests on ${host} did not return a receipt`);

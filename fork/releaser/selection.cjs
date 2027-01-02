@@ -500,6 +500,35 @@ function checksCpuAsk(cpuCeiling, maxCpus = 12, fallback = 8) {
     : fallback;
 }
 
+/**
+ * The newest browser receipt at `sha`, when it proves the browser project passed.
+ * A later failing rerun disqualifies an older pass: only the newest receipt counts.
+ */
+function browserReceiptReusable(receipts, sha) {
+  const candidates = (Array.isArray(receipts) ? receipts : []).filter(
+    (receipt) =>
+      receipt &&
+      receipt.stage === "@t3tools/web:browser" &&
+      receipt.sha === sha &&
+      receipt.reused !== true,
+  );
+  candidates.sort(
+    (a, b) => String(b.finishedAt ?? "").localeCompare(String(a.finishedAt ?? "")),
+  );
+  const newest = candidates[0];
+  if (!newest) return undefined;
+  const pass = newest.counts?.pass;
+  if (
+    newest.exitCode !== 0 ||
+    newest.counts?.fail !== 0 ||
+    typeof pass !== "number" ||
+    pass <= 0
+  ) {
+    return undefined;
+  }
+  return newest;
+}
+
 function validationKeyMem(key) {
   const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
   return match ? match[1] : undefined;
@@ -1043,6 +1072,7 @@ module.exports = {
   androidDeliveryPending,
   androidInputsChanged,
   askCeiling,
+  browserReceiptReusable,
   checksCpuAsk,
   cpuAskCeiling,
   archiveFromReceipts,
