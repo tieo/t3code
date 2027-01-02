@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   type OrchestrationV2SearchThreadsInput,
@@ -17,12 +17,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import {
   foldSearchQuery,
-  foldWords,
+  threadTitleSearchWords,
+  threadTitleMatchesWords,
   messageSearchTokens,
   THREAD_OPEN_DEDUPE_MS,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
-import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import { threadKey } from "./entities.ts";
@@ -146,7 +146,7 @@ export interface ThreadSearchResultsState {
    * environment failing beside another that answered still counts as an answer.
    */
   readonly failed: boolean;
-  /** Rows of matching older settled threads, which shells that omit them do not hold. */
+  /** Matching child and older settled rows that the shell may omit. */
   readonly rows: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly read: OrchestrationV2ThreadFamily;
@@ -158,11 +158,7 @@ let lastTitleSearch: { readonly query: string; readonly words: ReadonlyArray<str
 
 function titleQueryWords(query: string): ReadonlyArray<string> {
   if (lastTitleSearch?.query === query) return lastTitleSearch.words;
-  // Locale-free like the server: Turkish casing would turn the folded "I" of "İ" into "ı".
-  const needle = foldSearchQuery(foldLatinDiacritics(query));
-  // An exact query ("fix sidebar") matches its words together; otherwise each word matches anywhere.
-  const words =
-    needle.length === 0 ? [] : needle.startsWith('"') ? [needle.slice(1, -1)] : needle.split(" ");
+  const words = threadTitleSearchWords(query);
   if (query.length <= 1024) lastTitleSearch = { query, words };
   return words;
 }
@@ -174,8 +170,7 @@ function titleQueryWords(query: string): ReadonlyArray<string> {
 export function threadTitleMatchesQuery(title: string, query: string): boolean {
   const words = titleQueryWords(query);
   if (words.length === 0) return true;
-  const folded = foldWords(foldLatinDiacritics(title));
-  return words.every((word) => folded.includes(word));
+  return threadTitleMatchesWords(title, words);
 }
 
 type MovableThread = Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
@@ -227,23 +222,51 @@ export function isSearchChildThread(thread: SearchChildThread): boolean {
   );
 }
 
-/** The parent title a child row is marked with, from its delegation or the parent row itself. */
+type ThreadTitleRow = {
+  readonly environmentId: EnvironmentId;
+  readonly id: ThreadId;
+  readonly title?: string;
+};
+
+const threadTitleIndexes = new WeakMap<
+  ReadonlyArray<ThreadTitleRow>,
+  ReadonlyMap<string, string>
+>();
+
+/** One environment-scoped title index per immutable shell snapshot. */
+export function searchThreadTitleIndex(
+  threads: ReadonlyArray<ThreadTitleRow>,
+): ReadonlyMap<string, string> {
+  const cached = threadTitleIndexes.get(threads);
+  if (cached !== undefined) return cached;
+  const titles = new Map<string, string>();
+  for (const thread of threads) {
+    if (thread.title !== undefined) {
+      titles.set(
+        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        thread.title,
+      );
+    }
+  }
+  threadTitleIndexes.set(threads, titles);
+  return titles;
+}
+
 export function searchChildParentTitle(
-  thread: SearchChildThread & { readonly environmentId: EnvironmentId },
-  threads: ReadonlyArray<{
+  thread: SearchChildThread & {
     readonly environmentId: EnvironmentId;
-    readonly id: string;
-    readonly title?: string;
-  }>,
+    readonly searchParentTitle?: string | undefined;
+  },
+  titles: ReadonlyMap<string, string>,
 ): string | null {
   if (thread.delegatedFrom != null) return thread.delegatedFrom.title ?? null;
-  const parentThreadId = thread.lineage.parentThreadId;
-  if (parentThreadId === null) return null;
+  const threadId = thread.lineage.parentThreadId;
   return (
-    threads.find(
-      (candidate) =>
-        candidate.environmentId === thread.environmentId && candidate.id === parentThreadId,
-    )?.title ?? null
+    (threadId === null
+      ? undefined
+      : titles.get(threadSearchMatchKey({ environmentId: thread.environmentId, threadId }))) ??
+    thread.searchParentTitle ??
+    null
   );
 }
 
@@ -291,6 +314,7 @@ export const ThreadSearchScope = Schema.Struct({
   ),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  includeChildTitles: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
@@ -382,7 +406,8 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         const before = options.olderSettledBefore
           ? get(options.olderSettledBefore(environmentId))
           : null;
-        if (!searchMessages && before === null) continue;
+        const includeChildTitles = scope.includeChildTitles === true;
+        if (!searchMessages && before === null && !includeChildTitles) continue;
         const label = scope.environmentLabels?.[environmentId];
         const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
         if (scope.projectIdsByEnvironment !== undefined && (envProjectIds?.length ?? 0) === 0) {
@@ -392,13 +417,10 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
           options.getSearchAtom(environmentId, {
             query,
             ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
-            ...(before === null
-              ? {}
-              : {
-                  olderSettledBefore: before,
-                  ...(label === undefined ? {} : { environmentLabel: label }),
-                  ...(searchMessages ? {} : { titlesOnly: true }),
-                }),
+            ...(before === null ? {} : { olderSettledBefore: before }),
+            ...(before === null || label === undefined ? {} : { environmentLabel: label }),
+            ...(searchMessages ? {} : { titlesOnly: true }),
+            ...(includeChildTitles ? { includeChildTitles: true } : {}),
           }),
         );
         isLoading ||= result.waiting;
@@ -439,7 +461,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
   });
   return {
     results,
-    /** One environment's older settled rows for a search key, for `mountRows`. */
+    /** One environment's thread rows for a search key, for `mountRows`. */
     rows: (key: string, environmentId: EnvironmentId) =>
       rowsAtom(JSON.stringify([key, environmentId])),
   };

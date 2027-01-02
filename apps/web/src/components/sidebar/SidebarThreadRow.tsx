@@ -2521,7 +2521,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         : scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
       : null,
   );
-  const parentTitle = thread.delegatedFrom?.title ?? parentShell?.title ?? null;
+  const parentTitle =
+    thread.delegatedFrom?.title ?? parentShell?.title ?? thread.searchParentTitle ?? null;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,

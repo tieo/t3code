@@ -120,6 +120,25 @@ const patch = (id: string, title: string): ShellStreamEvent => ({
 });
 
 describe("createThreadFamilyAtoms", () => {
+  it("keeps the search parent title on an existing live row until the search unmounts", () => {
+    const h = mountedStreamHarness();
+    h.registry.set(h.page, [
+      {
+        snapshotSequence: 9,
+        threads: [{ ...row("b", "search copy"), searchParentTitle: "Parent" }],
+      },
+    ]);
+    const release = h.mount();
+    expect(h.merged().threads[1]).toMatchObject({ title: "b", searchParentTitle: "Parent" });
+    expect(h.apply(patch("b", "live title")).threads[1]).toMatchObject({
+      title: "live title",
+      searchParentTitle: "Parent",
+    });
+    release();
+    expect(h.merged().threads[1]).toEqual(row("b", "live title"));
+    h.registry.dispose();
+  });
+
   it("keeps mounted rows equal to a full merge across streaming, structural and removal updates", () => {
     const h = mountedStreamHarness();
     const release = h.mount();

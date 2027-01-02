@@ -893,7 +893,9 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             environmentId: thread.environmentId,
             threadId: thread.lineage.parentThreadId,
           }),
-        )?.title ?? null));
+        )?.title ??
+        thread.searchParentTitle ??
+        null));
   const parentLabel = isSearchChildThread(thread)
     ? parentTitle
       ? m(msg`Subagent of ${{ parentTitle }}`)

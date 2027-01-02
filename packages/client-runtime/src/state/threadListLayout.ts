@@ -37,6 +37,7 @@ import {
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
   partitionThreadList,
+  threadListSearchCandidates,
   resolveThreadListSection,
   searchThreadList,
   type ThreadListMessageMatches,
@@ -49,7 +50,7 @@ import {
   type ThreadMoveAvailability,
 } from "./threadOrder.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
-import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
+import { threadSearchMatchKey } from "./threadSearch.ts";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -1350,7 +1351,11 @@ export function buildThreadListItems(input: {
     // the web sidebar use. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
     const { results, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads, input.searchQuery),
+      threadListSearchCandidates(partition.searchableThreads, input.threads, input.searchQuery, {
+        environmentId: input.environmentId,
+        environmentIds: input.environmentIds,
+        scopedProjectKeys,
+      }),
       input.searchQuery,
       input.messageMatches,
       Date.parse(now),

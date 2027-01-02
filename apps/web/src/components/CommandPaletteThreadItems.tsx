@@ -5,7 +5,6 @@ import {
   isSearchChildThread,
   leadFor,
   nextShownOrder,
-  searchChildParentTitle,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -140,11 +139,10 @@ function useConnectedThreadSearch(query: string) {
           }),
         )
       : undefined;
-  return useThreadSearch(
-    environmentIds,
-    query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
+  return useThreadSearch(environmentIds, query, {
+    includeChildTitles: true,
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+  });
 }
 
 type PaletteActiveThread = {
@@ -201,7 +199,7 @@ function useThreadActionItems(input: {
           <ThreadRowTrailingStatus thread={thread} />
         </>
       ),
-      renderDescription: (thread, { projectTitle }) => {
+      renderDescription: (thread, { projectTitle, parentTitle }) => {
         const projectKey = `${thread.environmentId}:${thread.projectId}`;
         const modelInstanceId =
           thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
@@ -209,9 +207,6 @@ function useThreadActionItems(input: {
           providerEntryByEnvironmentAndInstanceId.get(
             `${thread.environmentId}:${modelInstanceId}`,
           ) ?? null;
-        const parentTitle = isSearchChildThread(thread)
-          ? searchChildParentTitle(thread, allThreads)
-          : null;
         return (
           <ThreadCommandSubtitle
             parentLabel={

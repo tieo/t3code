@@ -34,6 +34,9 @@ import {
   PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
+  formatSubagentDisplayTitle,
+  threadTitleSearchWords,
+  threadTitleMatchesWords,
   rankMessageMatches,
   rankSearchItems,
   messageMatcher,
@@ -1410,9 +1413,58 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ThreadSearch, make);
 
+const childTitleCandidates = (sql: SqlClient.SqlClient) =>
+  SqlSchema.findAll({
+    Request: Schema.Struct({ projectIds: Schema.NullOr(TokenList) }),
+    Result: Schema.Struct({
+      id: ThreadId,
+      title: Schema.String,
+      native: Schema.Int,
+      parentTitle: Schema.NullOr(Schema.String),
+    }),
+    execute: ({ projectIds }) => sql`
+      SELECT
+        threads.thread_id AS id,
+        threads.title,
+        json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS 'subagent' AS native,
+        parent.title AS "parentTitle"
+      FROM orchestration_v2_projection_threads AS threads
+      INNER JOIN projection_projects AS projects ON projects.project_id = threads.project_id
+      LEFT JOIN orchestration_v2_projection_threads AS parent
+        ON parent.thread_id = json_extract(threads.payload_json, '$.lineage.parentThreadId')
+        AND parent.deleted_at IS NULL
+      WHERE projects.deleted_at IS NULL
+        AND json_valid(threads.payload_json)
+        AND ${searchableThreadTitleCondition(sql, "threads")}
+        AND (
+          json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+          OR json_type(threads.payload_json, '$.delegatedFrom') IS 'object'
+        )
+        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+      ORDER BY threads.updated_at DESC, threads.thread_id
+    `,
+  });
+
+const searchChildTitles = Effect.fn("ThreadSearch.searchChildTitles")(function* (
+  sql: SqlClient.SqlClient,
+  request: OrchestrationV2SearchThreadsInput,
+) {
+  const words = threadTitleSearchWords(request.query);
+  const matches = new Map<ThreadId, string | null>();
+  if (words.length === 0) return matches;
+  const candidates = yield* childTitleCandidates(sql)({ projectIds: request.projectIds ?? null });
+  const limit = request.limit ?? 50;
+  for (const { id, title, native, parentTitle } of candidates) {
+    if (threadTitleMatchesWords(native ? formatSubagentDisplayTitle(title) : title, words)) {
+      matches.set(id, parentTitle);
+      if (matches.size >= limit) break;
+    }
+  }
+  return matches;
+});
+
 /**
- * The client search: message hits, and with `olderSettledBefore`, the rows of the best older
- * settled matches, which shells that omit them do not hold.
+ * The client search: message hits and requested title rows that the shell may omit.
  */
 export const searchThreadsWithOlderSettledRows = Effect.fn(
   "ThreadSearch.searchThreadsWithOlderSettledRows",
@@ -1430,23 +1482,39 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E4>, E3>;
   readonly latestSequence: Effect.Effect<number, E5>;
 }) {
-  const { olderSettledBefore, environmentLabel, titlesOnly, ...request } = input.request;
+  const { olderSettledBefore, environmentLabel, titlesOnly, includeChildTitles, ...request } =
+    input.request;
   const messages: OrchestrationV2SearchThreadsResult =
     titlesOnly === true ? { matches: [] } : yield* input.search(request);
-  if (olderSettledBefore === undefined) return messages;
-  // Ranked before the rows' transaction, so scoring never holds the shared reader.
-  const threadIds = yield* input.searchOlderSettled({
-    query: request.query,
-    before: olderSettledBefore,
-    projectIds: request.projectIds,
-    environmentLabel,
-    messageThreadIds: messages.matches.map((match) => match.threadId),
-  });
-  const older = yield* loadOlderSettledThreadsPage({
+  if (olderSettledBefore === undefined && includeChildTitles !== true) return messages;
+  // Rank before the rows' transaction, so scoring never holds the shared reader.
+  const olderIds =
+    olderSettledBefore === undefined
+      ? []
+      : yield* input.searchOlderSettled({
+          query: request.query,
+          before: olderSettledBefore,
+          projectIds: request.projectIds,
+          environmentLabel,
+          messageThreadIds: messages.matches.map((match) => match.threadId),
+        });
+  const children =
+    includeChildTitles === true
+      ? yield* searchChildTitles(input.sql, request)
+      : new Map<ThreadId, string | null>();
+  const threadIds = [...new Set([...olderIds, ...children.keys()])];
+  const rows = yield* loadOlderSettledThreadsPage({
     sql: input.sql,
     listThreads: Effect.succeed({ threadIds, counts: [] }),
     readThreads: input.readThreads,
     latestSequence: input.latestSequence,
   });
-  return { ...messages, snapshotSequence: older.snapshotSequence, threads: older.threads };
+  return {
+    ...messages,
+    snapshotSequence: rows.snapshotSequence,
+    threads: rows.threads.map((thread) => {
+      const searchParentTitle = children.get(thread.id);
+      return searchParentTitle == null ? thread : { ...thread, searchParentTitle };
+    }),
+  };
 });
