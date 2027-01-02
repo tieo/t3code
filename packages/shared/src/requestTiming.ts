@@ -44,6 +44,20 @@ export function summarizeStat(values: readonly number[]): RequestTimingStat | nu
   return { median: percentile(sorted, 0.5), p90: percentile(sorted, 0.9), samples: sorted.length };
 }
 
+function windowedByModel(
+  samples: readonly TurnTimingSample[],
+  window: number,
+): TurnTimingSample[][] {
+  const byModel = new Map<string, TurnTimingSample[]>();
+  for (const sample of samples) {
+    const key = `${sample.driver}\u0000${sample.model}`;
+    const list = byModel.get(key);
+    if (list === undefined) byModel.set(key, [sample]);
+    else if (list.length < window) list.push(sample);
+  }
+  return [...byModel.values()];
+}
+
 /**
  * Per-model figures over each model's latest `window` samples. Callers pass completed turns only,
  * newest first; interrupted and failed turns never enter.
@@ -58,18 +72,32 @@ export function summarizeModelTimings(
   readonly startupMs: RequestTimingStat | null;
   readonly tokensPerSecond: RequestTimingStat | null;
 }> {
-  const byModel = new Map<string, TurnTimingSample[]>();
-  for (const sample of samples) {
-    const key = `${sample.driver}\u0000${sample.model}`;
-    const list = byModel.get(key);
-    if (list === undefined) byModel.set(key, [sample]);
-    else if (list.length < window) list.push(sample);
-  }
-  return [...byModel.values()].map((list) => ({
+  return windowedByModel(samples, window).map((list) => ({
     driver: list[0]!.driver,
     model: list[0]!.model,
     turns: list.length,
     startupMs: summarizeStat(list.flatMap((sample) => startupMs(sample) ?? [])),
     tokensPerSecond: summarizeStat(list.flatMap((sample) => tokensPerSecond(sample) ?? [])),
   }));
+}
+
+/**
+ * One pooled figure over every model's windowed samples. The cross-model counterpart of
+ * `summarizeModelTimings`: each model still contributes at most `window` turns, so a busier
+ * model cannot drown the others out.
+ */
+export function summarizePooledTimings(
+  samples: readonly TurnTimingSample[],
+  window = REQUEST_TIMING_WINDOW,
+): {
+  readonly turns: number;
+  readonly startupMs: RequestTimingStat | null;
+  readonly tokensPerSecond: RequestTimingStat | null;
+} {
+  const pooled = windowedByModel(samples, window).flat();
+  return {
+    turns: pooled.length,
+    startupMs: summarizeStat(pooled.flatMap((sample) => startupMs(sample) ?? [])),
+    tokensPerSecond: summarizeStat(pooled.flatMap((sample) => tokensPerSecond(sample) ?? [])),
+  };
 }

@@ -33,6 +33,8 @@ export interface ModelTotals {
   readonly totalTokens: number;
   readonly tokens: UsageTokenTotals;
   readonly records: number;
+  /** Distinct sessions using this model, from the session rows; 0 when a summary has none. */
+  readonly sessions: number;
   readonly unpricedRecords: number;
   readonly unpricedTokens: number;
   readonly costShare: number;
@@ -597,10 +599,15 @@ export function mergeUsage(
       totalTokens: number;
       tokens: UsageTokenTotals;
       records: number;
+      sessions: number;
       unpricedRecords: number;
       unpricedTokens: number;
     }
   >();
+  // Per-model sessions come from the session rows, not bucket sums: a session
+  // spanning days or models would otherwise be counted more than once.
+  const modelSessionIds = new Map<string, Set<string>>();
+  const modelFoldedSessions = new Map<string, number>();
   const dailyAccumulator = new Map<
     string,
     {
@@ -675,15 +682,23 @@ export function mergeUsage(
       if (!isSelected(project)) continue;
       const { sourcePath: _sourcePath, project: _project, ...row } = session;
       sessionRows.push({ ...row, environmentId: environment.environmentId, project });
+      const sessionModelKey = modelKey(session.provider, session.model);
       if (session.sessionId === undefined) {
         foldedSessions.set(
           session.provider,
           (foldedSessions.get(session.provider) ?? 0) + session.sessions,
         );
+        modelFoldedSessions.set(
+          sessionModelKey,
+          (modelFoldedSessions.get(sessionModelKey) ?? 0) + session.sessions,
+        );
       } else {
         const ids = selectedSessions.get(session.provider) ?? new Set<string>();
         ids.add(session.sessionId);
         selectedSessions.set(session.provider, ids);
+        const modelIds = modelSessionIds.get(sessionModelKey) ?? new Set<string>();
+        modelIds.add(session.sessionId);
+        modelSessionIds.set(sessionModelKey, modelIds);
       }
     }
     const countedSessions =
@@ -778,6 +793,7 @@ export function mergeUsage(
           reasoningTokens: 0,
         },
         records: 0,
+        sessions: 0,
         unpricedRecords: 0,
         unpricedTokens: 0,
       };
@@ -890,6 +906,7 @@ export function mergeUsage(
       totalTokens: totals.totalTokens,
       tokens: totals.tokens,
       records: totals.records,
+      sessions: (modelSessionIds.get(key)?.size ?? 0) + (modelFoldedSessions.get(key) ?? 0),
       unpricedRecords: totals.unpricedRecords,
       unpricedTokens: totals.unpricedTokens,
       costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,

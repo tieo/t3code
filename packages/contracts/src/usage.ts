@@ -251,6 +251,17 @@ export const RequestTimingSummary = Schema.Struct({
   /** Completed turns each model's figures draw from at most. */
   window: NonNegativeInt,
   models: Schema.Array(ModelRequestTiming),
+  /**
+   * One pooled figure over every model's windowed samples. Optional for mixed-version
+   * environments: a server predating it simply has no cross-model speed or startup.
+   */
+  aggregate: Schema.optional(
+    Schema.Struct({
+      turns: NonNegativeInt,
+      startupMs: Schema.NullOr(RequestTimingStat),
+      tokensPerSecond: Schema.NullOr(RequestTimingStat),
+    }),
+  ),
 });
 export type RequestTimingSummary = typeof RequestTimingSummary.Type;
 

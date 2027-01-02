@@ -29,7 +29,10 @@ import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type {
+  ContextWindowSnapshot,
+  RecentProviderTurnUsage,
+} from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
@@ -72,6 +75,7 @@ export interface ThreadDetailsUsageInput {
   readonly model: string | null;
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly recentTurns?: readonly RecentProviderTurnUsage[] | null | undefined;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -344,15 +348,42 @@ function UsageAccessRow({
   );
 }
 
+function formatMsShort(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return `${minutes}m ${seconds}s`;
+}
+
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+export function ThreadDetailsContext({
+  usage,
+  recentTurns,
+}: {
+  readonly usage: ContextWindowSnapshot;
+  readonly recentTurns?: readonly RecentProviderTurnUsage[] | null | undefined;
+}) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
   const threshold = usage.autoCompactThreshold ?? null;
-  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
+  const {
+    inputTokens = null,
+    cachedInputTokens = null,
+    outputTokens = null,
+    reasoningOutputTokens = null,
+    toolUses = null,
+    durationMs = null,
+  } = usage;
+  const lastTurn = recentTurns?.[0] ?? null;
+  const lastDurationMs = lastTurn?.durationMs ?? durationMs;
+  const cacheHitPercent =
+    inputTokens !== null && inputTokens > 0 && cachedInputTokens !== null
+      ? Math.round((cachedInputTokens / inputTokens) * 100)
+      : null;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
@@ -376,6 +407,9 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
       : null,
     outputTokens !== null
       ? gt`Output: ${{ tokens: formatContextWindowTokens(outputTokens, locale) }}`
+      : null,
+    reasoningOutputTokens !== null && reasoningOutputTokens > 0
+      ? gt`Reasoning: ${{ tokens: formatContextWindowTokens(reasoningOutputTokens, locale) }}`
       : null,
     threshold !== null && threshold > 0
       ? gt({
@@ -436,7 +470,167 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
             </>
           }
         />
+        {inputTokens !== null ? (
+          <UsageRow
+            label={gt`Input`}
+            fill={null}
+            tone={null}
+            muted
+            value={formatContextWindowTokens(inputTokens, locale)}
+            description={[
+              cachedInputTokens !== null && cachedInputTokens > 0
+                ? gt`Cached: ${{ tokens: formatContextWindowTokens(cachedInputTokens, locale) }}`
+                : "",
+            ].filter(Boolean)}
+            tooltip={
+              <span className="text-muted-foreground">
+                {cachedInputTokens !== null && cachedInputTokens > 0
+                  ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} from cache`
+                  : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
+              </span>
+            }
+          />
+        ) : null}
+        {outputTokens !== null ? (
+          <UsageRow
+            label={gt`Output`}
+            fill={null}
+            tone={null}
+            muted
+            value={formatContextWindowTokens(outputTokens, locale)}
+            description={[
+              reasoningOutputTokens !== null && reasoningOutputTokens > 0
+                ? gt`Reasoning: ${{ tokens: formatContextWindowTokens(reasoningOutputTokens, locale) }}`
+                : "",
+            ].filter(Boolean)}
+            tooltip={
+              <span className="text-muted-foreground">
+                {reasoningOutputTokens !== null && reasoningOutputTokens > 0
+                  ? gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}, ${{ reasoning: reasoningOutputTokens.toLocaleString(locale) }} reasoning`
+                  : gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}
+              </span>
+            }
+          />
+        ) : null}
+        {cacheHitPercent !== null ? (
+          <UsageRow
+            label={gt`Cache hit`}
+            fill={null}
+            tone={null}
+            muted
+            value={`${cacheHitPercent}%`}
+            tooltip={
+              <span className="text-muted-foreground">
+                {gt`${{ cached: (cachedInputTokens ?? 0).toLocaleString(locale) }} of ${{ input: (inputTokens ?? 0).toLocaleString(locale) }} input tokens came from cache`}
+              </span>
+            }
+          />
+        ) : null}
+        {lastTurn?.generationTokensPerSecond != null ? (
+          <UsageRow
+            label={gt`Generation speed`}
+            fill={null}
+            tone={null}
+            muted
+            value={`${Math.round(lastTurn.generationTokensPerSecond)} tok/s`}
+            description={[gt`Last turn`]}
+            tooltip={
+              <span className="text-muted-foreground">
+                {gt`Last turn generation speed: output tokens over first-to-last output time`}
+              </span>
+            }
+          />
+        ) : null}
+        {lastTurn?.startupMs != null ? (
+          <UsageRow
+            label={gt`Startup`}
+            fill={null}
+            tone={null}
+            muted
+            value={formatMsShort(lastTurn.startupMs)}
+            description={[gt`Last turn`]}
+            tooltip={
+              <span className="text-muted-foreground">
+                {gt`Last turn startup: turn start to first output`}
+              </span>
+            }
+          />
+        ) : null}
+        {lastDurationMs !== null ? (
+          <UsageRow
+            label={gt`Duration`}
+            fill={null}
+            tone={null}
+            muted
+            value={formatMsShort(lastDurationMs)}
+            description={[gt`Last turn`]}
+            tooltip={<span className="text-muted-foreground">{gt`Last turn duration`}</span>}
+          />
+        ) : null}
+        {toolUses !== null ? (
+          <UsageRow
+            label={gt`Tool uses`}
+            fill={null}
+            tone={null}
+            muted
+            value={toolUses.toLocaleString(locale)}
+            description={[gt`Last turn`]}
+            tooltip={<span className="text-muted-foreground">{gt`Last turn tool uses`}</span>}
+          />
+        ) : null}
       </div>
+      {recentTurns !== undefined && recentTurns !== null && recentTurns.length > 0 ? (
+        <div className="mt-2 space-y-0.5">
+          <div className="px-2.5 text-xs text-muted-foreground">{gt`Recent turns`}</div>
+          {recentTurns.map((turn) => {
+            const timingParts = [
+              turn.generationTokensPerSecond != null
+                ? `${Math.round(turn.generationTokensPerSecond)} tok/s generation`
+                : null,
+              turn.startupMs != null ? `startup ${formatMsShort(turn.startupMs)}` : null,
+              turn.durationMs != null ? formatMsShort(turn.durationMs) : null,
+            ].filter((part) => part !== null);
+            const tokenParts = [
+              turn.inputTokens != null
+                ? `input ${formatContextWindowTokens(turn.inputTokens, locale)}` +
+                  (turn.cachedInputTokens != null && turn.cachedInputTokens > 0
+                    ? ` (${formatContextWindowTokens(turn.cachedInputTokens, locale)} cached)`
+                    : "") +
+                  (turn.cacheCreationTokens != null && turn.cacheCreationTokens > 0
+                    ? `, ${formatContextWindowTokens(turn.cacheCreationTokens, locale)} creation`
+                    : "")
+                : null,
+              turn.outputTokens != null
+                ? `output ${formatContextWindowTokens(turn.outputTokens, locale)}` +
+                  (turn.reasoningTokens != null && turn.reasoningTokens > 0
+                    ? ` (${formatContextWindowTokens(turn.reasoningTokens, locale)} reasoning)`
+                    : "")
+                : null,
+            ].filter((part) => part !== null);
+            const clock =
+              turn.startedAt !== null
+                ? new Date(turn.startedAt).toLocaleTimeString(locale, {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : null;
+            return (
+              <div key={turn.ordinal} className="px-2.5 py-0.5 text-xs">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-muted-foreground">
+                    {gt`Turn ${{ ordinal: turn.ordinal }}`}
+                    {clock !== null ? ` · ${clock}` : ""}
+                  </span>
+                  <span className="tabular-nums">{timingParts.join(" · ")}</span>
+                </div>
+                {tokenParts.length > 0 ? (
+                  <div className="text-muted-foreground">{tokenParts.join(" · ")}</div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
     </ThreadDetailsSection>
   );
 }
