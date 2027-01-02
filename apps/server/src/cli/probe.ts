@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -32,8 +33,10 @@ import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3to
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import {
+  ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "@t3tools/contracts/environment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WsRpcGroup } from "@t3tools/contracts/rpc";
@@ -58,6 +61,8 @@ export type ProbeStep = typeof ProbeStep.Type;
 const PROBE_SCOPES = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope] as const;
 const PROBE_PROJECT_TITLE = "T3 Code probe";
 const PROBE_THREAD_TITLE = "T3 Code probe";
+// The title the probe gives its thread: its name and the time it started.
+const PROBE_THREAD_NAME = /^T3 Code probe \d{4}-\d{2}-\d{2}T/;
 const PROBE_REPLY = "T3 PROBE OK";
 const PROBE_PROMPT = `This is an automated health check. Do not use any tools. Reply with exactly: ${PROBE_REPLY}`;
 /** A leftover younger than this may belong to a probe still running beside this one. */
@@ -307,7 +312,7 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
     "create",
     Effect.gen(function* () {
       const projectId = yield* ensureProbeProject(http, input.workspace);
-      const swept = yield* sweepLeftovers(rpc, projectId).pipe(
+      const swept = yield* sweepLeftovers(http, rpc, projectId).pipe(
         Effect.catch((cause) =>
           Console.log(
             `create     leftover probe threads not removed: ${describeCause(cause)}`,
@@ -487,35 +492,47 @@ export const deleteOnInterrupt =
   <E2, R2>(remove: Effect.Effect<unknown, E2, R2>) =>
   <A, E, R>(probe: Effect.Effect<A, E, R>) =>
     Effect.onInterrupt(probe, () =>
-      remove.pipe(Effect.timeout(STEP_TIMEOUTS.cleanup), Effect.ignore),
+      // The launch may still be committing, so a delete that finds no thread is asked again.
+      remove.pipe(
+        Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }),
+        Effect.timeout(STEP_TIMEOUTS.cleanup),
+        Effect.ignore,
+      ),
     );
+
+// A slow server can still be creating threads long after a probe gave up, so one sweep stays bounded.
+const SWEEP_LIMIT = 20;
 
 /** Deletes probe threads an earlier probe could not, leaving any a running probe may own. */
 export const sweepLeftovers = Effect.fn("probe.sweepLeftovers")(function* (
+  http: ProbeHttpClient,
   rpc: ProbeRpcClient,
   projectId: ProjectId,
 ) {
-  const { matches } = yield* rpc["orchestration.searchThreads"]({
-    query: PROBE_THREAD_TITLE,
-    projectIds: [projectId],
-    // Not titlesOnly: the server then returns only older settled rows and no matches.
-    limit: 50,
+  // The shell lists threads with their titles. Thread search matches what was said, not titles.
+  const snapshot = yield* http.orchestration.shellSnapshot({
+    headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+    query: { omitOlderSettled: "true", omitIdleSubagents: "true" },
   });
+  if (!("threads" in snapshot)) return 0;
   const cutoff = DateTime.subtractDuration(yield* DateTime.now, LEFTOVER_AGE);
-  let removed = 0;
-  for (const threadId of new Set(
-    matches.filter((match) => match.projectId === projectId).map((match) => match.threadId),
-  )) {
-    const projection = yield* rpc["orchestration.getThreadProjection"]({ threadId });
-    if (!DateTime.isLessThan(projection.thread.createdAt, cutoff)) continue;
+  const leftovers = snapshot.threads
+    .filter(
+      (thread) =>
+        thread.projectId === projectId &&
+        thread.creationSource === "server" &&
+        PROBE_THREAD_NAME.test(thread.title) &&
+        DateTime.isLessThan(thread.createdAt, cutoff),
+    )
+    .slice(0, SWEEP_LIMIT);
+  for (const thread of leftovers) {
     yield* rpc["orchestration.dispatchCommand"]({
       type: "thread.delete",
       commandId: CommandId.make(yield* uuid),
-      threadId,
+      threadId: thread.id,
     });
-    removed += 1;
   }
-  return removed;
+  return leftovers.length;
 });
 
 const readToken = Effect.fn("probe.readToken")(function* (tokenFile: Option.Option<string>) {
