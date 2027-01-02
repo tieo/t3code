@@ -2581,6 +2581,25 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
+  const searchDetails =
+    parentLabelText || props.searchMatch ? (
+      <>
+        {parentLabelText ? (
+          <Text className={cn("text-xs", rowItemContent.tone.text)} numberOfLines={1}>
+            {parentLabelText}
+          </Text>
+        ) : null}
+        {props.searchMatch ? (
+          <ThreadSearchMatchExcerpt
+            sidebar={sidebarPane}
+            match={props.searchMatch}
+            query={props.searchQuery ?? ""}
+            selected={selected}
+          />
+        ) : null}
+      </>
+    ) : null;
+
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
@@ -2628,23 +2647,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ) : undefined
       }
       status={statusNode}
-      belowTitle={
-        parentLabelText || props.searchMatch ? (
-          <>
-            {parentLabelText ? (
-              <Text className={cn("text-xs", rowItemContent.tone.text)}>{parentLabelText}</Text>
-            ) : null}
-            {props.searchMatch ? (
-              <ThreadSearchMatchExcerpt
-                sidebar={sidebarPane}
-                match={props.searchMatch}
-                query={props.searchQuery ?? ""}
-                selected={selected}
-              />
-            ) : null}
-          </>
-        ) : null
-      }
+      belowTitle={searchDetails}
     />
   );
 
@@ -2873,14 +2876,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 {providerNameLabel}
               </Text>
             ) : null}
-            {props.searchMatch ? (
-              <ThreadSearchMatchExcerpt
-                sidebar={sidebarPane}
-                match={props.searchMatch}
-                query={props.searchQuery ?? ""}
-                selected={selected}
-              />
-            ) : null}
+            {searchDetails}
           </View>
           {pinnedRow ? (
             <SymbolView
