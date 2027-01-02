@@ -932,6 +932,73 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(reply?.text, "Which colour?\nGreen");
       assert.equal(reply?.createdBy, "agent");
       assert.equal(reply?.creationSource, "mcp");
+
+      const readClosed = Effect.fnUntraced(function* (id: RuntimeRequestId, message: string) {
+        const receipt = yield* call(answering, "t3_pending_request", {
+          action: "read",
+          threadId,
+          requestId: id,
+        });
+        assert.isTrue(receipt.isError, JSON.stringify(receipt.content));
+        assert.include(JSON.stringify(receipt.content), message);
+      });
+      yield* readClosed(requestId, "was already answered");
+
+      if (question?.type !== "user_input_request") throw new Error("Missing question fixture");
+      for (const { kind, status, message } of [
+        { kind: "settled-empty", status: "resolved", message: "closed without a recorded answer" },
+        { kind: "attachment-only", status: "resolved", message: "was already answered" },
+        { kind: "expired", status: "expired", message: "no longer pending (expired)" },
+      ] as const) {
+        const id = RuntimeRequestId.make(`request:${kind}`);
+        yield* projections.apply({
+          ...event,
+          id: EventId.make(`event:request:${kind}`),
+          type: "runtime-request.updated",
+          payload: {
+            id,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status,
+            responseCapability: { type: "not_resumable", reason: "Provider request ended" },
+            createdAt: now,
+            resolvedAt: now,
+            answers: { colour: [] },
+          },
+        });
+        yield* projections.apply({
+          ...event,
+          id: EventId.make(`event:item:${kind}`),
+          type: "turn-item.updated",
+          payload: {
+            ...question,
+            id: TurnItemId.make(`item:${kind}`),
+            requestId: id,
+            ...(kind === "attachment-only"
+              ? {
+                  questionAnswer: {
+                    requestId: id,
+                    answers: {},
+                    attachmentsByQuestionId: {
+                      colour: [
+                        {
+                          type: "image",
+                          id: "answer-image",
+                          name: "answer.png",
+                          mimeType: "image/png",
+                          sizeBytes: 120,
+                        },
+                      ],
+                    },
+                  },
+                }
+              : { questionAnswer: undefined }),
+          },
+        });
+        yield* readClosed(id, message);
+      }
     }),
   );
 });
