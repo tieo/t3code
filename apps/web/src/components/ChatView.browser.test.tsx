@@ -178,6 +178,42 @@ it("opens a thread without the retired mode controls", async () => {
   }
 });
 
+it("opens the same desktop Cards pane from chat status and the sidebar", async () => {
+  const thread = threadWithHistory("desktop-cards", 1);
+  const runId = thread.runs[0]!.id;
+  using _environment = installFakeEnvironment([
+    {
+      ...thread,
+      attention: {
+        kind: "result",
+        runId,
+        sourceRunId: runId,
+        summary: "Cards verified on the existing build.",
+      },
+    },
+  ]);
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const sidebar = page.getByRole("navigation", { name: "Threads" });
+  const cards = page.getByRole("region", { name: "Cards", exact: true });
+  const transcriptCards = page.getByRole("button", { name: "Cards", exact: true });
+
+  await expect.element(transcriptCards).toBeVisible();
+  await transcriptCards.click();
+  await expect.element(cards).toBeVisible();
+  await expect.element(sidebar).toBeVisible();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+  await cards.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(cards).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+
+  await sidebar.getByRole("button", { name: /^Cards\s+1$/ }).click();
+  await expect.element(cards).toBeVisible();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await cards.getByRole("button", { name: "Close", exact: true }).click();
+});
+
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");
