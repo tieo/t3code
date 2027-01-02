@@ -27,7 +27,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -43,7 +42,6 @@ import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
-import { classifyHostHealth } from "./hostHealth.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
@@ -60,7 +58,7 @@ const runId = RunId.make("run:effect-worker-restart");
 const { layerAll: layerPersistence } = makePersistenceLayers();
 
 function makeExecutorLayer(input: {
-  readonly readHostHealth?: () => ReturnType<typeof classifyHostHealth>;
+  readonly activeRunIds?: ReadonlyArray<RunId>;
   readonly start?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["start"];
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
@@ -126,84 +124,66 @@ function makeExecutorLayer(input: {
       }),
     ),
   );
-  return Layer.fresh(
-    EffectWorker.layerExecutorWithOptions(
-      input.readHostHealth === undefined ? {} : { readHostHealth: input.readHostHealth },
-    ),
-  ).pipe(Layer.provide(Layer.merge(baseRuntime, overrides)));
+  const decoratedProjection = Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...store,
+        getRunningRunIds: () =>
+          input.activeRunIds === undefined
+            ? store.getRunningRunIds()
+            : Effect.succeed([...input.activeRunIds]),
+      });
+    }),
+  ).pipe(Layer.provide(baseRuntime));
+  return Layer.fresh(EffectWorker.layerExecutorWithOptions()).pipe(
+    Layer.provide(Layer.merge(baseRuntime, Layer.merge(overrides, decoratedProjection))),
+  );
 }
 
-it.effect("a red host and cooldown preserve the final provider attempt until healthy", () =>
-  Effect.gen(function* () {
-    // state:svc.capacity=room,cpu-loaded
-    let health = classifyHostHealth(48, 12);
-    let attempts = 0;
-    const executor = makeExecutorLayer({
-      decorateThreads: (threads) => threads,
-      readHostHealth: () => health,
-      start: () =>
-        Effect.suspend(() => {
-          attempts++;
-          return attempts === 1
-            ? Effect.fail(new ProviderTurnStartService.ProviderTurnStartError({ runId }))
-            : Effect.void;
-        }),
-    });
-    const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
-    const workerLayer = EffectWorker.layerWithOptions({ maxAttempts: 2 }).pipe(
-      Layer.provideMerge(Layer.merge(executor, outboxLayer)),
-    );
-    yield* Effect.gen(function* () {
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const { id, commandId, request } = staleStartEffect();
-      yield* outbox.enqueue([{ id, commandId, request, threadId }]);
-      yield* worker.runOnce();
-      yield* TestClock.adjust("5 seconds");
-      health = classifyHostHealth(1, 12);
-      assert.isTrue(yield* worker.runOnce());
-      assert.equal(attempts, 1);
-      health = classifyHostHealth(48, 12);
-      for (let i = 0; i < 5; i++) {
-        yield* TestClock.adjust("60 seconds");
-        assert.isTrue(yield* worker.runOnce());
-        const pending = Option.getOrThrow(yield* outbox.get(id));
-        assert.equal(pending.status, "pending");
-        assert.equal(pending.attemptCount, 1);
-      }
-      assert.equal(attempts, 1);
-      health = classifyHostHealth(1, 12);
-      yield* TestClock.adjust("60 seconds");
-      yield* worker.drain(3);
-      assert.equal(attempts, 2);
-      assert.equal(Option.getOrThrow(yield* outbox.get(id)).status, "succeeded");
-    }).pipe(Effect.provide(workerLayer));
-  }),
+it.effect(
+  "a turn on a host under pressure with 50 active runs starts immediately with no deferrals",
+  () =>
+    Effect.gen(function* () {
+      // state:svc.capacity=cpu-loaded,room
+      // signal = "held" (load1 = 80 on 12 cores) with 50 active runs: none of
+      // that may hold a provider turn start back.
+      let attempts = 0;
+      const executor = makeExecutorLayer({
+        decorateThreads: (threads) => threads,
+        activeRunIds: Array.from({ length: 50 }, (_, i) => RunId.make(`run:active-${i}`)),
+        start: () =>
+          Effect.suspend(() => {
+            attempts++;
+            return Effect.void;
+          }),
+      });
+      const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+      const workerLayer = EffectWorker.layerWithOptions({ maxAttempts: 2 }).pipe(
+        Layer.provideMerge(
+          Layer.merge(
+            executor,
+            outboxLayer,
+            Layer.succeed(RunPlacement.PressureHoldTime, Clock.currentTimeMillis),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { id, commandId, request } = staleStartEffect();
+        yield* outbox.enqueue([{ id, commandId, request, threadId }]);
+        yield* worker.runOnce();
+        // Starts on the first drain: one attempt, effect succeeded, nothing pending.
+        assert.equal(attempts, 1);
+        const done = Option.getOrThrow(yield* outbox.get(id));
+        assert.equal(done.status, "succeeded");
+        assert.equal(done.attemptCount, 1);
+        assert.equal(yield* worker.runOnce(), false);
+      }).pipe(Effect.provide(workerLayer));
+    }),
 );
-
-// 2026-12-26: pressure deferrals retried at a fixed 3 s for 35+ min,
-// re-entering placement and logging every few seconds. Consecutive
-// deferrals back off exponentially to a 4 min cap; the first stays 3 s.
-it("backs off consecutive pressure deferrals exponentially to a cap", () => {
-  const delay = EffectWorker.pressureDeferralRetryDelayMs;
-  assert.equal(delay(1), 3_000);
-  assert.equal(delay(2), 6_000);
-  assert.equal(delay(3), 12_000);
-  assert.equal(delay(7), 192_000);
-  assert.equal(delay(8), EffectWorker.PRESSURE_DEFERRAL_MAX_MS);
-  assert.equal(delay(50), EffectWorker.PRESSURE_DEFERRAL_MAX_MS);
-  const retry = EffectWorker.startRetryBeforeExemption;
-  const age = 594_000;
-  for (const reason of ["sender_thread_cap", "rate_cap", "pressure_hold"] as const) {
-    assert.equal(retry(reason, delay(8), age), 6_000);
-    assert.equal(retry(reason, delay(1), age), 3_000);
-  }
-  assert.equal(retry("local_turn_limit", delay(8), 1_794_000), delay(8));
-  assert.equal(retry("local_turn_limit", delay(8), age), delay(8));
-  assert.equal(retry("concurrency_cap", delay(8), age), delay(8));
-  assert.equal(retry("capacity_unavailable", delay(8), age), delay(8));
-  assert.equal(retry("rate_cap", delay(8), undefined), delay(8));
-});
 
 it.effect(
   "a 429 delays only that provider and retries rotate parents at the configured capacity",
@@ -1201,20 +1181,12 @@ it.effect("a start that hung before its attempt was captured settles by the dura
 );
 
 it.effect(
-  "paces automatic wakes past 3 other threads in 60s when load/core > 1.0, never drops them, and keeps human messages exempt",
+  "starts every turn immediately: no sender cap, pressure hold, local limit, or wake pacing ever defers a start",
   () =>
     Effect.gen(function* () {
       const placementChecks = new Map<RunId, number>();
       const started = yield* Ref.make<ReadonlyArray<{ threadId: ThreadId; runId: RunId }>>([]);
-      const sinkEvents = yield* Ref.make<
-        ReadonlyArray<{
-          readonly type: string;
-          readonly runId?: RunId;
-          readonly payload: { readonly startDeferral?: { readonly reason: string } };
-        }>
-      >([]);
       const orchestratorThreadId = ThreadId.make("mcp:c357b71b-34a7-4ae1-96df-8319a87ea3f1");
-      const currentHealth = yield* Ref.make(classifyHostHealth(15, 12)); // 1.25 load/core (> 1.0)
       const running = new Set<RunId>();
       const messagesByRun = new Map<
         RunId,
@@ -1228,7 +1200,6 @@ it.effect(
         runId: RunId.make(`run:wake-target-${i + 1}`),
       }));
       const delegatedTarget = targetThreads[3]!;
-      const ordinaryTarget = targetThreads[4]!;
       for (const entry of targetThreads) {
         messagesByRun.set(entry.runId, {
           createdBy: "agent",
@@ -1270,6 +1241,15 @@ it.effect(
         createdBy: "agent",
         senderThreadId: orchestratorThreadId,
       });
+      const agedThreadId = ThreadId.make("thread:aged-start");
+      const agedRunId = RunId.make("run:aged-start");
+      messagesByRun.set(agedRunId, { createdBy: "agent" });
+      let agedRequestedAt = DateTime.makeUnsafe(0);
+      const requestedAtByRun = new Map<RunId, DateTime.Utc>();
+      const wakeSeededAt = yield* DateTime.now;
+      for (const entry of targetThreads) requestedAtByRun.set(entry.runId, wakeSeededAt);
+      requestedAtByRun.set(deletedRunId, wakeSeededAt);
+      requestedAtByRun.set(agedRunId, wakeSeededAt);
 
       const layerDatabase = SqlitePersistence.layerMemory;
       const baseRuntime = ProviderReplayHarness.layerWithRegistry(
@@ -1302,25 +1282,18 @@ it.effect(
                     ],
                   } as never)
                 : projectionStore.getThreadRecords(targetThreadId, fields, filter),
-            getRun: (_targetThreadId, targetRunId) =>
-              Effect.gen(function* () {
-                const requestedAt =
-                  targetRunId === agedRunId ? agedRequestedAt : requestedAtByRun.get(targetRunId);
-                if (requestedAt === undefined) return undefined;
-                // Overlay the latest deferral event, as the real projection would.
-                const events = yield* Ref.get(sinkEvents);
-                const latestDeferralEvent = [...events]
-                  .reverse()
-                  .find((event) => event.runId === targetRunId && event.type === "run.updated");
-                return {
-                  requestedAt,
-                  status: "starting",
-                  startDeferral: latestDeferralEvent?.payload.startDeferral,
-                  ...(targetRunId === delegatedTarget.runId
-                    ? { ordinal: 1, startedAt: null, providerThreadId }
-                    : {}),
-                } as never;
-              }),
+            getRun: (_targetThreadId, targetRunId) => {
+              const requestedAt =
+                targetRunId === agedRunId ? agedRequestedAt : requestedAtByRun.get(targetRunId);
+              if (requestedAt === undefined) return Effect.succeed(undefined);
+              return Effect.succeed({
+                requestedAt,
+                status: "starting",
+                ...(targetRunId === delegatedTarget.runId
+                  ? { ordinal: 1, startedAt: null, providerThreadId }
+                  : {}),
+              } as never);
+            },
             getRunMessage: (_threadId, targetRunId) => {
               const message = messagesByRun.get(targetRunId);
               return Effect.succeed(
@@ -1372,41 +1345,6 @@ it.effect(
           });
         }),
       ).pipe(Layer.provide(baseRuntime));
-      let heldSince: number | undefined;
-      let signal: "absent" | "held" | "open" | "stale" | "hung" | "late" = "absent";
-      let reading = yield* Deferred.make<void>();
-      const roomTime = Effect.gen(function* () {
-        yield* Deferred.succeed(reading, undefined);
-        const now = yield* Clock.currentTimeMillis;
-        if (signal === "hung") return yield* Effect.never;
-        if (signal === "late") yield* Effect.sleep("1 second");
-        return signal === "absent" ? undefined : signal === "stale" ? now - 15_001 : now;
-      });
-      const agedThreadId = ThreadId.make("thread:aged-start");
-      const agedRunId = RunId.make("run:aged-start");
-      messagesByRun.set(agedRunId, { createdBy: "agent" });
-      let agedRequestedAt = DateTime.makeUnsafe(0);
-      // Starts that never answer keep their wake slots taken.
-      const hanging = new Map<RunId, Deferred.Deferred<void>>();
-      const requestedAtByRun = new Map<RunId, DateTime.Utc>();
-      // Wake targets read as starting runs (age ~0) so deferral writes apply.
-      const wakeSeededAt = yield* DateTime.now;
-      for (const entry of targetThreads) requestedAtByRun.set(entry.runId, wakeSeededAt);
-      let healthSnapshot = classifyHostHealth(15, 12);
-      const layerSinkCapture = Layer.effect(
-        EventSink.EventSinkV2,
-        Effect.gen(function* () {
-          const real = yield* EventSink.EventSinkV2;
-          return EventSink.EventSinkV2.of({
-            ...real,
-            write: (input: Parameters<EventSink.EventSinkV2Shape["write"]>[0]) =>
-              Ref.update(sinkEvents, (existing) => [
-                ...existing,
-                ...(input.events as unknown as (typeof existing)[number][]),
-              ]).pipe(Effect.andThen(real.write(input))),
-          });
-        }),
-      ).pipe(Layer.provide(baseRuntime));
       const layerPlacement = Layer.effect(
         RunPlacement.RunPlacement,
         Deferred.make<RunPlacement.PlaceRun>().pipe(
@@ -1420,20 +1358,11 @@ it.effect(
           ),
         ),
       );
-      const layerExecutor = Layer.fresh(
-        EffectWorker.layerExecutorWithOptions({
-          readHostHealth: () => healthSnapshot,
-          pressureHoldTime: Effect.suspend(() =>
-            signal === "held" ? Clock.currentTimeMillis : Effect.succeed(heldSince),
-          ),
-          pressureRoomTime: roomTime,
-        }),
-      ).pipe(
+      const layerExecutor = Layer.fresh(EffectWorker.layerExecutorWithOptions()).pipe(
         Layer.provide(
           Layer.mergeAll(
             baseRuntime,
             layerProjection,
-            layerSinkCapture,
             layerPlacement,
             Layer.succeed(
               ProviderTurnStartService.ProviderTurnStartServiceV2,
@@ -1442,15 +1371,7 @@ it.effect(
                   Ref.update(started, (existing) => [
                     ...existing,
                     { threadId: startedThreadId, runId: startedRunId },
-                  ]).pipe(
-                    Effect.tap(() => Effect.sync(() => running.add(startedRunId))),
-                    Effect.tap(() => {
-                      const taken = hanging.get(startedRunId);
-                      return taken === undefined
-                        ? Effect.void
-                        : Deferred.succeed(taken, undefined).pipe(Effect.andThen(Effect.never));
-                    }),
-                  ),
+                  ]).pipe(Effect.tap(() => Effect.sync(() => running.add(startedRunId)))),
                 failStartingRun: () => Effect.void,
                 recordStartRetry: () => Effect.succeed({ attempt: 1 }),
               }),
@@ -1486,103 +1407,51 @@ it.effect(
       yield* Effect.gen(function* () {
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const startEffect = (
+          name: string,
+          threadIdArg: ThreadId,
+          runScope: RunId,
+          extra?: { readonly fromQueue?: boolean },
+        ) => ({
+          id: `effect:${name}`,
+          threadId: threadIdArg,
+          commandId: CommandId.make(`command:${name}`),
+          request: {
+            type: "provider-turn.start" as const,
+            runId: runScope,
+            ...(extra?.fromQueue === true ? { fromQueue: true as const } : {}),
+          },
+        });
+        const startedRunIds = () =>
+          Ref.get(started).pipe(Effect.map((entries) => entries.map((entry) => entry.runId)));
 
-        // Enqueue 5 automatic wakes from the orchestrator thread.
+        // Five automatic wakes from one sender thread: all start on the first
+        // drain. No sender-thread cap, rate cap, or concurrency cap holds them.
         yield* outbox.enqueue(
-          targetThreads.map((entry, idx) => ({
-            id: `effect:wake-${idx + 1}`,
-            threadId: entry.threadId,
-            commandId: CommandId.make(`command:wake-${idx + 1}`),
-            request: { type: "provider-turn.start" as const, runId: entry.runId },
-          })),
+          targetThreads.map((entry, idx) =>
+            startEffect(`wake-${idx + 1}`, entry.threadId, entry.runId),
+          ),
         );
-
-        // Drain immediately eligible work: first 3 start, 4th and 5th defer cleanly without burning attempts.
         yield* worker.drain(10);
-        const afterBurst = yield* Ref.get(started);
         assert.deepEqual(
-          afterBurst.map((entry) => entry.threadId),
-          targetThreads.slice(0, 3).map((entry) => entry.threadId),
+          (yield* Ref.get(started)).map((entry) => entry.threadId),
+          targetThreads.map((entry) => entry.threadId),
         );
-        const deferredFourth = yield* outbox.get("effect:wake-4");
-        assert.isTrue(Option.isSome(deferredFourth));
-        if (Option.isSome(deferredFourth)) {
-          assert.equal(deferredFourth.value.status, "pending");
-          assert.equal(deferredFourth.value.attemptCount, 0);
-        }
-        // A paced wake shows why it waits, like a pressure deferral does.
-        const fourthTarget = targetThreads[3];
-        assert.isTrue(fourthTarget !== undefined);
-        if (fourthTarget !== undefined) {
-          const fourthEvents = (yield* Ref.get(sinkEvents)).filter(
-            (event) => event.runId === fourthTarget.runId,
+        for (const entry of targetThreads) {
+          const done = Option.getOrThrow(
+            yield* outbox.get(`effect:wake-${targetThreads.indexOf(entry) + 1}`),
           );
-          assert.isTrue(
-            fourthEvents.some(
-              (event) => event.payload.startDeferral?.reason === "sender_thread_cap",
-            ),
-          );
+          assert.equal(done.status, "succeeded");
+          assert.equal(done.attemptCount, 1);
+          assert.equal(placementChecks.get(entry.runId), 1);
         }
 
-        // Host pressure never defers a direct human message: the person must not wait
-        // behind a pacing signal meant for discretionary starts.
-        heldSince = (yield* Clock.currentTimeMillis) - 13_000;
-        yield* outbox.enqueue([
-          {
-            id: "effect:human-direct",
-            threadId: humanThreadId,
-            commandId: CommandId.make("command:human-direct"),
-            request: { type: "provider-turn.start", runId: humanRunId },
-          },
-        ]);
+        // A direct human message starts immediately too.
+        yield* outbox.enqueue([startEffect("human-direct", humanThreadId, humanRunId)]);
         yield* worker.drain(5);
-        const afterHuman = yield* Ref.get(started);
-        assert.deepEqual(
-          afterHuman.map((entry) => entry.threadId),
-          [...targetThreads.slice(0, 3).map((entry) => entry.threadId), humanThreadId],
-        );
+        assert.isTrue((yield* startedRunIds()).includes(humanRunId));
 
-        // Advance clock past the 60s window so deferred wakes become eligible and complete (0 dropped).
-        yield* TestClock.adjust(Duration.seconds(66));
-        yield* Ref.set(currentHealth, classifyHostHealth(15, 12));
-        healthSnapshot = yield* Ref.get(currentHealth);
-        yield* worker.drain(10);
-        const finalStarted = yield* Ref.get(started);
-        assert.deepEqual(
-          finalStarted.map((entry) => entry.threadId),
-          [
-            ...targetThreads.slice(0, 3).map((entry) => entry.threadId),
-            humanThreadId,
-            ...targetThreads.slice(3).map((entry) => entry.threadId),
-          ],
-        );
-        assert.deepEqual(
-          {
-            delegated: placementChecks.get(delegatedTarget.runId) ?? 0,
-            ordinary: placementChecks.get(ordinaryTarget.runId) ?? 0,
-          },
-          { delegated: 2, ordinary: 2 },
-        );
-        // Admission clears the wake deferral the paced run showed while waiting.
-        if (fourthTarget !== undefined) {
-          const fourthEvents = (yield* Ref.get(sinkEvents)).filter(
-            (event) => event.runId === fourthTarget.runId,
-          );
-          const deferralIndex = fourthEvents.findIndex(
-            (event) => event.payload.startDeferral?.reason === "sender_thread_cap",
-          );
-          assert.isTrue(deferralIndex >= 0);
-          assert.isTrue(
-            fourthEvents
-              .slice(deferralIndex + 1)
-              .some(
-                (event) =>
-                  event.type === "run.updated" && event.payload.startDeferral === undefined,
-              ),
-          );
-        }
-        // A loaded host with ten running turns must leave all ten new starts pending.
-        healthSnapshot = classifyHostHealth(44, 12);
+        // A loaded host with ten running turns: every new start still starts.
         while (running.size < 10) running.add(RunId.make(`run:active-${running.size}`));
         const burst = Array.from({ length: 10 }, (_, i) => {
           const id = RunId.make(`run:loaded-${i}`);
@@ -1590,262 +1459,89 @@ it.effect(
             createdBy: "agent",
             senderThreadId: ThreadId.make(`thread:loaded-sender-${i}`),
           });
-          return {
-            id: `effect:loaded-${i}`,
-            threadId: ThreadId.make(`thread:loaded-${i}`),
-            commandId: CommandId.make(`command:loaded-${i}`),
-            request: {
-              type: "provider-turn.start" as const,
-              runId: id,
-              ...(i % 2 === 0 ? { fromQueue: true as const } : {}),
-            },
-          };
+          requestedAtByRun.set(id, wakeSeededAt);
+          return startEffect(
+            `loaded-${i}`,
+            ThreadId.make(`thread:loaded-${i}`),
+            id,
+            i % 2 === 0 ? { fromQueue: true } : {},
+          );
         });
         yield* outbox.enqueue(burst);
-        const drainBurst = Effect.forEach(burst, () => worker.runOnce(), {
-          concurrency: "unbounded",
-        });
-        yield* drainBurst;
-        assert.equal(running.size, 10);
+        yield* worker.drain(15);
         for (const entry of burst) {
-          const pending = Option.getOrThrow(yield* outbox.get(entry.id));
-          assert.equal(pending.status, "pending");
-          assert.equal(pending.attemptCount, 0);
+          assert.equal(Option.getOrThrow(yield* outbox.get(entry.id)).status, "succeeded");
+          assert.isTrue((yield* startedRunIds()).includes(entry.request.runId));
         }
-        // A pinned coordinator thread starts past the local turn limit on the loaded host.
-        yield* outbox.enqueue([
-          {
-            id: "effect:pinned",
-            threadId: pinnedThreadId,
-            commandId: CommandId.make("command:pinned"),
-            request: { type: "provider-turn.start", runId: pinnedRunId },
-          },
-        ]);
-        yield* worker.drain(5);
-        assert.equal(running.size, 11);
-        assert.equal(placementChecks.get(pinnedRunId), 1);
-        running.delete(pinnedRunId);
-        // A human message also starts past the full local limit.
-        const humanLoadedRunId = RunId.make("run:human-loaded");
-        messagesByRun.set(humanLoadedRunId, { createdBy: "user" });
-        yield* outbox.enqueue([
-          {
-            id: "effect:human-loaded",
-            threadId: ThreadId.make("thread:human-loaded"),
-            commandId: CommandId.make("command:human-loaded"),
-            request: { type: "provider-turn.start", runId: humanLoadedRunId },
-          },
-        ]);
-        yield* worker.drain(5);
-        assert.equal(running.size, 11);
-        running.delete(humanLoadedRunId);
-        // A deleted thread's pending start is cancelled, never deferred again.
-        yield* outbox.enqueue([
-          {
-            id: "effect:deleted",
-            threadId: deletedThreadId,
-            commandId: CommandId.make("command:deleted"),
-            request: { type: "provider-turn.start", runId: deletedRunId },
-          },
-        ]);
-        yield* worker.drain(5);
-        assert.equal(running.size, 10);
-        assert.equal(Option.getOrThrow(yield* outbox.get("effect:deleted")).status, "succeeded");
-        // A start whose run was requested over 30 minutes ago stays deferred
-        // behind the full local turn limit instead of bypassing the cap.
-        agedRequestedAt = DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - 31 * 60_000);
-        yield* outbox.enqueue([
-          {
-            id: "effect:aged",
-            threadId: agedThreadId,
-            commandId: CommandId.make("command:aged"),
-            request: { type: "provider-turn.start", runId: agedRunId },
-          },
-        ]);
-        yield* worker.drain(5);
-        assert.equal(running.size, 10);
-        assert.isFalse(running.has(agedRunId));
-        assert.equal(
-          Option.getOrThrow(yield* outbox.get("effect:aged")).lastError,
-          "local_turn_limit",
-        );
-        // Five remaining turns leave one slot. Racing workers must agree who owns it.
-        for (const id of [...running].slice(5)) running.delete(id);
-        yield* TestClock.adjust(Duration.seconds(66));
-        yield* drainBurst;
-        assert.equal(running.size, 6);
-        assert.isTrue(running.has(agedRunId));
-        running.delete(agedRunId);
-        healthSnapshot = classifyHostHealth(4, 12);
-        yield* TestClock.adjust(Duration.seconds(6));
-        yield* worker.drain(10);
-        assert.equal(running.size, 15);
-        // Back on the saturated host past the local turn limit: a thread whose
-        // last human message is 2h old and a listed thread with no human
-        // message start at once, while a 13h-old unlisted thread stays held.
-        healthSnapshot = classifyHostHealth(44, 12);
-        yield* outbox.enqueue([
-          {
-            id: "effect:recent-human",
-            threadId: recentHumanThreadId,
-            commandId: CommandId.make("command:recent-human"),
-            request: { type: "provider-turn.start", runId: recentHumanRunId },
-          },
-          {
-            id: "effect:listed",
-            threadId: listedThreadId,
-            commandId: CommandId.make("command:listed"),
-            request: { type: "provider-turn.start", runId: listedRunId },
-          },
-          {
-            id: "effect:quiet",
-            threadId: quietThreadId,
-            commandId: CommandId.make("command:quiet"),
-            request: { type: "provider-turn.start", runId: quietRunId },
-          },
-        ]);
-        yield* worker.drain(5);
-        assert.equal(running.size, 17);
-        assert.isTrue(running.has(recentHumanRunId));
-        assert.isTrue(running.has(listedRunId));
-        assert.isFalse(running.has(quietRunId));
-        const quietPending = Option.getOrThrow(yield* outbox.get("effect:quiet"));
-        assert.equal(quietPending.status, "pending");
-        assert.equal(quietPending.attemptCount, 0);
 
-        // state:svc.capacity=room,cpu-loaded
-        // Both severe-load wake slots are held. A wake requested 11 minutes ago
-        // still waits for one; after 30 minutes it starts anyway.
-        healthSnapshot = classifyHostHealth(44, 12);
-        running.clear();
-        // Past the rate window of the starts above.
-        yield* TestClock.adjust(Duration.seconds(66));
-        const wake = Effect.fnUntraced(function* (name: string, ageMinutes: number) {
-          const runId = RunId.make(`run:${name}`);
-          messagesByRun.set(runId, { createdBy: "agent" });
-          requestedAtByRun.set(
-            runId,
-            DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - ageMinutes * 60_000),
-          );
-          yield* outbox.enqueue([
-            {
-              id: `effect:${name}`,
-              threadId: ThreadId.make(`thread:${name}`),
-              commandId: CommandId.make(`command:${name}`),
-              request: { type: "provider-turn.start", runId },
-            },
-          ]);
-          return runId;
-        });
-        // A single runOnce can claim an older pending effect first, so keep
-        // forking workers until each hanging start has taken its slot.
-        const awaitTaken = Effect.fnUntraced(function* (taken: Deferred.Deferred<void>) {
-          for (let attempts = 0; attempts < 50; attempts++) {
-            if (yield* Deferred.isDone(taken)) return;
-            yield* Effect.forkChild(worker.runOnce());
-            yield* TestClock.adjust(Duration.millis(1));
-          }
-        });
-        for (const name of ["slot-1", "slot-2"]) {
-          const taken = yield* Deferred.make<void>();
-          hanging.set(yield* wake(name, 0), taken);
-          yield* awaitTaken(taken);
-          assert.isTrue(yield* Deferred.isDone(taken));
+        // Pinned, listed, recent-human, quiet, and aged starts all start at once;
+        // none of them needed an exemption because there is no gate left to exempt from.
+        yield* outbox.enqueue([startEffect("pinned", pinnedThreadId, pinnedRunId)]);
+        agedRequestedAt = DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - 31 * 60_000);
+        yield* outbox.enqueue([startEffect("aged", agedThreadId, agedRunId)]);
+        for (const [name, threadScope, runScope] of [
+          ["recent-human", recentHumanThreadId, recentHumanRunId],
+          ["listed", listedThreadId, listedRunId],
+          ["quiet", quietThreadId, quietRunId],
+        ] as const) {
+          requestedAtByRun.set(runScope, wakeSeededAt);
+          yield* outbox.enqueue([startEffect(name, threadScope, runScope)]);
         }
-        const recent = yield* wake("waited-11-minutes", 11);
+        yield* worker.drain(10);
+        for (const runScope of [
+          pinnedRunId,
+          agedRunId,
+          recentHumanRunId,
+          listedRunId,
+          quietRunId,
+        ]) {
+          assert.isTrue((yield* startedRunIds()).includes(runScope));
+        }
+
+        // A deleted thread's start is swallowed: succeeded with no provider start.
+        const startedBeforeDeleted = (yield* Ref.get(started)).length;
+        yield* outbox.enqueue([startEffect("deleted", deletedThreadId, deletedRunId)]);
         yield* worker.drain(5);
-        assert.isFalse(running.has(recent));
-        const overdue = yield* wake("waited-31-minutes", 31);
-        yield* worker.drain(5);
-        assert.isFalse(running.has(overdue));
-        // The room scenario below counts every drained effect and every start,
-        // so remove still-held effects from the scenarios above before it begins.
-        const cleanupSql = yield* SqlClient.SqlClient;
-        yield* cleanupSql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id IN ('effect:quiet', 'effect:waited-11-minutes', 'effect:waited-31-minutes', 'effect:slot-1', 'effect:slot-2')`;
+        assert.equal((yield* Ref.get(started)).length, startedBeforeDeleted);
+        assert.equal(Option.getOrThrow(yield* outbox.get("effect:deleted")).status, "succeeded");
+
+        // Severe-load wake slots do not exist: fresh and long-waiting wakes all start.
         running.clear();
-        heldSince = undefined;
-        healthSnapshot = classifyHostHealth(30, 20);
-        signal = "held";
+        const nowMs = yield* Clock.currentTimeMillis;
+        for (const [name, ageMinutes] of [
+          ["slot-1", 0],
+          ["slot-2", 0],
+          ["waited-11-minutes", 11],
+          ["waited-31-minutes", 31],
+        ] as const) {
+          const runScope = RunId.make(`run:${name}`);
+          messagesByRun.set(runScope, { createdBy: "agent" });
+          requestedAtByRun.set(runScope, DateTime.makeUnsafe(nowMs - ageMinutes * 60_000));
+          yield* outbox.enqueue([startEffect(name, ThreadId.make(`thread:${name}`), runScope)]);
+        }
+        yield* worker.drain(10);
+        for (const name of ["slot-1", "slot-2", "waited-11-minutes", "waited-31-minutes"]) {
+          assert.isTrue((yield* startedRunIds()).includes(RunId.make(`run:${name}`)));
+          assert.equal(Option.getOrThrow(yield* outbox.get(`effect:${name}`)).status, "succeeded");
+        }
+
+        // state:svc.capacity=cpu-loaded,room
+        // Held pressure signal: all 28 waiting starts begin on the first drain,
+        // with zero deferrals left pending.
         const waiting = Array.from({ length: 28 }, (_, index) => {
           const key = String(index).padStart(2, "0");
           const id = RunId.make(`run:room-${key}`);
           messagesByRun.set(id, { createdBy: "agent", senderThreadId: orchestratorThreadId });
-          return {
-            id: `effect:room-${key}`,
-            threadId: ThreadId.make(`thread:room-${key}`),
-            commandId: CommandId.make(`command:room-${key}`),
-            request: { type: "provider-turn.start" as const, runId: id },
-          };
+          requestedAtByRun.set(id, wakeSeededAt);
+          return startEffect(`room-${key}`, ThreadId.make(`thread:room-${key}`), id);
         });
         yield* outbox.enqueue(waiting);
-        const sql = yield* SqlClient.SqlClient;
-        const changes = sql<{ readonly n: number }>`SELECT total_changes() AS n`.pipe(
-          Effect.map((rows) => rows[0]?.n ?? 0),
-        );
-        const initialWrites = yield* changes;
-        const tick = Effect.gen(function* () {
-          yield* TestClock.adjust("2 seconds");
-          if (worker.wakeDeferredStarts) yield* worker.wakeDeferredStarts;
-          return yield* worker.drain();
-        });
-        // Drain SQLite explicitly at each deadline. The test clock cannot see outstanding I/O.
-        for (const delay of [0, 3, 6, 12, 24]) {
-          yield* TestClock.adjust(Duration.seconds(delay));
-          assert.equal(yield* worker.drain(), 28);
-          if (worker.wakeDeferredStarts) yield* worker.wakeDeferredStarts;
-        }
-        yield* TestClock.adjust("15 seconds");
-        assert.equal((yield* changes) - initialWrites, 28 * 5 * 2);
+        yield* worker.drain(30);
         for (const entry of waiting) {
-          const row = Option.getOrThrow(yield* outbox.get(entry.id));
-          assert.equal(Date.parse(row.availableAt) - (yield* Clock.currentTimeMillis), 33_000);
+          assert.equal(Option.getOrThrow(yield* outbox.get(entry.id)).status, "succeeded");
+          assert.isTrue((yield* startedRunIds()).includes(entry.request.runId));
         }
-        for (const delay of [33, 96, 192]) {
-          yield* TestClock.adjust(Duration.seconds(delay));
-          assert.equal(yield* worker.drain(), 28);
-        }
-        yield* TestClock.adjust("10 seconds");
-        for (let i = 0; i < 5; i++) running.add(RunId.make(`run:busy-${i}`));
-        const before = (yield* Ref.get(started)).length;
-        signal = "open";
-        yield* tick;
-        yield* tick;
-        assert.deepEqual(
-          (yield* Ref.get(started)).slice(before).map((entry) => entry.runId),
-          waiting.slice(0, 5).map((entry) => entry.request.runId),
-        );
-        assert.equal(running.size, 10);
-        yield* TestClock.adjust("226 seconds");
-        assert.equal(yield* worker.drain(), 23);
-        assert.equal(
-          Option.getOrThrow(yield* outbox.get("effect:room-05")).lastError,
-          "local_turn_limit",
-        );
-        running.delete(RunId.make("run:busy-0"));
-        assert.equal(yield* tick, 1);
-        assert.isTrue(running.has(RunId.make("run:room-05")));
-        assert.equal(running.size, 10);
-        running.delete(RunId.make("run:busy-1"));
-        for (const unavailable of ["absent", "stale", "hung", "late"] as const) {
-          signal = unavailable;
-          reading = yield* Deferred.make<void>();
-          const check = yield* (worker.wakeDeferredStarts ?? Effect.void).pipe(
-            Effect.forkChild({ startImmediately: true }),
-          );
-          yield* Deferred.await(reading);
-          yield* TestClock.adjust("5 seconds");
-          yield* Fiber.join(check);
-          assert.equal(yield* worker.drain(), 0);
-          assert.equal(running.size, 9);
-        }
-        signal = "open";
-        assert.equal(yield* tick, 1);
-        assert.equal(running.size, 10);
-        // state:svc.capacity=cpu-loaded,room
-        // Aged turns (> 30 min) stay first in line without bypassing the local cap.
-        yield* TestClock.adjust("31 minutes");
-        assert.equal(yield* worker.drain(), 21);
-        assert.equal(running.size, 10);
+        assert.equal(yield* worker.runOnce(), false);
       }).pipe(Effect.provide(layerEnv));
     }),
 );

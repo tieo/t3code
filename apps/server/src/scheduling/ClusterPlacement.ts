@@ -204,7 +204,6 @@ type StaticRejection =
 
 type TransientRejection =
   | "draining"
-  | "local_turn_limit"
   | "stale_snapshot"
   | "memory_psi_pressure"
   | "insufficient_available_memory";
@@ -244,7 +243,11 @@ function checkTransientEligibility(
   requiredMemGiB: number,
   nowMs: number,
 ): TransientRejection | null {
-  if (node.draining) {
+  // Draining holds back jobs and remote delegate launches. A local turn start
+  // is never refused for pressure, a full turn budget, or a draining host: it
+  // starts where it is placed. (A subagent refused here stays local instead,
+  // where its start is likewise ungated.)
+  if (node.draining && (workload.kind === "job" || workload.kind === "subagent")) {
     return "draining";
   }
   if (nowMs - node.sampledAtMs > MAX_SNAPSHOT_AGE_MS) {
@@ -255,17 +258,6 @@ function checkTransientEligibility(
   }
   if (node.memAvailableGiB < requiredMemGiB) {
     return "insufficient_available_memory";
-  }
-  // Older peers publish only the combined count of jobs, queued and active turns.
-  // Prefer the worker's actual start budget whenever it is available.
-  if (
-    workload.kind !== "user_local_interactive" &&
-    workload.kind !== "job" &&
-    (node.availableTurnSlots === undefined
-      ? (node.loadAverage ?? 0) > node.cores && node.activeRuns >= node.maxConcurrentRuns
-      : node.availableTurnSlots === 0)
-  ) {
-    return "local_turn_limit";
   }
   return null;
 }
