@@ -34,15 +34,18 @@ import {
   PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
+  foldWords,
   formatSubagentDisplayTitle,
   threadTitleSearchWords,
   threadTitleMatchesWords,
   rankMessageMatches,
   rankSearchItems,
   messageMatcher,
+  scoreSearchTerms,
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
@@ -451,11 +454,18 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
 
 // Settled predicates repeat the active shell index expressions so SQLite filters on the index
 // before it reads payload_json; one multi-path extract returns the scored fields as a JSON
-// array, in decodeOlderSettledFields order, parsed once. Titles use the title condition
-// (delegated/subagent included); agent and message search keep the stricter one.
+// array, in decodeOlderSettledFields order, parsed once.
 export const olderSettledTitleCandidatesQuery = (
   sql: SqlClient.SqlClient,
-  { before, projectIds }: { readonly before: string; readonly projectIds: string | null },
+  {
+    before,
+    projectIds,
+    includeChildTitles = false,
+  }: {
+    readonly before: string;
+    readonly projectIds: string | null;
+    readonly includeChildTitles?: boolean | undefined;
+  },
 ) => sql`
   SELECT
     threads.thread_id AS id,
@@ -470,7 +480,7 @@ export const olderSettledTitleCandidatesQuery = (
     ON projects.project_id = threads.project_id
   WHERE (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
     AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
-    AND ${searchableThreadTitleCondition(sql, "threads")}
+    AND ${includeChildTitles ? searchableThreadTitleCondition(sql) : searchableThreadCondition(sql)}
     AND projects.deleted_at IS NULL
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
 `;
@@ -718,6 +728,7 @@ export class ThreadSearch extends Context.Service<
       /** The caller's name for this environment, which its palette also matches. */
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
+      readonly includeChildTitles?: boolean | undefined;
     }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
   }
 >()("t3/orchestration-v2/ThreadSearch") {}
@@ -946,6 +957,7 @@ export const make = Effect.gen(function* () {
     Request: Schema.Struct({
       before: Schema.String,
       projectIds: Schema.NullOr(TokenList),
+      includeChildTitles: Schema.Boolean,
     }),
     Result: OlderSettledTitleRow,
     execute: (request) => olderSettledTitleCandidatesQuery(sql, request),
@@ -1272,6 +1284,7 @@ export const make = Effect.gen(function* () {
     readonly dataVersion: number;
     readonly writes: number;
     readonly before: string;
+    readonly includeChildTitles: boolean;
     readonly projectIds: ReadonlyArray<ProjectId> | undefined;
     readonly environmentLabel: string | null;
     readonly subjects: ReadonlyArray<OlderSettledSubject>;
@@ -1327,13 +1340,24 @@ export const make = Effect.gen(function* () {
 
   const searchOlderSettled: ThreadSearch["Service"]["searchOlderSettled"] = Effect.fn(
     "ThreadSearch.searchOlderSettled",
-  )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds }) {
+  )(function* ({
+    query,
+    before,
+    projectIds,
+    environmentLabel,
+    messageThreadIds,
+    includeChildTitles = false,
+  }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const label = environmentLabel ?? null;
     const found = yield* read(
       Effect.gen(function* () {
-        const readRows = olderSettledTitleCandidates({ before, projectIds: projectIds ?? null });
+        const readRows = olderSettledTitleCandidates({
+          before,
+          projectIds: projectIds ?? null,
+          includeChildTitles,
+        });
         const [connection, depth] = Option.getOrThrow(
           yield* Effect.serviceOption(sql.transactionService),
         );
@@ -1350,6 +1374,7 @@ export const make = Effect.gen(function* () {
           cached.dataVersion === version.dataVersion &&
           cached.writes === version.writes &&
           cached.before === before &&
+          cached.includeChildTitles === includeChildTitles &&
           sameScope(cached.projectIds, projectIds) &&
           cached.environmentLabel === label
         ) {
@@ -1377,6 +1402,7 @@ export const make = Effect.gen(function* () {
             ? {
                 ...found.version,
                 before,
+                includeChildTitles,
                 projectIds: projectIds && [...projectIds],
                 environmentLabel: label,
                 subjects: candidates,
@@ -1450,17 +1476,28 @@ const searchChildTitles = Effect.fn("ThreadSearch.searchChildTitles")(function* 
   request: OrchestrationV2SearchThreadsInput,
 ) {
   const words = threadTitleSearchWords(request.query);
-  const matches = new Map<ThreadId, string | null>();
-  if (words.length === 0) return matches;
+  if (words.length === 0) return new Map<ThreadId, string | null>();
+
+  const exactTitle = words.join(" ");
+  const normalizedQuery = foldSearchQuery(request.query);
   const candidates = yield* childTitleCandidates(sql)({ projectIds: request.projectIds ?? null });
-  const limit = request.limit ?? 50;
-  for (const { id, title, native, parentTitle } of candidates) {
-    if (threadTitleMatchesWords(native ? formatSubagentDisplayTitle(title) : title, words)) {
-      matches.set(id, parentTitle);
-      if (matches.size >= limit) break;
-    }
-  }
-  return matches;
+  const matches = candidates.flatMap(({ id, title, native, parentTitle }) => {
+    const displayTitle = native ? formatSubagentDisplayTitle(title) : title;
+    if (!threadTitleMatchesWords(displayTitle, words)) return [];
+    return [
+      {
+        id,
+        parentTitle,
+        exact: Number(foldWords(foldLatinDiacritics(displayTitle)) === exactTitle),
+        quality: scoreSearchTerms(normalizedQuery, [displayTitle], { typos: false })?.quality ?? 0,
+      },
+    ];
+  });
+  // The SQL order breaks ties between titles with the same match quality.
+  matches.sort((left, right) => right.exact - left.exact || right.quality - left.quality);
+  return new Map(
+    matches.slice(0, request.limit ?? 50).map(({ id, parentTitle }) => [id, parentTitle]),
+  );
 });
 
 /**
@@ -1496,6 +1533,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
           before: olderSettledBefore,
           projectIds: request.projectIds,
           environmentLabel,
+          includeChildTitles,
           messageThreadIds: messages.matches.map((match) => match.threadId),
         });
   const children =

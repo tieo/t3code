@@ -87,6 +87,7 @@ const thread = (
     readonly createdBy?: "user" | "agent" | "system";
     readonly title?: string;
     readonly settledAt?: DateTime.Utc;
+    readonly updatedAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
     readonly issues?: ReadonlyArray<ThreadIssueLink>;
@@ -146,7 +147,7 @@ const thread = (
           },
     forkedFrom: null,
     createdAt: at(0),
-    updatedAt: at(0),
+    updatedAt: overrides.updatedAt ?? at(0),
     archivedAt: overrides.archivedAt ?? null,
     settledOverride: overrides.settledAt === undefined ? null : "settled",
     settledAt: overrides.settledAt ?? null,
@@ -904,7 +905,14 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
       );
       const before = DateTime.formatIso(at(30));
       assert.sameMembers(
-        [...(yield* search.searchOlderSettled({ query: "kestrel", before, messageThreadIds: [] }))],
+        [
+          ...(yield* search.searchOlderSettled({
+            query: "kestrel",
+            before,
+            messageThreadIds: [],
+            includeChildTitles: true,
+          })),
+        ],
         [id("parent"), id("subagent"), id("delegate")],
       );
       assert.deepEqual(
@@ -959,18 +967,9 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
       );
       const before = DateTime.formatIso(at(30));
       const messageThreadIds = [id("new-note"), id("note"), id("archived-note"), id("old")];
-      // A typed title search also finds the settled delegate and subagent children above;
-      // this fixture's own child stays out because it was never settled.
       assert.sameMembers(
         [...(yield* search.searchOlderSettled({ query: "kestrel", before, messageThreadIds }))],
-        [
-          id("old"),
-          id("elsewhere"),
-          id("note"),
-          ThreadId.make("thread:kestrel-child-parent"),
-          ThreadId.make("thread:kestrel-child-subagent"),
-          ThreadId.make("thread:kestrel-child-delegate"),
-        ],
+        [id("old"), id("elsewhere"), id("note"), ThreadId.make("thread:kestrel-child-parent")],
       );
       // The scope applies to titles and message hits; message hits follow the titles in order.
       assert.deepEqual(
@@ -1191,6 +1190,116 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
       assert.isUndefined((yield* run("cafe", false)).threads);
       assert.deepEqual((yield* run("  ")).threads ?? [], []);
       assert.deepEqual((yield* search.searchThreads({ query: "cafe" })).matches, []);
+    }),
+  );
+
+  it.effect("keeps older settled title slots available to callers that omit child titles", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:settled-child-slots");
+      const parent = ThreadId.make("thread:settled-child-slots-parent");
+      const settledAt = at(10);
+      yield* createProject(project);
+      yield* projections.apply(thread(parent, project, { title: "Harbor plans", settledAt }));
+      yield* Effect.forEach(
+        Array.from({ length: 15 }, (_, index) =>
+          thread(ThreadId.make(`thread:settled-child-slots-${index}`), project, {
+            title: "Harbor",
+            subagentOf: parent,
+            settledAt,
+          }),
+        ),
+        projections.apply,
+        { discard: true },
+      );
+
+      const run = (includeChildTitles?: boolean) =>
+        ThreadSearch.searchThreadsWithOlderSettledRows({
+          request: {
+            query: "harbor",
+            titlesOnly: true,
+            projectIds: [project],
+            olderSettledBefore: DateTime.formatIso(at(30)),
+            ...(includeChildTitles === undefined ? {} : { includeChildTitles }),
+          },
+          search: search.search,
+          searchOlderSettled: search.searchOlderSettled,
+          sql,
+          readThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "active", threadIds }),
+          latestSequence: Effect.succeed(7),
+        });
+
+      assert.lengthOf((yield* run(true)).threads ?? [], 15);
+      assert.deepEqual(
+        (yield* run()).threads?.map(({ id }) => id),
+        [parent],
+      );
+      assert.deepEqual(
+        (yield* run(false)).threads?.map(({ id }) => id),
+        [parent],
+      );
+      assert.lengthOf((yield* run(true)).threads ?? [], 15);
+    }),
+  );
+
+  it.effect("ranks omitted child titles before applying the limit", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:rank-child-titles");
+      const parent = ThreadId.make("thread:rank-child-parent");
+      const exact = ThreadId.make("thread:rank-child-exact");
+      const wholeWord = ThreadId.make("thread:rank-child-whole-word");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(parent, project, { title: "Parent" }),
+          thread(exact, project, { title: "Subagent: /root/café_review", subagentOf: parent }),
+          thread(wholeWord, project, { title: "Cafe review followup", subagentOf: parent }),
+          ...Array.from({ length: 50 }, (_, index) =>
+            thread(ThreadId.make(`thread:rank-child-partial-${index}`), project, {
+              title: `Decafe reviewer ${index}`,
+              subagentOf: parent,
+              updatedAt: at(1),
+            }),
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      const run = (query: string, limit?: number) =>
+        ThreadSearch.searchThreadsWithOlderSettledRows({
+          request: {
+            query,
+            titlesOnly: true,
+            includeChildTitles: true,
+            projectIds: [project],
+            ...(limit === undefined ? {} : { limit }),
+          },
+          search: search.search,
+          searchOlderSettled: search.searchOlderSettled,
+          sql,
+          readThreads: (threadIds) =>
+            projections.readShellSnapshot({ location: "active", threadIds }),
+          latestSequence: Effect.succeed(7),
+        });
+
+      const partials = (yield* run("decafe", 2)).threads ?? [];
+      assert.lengthOf(partials, 2);
+      assert.isTrue(partials.every(({ title }) => title.startsWith("Decafe reviewer ")));
+      for (const query of ["cafe review", '"cafe review"']) {
+        const results = (yield* run(query)).threads ?? [];
+        assert.lengthOf(results, 50);
+        assert.deepEqual(
+          results.slice(0, 2).map(({ id }) => id),
+          [exact, wholeWord],
+        );
+      }
     }),
   );
 
