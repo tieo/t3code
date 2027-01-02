@@ -198,7 +198,7 @@ it("backs off consecutive pressure deferrals exponentially to a cap", () => {
     assert.equal(retry(reason, delay(8), age), 6_000);
     assert.equal(retry(reason, delay(1), age), 3_000);
   }
-  assert.equal(retry("local_turn_limit", delay(8), 1_794_000), 6_000);
+  assert.equal(retry("local_turn_limit", delay(8), 1_794_000), delay(8));
   assert.equal(retry("local_turn_limit", delay(8), age), delay(8));
   assert.equal(retry("concurrency_cap", delay(8), age), delay(8));
   assert.equal(retry("capacity_unavailable", delay(8), age), delay(8));
@@ -1651,9 +1651,8 @@ it.effect(
         yield* worker.drain(5);
         assert.equal(running.size, 10);
         assert.equal(Option.getOrThrow(yield* outbox.get("effect:deleted")).status, "succeeded");
-        // A start whose run was requested over 30 minutes ago starts past both
-        // pressure and the full local limit, even with no deferral streak: the
-        // age is the run's, surviving effect requeues that reset the streak.
+        // A start whose run was requested over 30 minutes ago stays deferred
+        // behind the full local turn limit instead of bypassing the cap.
         agedRequestedAt = DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - 31 * 60_000);
         yield* outbox.enqueue([
           {
@@ -1664,14 +1663,19 @@ it.effect(
           },
         ]);
         yield* worker.drain(5);
-        assert.equal(running.size, 11);
-        assert.isTrue(running.has(agedRunId));
-        running.delete(agedRunId);
+        assert.equal(running.size, 10);
+        assert.isFalse(running.has(agedRunId));
+        assert.equal(
+          Option.getOrThrow(yield* outbox.get("effect:aged")).lastError,
+          "local_turn_limit",
+        );
         // Five remaining turns leave one slot. Racing workers must agree who owns it.
         for (const id of [...running].slice(5)) running.delete(id);
         yield* TestClock.adjust(Duration.seconds(66));
         yield* drainBurst;
         assert.equal(running.size, 6);
+        assert.isTrue(running.has(agedRunId));
+        running.delete(agedRunId);
         healthSnapshot = classifyHostHealth(4, 12);
         yield* TestClock.adjust(Duration.seconds(6));
         yield* worker.drain(10);
@@ -1753,11 +1757,11 @@ it.effect(
         assert.isFalse(running.has(recent));
         const overdue = yield* wake("waited-31-minutes", 31);
         yield* worker.drain(5);
-        assert.isTrue(running.has(overdue));
+        assert.isFalse(running.has(overdue));
         // The room scenario below counts every drained effect and every start,
         // so remove still-held effects from the scenarios above before it begins.
         const cleanupSql = yield* SqlClient.SqlClient;
-        yield* cleanupSql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id IN ('effect:quiet', 'effect:waited-11-minutes', 'effect:slot-1', 'effect:slot-2')`;
+        yield* cleanupSql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id IN ('effect:quiet', 'effect:waited-11-minutes', 'effect:waited-31-minutes', 'effect:slot-1', 'effect:slot-2')`;
         running.clear();
         heldSince = undefined;
         healthSnapshot = classifyHostHealth(30, 20);
@@ -1836,6 +1840,11 @@ it.effect(
         }
         signal = "open";
         assert.equal(yield* tick, 1);
+        assert.equal(running.size, 10);
+        // state:svc.capacity=cpu-loaded,room
+        // Aged turns (> 30 min) stay first in line without bypassing the local cap.
+        yield* TestClock.adjust("31 minutes");
+        assert.equal(yield* worker.drain(), 21);
         assert.equal(running.size, 10);
       }).pipe(Effect.provide(layerEnv));
     }),
