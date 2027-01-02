@@ -370,7 +370,67 @@ export const make = Effect.gen(function* () {
       const now = yield* DateTime.now;
       const projection = yield* rewindUnacceptedRuns(stored);
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
+      const recoveredCompletions: OrchestrationV2Run[] = [];
+      const mapRecoveryError = Effect.mapError(
+        (cause: unknown) =>
+          new ProviderRuntimeRecoveryError({
+            operation: "reconcile",
+            threadId: projection.thread.id,
+            cause,
+          }),
+      );
       for (const run of nonterminalRuns(projection)) {
+        const { rootNodeId, activeAttemptId } = run;
+        if (
+          run.status === "running" &&
+          rootNodeId !== null &&
+          activeAttemptId !== null &&
+          !projection.nodes.some((node) => node.runId === run.id) &&
+          !projection.runtimeRequests.some((request) => request.status === "pending") &&
+          !(projection.subagents ?? []).some((subagent) => subagent.runId === run.id) &&
+          !(projection.providerThreads ?? []).some(
+            (providerThread) =>
+              providerThread.id === run.providerThreadId &&
+              (providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+          )
+        ) {
+          const capture = Option.getOrUndefined(
+            yield* outbox.get(`effect:checkpoint.capture:${run.id}`).pipe(mapRecoveryError),
+          );
+          if (
+            capture?.status === "failed" &&
+            capture.request.type === "checkpoint.capture" &&
+            capture.request.runId === run.id &&
+            !(yield* projections
+              .hasRunInterruptRequest(projection.thread.id, run.id)
+              .pipe(mapRecoveryError))
+          ) {
+            const { nodes, providerTurns } = yield* projections
+              .getRunProviderRecords(projection.thread.id, run.id, rootNodeId)
+              .pipe(mapRecoveryError);
+            const root = nodes[0];
+            const turn = providerTurns.findLast(
+              (candidate) =>
+                candidate.runAttemptId === activeAttemptId && candidate.nodeId === rootNodeId,
+            );
+            if (
+              root?.status === "completed" &&
+              turn?.status === "completed" &&
+              turn.completedAt !== null
+            ) {
+              const {
+                delegatedCompletion: _delegatedCompletion,
+                ...runWithoutDelegatedCompletion
+              } = run;
+              recoveredCompletions.push({
+                ...runWithoutDelegatedCompletion,
+                status: "completed",
+                completedAt: turn.completedAt,
+              });
+              continue;
+            }
+          }
+        }
         if (run.status === "waiting") {
           const checkpointEffects = yield* outbox
             .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))
@@ -450,6 +510,17 @@ export const make = Effect.gen(function* () {
           ),
         );
       const events: Array<OrchestrationV2DomainEvent> = [];
+      for (const run of recoveredCompletions) {
+        events.push({
+          id: yield* allocateEventId(),
+          type: "run.updated",
+          threadId: projection.thread.id,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: run,
+        });
+      }
       const cancelledBackgroundWork = new Map<
         ProviderThreadId,
         Array<OrchestrationV2RestartCancelledBackgroundWork>
@@ -1382,7 +1453,7 @@ export const make = Effect.gen(function* () {
         retiredEffects = result.cancelledEffectCount;
       }
       return {
-        terminalizedRuns: runs.length,
+        terminalizedRuns: runs.length + recoveredCompletions.length,
         stoppedSessions,
         closedRequests: requests.length,
         retiredEffects,
