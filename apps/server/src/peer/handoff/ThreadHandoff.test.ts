@@ -3472,6 +3472,50 @@ it.live("human priority: an active human turn is never preempted", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+// state:svc.concurrency=alone,writer-holds-lock
+it.live("human priority: balance does not read full thread messages on active non-check runs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { laptopRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const gate = yield* Deferred.make<void>();
+      let fullMessageReads = 0;
+      const a = yield* makeLaptop(
+        laptopRepo,
+        turns,
+        Deferred.await(gate),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        Effect.sync(() => {
+          fullMessageReads += 1;
+        }),
+      );
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:no-message-scan"),
+        threadId,
+        messageId: MessageId.make("message:no-message-scan"),
+        text: "Active human turn.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      );
+      fullMessageReads = 0;
+      yield* a.handoff.balance();
+      expect(fullMessageReads).toBe(0);
+      yield* Deferred.succeed(gate, undefined);
+      yield* idle(a.orchestrator, threadId);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("human priority: an automatic head does not preempt an automatic check", () =>
   Effect.scoped(
     Effect.gen(function* () {

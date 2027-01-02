@@ -2728,11 +2728,18 @@ const make = Effect.gen(function* () {
    * the durable interrupt path. Human-started runs and required wakes
    * (delegated completions, not turn-end-check pushes) never yield.
    */
+  const HUMAN_PRIORITY_RUN_STATUSES = [
+    ...ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+    "queued",
+  ] as const;
+
   const preemptAutomaticCheckForHumanHead = Effect.fn("ThreadHandoff.humanPriority")(function* (
     threadId: ThreadId,
   ) {
+    // Query only active/queued runs through the status index; reading all messages on every
+    // active thread saturates the SQLite reader pool and triggers MIN(ordinal) turn-item scans.
     const records = yield* threads
-      .getThreadRecords(threadId, ["runs", "messages"])
+      .getThreadRecords(threadId, ["runs"], { runStatuses: HUMAN_PRIORITY_RUN_STATUSES })
       .pipe(Effect.orElseSucceed(() => null));
     if (records === null) return;
     const active = records.runs.find(
@@ -2741,11 +2748,19 @@ const make = Effect.gen(function* () {
         ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
     );
     if (active === undefined) return;
-    const byId = new Map(records.messages.map((message) => [message.id, message] as const));
     const head = records.runs
       .filter((run) => run.status === "queued" && run.queueHoldReason === undefined)
       .sort((a, b) => a.ordinal - b.ordinal)[0];
-    if (head === undefined || byId.get(head.userMessageId ?? "")?.createdBy !== "user") return;
+    if (head?.userMessageId === undefined) return;
+    const headMessage = yield* threads
+      .getThreadRecords(threadId, ["messages"], { messageIds: [head.userMessageId] })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (
+      headMessage?.messages.find((message) => message.id === head.userMessageId)?.createdBy !==
+      "user"
+    ) {
+      return;
+    }
     yield* threads
       .dispatch({
         type: "run.interrupt",
@@ -2777,7 +2792,7 @@ const make = Effect.gen(function* () {
             preemptAutomaticCheckForHumanHead(id).pipe(
               Effect.andThen(threads.startQueuedRuns(id).pipe(Effect.ignoreCause({ log: true }))),
             ),
-          // Keep background balance below the SQLite reader pool size (4) so interactive thread opens do not starve.
+          // Stay below READER_POOL_SIZE (4) so background sweeps never starve interactive reads.
           { concurrency: 2, discard: true },
         ),
       ),
