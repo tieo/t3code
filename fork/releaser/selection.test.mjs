@@ -690,55 +690,52 @@ test("fake workers: a same-host race builds once, a cross-worker race still dupl
   }
 });
 
-test("each release step asks its highest recorded peak, held at the slice", () => {
+test("each release step asks a quarter above its recorded peaks, held at the slice", () => {
   const { stepMem } = selection;
   const run = (label, peakGB) => ({ label, peakGB });
   const android = [run("fork-android-f606c83", 10.38), run("fork-android", 8.39)];
 
-  NodeAssert.equal(stepMem(android, "android", 12), 10.5);
+  NodeAssert.equal(stepMem(android, "android", 12), 13);
   NodeAssert.equal(stepMem([run("fork-android", 8.39)], "android", 12), 12);
-  NodeAssert.equal(stepMem([...android, { label: "fork-android" }], "android", 12), 10.5);
+  NodeAssert.equal(stepMem([...android, { label: "fork-android" }], "android", 12), 13);
   NodeAssert.equal(
     stepMem([run("fork-archive", 5.1), run("fork-archive", 7.34)], "archive", 8),
-    7.5,
+    9.5,
   );
   // Another step's peaks and a label that only starts alike never count.
   NodeAssert.equal(
     stepMem([run("fork-checks", 12.46), run("fork-androidx", 20), ...android], "android", 12),
-    10.5,
+    13,
   );
   // Only the last runs count, so an old peak stops holding the ask up.
   NodeAssert.equal(
     stepMem([run("fork-archive", 12), ...Array(5).fill(run("fork-archive", 6))], "archive", 8),
-    6,
+    7.5,
   );
-  NodeAssert.equal(stepMem(android, "android", 12, 10), 10);
+  NodeAssert.equal(stepMem(android, "android", 12, 12), 12);
 });
 
 test("checks ask follows measured peaks, not its own historical asks", () => {
   const { checksMemAsk } = selection;
   const run = (peakGB, extra = {}) => ({ label: "fork-checks", peakGB, ...extra });
   // Two measured peaks at 10.4 GiB beat a stale 16 GiB ask on record.
-  NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12), 10.5);
+  NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12), 13);
   // One peak is not a measurement yet: recorded asks still stand.
   NodeAssert.equal(checksMemAsk([run(10.38)], [16], 12), 16);
   NodeAssert.equal(checksMemAsk([], [9, 11], 12), 11);
   NodeAssert.equal(checksMemAsk([], [], 12), 12);
-  NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12, 10), 10);
+  NodeAssert.equal(checksMemAsk([run(9), run(10.38)], [16], 12, 12), 12);
 });
 
 test("checks worker placement follows the computed ask unless explicitly overridden", () => {
-  // state:svc.capacity=room,memory-full
   const { checksMemAsk, checksWorkerMem } = selection;
   const run = (peakGB, extra = {}) => ({ label: "fork-checks", peakGB, ...extra });
-  // Observed inputs: measured peaks ending at 11.83 GiB print a 12 GiB ask. Padded to 15, a
-  // validation waited on a host that never has that much free (2027-01-02); the 1.5x kill
-  // limit heavy-queue sets on the ask is the margin.
+  // Observed inputs: measured peaks ending at 11.83 GiB print a 15 GiB ask.
   const ask = checksMemAsk([run(10.38), run(11.83)], [], 12, 23);
-  NodeAssert.equal(ask, 12);
+  NodeAssert.equal(ask, 15);
   // No override: the submitted placement is the printed ask, not the plain 8 GiB default
   // validate-only used to submit under it.
-  NodeAssert.equal(checksWorkerMem({ asksChecks: ask }), 12);
+  NodeAssert.equal(checksWorkerMem({ asksChecks: ask }), 15);
   // Explicit overrides still win, check-mem before mem.
   NodeAssert.equal(checksWorkerMem({ asksChecks: ask, mem: "6" }), "6");
   NodeAssert.equal(checksWorkerMem({ asksChecks: ask, mem: "6", checkMem: "9" }), "9");
@@ -756,7 +753,7 @@ test("checks ask keeps its floor across tiny-diff streaks and recovers from cap-
   NodeAssert.equal(checksMemAsk(tinyStreak, [12], 12, 6), 6);
 
   // Five small runs do not push a recent 9.29 GiB peak out of the 10-run checks window.
-  NodeAssert.equal(checksMemAsk([checkRun(9.29), ...tinyStreak.slice(0, 5)], [], 12), 9.5);
+  NodeAssert.equal(checksMemAsk([checkRun(9.29), ...tinyStreak.slice(0, 5)], [], 12), 12);
 
   // A run that died at its 3.75 GiB cgroup cap must not be treated as a 3.75 GiB peak.
   const capped = checkRun(3.75, { memoryLimitGiB: 3.75, code: 1 });
@@ -776,7 +773,7 @@ test("checks ask keeps its floor across tiny-diff streaks and recovers from cap-
       "archive",
       8,
     ),
-    6,
+    7.5,
   );
   // Another release step hitting its cgroup cap escalates past the hit cap.
   NodeAssert.equal(
