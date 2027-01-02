@@ -291,6 +291,18 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
   );
   yield* report("connect", socket.ms, "WebSocket");
 
+  const threadId = ThreadId.make(yield* uuid);
+  const deleteThread = uuid.pipe(
+    Effect.flatMap((id) =>
+      rpc["orchestration.dispatchCommand"]({
+        type: "thread.delete",
+        commandId: CommandId.make(id),
+        threadId,
+      }),
+    ),
+  );
+
+  yield* Effect.gen(function* () {
   const created = yield* runStep(
     "create",
     Effect.gen(function* () {
@@ -302,7 +314,6 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
           ).pipe(Effect.as(0)),
         ),
       );
-      const threadId = ThreadId.make(yield* uuid);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId: CommandId.make(yield* uuid),
         // Not a person's message: server-created threads are not user prompts.
@@ -321,7 +332,7 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
         workspaceStrategy: { type: "root" },
         initialMessage: { text: PROBE_PROMPT, attachments: [] },
       });
-      return { threadId, projection: launched.projection, swept };
+      return { projection: launched.projection, swept };
     }),
   );
   yield* report(
@@ -329,7 +340,6 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
     created.ms,
     created.value.swept === 0 ? "" : `removed ${created.value.swept} leftover probe threads`,
   );
-  const { threadId } = created.value;
 
   const turn = Effect.gen(function* () {
     const started = yield* Deferred.make<void, ProbeFailure>();
@@ -398,16 +408,7 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
 
   const turnExit = yield* Effect.exit(turn);
   // Runs even when the turn failed, so the thread does not stay in the user's views.
-  const cleanupExit = yield* Effect.exit(
-    runStep(
-      "cleanup",
-      rpc["orchestration.dispatchCommand"]({
-        type: "thread.delete",
-        commandId: CommandId.make(yield* uuid),
-        threadId,
-      }),
-    ),
-  );
+  const cleanupExit = yield* Effect.exit(runStep("cleanup", deleteThread));
   if (Exit.isSuccess(cleanupExit)) yield* report("cleanup", cleanupExit.value.ms);
   if (Exit.isFailure(turnExit)) {
     if (Exit.isFailure(cleanupExit)) {
@@ -418,6 +419,7 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
     return yield* turnExit;
   }
   if (Exit.isFailure(cleanupExit)) return yield* cleanupExit;
+  }).pipe(deleteOnInterrupt(deleteThread));
   const endedAt = yield* Clock.currentTimeMillis;
   yield* Console.log(`probe ok in ${((endedAt - probeStartedAt) / 1000).toFixed(1)} s`);
 });
@@ -477,15 +479,26 @@ const ensureProbeProject = Effect.fn("probe.ensureProject")(function* (
   return project.value.id;
 });
 
+/**
+ * Deletes the probe's thread when the probe itself is stopped. A deploy guard asks several
+ * providers at once and ends the slower ones, so their thread has no cleanup step to reach.
+ */
+export const deleteOnInterrupt =
+  <E2, R2>(remove: Effect.Effect<unknown, E2, R2>) =>
+  <A, E, R>(probe: Effect.Effect<A, E, R>) =>
+    Effect.onInterrupt(probe, () =>
+      remove.pipe(Effect.timeout(STEP_TIMEOUTS.cleanup), Effect.ignore),
+    );
+
 /** Deletes probe threads an earlier probe could not, leaving any a running probe may own. */
-const sweepLeftovers = Effect.fn("probe.sweepLeftovers")(function* (
+export const sweepLeftovers = Effect.fn("probe.sweepLeftovers")(function* (
   rpc: ProbeRpcClient,
   projectId: ProjectId,
 ) {
   const { matches } = yield* rpc["orchestration.searchThreads"]({
     query: PROBE_THREAD_TITLE,
     projectIds: [projectId],
-    titlesOnly: true,
+    // Not titlesOnly: the server then returns only older settled rows and no matches.
     limit: 50,
   });
   const cutoff = DateTime.subtractDuration(yield* DateTime.now, LEFTOVER_AGE);
