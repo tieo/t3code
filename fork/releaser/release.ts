@@ -2712,7 +2712,9 @@ async function release(values: Map<string, string | true>, validationKey?: strin
         .map((name) => name.trim())
         .filter((name) => name.length > 0);
       let probeFailed = false;
-      for (const candidate of new Set([host, ...peers])) {
+      for (const candidate of new Set(
+        [host, ...peers].filter((name): name is string => name !== undefined),
+      )) {
         try {
           const out = read(
             "ssh",
