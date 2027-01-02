@@ -128,7 +128,7 @@ export function decideThreadAttention(input: {
   if (vote === "result") {
     if (receipt) return current("maybe");
     if (human || input.hasOutput) return current("result", declaredSummary);
-    // Automated/inter-agent turns without review output collapse into Maybe unless
+    // Automated/inter-agent turns without review output are kind maybe, not a result, unless
     // the thread has human participation and the reply explicitly asks for review.
     if (
       input.hasHumanParticipation !== false &&
