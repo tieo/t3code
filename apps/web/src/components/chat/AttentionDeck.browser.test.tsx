@@ -11,90 +11,120 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { environmentSession } from "~/state/session";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { makeThreadFixture } from "~/test-fixtures";
 import { AttentionDeckView } from "./AttentionDeck";
 
-it("keeps the fourth answer while finding missing questions within its own request", async () => {
-  const base = makeThreadFixture();
-  const thread = {
-    ...base,
-    hasPendingUserInput: true,
-    source: {
-      ...base.source,
-      pendingRuntimeRequest: {
-        id: RuntimeRequestId.make("sizes"),
-        kind: "user_input" as const,
-        createdAt: base.source.createdAt,
+it.each([false, true])(
+  "keeps answers while finding missing questions within their request (inline=%s)",
+  async (inline) => {
+    const base = makeThreadFixture();
+    const thread = {
+      ...base,
+      hasPendingUserInput: true,
+      source: {
+        ...base.source,
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make(`sizes-${inline}`),
+          kind: "user_input" as const,
+          createdAt: base.source.createdAt,
+        },
       },
-    },
-  };
-  const request = (id: string, count: number) => ({
-    requestId: RuntimeRequestId.make(id),
-    createdAt: thread.createdAt,
-    dismissible: true,
-    responseCapability: "message" as const,
-    questions: Array.from({ length: count }, (_, i) => ({
-      id: String(i),
-      header: "Width",
-      question: "Width " + i,
-      options: [],
-      multiSelect: false,
-    })),
-  });
-  const deck = attentionDeck(
-    [thread],
-    () => ({
-      userInputs: [request("sizes", 4), request("extra", 1)],
-      approvals: [],
-    }),
-    thread.createdAt,
-  );
-  const registry = AtomRegistry.make({
-    initialValues: [
-      Atom.initialValue(
-        environmentSession.sessionStateAtom(thread.environmentId),
-        AsyncResult.success({
-          authenticated: true,
-          auth: {
-            policy: "loopback-browser",
-            bootstrapMethods: [],
-            sessionMethods: [],
-            sessionCookieName: "test",
-          },
-          scopes: [AuthOrchestrationOperateScope],
-        }),
-      ),
-    ],
-  });
-  try {
-    await using _screen = await render(
-      <RegistryContext value={registry}>
-        <AttentionDeckView deck={deck} onClose={() => {}} />
-      </RegistryContext>,
+    };
+    const request = (id: string, count: number) => ({
+      requestId: RuntimeRequestId.make(id),
+      createdAt: thread.createdAt,
+      dismissible: true,
+      responseCapability: "message" as const,
+      questions: Array.from({ length: count }, (_, i) => ({
+        id: String(i),
+        header: "Width",
+        question: id.startsWith("extra") ? "Extra question" : "Width " + i,
+        options: [],
+        multiSelect: false,
+      })),
+    });
+    const deck = attentionDeck(
+      [thread],
+      () => ({
+        userInputs: [request(`sizes-${inline}`, 4), request(`extra-${inline}`, 1)],
+        approvals: [],
+      }),
+      thread.createdAt,
     );
-    const next = page.getByRole("button", { name: "Next", exact: true });
-    await expect.element(page.getByText("1 / 5")).toBeVisible();
-    for (let i = 0; i < 3; i++) {
-      await expect.element(next).toBeEnabled();
-      await next.click();
-      await expect.element(page.getByText(`${i + 2} / 5`)).toBeVisible();
+    const sessionAtom = environmentSession.sessionStateAtom(thread.environmentId);
+    const session = AsyncResult.success({
+      authenticated: true as const,
+      auth: {
+        policy: "loopback-browser" as const,
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "test",
+      },
+      scopes: [AuthOrchestrationOperateScope],
+    });
+    const registry = AtomRegistry.make({
+      initialValues: [Atom.initialValue(sessionAtom, session)],
+    });
+    appAtomRegistry.ensureNode(sessionAtom).setInitialValue(session);
+    try {
+      await using _screen = await render(
+        <RegistryContext value={registry}>
+          <button type="button">Switch chat</button>
+          <AttentionDeckView deck={deck} onClose={() => {}} inline={inline} />
+        </RegistryContext>,
+      );
+      if (inline) {
+        await expect.element(page.getByRole("region", { name: "Cards" })).toBeVisible();
+        await page.getByRole("button", { name: "Switch chat" }).click();
+        await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      }
+      const next = (index: number) =>
+        inline
+          ? page.getByRole("button", {
+              name: index === 4 ? "Extra question" : `Width ${index}`,
+              exact: true,
+            })
+          : page.getByRole("button", { name: "Next", exact: true });
+      await expect.element(page.getByText("1 / 5")).toBeVisible();
+      for (let i = 0; i < 3; i++) {
+        await expect.element(next(i + 1)).toBeEnabled();
+        await next(i + 1).click();
+        await expect.element(page.getByText(`${i + 2} / 5`)).toBeVisible();
+      }
+      const answer = inline
+        ? page.getByRole("textbox", { name: /^Message/ })
+        : page.getByRole("textbox", { name: "Your answer" });
+      await answer.fill("33");
+      await (
+        inline
+          ? page.getByRole("button", { name: /^Next( question)?$/ })
+          : page.getByRole("button", { name: "Next question", exact: true })
+      ).click();
+      await expect.element(page.getByText("1 / 5")).toBeVisible();
+      for (let i = 0; i < 3; i++) {
+        await answer.fill(String(i + 1));
+        await next(i + 1).click();
+      }
+      if (inline) {
+        await expect.element(answer).toHaveTextContent("33");
+      } else {
+        await expect.element(answer).toHaveValue("33");
+      }
+      await expect
+        .element(page.getByRole("button", { name: /^(Submit answers?|Submit)$/ }))
+        .toBeEnabled();
+      await next(4).click();
+      if (inline) {
+        await expect.element(answer).not.toHaveTextContent("33");
+      } else {
+        await expect.element(answer).toHaveValue("");
+      }
+    } finally {
+      registry.dispose();
     }
-    const answer = page.getByRole("textbox", { name: "Your answer" });
-    await answer.fill("33");
-    await page.getByRole("button", { name: "Next question" }).click();
-    await expect.element(page.getByText("1 / 5")).toBeVisible();
-    for (let i = 0; i < 3; i++) {
-      await answer.fill(String(i + 1));
-      await next.click();
-    }
-    await expect.element(answer).toHaveValue("33");
-    await expect.element(page.getByRole("button", { name: "Submit answers" })).toBeEnabled();
-    await next.click();
-    await expect.element(answer).toHaveValue("");
-  } finally {
-    registry.dispose();
-  }
-});
+  },
+);
 
 // state:ui.content=ready,empty
 it("shows and journals a result while keeping the failed screenshot out of Cards", async () => {
@@ -182,6 +212,92 @@ it("shows and journals a result while keeping the failed screenshot out of Cards
     await expect.element(page.getByText("1 / 1")).toBeVisible();
   } finally {
     stop();
+    registry.dispose();
+  }
+});
+
+it("commits a visual option on one click and opens the next question", async () => {
+  const thread = makeThreadFixture();
+  const requestId = RuntimeRequestId.make("tile-choice");
+  const deck = attentionDeck(
+    [
+      {
+        ...thread,
+        hasPendingUserInput: true,
+        source: {
+          ...thread.source,
+          pendingRuntimeRequest: {
+            id: requestId,
+            kind: "user_input",
+            createdAt: thread.source.createdAt,
+          },
+        },
+      },
+    ],
+    () => ({
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: thread.createdAt,
+          dismissible: true,
+          responseCapability: "message",
+          questions: [
+            {
+              id: "permit",
+              header: "Display test",
+              question: "Open the temporary test window?",
+              options: [
+                {
+                  label: "Allow the test window",
+                  description: "Open one temporary window and close it afterward.",
+                },
+                { label: "Skip the test", description: "Leave the desktop untouched." },
+              ],
+              multiSelect: false,
+              decision: { context: "The test checks display detection." },
+            },
+            {
+              id: "observation",
+              header: "Observation",
+              question: "What did you notice?",
+              options: [],
+              multiSelect: false,
+            },
+          ],
+        },
+      ],
+    }),
+    thread.createdAt,
+  );
+  const registry = AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(
+        environmentSession.sessionStateAtom(thread.environmentId),
+        AsyncResult.success({
+          authenticated: true,
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: [],
+            sessionCookieName: "test",
+          },
+          scopes: [AuthOrchestrationOperateScope],
+        }),
+      ),
+    ],
+  });
+  try {
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <AttentionDeckView deck={deck} onClose={() => {}} inline />
+      </RegistryContext>,
+    );
+    await expect.element(page.getByRole("textbox")).not.toBeInTheDocument();
+    await page.getByRole("button", { name: /Allow the test window/ }).click();
+    await expect.element(page.getByText("2 / 2")).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
+  } finally {
     registry.dispose();
   }
 });

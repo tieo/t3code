@@ -141,6 +141,7 @@ export function SessionTimelineRow({
 export function SessionEditorView(props: {
   readonly children: ReactNode;
   readonly enabled: boolean;
+  readonly inert?: boolean;
   readonly running?: boolean;
   readonly composerInset?: number;
   readonly environmentId: EnvironmentId;
@@ -911,6 +912,7 @@ export function SessionEditorView(props: {
   return (
     <div
       ref={editorRoot}
+      inert={props.inert}
       className="@container/editor relative flex min-h-0 min-w-0 flex-1 flex-col"
       data-testid={enabled ? "session-editor" : undefined}
       onKeyDown={enabled ? onKeyDown : undefined}

@@ -1,10 +1,10 @@
-import { cardsDeckAtom } from "~/state/attention-deck";
+import { cardsDeckAtom, globalCardsDeckAtom } from "~/state/attention-deck";
 import { GuestPendingMessages } from "./GuestShareControls";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   type AttentionCard,
@@ -15,6 +15,7 @@ import {
   cardKinds,
   attentionPage,
   createAttentionBodyAtom,
+  submitAttentionCardAnswer,
 } from "@t3tools/client-runtime/state/attention-deck";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { nextMissingQuestion } from "@t3tools/client-runtime/state/pending-user-input";
@@ -44,7 +45,9 @@ import {
   UserRoundIcon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { type ReactNode, use, useEffect, useRef, useState } from "react";
+import { useStore } from "zustand";
+import { desktopCardsStore, filterDesktopCards } from "~/state/desktopCards";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -126,7 +129,64 @@ export default function AttentionDeckDialog({
   return <AttentionDeckView deck={deck} onClose={onClose} />;
 }
 
-export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onClose: () => void }) {
+export function DesktopAttentionDeck({
+  scope,
+  onClose,
+}: {
+  scope: ScopedThreadRef;
+  onClose: () => void;
+}) {
+  const local = useAtomValue(cardsDeckAtom(scope));
+  const global = useAtomValue(globalCardsDeckAtom);
+  const filter = useStore(desktopCardsStore, (state) => state.filter);
+  const navigate = useNavigate();
+  const deck = { ...local, items: filterDesktopCards(local.items, filter) };
+  const hasOpenCards = deck.items.some((card) => !card.snoozed);
+  const hadOpenCards = useRef(false);
+  const advancing = useRef(false);
+  const next = filterDesktopCards(global.items, filter).find(
+    (card) => !card.snoozed && scopedThreadKey(card) !== scopedThreadKey(scope),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- confirmation from the server removes the final card and drives router navigation.
+  useEffect(() => {
+    if (local.loading) return;
+    if (hasOpenCards) {
+      hadOpenCards.current = true;
+      return;
+    }
+    if (!hadOpenCards.current && local.items.some((card) => card.snoozed)) return;
+    if (hadOpenCards.current && global.loading) return;
+    if (hadOpenCards.current && next) {
+      if (advancing.current) return;
+      advancing.current = true;
+      void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(next) });
+    } else if (!local.submitting) {
+      onClose();
+    }
+  }, [
+    global.loading,
+    hasOpenCards,
+    local.items,
+    local.loading,
+    local.submitting,
+    navigate,
+    next,
+    onClose,
+  ]);
+
+  return <AttentionDeckView deck={deck} onClose={onClose} inline />;
+}
+
+export function AttentionDeckView({
+  deck,
+  onClose,
+  inline = false,
+}: {
+  deck: AttentionDeck;
+  onClose: () => void;
+  inline?: boolean;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
   const { settleThread, snoozeThread, unsnoozeThread } = useThreadActions();
@@ -135,10 +195,18 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
   const wide = useMediaQuery("lg");
   const [list, setList] = useState(false);
   const [previous, setPrevious] = useState(deck);
+  const [clearedCount, setClearedCount] = useState(0);
   const [now] = useState(() => new Date().toISOString());
   const { card, items, index, snoozedCount } = attentionPage(deck, selected, snoozed, previous);
   if (card && !deck.loading && card.key !== selected) setSelected(card.key);
-  if (deck !== previous && !deck.loading) setPrevious(deck);
+  if (deck !== previous && !deck.loading) {
+    if (inline && !snoozed) {
+      const currentKeys = new Set(items.map((item) => item.key));
+      const cleared = previous.items.filter((item) => !item.snoozed && !currentKeys.has(item.key));
+      if (cleared.length > 0) setClearedCount(clearedCount + cleared.length);
+    }
+    setPrevious(deck);
+  }
   const allowed = useEnvironmentScope(card?.environmentId ?? null, AuthOrchestrationOperateScope);
   const choose = (item: AttentionCard | undefined) => {
     if (item) {
@@ -168,16 +236,32 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
     });
   };
   const m = useMessages();
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogPopup variant="fullscreen" bottomStickOnMobile={false} showCloseButton={false}>
-        <div className="shrink-0 pt-safe" />
-        <header className="flex items-center gap-2 border-b px-3 py-2">
+  const cleared = snoozed ? 0 : clearedCount;
+  const progress = deck.loading
+    ? gt`Loading…`
+    : card
+      ? `${cleared + index + 1} / ${cleared + items.length}`
+      : "0 / 0";
+  const progressLabel = (
+    <span aria-live="polite" className="px-1 text-xs text-muted-foreground tabular-nums">
+      {progress}
+    </span>
+  );
+  const selectQuestion = (questionIndex: number) =>
+    choose(
+      items.find(
+        (item) =>
+          item.threadId === card?.threadId &&
+          item.environmentId === card?.environmentId &&
+          item.kind === "question" &&
+          item.requestId === card.requestId &&
+          item.questionIndex === questionIndex,
+      ),
+    );
+  const content = (
+    <>
+      <header className="flex items-center gap-2 border-b px-3 py-2">
+        {inline ? null : (
           <Button
             size="icon-sm"
             variant="ghost"
@@ -187,23 +271,27 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
           >
             <ListIcon className="size-4" aria-hidden="true" />
           </Button>
-          <div className="min-w-0 flex-1">
-            {card ? (
-              <DialogTitle>
-                <button
-                  type="button"
-                  className="block max-w-full truncate text-start hover:underline"
-                  dir="auto"
-                  aria-label={`${gt`Open thread`} ${card.title}`}
-                  onClick={openCurrentThread}
-                >
-                  {card.title}
-                </button>
-              </DialogTitle>
-            ) : (
-              <DialogTitle>{gt`Cards`}</DialogTitle>
-            )}
-          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          {inline ? (
+            <h2 className="font-medium">{gt`Cards`}</h2>
+          ) : card ? (
+            <DialogTitle>
+              <button
+                type="button"
+                className="block max-w-full truncate text-start hover:underline"
+                dir="auto"
+                aria-label={`${gt`Open thread`} ${card.title}`}
+                onClick={openCurrentThread}
+              >
+                {card.title}
+              </button>
+            </DialogTitle>
+          ) : (
+            <DialogTitle>{gt`Cards`}</DialogTitle>
+          )}
+        </div>
+        {inline ? null : (
           <div className="flex shrink-0 items-center gap-0.5">
             <Button
               size="icon-sm"
@@ -214,9 +302,7 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
             >
               <ChevronLeftIcon className="size-4" aria-hidden="true" />
             </Button>
-            <span aria-live="polite" className="px-1 text-xs text-muted-foreground tabular-nums">
-              {deck.loading ? gt`Loading…` : card ? `${index + 1} / ${items.length}` : "0 / 0"}
-            </span>
+            {progressLabel}
             <Button
               size="icon-sm"
               variant="ghost"
@@ -227,93 +313,115 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
               <ChevronRightIcon className="size-4" aria-hidden="true" />
             </Button>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {snoozedCount > 0 || snoozed ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-pressed={snoozed}
-                onClick={() => {
-                  setSnoozed(!snoozed);
-                  setSelected(null);
-                }}
-              >
-                <ClockIcon className="size-4" aria-hidden="true" />
-                {snoozed ? gt`Open` : gt`Snoozed`}{" "}
-                {snoozed ? deck.items.length - snoozedCount : snoozedCount}
-              </Button>
-            ) : null}
-            {card && card.snoozed ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={gt`Unsnooze`}
-                      disabled={!allowed}
-                      onClick={() => void triage("wake")}
-                    />
-                  }
-                >
-                  <AlarmClockOffIcon className="size-4" aria-hidden="true" />
-                </TooltipTrigger>
-                <TooltipPopup>{gt`Unsnooze`}</TooltipPopup>
-              </Tooltip>
-            ) : card && canSnooze(card.thread, { now }) ? (
-              <Menu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
-                <MenuTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={gt`Snooze thread`}
-                      disabled={!allowed}
-                    />
-                  }
-                >
-                  <AlarmClockIcon className="size-4" aria-hidden="true" />
-                </MenuTrigger>
-                <MenuPopup side="bottom" align="end">
-                  <ThreadSnoozeMenuItems
-                    open={snoozeMenuOpen}
-                    environmentId={card.environmentId}
-                    timestampFormat={timestampFormat}
-                    onSnooze={(choice) => void triage(choice)}
-                  />
-                </MenuPopup>
-              </Menu>
-            ) : null}
-            {card && card.kind === "result" ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={gt`Settle`}
-                      disabled={!allowed}
-                      onClick={() => void triage("settle")}
-                    />
-                  }
-                >
-                  <CircleCheckIcon className="size-4" aria-hidden="true" />
-                </TooltipTrigger>
-                <TooltipPopup>{gt`Settle`}</TooltipPopup>
-              </Tooltip>
-            ) : null}
+        )}
+        <div className="flex shrink-0 items-center gap-1">
+          {snoozedCount > 0 || snoozed ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={snoozed}
+              onClick={() => {
+                setSnoozed(!snoozed);
+                setSelected(null);
+              }}
+            >
+              <ClockIcon className="size-4" aria-hidden="true" />
+              {snoozed ? gt`Open` : gt`Snoozed`}{" "}
+              {snoozed ? deck.items.length - snoozedCount : snoozedCount}
+            </Button>
+          ) : null}
+          {card && card.snoozed ? (
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={onClose} />
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={gt`Unsnooze`}
+                    disabled={!allowed}
+                    onClick={() => void triage("wake")}
+                  />
                 }
               >
-                <XIcon className="size-4" aria-hidden="true" />
+                <AlarmClockOffIcon className="size-4" aria-hidden="true" />
               </TooltipTrigger>
-              <TooltipPopup>{gt`Close`}</TooltipPopup>
+              <TooltipPopup>{gt`Unsnooze`}</TooltipPopup>
             </Tooltip>
-          </div>
-        </header>
+          ) : card && canSnooze(card.thread, { now }) ? (
+            <Menu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={gt`Snooze thread`}
+                    disabled={!allowed}
+                  />
+                }
+              >
+                <AlarmClockIcon className="size-4" aria-hidden="true" />
+              </MenuTrigger>
+              <MenuPopup side="bottom" align="end">
+                <ThreadSnoozeMenuItems
+                  open={snoozeMenuOpen}
+                  environmentId={card.environmentId}
+                  timestampFormat={timestampFormat}
+                  onSnooze={(choice) => void triage(choice)}
+                />
+              </MenuPopup>
+            </Menu>
+          ) : null}
+          {card && card.kind === "result" ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={gt`Settle`}
+                    disabled={!allowed}
+                    onClick={() => void triage("settle")}
+                  />
+                }
+              >
+                <CircleCheckIcon className="size-4" aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipPopup>{gt`Settle`}</TooltipPopup>
+            </Tooltip>
+          ) : null}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={onClose} />
+              }
+            >
+              <XIcon className="size-4" aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipPopup>{gt`Close`}</TooltipPopup>
+          </Tooltip>
+        </div>
+      </header>
+      {inline ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {card ? (
+            <CardDetail
+              key={card.key}
+              card={card}
+              next={selectQuestion}
+              accordion={{
+                before: items.slice(0, index),
+                after: items.slice(index + 1),
+                choose,
+                progress: progressLabel,
+              }}
+            />
+          ) : (
+            <div className="m-auto text-muted-foreground">
+              {deck.loading ? gt`Loading…` : deck.submitting ? gt`Sending…` : gt`All caught up`}
+            </div>
+          )}
+        </div>
+      ) : (
         <div className="flex min-h-0 flex-1">
           <nav
             aria-label={gt`Cards`}
@@ -388,38 +496,69 @@ export function AttentionDeckView({ deck, onClose }: { deck: AttentionDeck; onCl
           </nav>
           <div className={cn("flex min-w-0 flex-1 flex-col", list && "max-lg:hidden")}>
             {card ? (
-              <CardDetail
-                key={card.key}
-                card={card}
-                next={(n) =>
-                  choose(
-                    items.find(
-                      (item) =>
-                        item.threadId === card.threadId &&
-                        item.environmentId === card.environmentId &&
-                        item.kind === "question" &&
-                        item.requestId === card.requestId &&
-                        item.questionIndex === n,
-                    ),
-                  )
-                }
-              />
+              <CardDetail key={card.key} card={card} next={selectQuestion} />
             ) : (
               <div className="m-auto text-muted-foreground">
-                {deck.loading ? gt`Loading…` : gt`All caught up`}
+                {deck.loading ? gt`Loading…` : deck.submitting ? gt`Sending…` : gt`All caught up`}
               </div>
             )}
           </div>
         </div>
+      )}
+    </>
+  );
+
+  if (inline) {
+    return (
+      <section
+        aria-label={gt`Cards`}
+        data-desktop-cards
+        className="absolute inset-0 z-30 flex flex-col overflow-hidden bg-background motion-safe:animate-desktop-cards-unfold"
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.defaultPrevented) {
+            event.stopPropagation();
+            onClose();
+          }
+        }}
+      >
+        {content}
+      </section>
+    );
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogPopup variant="fullscreen" bottomStickOnMobile={false} showCloseButton={false}>
+        <div className="shrink-0 pt-safe" />
+        {content}
         <div className="shrink-0 pb-safe" />
       </DialogPopup>
     </Dialog>
   );
 }
 
-function CardDetail({ card, next }: { card: AttentionCard; next: (index: number) => void }) {
+function CardDetail({
+  card,
+  next,
+  accordion,
+}: {
+  card: AttentionCard;
+  next: (index: number) => void;
+  accordion?: {
+    before: readonly AttentionCard[];
+    after: readonly AttentionCard[];
+    choose: (card: AttentionCard) => void;
+    progress: ReactNode;
+  };
+}) {
   const gt = useGT();
   const { thread, environmentId, threadId, questionIndex, requests, requestId } = card;
+  const registry = use(RegistryContext);
   const ref = { environmentId, threadId };
   const body = useAtomValue(createAttentionBodyAtom(card, environmentThreadDetails));
   const activeEnvironment = useEnvironment(environmentId);
@@ -452,6 +591,7 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
   const startTurn = useOrchestrationCommand(startComposerTurn);
   const [image, setImage] = useState<ExpandedImagePreview | null>(null);
   const [sending, setSending] = useState(false);
+  const [customAnswerVisible, setCustomAnswerVisible] = useState(false);
   const [multipleModelSelections, setMultipleModelSelections] =
     useState<ReadonlyArray<ModelSelection> | null>(null);
   const promptRef = useRef("");
@@ -477,7 +617,11 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
     setThreadError: (_, error) => {
       if (error) toastManager.add({ type: "error", title: error });
     },
-    deck: { questionIndex, next },
+    deck: {
+      questionIndex,
+      next,
+      submit: (answer) => void submitAttentionCardAnswer(registry, card, answer),
+    },
   });
   const {
     activePendingUserInput: input,
@@ -496,6 +640,13 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
     ? nextMissingQuestion(input.questions, draft.activePendingDraftAnswers, questionIndex)
     : null;
   const disabled = !allowed || activePendingIsResponding;
+  const directAnswer =
+    question?.decision !== undefined && !question.multiSelect && question.options.length > 0;
+  const showCustomAnswerChoice =
+    directAnswer &&
+    question.allowCustomAnswer !== false &&
+    !customAnswerVisible &&
+    !draft.activePendingProgress?.customAnswer;
   const reportSendError = (error: unknown) => {
     toastManager.add({
       type: "error",
@@ -592,10 +743,35 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
     }
     setSending(false);
   };
+  const accordionRows = (items: readonly AttentionCard[]) =>
+    items.map((item) => {
+      const Icon = rowIcons[item.kind];
+      return (
+        <button
+          key={item.key}
+          type="button"
+          aria-expanded={false}
+          onClick={() => accordion?.choose(item)}
+          className="flex w-full items-center gap-2 border-b px-3 py-2 text-start text-sm hover:bg-accent"
+        >
+          <Icon className="size-4 shrink-0" />
+          <span dir="auto" className="min-w-0 wrap-anywhere">
+            {attentionCardLabel(item)}
+          </span>
+        </button>
+      );
+    });
+
   return (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
         <div className="mx-auto w-full min-w-0 max-w-5xl px-3 py-4 wrap-anywhere sm:px-6">
+          {accordion ? accordionRows(accordion.before) : null}
+          {accordion ? (
+            <h3 dir="auto" className="border-b bg-accent px-3 py-2 text-sm font-medium">
+              {question?.header || attentionCardLabel(card)}
+            </h3>
+          ) : null}
           {input && question ? (
             <ComposerPendingUserInputPanel
               embedded
@@ -644,9 +820,27 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
               className="select-text wrap-anywhere"
             />
           )}
+          {accordion ? accordionRows(accordion.after) : null}
         </div>
       </div>
-      {card.guest ? null : question ? (
+      {accordion ? (
+        <div className="mx-auto flex w-full max-w-5xl justify-end px-3 sm:px-6">
+          {accordion.progress}
+        </div>
+      ) : null}
+      {card.guest ||
+      (directAnswer && question.allowCustomAnswer === false) ? null : showCustomAnswerChoice ? (
+        <div className="mx-auto w-full max-w-5xl px-3 pb-3 sm:px-6">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => setCustomAnswerVisible(true)}
+          >
+            {gt`Your answer`}
+          </Button>
+        </div>
+      ) : question && !accordion && !directAnswer ? (
         <div className="px-3 pb-3 pt-2 sm:px-6">
           <ComposerSurface.Shell>
             <ComposerSurface.Host>
@@ -751,7 +945,8 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
                 activePendingApproval={null}
                 pendingApprovals={[]}
                 onHeldRequestIdsChange={NOOP}
-                pendingUserInputs={[]}
+                pendingUserInputs={question ? handlers.pendingUserInputs : []}
+                {...(question ? { cardsQuestionIndex: questionIndex } : {})}
                 activePendingIsResponding={activePendingIsResponding}
                 respondingRequestIds={handlers.respondingRequestIds}
                 runtimeMode={draftRuntimeMode ?? thread.runtimeMode}
@@ -787,16 +982,22 @@ function CardDetail({ card, next }: { card: AttentionCard; next: (index: number)
                 editingQueuedAttachments={null}
                 onRemoveEditingQueuedAttachment={NOOP}
                 onCompactContext={NOOP}
-                onSend={() => void send()}
+                onSend={(event) => {
+                  event?.preventDefault();
+                  if (question) handlers.onAdvanceActivePendingUserInput();
+                  else void send();
+                }}
                 onSteerNextQueuedMessage={RETURN_FALSE}
                 threadOwesWork={RETURN_FALSE}
                 onResume={NOOP}
                 onInterrupt={NOOP}
-                onSelectActivePendingUserInputOption={RETURN_FALSE}
-                onAdvanceActivePendingUserInput={NOOP}
-                onDismissActivePendingUserInput={NOOP}
-                onPreviousActivePendingUserInputQuestion={NOOP}
-                onChangeActivePendingUserInputCustomAnswer={NOOP}
+                onSelectActivePendingUserInputOption={handlers.onSelectActivePendingUserInputOption}
+                onAdvanceActivePendingUserInput={handlers.onAdvanceActivePendingUserInput}
+                onDismissActivePendingUserInput={handlers.onDismissUserInput}
+                onPreviousActivePendingUserInputQuestion={() => next(questionIndex - 1)}
+                onChangeActivePendingUserInputCustomAnswer={
+                  handlers.onChangeActivePendingUserInputCustomAnswer
+                }
                 onProviderModelSelect={(instanceId, model) => {
                   useComposerDraftStore
                     .getState()

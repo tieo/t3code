@@ -49,3 +49,5 @@ export function installCardsReview(surface: "web" | "desktop") {
         ._tag === "Success",
   });
 }
+
+export const globalCardsDeckAtom = cardsDeckAtom();

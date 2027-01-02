@@ -192,12 +192,16 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
+  lazy,
+  Suspense,
   use,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { desktopCardsStore } from "~/state/desktopCards";
+import { AttentionDeckButton } from "./chat/AttentionDeckButton";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -633,6 +637,10 @@ function createPromptHistoryReader(input: {
 const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
   shell?.worktreePath ?? null;
 
+const DesktopAttentionDeck = lazy(() =>
+  import("./chat/AttentionDeck").then((module) => ({ default: module.DesktopAttentionDeck })),
+);
+
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1000,6 +1008,11 @@ export default function ChatView(props: ChatViewProps) {
   }, [isWorkspaceFileDragActive, view]);
   const prefersPlanSidebarSheet = useRightPanelSheetLayout();
   const isMobileViewport = useMediaQuery("max-sm");
+  const isDesktopCardsViewport = useMediaQuery("lg");
+  const cardsOpen = useStore(desktopCardsStore, (state) => state.open);
+  const desktopCardsAvailable =
+    isDesktopCardsViewport && !embedded && !poppedOut && routeKind === "server";
+  const desktopCardsOpen = cardsOpen && desktopCardsAvailable;
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
@@ -2285,6 +2298,10 @@ export default function ChatView(props: ChatViewProps) {
     restoreComposerFocus,
     scheduleComposerFocus: scheduleComposerFocusStable,
   } = useComposerFocus(composerRef);
+  const closeDesktopCards = useStableCallback(() => {
+    desktopCardsStore.setState({ open: false });
+    scheduleComposerFocusStable();
+  });
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -4083,7 +4100,14 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  const threadAttention =
+    desktopCardsAvailable &&
+    activeThreadRef &&
+    (attentionNow?.id === "thread-attention:input" ||
+      attentionNow?.id === "thread-attention:result")
+      ? { ...attentionNow, actions: <AttentionDeckButton scope={activeThreadRef} /> }
+      : attentionNow;
+  const hasThreadNow = threadAttention !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -4127,7 +4151,7 @@ export default function ChatView(props: ChatViewProps) {
             <PendingMergeBackRow />
           </div>
         ) : null}
-        <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
+        <ThreadNow key={routeThreadKey} attention={threadAttention} work={workNow} goal={goalNow} />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
@@ -4457,6 +4481,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <SessionEditorView
                 key={activeThreadKey}
+                inert={desktopCardsOpen}
                 environmentId={activeThread.environmentId}
                 threadId={activeThread.id}
                 enabled={sessionEditorShown}
@@ -4486,7 +4511,9 @@ export default function ChatView(props: ChatViewProps) {
                       : {})}
                     onReplyToResponse={replyToResponseStable}
                     {...(activeProject && !runsOutsideHostCheckout
-                      ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
+                      ? {
+                          onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable,
+                        }
                       : {})}
                     isWorking={isWorking}
                     runlessWorkActive={runlessWorkStartedAt !== null}
@@ -4598,13 +4625,22 @@ export default function ChatView(props: ChatViewProps) {
                 </ThreadWorkspaceMutationIdProvider>
               </SessionEditorView>
 
-              {showScrollToBottom && !isThreadFindActive && (
+              {showScrollToBottom && !isThreadFindActive && !desktopCardsOpen && (
                 <ScrollToEndButton
                   bottom={scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
                   onScrollToEnd={() => scrollToEnd(true)}
                 />
               )}
+              {desktopCardsOpen && activeThreadRef ? (
+                <Suspense fallback={null}>
+                  <DesktopAttentionDeck
+                    key={activeThreadKey}
+                    scope={activeThreadRef}
+                    onClose={closeDesktopCards}
+                  />
+                </Suspense>
+              ) : null}
             </div>
 
             <div
@@ -4617,10 +4653,11 @@ export default function ChatView(props: ChatViewProps) {
                 setComposerOverlayElement(overlay);
                 attachFollowComposerOverlay(overlay);
               }}
-              inert={isRevertingCheckpoint}
+              inert={isRevertingCheckpoint || desktopCardsOpen}
               data-chat-composer-overlay="true"
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+                desktopCardsOpen && "invisible",
                 isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",

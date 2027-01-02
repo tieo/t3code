@@ -323,6 +323,7 @@ import {
 import { useHostScope } from "../hooks/useHostScope";
 import { SidebarVirtualList, type SidebarVirtualListItem } from "./sidebar/SidebarVirtualList";
 import { SidebarUnreachableHost } from "./sidebar/SidebarFilterMenu";
+import { desktopCardsStore } from "~/state/desktopCards";
 import { sidebarLayoutCardHeightRem } from "./sidebar/SidebarThreadRow";
 
 declare module "@tanstack/react-router" {
@@ -1379,6 +1380,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const hostShown = hostScope.shown;
   const scopedEnvironmentIds = hostShown;
   const scopedProjectKeys = projectScope.scopedProjectKeys;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cards in the conversation lane follows the sidebar's externally owned filters.
+  useEffect(() => {
+    desktopCardsStore.setState({
+      filter: { environmentIds: scopedEnvironmentIds, scopedProjectKeys, delegatedUnderParent },
+    });
+  }, [scopedEnvironmentIds, scopedProjectKeys, delegatedUnderParent]);
   const filterActive = hostShown !== null || scopedProjectKeys !== null;
   const projectScopeKey = filterActive
     ? [
