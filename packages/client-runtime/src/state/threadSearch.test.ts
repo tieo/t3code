@@ -17,8 +17,10 @@ import {
   makeThreadOpenLedger,
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
+  isSearchChildThread,
   makeThreadSearchKey,
   leadFor,
+  searchChildParentTitle,
   nextShownOrder,
   type ShownOrder,
   threadSearchMatchKey,
@@ -313,6 +315,86 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
     environmentId: row.id === "moved-here" ? envB : envA,
   }));
   expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok", "moved-here"]);
+});
+
+// state:svc.data=*
+it("finds delegated and subagent threads by a typed title search, and no child without one", () => {
+  const listedLineage = {
+    rootThreadId: ThreadId.make("root"),
+    parentThreadId: null,
+    relationshipToParent: null,
+  } as const;
+  const parent = {
+    id: ThreadId.make("parent"),
+    environmentId: envA,
+    title: "Parent thread",
+    archivedAt: null,
+    lineage: listedLineage,
+  };
+  const delegated = {
+    id: ThreadId.make("delegated"),
+    environmentId: envA,
+    title: "Load the fixtures",
+    archivedAt: null,
+    lineage: listedLineage,
+    delegatedFrom: { environmentId: envA, threadId: parent.id, title: "Parent thread" },
+  };
+  const subagent = {
+    id: ThreadId.make("subagent"),
+    environmentId: envA,
+    title: "Load the schema",
+    archivedAt: null,
+    lineage: {
+      rootThreadId: parent.id,
+      parentThreadId: parent.id,
+      relationshipToParent: "subagent" as const,
+    },
+  };
+  const sideChat = {
+    id: ThreadId.make("side-chat"),
+    environmentId: envA,
+    title: "Load the side chat",
+    archivedAt: null,
+    lineage: {
+      rootThreadId: parent.id,
+      parentThreadId: parent.id,
+      relationshipToParent: "fork" as const,
+      sideChat: true,
+    },
+  };
+  const workflowStep = {
+    id: ThreadId.make("workflow-step"),
+    environmentId: envA,
+    title: "Load the step",
+    archivedAt: null,
+    lineage: {
+      rootThreadId: parent.id,
+      parentThreadId: parent.id,
+      relationshipToParent: "fork" as const,
+      workflowStep: true,
+    },
+  };
+  const threads = [parent, delegated, subagent, sideChat, workflowStep];
+  const ids = (list: ReadonlyArray<{ readonly id: ThreadId }>) => list.map((thread) => thread.id);
+
+  expect(isSearchChildThread(delegated)).toBe(true);
+  expect(isSearchChildThread(subagent)).toBe(true);
+  expect(isSearchChildThread(sideChat)).toBe(false);
+  expect(searchChildParentTitle(delegated, threads)).toBe("Parent thread");
+  expect(searchChildParentTitle(subagent, threads)).toBe("Parent thread");
+
+  // No query and an empty query list no child thread.
+  expect(ids(filterSearchableThreads(threads))).toEqual([parent.id]);
+  expect(ids(filterSearchableThreads(threads, ""))).toEqual([parent.id]);
+  expect(ids(filterSearchableThreads(threads, "   "))).toEqual([parent.id]);
+  // A typed query finds the children whose titles match it, and only those.
+  expect(ids(filterSearchableThreads(threads, "load"))).toEqual([
+    parent.id,
+    delegated.id,
+    subagent.id,
+  ]);
+  expect(ids(filterSearchableThreads(threads, "fixtures"))).toEqual([parent.id, delegated.id]);
+  expect(ids(filterSearchableThreads(threads, "invoice"))).toEqual([parent.id]);
 });
 
 it("skips environments outside projectIdsByEnvironment", () => {

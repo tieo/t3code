@@ -182,6 +182,56 @@ describe("buildThreadActionItems", () => {
     expect(build()).toBe(subject);
   });
 
+  it("lists delegated and subagent threads on a typed title match, marked with their parent", () => {
+    const parentId = ThreadId.make("palette-parent");
+    const delegatedId = ThreadId.make("palette-delegated");
+    const subagentId = ThreadId.make("palette-subagent");
+    const threads = [
+      makeThread({ id: parentId, title: "Parent" }),
+      makeThread({
+        id: delegatedId,
+        title: "Load the fixtures",
+        delegatedFrom: {
+          environmentId: LOCAL_ENVIRONMENT_ID,
+          threadId: parentId,
+          title: "Parent",
+        },
+      }),
+      makeThread({
+        id: subagentId,
+        title: "Load the schema",
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+        },
+      }),
+    ];
+    const build = (searchQuery: string) =>
+      buildThreadActionItems({
+        threads,
+        searchQuery,
+        projectByKey: new Map(),
+        icon: null,
+        runThread: async () => undefined,
+      });
+
+    // No typed query: no child thread, as in the recents list.
+    expect(build("").map((item) => item.title)).toEqual(["Parent"]);
+    // A typed query finds the children whose titles match, marked as subagents of the parent.
+    const found = build("load");
+    expect(found.map((item) => item.value)).toContain(
+      `thread:${LOCAL_ENVIRONMENT_ID}:${delegatedId}`,
+    );
+    expect(found.map((item) => item.value)).toContain(
+      `thread:${LOCAL_ENVIRONMENT_ID}:${subagentId}`,
+    );
+    expect(found.find((item) => item.title === "Load the fixtures")?.description).toContain(
+      "Subagent of Parent",
+    );
+    expect(build("invoice").map((item) => item.title)).toEqual(["Parent"]);
+  });
+
   it("hides subagent threads and delegated tasks but keeps forks", () => {
     const parentId = ThreadId.make("parent");
     const delegatedId = ThreadId.make("delegated");
