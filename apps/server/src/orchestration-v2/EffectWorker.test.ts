@@ -41,7 +41,6 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
-import * as EventSink from "./EventSink.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
@@ -1285,7 +1284,7 @@ it.effect(
             getRun: (_targetThreadId, targetRunId) => {
               const requestedAt =
                 targetRunId === agedRunId ? agedRequestedAt : requestedAtByRun.get(targetRunId);
-              if (requestedAt === undefined) return Effect.succeed(undefined);
+              if (requestedAt === undefined) return Effect.undefined;
               return Effect.succeed({
                 requestedAt,
                 status: "starting",
