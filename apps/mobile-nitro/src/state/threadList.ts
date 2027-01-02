@@ -157,7 +157,7 @@ const anyOlderSettledAtom = Atom.family((environmentIdsKey: string) =>
 
 const threadSearch = createThreadSearchResultsAtomFamily({
   getSearchAtom: (environmentId, input) =>
-    input.olderSettledBefore === undefined
+    input.olderSettledBefore === undefined && input.includeChildTitles !== true
       ? orchestrationEnvironment.threadSearch({ environmentId, input })
       : olderSettledThreads.searchAtom(environmentId, input),
   olderSettledBefore: olderSettledBeforeAtom,
@@ -216,11 +216,11 @@ export function useThreadSearch(
       : THREAD_SEARCH_DEBOUNCE_MS,
   );
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
-  // Messages need a word of three or more letters; older settled titles match from two.
+  // Messages need a word of three or more letters; remote titles match from two.
   const canSearch =
     scopedEnvironmentIds.length > 0 &&
     ((scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
-      (anyOlderSettled && normalizedQuery.length >= 2));
+      ((anyOlderSettled || scope.includeChildTitles === true) && normalizedQuery.length >= 2));
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);

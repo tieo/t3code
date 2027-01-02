@@ -3237,6 +3237,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  /** Parent title supplied by a typed search when the parent may be outside the shell. */
+  searchParentTitle: Schema.optionalKey(Schema.String),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
@@ -3359,6 +3361,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   ),
   historyOrigin: OrchestrationV2ThreadShell.fields.historyOrigin,
   linkOrigin: OrchestrationV2ThreadShell.fields.linkOrigin,
+  searchParentTitle: OrchestrationV2ThreadShell.fields.searchParentTitle,
   delegatedFrom: OrchestrationV2ThreadShell.fields.delegatedFrom,
   workflowRun: OrchestrationV2ThreadShell.fields.workflowRun,
   handoff: OrchestrationV2ThreadShell.fields.handoff,
@@ -5317,8 +5320,8 @@ export type OrchestrationV2GetWorktreeThreadIdsInput =
 /**
  * The client's thread search, limited to `projectIds` when given (older servers ignore it). With
  * `olderSettledBefore`, the result also carries the rows of the best matching threads settled
- * before it, which shells that omit older settled threads leave out. Send that and the other extra
- * keys only to servers that advertise `shellOlderSettled`.
+ * before it, which shells that omit older settled threads leave out. Send that cut only to
+ * servers that advertise `shellOlderSettled`. Older servers ignore `includeChildTitles`.
  */
 export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   ...OrchestrationSearchThreadsInput.fields,
@@ -5327,6 +5330,8 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   /** The client's name for this environment, which its own ranking also matches. */
   environmentLabel: Schema.optionalKey(Schema.String),
   /** Skips message search, for pickers that match titles only. */
+  /** Includes delegated and subagent title matches, independent of the settled cutoff. */
+  includeChildTitles: Schema.optionalKey(Schema.Boolean),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThreadsInput.Type;

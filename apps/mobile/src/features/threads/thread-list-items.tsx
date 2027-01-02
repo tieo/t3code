@@ -1606,7 +1606,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? { environmentId: thread.environmentId, threadId: thread.lineage.parentThreadId }
       : null,
   );
-  const parentTitleText = thread.delegatedFrom?.title ?? parentShell?.title ?? null;
+  const parentTitleText =
+    thread.delegatedFrom?.title ?? parentShell?.title ?? thread.searchParentTitle ?? null;
   const parentLabelText = showParentLabel
     ? parentTitleText
       ? gt`Subagent of ${{ parentTitle: parentTitleText }}`
