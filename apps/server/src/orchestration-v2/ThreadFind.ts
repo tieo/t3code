@@ -14,6 +14,7 @@ import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,6 +30,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import {
@@ -179,6 +181,8 @@ const LARGE_TEXT_CAPACITY = 32;
 /** Rows read at a time while looking for the first match, so it shows before the whole thread. */
 const FIRST_MATCH_PAGE = 128;
 const NEXT_MATCH_PAGE = 512;
+/** A first match slower than this is reported, on the same budget as opening a thread. */
+const SLOW_FIND_MS = 3_000;
 /** Past this many item events since the cached scan, reading everything again is cheaper. */
 const MAX_CHANGED_ITEMS = 5_000;
 const RENDERED_SNAPSHOT_MAX_ROWS = 32_768;
@@ -343,6 +347,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   >,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const reporting = Option.getOrElse(
+    yield* Effect.serviceOption(ErrorReporting.ErrorReporting),
+    () => ErrorReporting.disabled,
+  );
   const fileSystem = Option.getOrUndefined(yield* Effect.serviceOption(FileSystem.FileSystem));
   const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig.ServerConfig));
   // Chat shows inline `C:\x` as code where this host cannot open drive paths; find matches that.
@@ -380,23 +388,21 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   const isSnapshotError = Schema.is(
     Schema.Union([ProjectionStoreReadError, ProjectionStoreThreadNotFoundError]),
   );
-  const load = Effect.fn("ThreadFind.load")(function* (
-    threadId: ThreadId,
-    rows: readonly FindRow[],
-  ) {
-    if (rows.length === 0) return [];
-    const sources = yield* encodeSources(
-      rows.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
-    ).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
-    const payloads = yield* sql<{
-      thread_id: string;
-      turn_item_id: string;
-      payload_json: string;
-      entry_id: string;
-      run_id: OrchestrationV2TurnItem["runId"];
-      item_type: OrchestrationV2TurnItem["type"];
-      empty_text: number | null;
-    }>`
+  const load = Effect.fn("ThreadFind.load")(
+    function* (threadId: ThreadId, rows: readonly FindRow[]) {
+      if (rows.length === 0) return [];
+      const sources = yield* encodeSources(
+        rows.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
+      );
+      const payloads = yield* sql<{
+        thread_id: string;
+        turn_item_id: string;
+        payload_json: string;
+        entry_id: string;
+        run_id: OrchestrationV2TurnItem["runId"];
+        item_type: OrchestrationV2TurnItem["type"];
+        empty_text: number | null;
+      }>`
       SELECT item.thread_id, item.turn_item_id, item.payload_json,
         COALESCE(json_extract(item.payload_json, '$.messageId'), item.turn_item_id) AS entry_id,
         json_extract(item.payload_json, '$.runId') AS run_id,
@@ -406,29 +412,32 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       JOIN json_each(${sources}) AS wanted
         ON item.thread_id = json_extract(wanted.value, '$.threadId')
           AND item.turn_item_id = json_extract(wanted.value, '$.id')
-    `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
-    const byThread = new Map<string, Map<string, (typeof payloads)[number]>>();
-    for (const row of payloads) {
-      let items = byThread.get(row.thread_id);
-      if (!items) byThread.set(row.thread_id, (items = new Map()));
-      items.set(row.turn_item_id, row);
-    }
-    return rows.flatMap((row): FindPayload[] => {
-      const payload = byThread.get(row.sourceThreadId)?.get(row.sourceItemId);
-      return payload === undefined
-        ? []
-        : [
-            {
-              ...row,
-              payload: payload.payload_json,
-              entryId: payload.entry_id,
-              runId: payload.run_id,
-              type: payload.item_type,
-              emptyText: payload.empty_text === 1,
-            },
-          ];
-    });
-  });
+    `;
+      const byThread = new Map<string, Map<string, (typeof payloads)[number]>>();
+      for (const row of payloads) {
+        let items = byThread.get(row.thread_id);
+        if (!items) byThread.set(row.thread_id, (items = new Map()));
+        items.set(row.turn_item_id, row);
+      }
+      return rows.flatMap((row): FindPayload[] => {
+        const payload = byThread.get(row.sourceThreadId)?.get(row.sourceItemId);
+        return payload === undefined
+          ? []
+          : [
+              {
+                ...row,
+                payload: payload.payload_json,
+                entryId: payload.entry_id,
+                runId: payload.run_id,
+                type: payload.item_type,
+                emptyText: payload.empty_text === 1,
+              },
+            ];
+      });
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+  );
   const loadAll = Effect.fnUntraced(function* (threadId: ThreadId, rows: readonly FindRow[]) {
     const loaded: FindPayload[] = [];
     for (let start = 0; start < rows.length; start += 128) {
@@ -566,9 +575,14 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }
       const slots: Array<UnreadSlot | CachedDocument> = [];
       const cardRows: FindRow[] = [];
-      const toolRows: Array<FindRow & { readonly runId: OrchestrationV2TurnItem["runId"] }> = [];
+      const toolRows: Array<
+        FindRow & { readonly runId: NonNullable<OrchestrationV2TurnItem["runId"]> }
+      > = [];
       const compactedRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
-      for (const [position, { visibility, sourceThreadId, sourceItemId, item }] of index.entries()) {
+      for (const [
+        position,
+        { visibility, sourceThreadId, sourceItemId, item },
+      ] of index.entries()) {
         const row = { position, visibility, sourceThreadId, sourceItemId };
         if (item.type === "compaction" && item.runId !== null) compactedRunIds.add(item.runId);
         if (item.type === "dynamic_tool" && item.runId !== null)
@@ -615,7 +629,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ),
       ),
   );
-  const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
+  const searchResults = (input: OrchestrationV2SearchThreadInput) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
@@ -918,6 +932,29 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           return Stream.concat(Stream.succeed(first), Stream.fromEffect(finish));
         }
         return Stream.fromEffect(finish);
+      }),
+    );
+  // Reports a slow wait for the first result, which is what the user sees.
+  const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
+    Stream.unwrap(
+      Effect.map(Clock.currentTimeMillis, (startedAt) => {
+        let waiting = true;
+        return searchResults(input).pipe(
+          Stream.tap(() =>
+            Effect.map(Clock.currentTimeMillis, (now) => {
+              if (!waiting) return;
+              waiting = false;
+              const elapsed = now - startedAt;
+              if (elapsed <= SLOW_FIND_MS) return;
+              reporting.report({
+                kind: "thread-find-slow",
+                level: "warning",
+                message: `Find in Thread took ${Math.round(elapsed / 1000)} s to show a result`,
+                fingerprint: ["thread-find-slow"],
+              });
+            }),
+          ),
+        );
       }),
     );
   return {
