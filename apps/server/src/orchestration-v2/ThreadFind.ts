@@ -67,14 +67,23 @@ type CompletedScans = Map<
     documents: readonly FindDocument[];
   }
 >;
-type CachedFindRow = FindRow | RenderedDocument;
-
+/** A searched item the index lists whose text has not been read yet. */
+interface UnreadSlot extends FindRow {
+  readonly entryId: string;
+  readonly runId: OrchestrationV2TurnItem["runId"];
+  readonly type: OrchestrationV2TurnItem["type"];
+}
+interface CachedDocument extends RenderedDocument {
+  readonly type: OrchestrationV2TurnItem["type"];
+}
+type Slot = UnreadSlot | CachedDocument | RenderedDocument;
+// Rendered messages of the last searched thread, kept across new events.
 interface RenderedSnapshot {
   current:
     | {
         key: string;
         sequence: number;
-        rows: readonly CachedFindRow[];
+        documents: ReadonlyMap<string, CachedDocument>;
       }
     | undefined;
 }
@@ -165,30 +174,27 @@ function countSegments(segments: readonly string[], query: string) {
 }
 
 const LARGE_TEXT_CAPACITY = 32;
-const RENDERED_SNAPSHOT_MAX_ROWS = 8192;
+/** Rows read at a time while looking for the first match, so it shows before the whole thread. */
+const FIRST_MATCH_PAGE = 128;
+const NEXT_MATCH_PAGE = 512;
+/** Past this many item events since the cached scan, reading everything again is cheaper. */
+const MAX_CHANGED_ITEMS = 5_000;
+const RENDERED_SNAPSHOT_MAX_ROWS = 32_768;
 // Segments may retain slices of their source text, so the budget includes both.
-const RENDERED_SNAPSHOT_MAX_CHARS = 2_097_152;
+const RENDERED_SNAPSHOT_MAX_CHARS = 8_388_608;
 
-function cacheRenderedRows(
-  rows: readonly (FindPayload | RenderedDocument)[],
-  rendered: readonly RenderedDocument[],
-): readonly CachedFindRow[] | undefined {
-  if (rows.length > RENDERED_SNAPSHOT_MAX_ROWS) return undefined;
-  let charsLeft = RENDERED_SNAPSHOT_MAX_CHARS;
-  const kept: CachedFindRow[] = [];
-  for (const [index, doc] of rendered.entries()) {
-    const size = doc.sourceLength + doc.segments.reduce((sum, text) => sum + text.length, 0);
-    if (size <= charsLeft) {
-      charsLeft -= size;
-      kept.push(doc);
-      continue;
-    }
-    const row = rows[index]!;
-    // Cards, visuals and empty reply fallbacks depend on other rows in the snapshot.
-    // A normal message or plan can be loaded on its own for the next query.
-    if (!("payload" in row) || row.emptyText || row.type === "user_input_request") return undefined;
-    const { position, visibility, sourceThreadId, sourceItemId } = row;
-    kept.push({ position, visibility, sourceThreadId, sourceItemId });
+function itemKey(row: Pick<FindRow, "sourceThreadId" | "sourceItemId">) {
+  return `${row.sourceThreadId}\u0000${row.sourceItemId}`;
+}
+
+/** Keep rendered messages within the snapshot budget, in order. The rest are read again. */
+function cacheRenderedDocuments(documents: Iterable<CachedDocument>) {
+  const kept = new Map<string, CachedDocument>();
+  let chars = 0;
+  for (const document of documents) {
+    chars += document.segments.reduce((sum, text) => sum + text.length, document.sourceLength);
+    if (chars > RENDERED_SNAPSHOT_MAX_CHARS || kept.size >= RENDERED_SNAPSHOT_MAX_ROWS) break;
+    kept.set(itemKey(document), document);
   }
   return kept;
 }
@@ -322,7 +328,9 @@ function resultForSelection(
 export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   readIndex: (threadId: ThreadId) => Effect.Effect<
     readonly (Omit<FindRow, "position"> & {
-      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId">;
+      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId"> & {
+        readonly messageId?: string | undefined;
+      };
     })[],
     ProjectionStoreV2Error
   >,
@@ -398,18 +406,20 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       if (!items) byThread.set(row.thread_id, (items = new Map()));
       items.set(row.turn_item_id, row);
     }
-    return yield* Effect.forEach(rows, (row) => {
+    return rows.flatMap((row): FindPayload[] => {
       const payload = byThread.get(row.sourceThreadId)?.get(row.sourceItemId);
       return payload === undefined
-        ? Effect.fail(new ProjectionStoreReadError({ threadId }))
-        : Effect.succeed({
-            ...row,
-            payload: payload.payload_json,
-            entryId: payload.entry_id,
-            runId: payload.run_id,
-            type: payload.item_type,
-            emptyText: payload.empty_text === 1,
-          });
+        ? []
+        : [
+            {
+              ...row,
+              payload: payload.payload_json,
+              entryId: payload.entry_id,
+              runId: payload.run_id,
+              type: payload.item_type,
+              emptyText: payload.empty_text === 1,
+            },
+          ];
     });
   });
   const loadAll = Effect.fnUntraced(function* (threadId: ThreadId, rows: readonly FindRow[]) {
@@ -436,7 +446,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: Effect.sync((): CompletedScans => new Map()),
       rendered: Effect.sync((): RenderedSnapshot => ({ current: undefined })),
     }),
-    idleTimeToLive: "1 minute",
+    idleTimeToLive: "10 minutes",
   });
   const snapshot = Effect.fn("ThreadFind.snapshot")(
     function* (
@@ -493,19 +503,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
       });
-      const rendered = renderedSnapshot.current;
-      if (rendered?.key === documentKey && rendered.sequence === sequence) {
-        const missing = rendered.rows.filter((row) => !("segments" in row));
-        const loaded = yield* loadAll(threadId, missing);
-        let index = 0;
-        return {
-          cachedRows: rendered.rows.map((row) => ("segments" in row ? row : loaded[index++]!)),
-          cwd,
-          sequence,
-          cacheKey,
-          documentKey,
-        };
-      }
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
       // Only fetch output for likely visuals. The full payload can include the entire HTML source.
@@ -520,9 +517,14 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           json_extract(payload_json, '$.toolName') AS toolName,
           payload_json -> '$.output' AS output
         FROM orchestration_v2_projection_turn_items
-        WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
-          AND type = 'dynamic_tool' AND status = 'completed'
-          AND inline_work_output = 1
+        -- The flag follows payload_json in the row, so it is tested in the covering index.
+        WHERE rowid IN (
+          SELECT rowid FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+          WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
+            AND inline_work_output >= 0 AND inline_work_output = 1
+            AND type = 'dynamic_tool' AND status = 'completed'
+        )
           AND (instr(toolName, 'html_render') > 0 OR toolName = 'execute')
       `;
       const byId = new Map(renders.map((render) => [render.turn_item_id, render]));
@@ -534,41 +536,60 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               : [];
           })
         : [];
-      const candidates = index
-        .map((row, position) => ({ ...row, position }))
-        .filter((row) =>
-          ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
-            row.item.type,
-          ),
+      const held = renderedSnapshot.current;
+      let reusable = held?.key === documentKey ? held.documents : undefined;
+      if (reusable && held && held.sequence !== sequence) {
+        // Only an item event changes a message's text. Removed items leave the index.
+        const changed = yield* sql<{ thread_id: ThreadId; id: TurnItemId }>`
+          SELECT stream_id AS thread_id, json_extract(payload_json, '$.id') AS id
+          FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE application_event_version = 2 AND aggregate_kind = 'thread'
+            AND stream_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
+            AND sequence > ${held.sequence} AND event_type = 'turn-item.updated'
+          LIMIT ${MAX_CHANGED_ITEMS + 1}
+        `;
+        if (changed.length > MAX_CHANGED_ITEMS) reusable = undefined;
+        else {
+          const current = new Map(reusable);
+          for (const { thread_id, id } of changed) {
+            current.delete(itemKey({ sourceThreadId: thread_id, sourceItemId: id }));
+          }
+          reusable = current;
+        }
+      }
+      const slots: Array<UnreadSlot | CachedDocument> = [];
+      const cardRows: FindRow[] = [];
+      const toolRows: Array<FindRow & { readonly runId: OrchestrationV2TurnItem["runId"] }> = [];
+      const compactedRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
+      for (const [position, { visibility, sourceThreadId, sourceItemId, item }] of index.entries()) {
+        const row = { position, visibility, sourceThreadId, sourceItemId };
+        if (item.type === "compaction" && item.runId !== null) compactedRunIds.add(item.runId);
+        if (item.type === "dynamic_tool" && item.runId !== null)
+          toolRows.push({ ...row, runId: item.runId });
+        if (
+          item.type !== "user_message" &&
+          item.type !== "assistant_message" &&
+          item.type !== "proposed_plan" &&
+          item.type !== "user_input_request"
+        )
+          continue;
+        if (item.type === "user_input_request") cardRows.push(row);
+        const cached = reusable?.get(itemKey(row));
+        slots.push(
+          cached
+            ? { ...cached, position, visibility }
+            : {
+                ...row,
+                type: item.type,
+                entryId: item.messageId ?? sourceItemId,
+                runId: item.runId,
+              },
         );
-      const payloads = yield* loadAll(threadId, candidates);
-      // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
-      const emptyReplyRunIds = new Set(
-        payloads.flatMap((row) =>
-          row.type === "assistant_message" && row.emptyText && row.runId !== null
-            ? [row.runId]
-            : [],
-        ),
-      );
-      const toolPayloads = yield* loadAll(
-        threadId,
-        index
-          .map((row, position) => ({ ...row, position }))
-          .filter(
-            (row) =>
-              row.item.type === "dynamic_tool" &&
-              row.item.runId !== null &&
-              emptyReplyRunIds.has(row.item.runId),
-          ),
-      );
-      const compactedRunIds = new Set(
-        index.flatMap((row) =>
-          row.item.type === "compaction" && row.item.runId !== null ? [row.item.runId] : [],
-        ),
-      );
+      }
       return {
-        payloads,
-        toolPayloads,
+        slots,
+        cards: yield* loadAll(threadId, cardRows),
+        toolRows,
         visuals,
         compactedRunIds,
         cwd,
@@ -595,8 +616,16 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const data = yield* snapshot(input, scans, renderedSnapshot);
         if (data.result) return Stream.succeed(data.result);
         const { cwd, sequence, cacheKey, documentKey } = data;
-        const payloads = data.payloads ?? [];
-        const toolPayloads = data.toolPayloads ?? [];
+        // Each page is its own short read, so a long thread does not hold SQLite while parsing.
+        const readPage = (rows: readonly FindRow[]) =>
+          sql.withTransaction(loadAll(input.threadId, rows)).pipe(
+            NodeSqliteClient.readOnly,
+            Effect.mapError((cause) =>
+              isSnapshotError(cause)
+                ? cause
+                : new ProjectionStoreReadError({ threadId: input.threadId, cause }),
+            ),
+          );
         const decode = (row: FindPayload) =>
           decodeItem(row.payload).pipe(
             Effect.map((item) => ({ ...row, item })),
@@ -608,8 +637,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         // during the same run, which must not match again as its own message.
         const foldedAnswerRunIds = new Map<string, OrchestrationV2TurnItem["runId"]>();
         const answeredCards = new Map<number, RenderedDocument>();
-        for (const payload of payloads) {
-          if (payload.type !== "user_input_request") continue;
+        for (const payload of data.cards ?? []) {
           const decoded = yield* decode(payload);
           const { item } = decoded;
           if (item.type !== "user_input_request" || !item.questionAnswer) continue;
@@ -637,18 +665,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             sourceLength: segments.reduce((sum, text) => sum + text.length, 0),
           });
         }
-        // The timeline hides an empty reply's fallback when its run shows an HTML render or MCP app.
-        const embeddedResultRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
-        for (const payload of toolPayloads) {
-          const { item } = yield* decode(payload);
-          if (
-            item.type === "dynamic_tool" &&
-            ((item.status === "completed" && htmlRenderFromToolItem(item)) ||
-              mcpAppFromToolItem(item))
-          )
-            embeddedResultRunIds.add(item.runId);
-        }
-        const uncached: Array<FindPayload | RenderedDocument> = payloads.filter(
+        const slots: Slot[] = (data.slots ?? []).filter(
           (row) =>
             (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
             !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
@@ -669,7 +686,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               .readFileString(extractedTextPath(path))
               .pipe(Effect.orElseSucceed(() => ""));
             if (!text) continue;
-            uncached.push({
+            slots.push({
               position: visual.position,
               visibility: visual.visibility,
               sourceThreadId: visual.thread_id,
@@ -681,10 +698,29 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               sourceLength: text.length,
             });
           }
-          uncached.sort((a, b) => a.position - b.position);
+          slots.sort((a, b) => a.position - b.position);
         }
-        const rows = data.cachedRows ?? uncached;
-        const documents = new Map<number, FindDocument & RenderedDocument>();
+        type Document = FindDocument &
+          RenderedDocument & {
+            readonly type?: OrchestrationV2TurnItem["type"];
+            readonly emptyText?: boolean;
+          };
+        const documents = new Map<number, Document>();
+        const loaded = new Map<number, FindPayload>();
+        const embeddedResultRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
+        const unread = (rows: readonly Slot[]) =>
+          rows.filter(
+            (row) =>
+              !("segments" in row) &&
+              !answeredCards.has(row.position) &&
+              !loaded.has(row.position) &&
+              !documents.has(row.position),
+          );
+        const read = Effect.fnUntraced(function* (rows: readonly Slot[]) {
+          const wanted = unread(rows);
+          if (wanted.length === 0) return;
+          for (const payload of yield* readPage(wanted)) loaded.set(payload.position, payload);
+        });
         // Large bodies this scan resolved; the first LARGE_TEXT_CAPACITY are the ones it holds in
         // the LRU. Caching more would evict one the next keystroke's scan needs first, so every
         // lookup would miss; the rest are parsed once per scan instead.
@@ -702,27 +738,37 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           return segments;
         });
         let scannedLength = 0;
-        const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
+        const count = Effect.fnUntraced(function* (row: Slot) {
           const cached = documents.get(row.position);
           if (cached) return cached;
-          let rendered: RenderedDocument;
+          let rendered: Omit<Document, "count">;
           const card = "segments" in row ? undefined : answeredCards.get(row.position);
+          const payload = loaded.get(row.position);
           if ("segments" in row) {
             rendered = row;
           } else if (card) {
             rendered = card;
+          } else if (payload === undefined) {
+            // Removed after the index was read.
+            rendered = { ...row, segments: [], sourceLength: 0, emptyText: true };
           } else {
-            const decoded = yield* decode(row);
+            const decoded = yield* decode(payload);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
               decoded.item.type === "assistant_message" &&
-              row.emptyText &&
+              payload.emptyText &&
               embeddedResultRunIds.has(decoded.item.runId)
                 ? []
                 : key.text.length <= 32_768
                   ? yield* Cache.get(textCache.text, key)
                   : yield* largeSegments(key);
-            rendered = { ...documentFor(decoded, 0), segments, sourceLength: key.text.length };
+            rendered = {
+              ...documentFor(decoded, 0),
+              segments,
+              sourceLength: key.text.length,
+              type: decoded.item.type,
+              emptyText: payload.emptyText,
+            };
           }
           const hits = countSegments(rendered.segments, input.query);
           const document = {
@@ -739,18 +785,51 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           return document;
         });
         const finish = Effect.gen(function* () {
-          for (const row of rows) yield* count(row);
-          const ordered = rows.map((row) => documents.get(row.position)!);
-          if (data.cachedRows === undefined) {
-            const kept = cacheRenderedRows(rows, ordered);
-            renderedSnapshot.current =
-              kept === undefined ? undefined : { key: documentKey, sequence, rows: kept };
+          yield* read(slots);
+          // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
+          const emptyReplyRunIds = new Set(
+            [...loaded.values()].flatMap((row) =>
+              row.type === "assistant_message" && row.emptyText && row.runId !== null
+                ? [row.runId]
+                : [],
+            ),
+          );
+          // The timeline hides an empty reply's fallback when its run shows an HTML render or MCP app.
+          const toolRows = (data.toolRows ?? []).filter((row) => emptyReplyRunIds.has(row.runId));
+          for (const payload of yield* readPage(toolRows)) {
+            const { item } = yield* decode(payload);
+            if (
+              item.type === "dynamic_tool" &&
+              ((item.status === "completed" && htmlRenderFromToolItem(item)) ||
+                mcpAppFromToolItem(item))
+            )
+              embeddedResultRunIds.add(item.runId);
           }
+          for (const row of slots) yield* count(row);
+          const ordered = slots.map((row) => documents.get(row.position)!);
+          renderedSnapshot.current = {
+            key: documentKey,
+            sequence,
+            // Cards, visuals and empty reply fallbacks depend on other rows in the snapshot.
+            documents: cacheRenderedDocuments(
+              ordered.flatMap(({ count: _count, emptyText, type, visual, ...document }) =>
+                type === undefined || type === "user_input_request" || emptyText || visual
+                  ? []
+                  : [{ ...document, type }],
+              ),
+            ),
+          };
           scans.delete(cacheKey);
           scans.set(cacheKey, {
             sequence,
             documents: ordered.map(
-              ({ segments: _segments, sourceLength: _sourceLength, ...document }) => document,
+              ({
+                segments: _segments,
+                sourceLength: _sourceLength,
+                type: _type,
+                emptyText: _emptyText,
+                ...document
+              }) => document,
             ),
           });
           if (scans.size > 8) {
@@ -774,12 +853,18 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           return Stream.fromEffect(finish);
         const anchor = Math.max(
           0,
-          rows.findIndex((row) => row.entryId === input.start?.entryId),
+          slots.findIndex((row) => row.entryId === input.start?.entryId),
         );
-        for (let step = 0; step <= rows.length; step++) {
-          const index = (anchor + step) % rows.length;
-          const row = rows[index];
-          if (!row) break;
+        const order = [...slots.slice(anchor), ...slots.slice(0, anchor)];
+        let pageEnd = 0;
+        for (const [step, row] of order.entries()) {
+          if (step === pageEnd) {
+            pageEnd += step === 0 ? FIRST_MATCH_PAGE : NEXT_MATCH_PAGE;
+            yield* read(order.slice(step, pageEnd));
+          }
+          // Whether an empty reply's fallback shows depends on its whole run; finish decides that.
+          const payload = loaded.get(row.position);
+          if (payload?.emptyText && payload.type === "assistant_message") break;
           const document = yield* count(row);
           const occurrence =
             step === 0 && row.entryId === input.start?.entryId
