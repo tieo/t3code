@@ -113,7 +113,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
 
 const ThreadTendTool = Tool.make("t3_thread_tend", {
   description:
-    "Apply guarded thread automation. Observe returns the exact thread generation, run, and snooze identity. Copy the observation into expected for unsnooze, resume, or settle. Resume also needs the terminal jobId and endedAt from t3_job_list. Settle requires the existing settlement evidence gate.",
+    "Apply guarded thread automation. Observe returns the exact thread generation, run, and snooze identity. Copy the observation into expected for unsnooze, resume, or settle. Resume also needs the terminal jobId and endedAt from t3_job_list; ask that tool for ended statuses explicitly (for example exited and failed), because without statuses it returns running jobs only. Settle requires the existing settlement evidence gate.",
   parameters: ThreadTendingInput,
   success: ThreadTendingResult,
   failure: OrchestratorMcpFailure,

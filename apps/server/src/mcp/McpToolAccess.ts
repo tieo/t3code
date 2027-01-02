@@ -57,6 +57,7 @@ let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
   forwarded?: Forwarded<P, A, E, R>,
+  forwardParams?: ForwardParams<P>,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
 /**
@@ -79,6 +80,12 @@ let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
 
+/** How a call bound for a linked environment rewrites its params before it goes. */
+type ForwardParams<P> = (params: P) => P;
+let forwardParamsOf: <Handler>(
+  declaration: Declaration<Handler>,
+) => ForwardParams<never> | undefined;
+
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
 interface CheckedHandler extends Struct.Lambda {
@@ -96,28 +103,33 @@ export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #forwardParams: ForwardParams<never> | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
+    forwardParams: ForwardParams<never> | undefined,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#forwarded = forwarded;
+    this.#forwardParams = forwardParams;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, forwarded, forwardParams) =>
       new Declaration(
         builtHere,
         handle,
         remote,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        forwardParams as ForwardParams<never> | undefined,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     forwardedOf = (declaration) => declaration.#forwarded;
+    forwardParamsOf = (declaration) => declaration.#forwardParams;
   }
 }
 
@@ -377,6 +389,22 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
     forwarded,
   );
 
+/**
+ * `declaration`, whose params gain `forwardParams` here before a call goes to a linked
+ * environment, so a default this environment applies locally also reaches an older server
+ * that does not apply it yet.
+ */
+export const forwardingParams = <P, A, E, R>(
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  forwardParams: ForwardParams<P>,
+) =>
+  declare(
+    checkedHandler(declaration) as (params: P) => Effect.Effect<A, E, R>,
+    remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
+    forwardedOf(declaration) as Forwarded<P, A, E, R> | undefined,
+    forwardParams,
+  );
+
 const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 const changesEnvironment = "change projects or environment settings";
@@ -505,6 +533,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const forwarded = forwardedOf(declaration) as
       | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
       | undefined;
+    const forwardParams = forwardParamsOf(declaration) as ((params: object) => object) | undefined;
     if (remote === undefined)
       return yield* Effect.die(
         `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
@@ -523,7 +552,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
+          ...(forwardParams === undefined ? params : forwardParams(params)),
           environmentId,
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);

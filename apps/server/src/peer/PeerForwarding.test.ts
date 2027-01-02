@@ -490,6 +490,7 @@ const serveBox = (
   seen: Ref.Ref<Seen>,
   linkSession: Ref.Ref<string>,
   runStatus?: OrchestrationV2Run["status"],
+  jobListInputs?: Ref.Ref<ReadonlyArray<ReadonlyArray<string> | null>>,
 ) =>
   Effect.gen(function* () {
     // One config and one signer for the tool that signs an upload URL and the route that checks it.
@@ -549,7 +550,19 @@ const serveBox = (
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
     const boxJobsContext = yield* Layer.build(layerBoxJobs);
+    const boxJobs = Context.get(boxJobsContext, Jobs.Jobs);
     const layerBuiltBoxJobs = Layer.succeedContext(boxJobsContext);
+    const layerBoxJobsForTools =
+      jobListInputs === undefined
+        ? layerBuiltBoxJobs
+        : Layer.succeed(Jobs.Jobs, {
+            ...boxJobs,
+            list: (input) =>
+              Ref.update(jobListInputs, (recorded) => [
+                ...recorded,
+                input?.statuses === undefined ? null : [...input.statuses],
+              ]).pipe(Effect.andThen(boxJobs.list(input))),
+          });
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
@@ -557,7 +570,7 @@ const serveBox = (
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
       Layer.provide(Layer.merge(layerConfig, layerUploads)),
-      Layer.provide(layerBuiltBoxJobs),
+      Layer.provide(layerBoxJobsForTools),
       Layer.provide(wrapBoxThreads(seen, linkSession)),
       Layer.provide(wrapBoxLaunches(seen)),
       Layer.provide(wrapBoxProjects(seen)),
@@ -732,11 +745,12 @@ const makeLaptop = Effect.gen(function* () {
 const setupLinked = (
   access: AuthMcpClientAccess = "auto",
   runStatus?: OrchestrationV2Run["status"],
+  jobListInputs?: Ref.Ref<ReadonlyArray<ReadonlyArray<string> | null>>,
 ) =>
   Effect.gen(function* () {
     const seen = yield* Ref.make<Seen>(nothingSeen);
     const linkSession = yield* Ref.make("");
-    const b = yield* serveBox(seen, linkSession, runStatus);
+    const b = yield* serveBox(seen, linkSession, runStatus, jobListInputs);
     const a = yield* makeLaptop;
     yield* linkTo(a.links, b, access);
     yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
@@ -1571,6 +1585,60 @@ it.effect.each(["read-only", "auto"] as const)(
         });
         expect(failureOf(stopped), access).toMatchObject({ code: "capability_denied" });
         expect(yield* Ref.get(b.stoppedUnits), access).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "forwards t3_job_list with statuses ['running'] when the caller passes none, and keeps explicit statuses",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const jobListInputs = yield* Ref.make<ReadonlyArray<ReadonlyArray<string> | null>>([]);
+        const { a, b } = yield* setupLinked("full-access", undefined, jobListInputs);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const running = yield* b.jobs.start({
+          threadId: boxThread,
+          command: "git repack -ad",
+          cwd: b.stateDir,
+          label: "git repack",
+        });
+        const finished = yield* b.jobs.start({
+          threadId: boxThread,
+          command: "echo ok",
+          cwd: b.stateDir,
+          label: "quick check",
+        });
+        yield* fileSystem.writeFileString(
+          path.join(path.dirname(finished.outputPath), JOB_FILES.status),
+          JSON.stringify({
+            endedAt: "2026-12-28T01:00:00.000Z",
+            exitCode: 0,
+            stopped: false,
+            timedOut: false,
+          }),
+        );
+        yield* b.jobs.sweep;
+
+        const listed = yield* a.call("thread:laptop-full", "t3_job_list", {
+          environmentId: box.environmentId,
+        });
+        expect(failureOf(listed)).toBeUndefined();
+        expect(listed.structuredContent).toMatchObject({
+          jobs: [{ jobId: running.jobId, status: "running" }],
+        });
+        expect(yield* Ref.get(jobListInputs)).toEqual([["running"]]);
+
+        const ended = yield* a.call("thread:laptop-full", "t3_job_list", {
+          environmentId: box.environmentId,
+          statuses: ["exited"],
+        });
+        expect(failureOf(ended)).toBeUndefined();
+        expect(ended.structuredContent).toMatchObject({
+          jobs: [{ jobId: finished.jobId, status: "exited" }],
+        });
+        expect(yield* Ref.get(jobListInputs)).toEqual([["running"], ["exited"]]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

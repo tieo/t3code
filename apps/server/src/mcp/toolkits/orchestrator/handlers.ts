@@ -1,4 +1,8 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpJobListInput,
+  type T3JobStatus,
+} from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -24,6 +28,14 @@ const UNMATCHED_WAIT_CODES = {
   never_listed: "task_not_found_never_listed",
   foreground_subagent: "task_owned_by_foreground_subagent",
 } as const;
+
+/** The running-only default travels in the forwarded request, so an older server agrees. */
+export const jobListForwardedParams = (
+  input: OrchestratorMcpJobListInput,
+): OrchestratorMcpJobListInput =>
+  input.statuses === undefined || input.statuses.length === 0
+    ? { ...input, statuses: ["running"] as Array<T3JobStatus> }
+    : input;
 
 const jobFailure = (error: Jobs.JobsError) =>
   new OrchestratorMcpFailure({
@@ -158,11 +170,14 @@ const handlers = {
         .pipe(Effect.mapError(jobFailure));
     }),
   ),
-  t3_job_list: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      yield* readCaller();
-      return yield* (yield* Jobs.Jobs).list(input).pipe(Effect.mapError(jobFailure));
-    }),
+  t3_job_list: McpToolAccess.forwardingParams(
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        yield* readCaller();
+        return yield* (yield* Jobs.Jobs).list(input).pipe(Effect.mapError(jobFailure));
+      }),
+    ),
+    jobListForwardedParams,
   ),
   t3_job_stop: McpToolAccess.writesOwnerWork("stop commands on this machine", (input) =>
     Effect.gen(function* () {
