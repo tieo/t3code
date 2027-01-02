@@ -2615,7 +2615,8 @@ const make = Effect.gen(function* () {
         Effect.forEach(
           ids,
           (id) => threads.startQueuedRuns(id).pipe(Effect.ignoreCause({ log: true })),
-          { concurrency: 4, discard: true },
+          // Keep background balance below the SQLite reader pool size (4) so interactive thread opens do not starve.
+          { concurrency: 2, discard: true },
         ),
       ),
       Effect.ignoreCause({ log: true }),

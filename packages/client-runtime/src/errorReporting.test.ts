@@ -7,11 +7,16 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentConnectionPhase, EnvironmentPresentation } from "./connection/index.ts";
 import {
   createClientErrorReporting,
+  getThreadOpenLatencyStats,
   installClientErrorReporting,
   RECONNECT_STUCK_BOUND_MS,
+  recordThreadOpenLatency,
   reportRpcExit,
   reportShownFailure,
   reportSlowThreadSync,
+  THREAD_OPEN_MIN_SAMPLES,
+  THREAD_OPEN_P50_BUDGET_MS,
+  THREAD_OPEN_P95_BUDGET_MS,
 } from "./errorReporting.ts";
 
 interface Sent {
@@ -333,5 +338,72 @@ describe("failures the user is shown", () => {
     reportRpcExit("server.updateSettings", environmentId, declared, { declared: true });
     reportShownFailure("toast", "Could not start thread", "the provider refused");
     expect(sent.map(({ report }) => report.kind)).toEqual(["rpc", "shown-toast"]);
+  });
+});
+
+describe("recordThreadOpenLatency", () => {
+  it("tracks per-host p50/p95, alerts once per budget breach under 160 chars, and recovers with hysteresis", () => {
+    const { sent, reporting, advance } = harness();
+    const OTHER = EnvironmentId.make("env-other");
+    reporting.observe(
+      new Map([
+        [DESK, presentation({ phase: "connected", dsn: "https://a@i.test/1", label: "host-a" })],
+        [OTHER, presentation({ phase: "connected", dsn: "https://b@i.test/2", label: "host-b" })],
+      ]),
+    );
+    installClientErrorReporting(reporting);
+
+    // Below minimum sample count: no alert even if slow.
+    for (let i = 0; i < THREAD_OPEN_MIN_SAMPLES - 1; i++) {
+      recordThreadOpenLatency({ environmentId: DESK, durationMs: THREAD_OPEN_P95_BUDGET_MS + 500 });
+    }
+    expect(sent).toEqual([]);
+
+    // 5th slow sample crosses the p95/p50 budget: fires once.
+    recordThreadOpenLatency({ environmentId: DESK, durationMs: THREAD_OPEN_P95_BUDGET_MS + 500 });
+    expect(sent).toHaveLength(1);
+    const alert = sent[0]!.report;
+    expect(alert.kind).toBe("thread-open-slow");
+    expect(alert.level).toBe("warning");
+    expect(alert.state).toBe(true);
+    expect(alert.tags).toEqual({ environment: "host-a" });
+    expect(alert.message).toBeDefined();
+    expect(alert.message!.length).toBeLessThanOrEqual(160);
+    expect(alert.message).toContain("host-a");
+    expect(alert.message).toContain("p50");
+    expect(alert.message).toContain("p95");
+
+    // Additional slow opens stay silent (once per state change).
+    recordThreadOpenLatency({ environmentId: DESK, durationMs: THREAD_OPEN_P50_BUDGET_MS + 200 });
+    expect(sent).toHaveLength(1);
+
+    // Another host's fast opens stay isolated and quiet.
+    for (let i = 0; i < THREAD_OPEN_MIN_SAMPLES; i++) {
+      recordThreadOpenLatency({ environmentId: OTHER, durationMs: 120 });
+    }
+    expect(getThreadOpenLatencyStats(OTHER)).toMatchObject({
+      count: THREAD_OPEN_MIN_SAMPLES,
+      p50Ms: 120,
+      p95Ms: 120,
+      slow: false,
+    });
+    expect(sent).toHaveLength(1);
+
+    // After the 15-min window expires, fast opens clear the slow state and emit one recovery event.
+    advance(16 * 60 * 1000);
+    for (let i = 0; i < THREAD_OPEN_MIN_SAMPLES; i++) {
+      recordThreadOpenLatency({ environmentId: DESK, durationMs: 200 });
+    }
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.report).toMatchObject({
+      kind: "thread-open-slow",
+      level: "info",
+      state: true,
+    });
+    expect(getThreadOpenLatencyStats(DESK)).toMatchObject({
+      p50Ms: 200,
+      p95Ms: 200,
+      slow: false,
+    });
   });
 });

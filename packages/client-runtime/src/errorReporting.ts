@@ -22,6 +22,27 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 /** How long an environment may keep reconnecting before it is reported. */
 export const RECONNECT_STUCK_BOUND_MS = 5 * 60 * 1000;
 
+/**
+ * Per-host client thread-open latency budgets, justified from production server traces:
+ * healthy warm resumes execute in ~10-110ms SQL + LAN RTT (~100-300ms total), while the
+ * reader-pool starvation incident hit p50 1.26s / p95 6.5s / max 20.2s.
+ */
+export const THREAD_OPEN_P50_BUDGET_MS = 1_000;
+export const THREAD_OPEN_P95_BUDGET_MS = 3_000;
+export const THREAD_OPEN_P50_RECOVER_MS = 600;
+export const THREAD_OPEN_P95_RECOVER_MS = 2_000;
+export const THREAD_OPEN_MIN_SAMPLES = 5;
+export const THREAD_OPEN_WINDOW_MS = 15 * 60 * 1000;
+export const THREAD_OPEN_MAX_SAMPLES = 50;
+
+export interface ThreadOpenLatencyStats {
+  readonly count: number;
+  readonly p50Ms: number;
+  readonly p95Ms: number;
+  readonly maxMs: number;
+  readonly slow: boolean;
+}
+
 export type ClientSurface = "web" | "desktop" | "mobile" | "mobile-nitro";
 
 export interface ClientErrorReportingOptions {
@@ -49,6 +70,19 @@ export interface ClientErrorReporting {
   readonly report: (report: ErrorReport, environmentId?: EnvironmentId) => void;
   /** Feeds the current environments; call on every change of their presentations. */
   readonly observe: (presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>) => void;
+  /** Records one completed thread open for `environmentId` and alerts once per budget state change. */
+  readonly recordThreadOpen: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly durationMs: number;
+    readonly at?: number;
+  }) => void;
+  /** Current rolling p50/p95 stats for `environmentId`, or null when no opens are in window. */
+  readonly getThreadOpenStats: (environmentId: EnvironmentId) => ThreadOpenLatencyStats | null;
+}
+
+interface ThreadOpenSample {
+  readonly at: number;
+  readonly durationMs: number;
 }
 
 interface Watched {
@@ -60,9 +94,32 @@ interface Watched {
   reconnecting: boolean;
   reported: boolean;
   cancelTimer: (() => void) | null;
+  openSamples: Array<ThreadOpenSample>;
+  openSlow: boolean;
 }
 
 const minutes = (ms: number) => Math.round(ms / 60_000);
+
+function percentile(sorted: ReadonlyArray<number>, p: number): number {
+  if (sorted.length === 0) return 0;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * p) - 1));
+  return sorted[index]!;
+}
+
+function summarizeThreadOpenSamples(
+  samples: ReadonlyArray<ThreadOpenSample>,
+  slow: boolean,
+): ThreadOpenLatencyStats | null {
+  if (samples.length === 0) return null;
+  const sorted = samples.map((sample) => sample.durationMs).sort((a, b) => a - b);
+  return {
+    count: sorted.length,
+    p50Ms: Math.round(percentile(sorted, 0.5)),
+    p95Ms: Math.round(percentile(sorted, 0.95)),
+    maxMs: Math.round(sorted[sorted.length - 1]!),
+    slow,
+  };
+}
 
 export function createClientErrorReporting(
   options: ClientErrorReportingOptions,
@@ -119,6 +176,8 @@ export function createClientErrorReporting(
       reconnecting: false,
       reported: false,
       cancelTimer: null,
+      openSamples: [],
+      openSlow: false,
       episodes: trackStuckEpisodes({
         boundMs: RECONNECT_STUCK_BOUND_MS,
         onStuck: (ms) => {
@@ -255,11 +314,76 @@ export function createClientErrorReporting(
     }
   };
 
+  const pruneOpenSamples = (entry: Watched, at: number) => {
+    const cutoff = at - THREAD_OPEN_WINDOW_MS;
+    if (entry.openSamples.length > 0 && entry.openSamples[0]!.at < cutoff) {
+      entry.openSamples = entry.openSamples.filter((sample) => sample.at >= cutoff);
+    }
+    if (entry.openSamples.length > THREAD_OPEN_MAX_SAMPLES) {
+      entry.openSamples = entry.openSamples.slice(-THREAD_OPEN_MAX_SAMPLES);
+    }
+  };
+
+  const recordThreadOpen: ClientErrorReporting["recordThreadOpen"] = (input) => {
+    if (!Number.isFinite(input.durationMs) || input.durationMs < 0) return;
+    const at = input.at ?? now();
+    const entry = watch(
+      input.environmentId,
+      watched.get(input.environmentId)?.label ?? input.environmentId,
+    );
+    entry.openSamples.push({ at, durationMs: input.durationMs });
+    pruneOpenSamples(entry, at);
+    const stats = summarizeThreadOpenSamples(entry.openSamples, entry.openSlow);
+    if (stats === null || stats.count < THREAD_OPEN_MIN_SAMPLES) return;
+    const overBudget =
+      stats.p50Ms > THREAD_OPEN_P50_BUDGET_MS || stats.p95Ms > THREAD_OPEN_P95_BUDGET_MS;
+    const recovered =
+      stats.p50Ms <= THREAD_OPEN_P50_RECOVER_MS && stats.p95Ms <= THREAD_OPEN_P95_RECOVER_MS;
+    if (!entry.openSlow && overBudget) {
+      entry.openSlow = true;
+      const head = `${entry.label} thread open slow: p50 ${stats.p50Ms}ms p95 ${stats.p95Ms}ms (n=${stats.count}, budget 1s/3s)`;
+      report(
+        {
+          kind: "thread-open-slow",
+          level: "warning",
+          state: true,
+          fingerprint: ["thread-open-slow", options.surface, input.environmentId],
+          message: head.length <= 160 ? head : `${head.slice(0, 157)}...`,
+          tags: { environment: entry.label },
+        },
+        input.environmentId,
+      );
+    } else if (entry.openSlow && recovered) {
+      entry.openSlow = false;
+      const head = `${entry.label} thread open recovered: p50 ${stats.p50Ms}ms p95 ${stats.p95Ms}ms (n=${stats.count})`;
+      report(
+        {
+          kind: "thread-open-slow",
+          level: "info",
+          state: true,
+          fingerprint: ["thread-open-slow", options.surface, input.environmentId],
+          message: head.length <= 160 ? head : `${head.slice(0, 157)}...`,
+          tags: { environment: entry.label },
+        },
+        input.environmentId,
+      );
+    }
+  };
+
+  const getThreadOpenStats: ClientErrorReporting["getThreadOpenStats"] = (environmentId) => {
+    const entry = watched.get(environmentId);
+    if (entry === undefined) return null;
+    pruneOpenSamples(entry, now());
+    return summarizeThreadOpenSamples(entry.openSamples, entry.openSlow);
+  };
+
   return {
     enabled: () => reporters.size > 0,
     report,
     setActive,
     observe,
+    recordThreadOpen,
+    getThreadOpenStats,
   };
 }
 
@@ -273,6 +397,22 @@ export function installClientErrorReporting(reporting: ClientErrorReporting): vo
 /** Cheap when reporting is off: one null check. */
 export function reportClientError(report: ErrorReport, environmentId?: EnvironmentId): void {
   installed?.report(report, environmentId);
+}
+
+/** Records a completed client thread open duration for rolling per-host p50/p95 tracking. */
+export function recordThreadOpenLatency(input: {
+  readonly environmentId: EnvironmentId;
+  readonly durationMs: number;
+  readonly at?: number;
+}): void {
+  installed?.recordThreadOpen(input);
+}
+
+/** Returns rolling per-host thread open latency stats, or null when uninitialized or empty. */
+export function getThreadOpenLatencyStats(
+  environmentId: EnvironmentId,
+): ThreadOpenLatencyStats | null {
+  return installed?.getThreadOpenStats(environmentId) ?? null;
 }
 
 /**

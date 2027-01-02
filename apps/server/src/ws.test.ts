@@ -3247,6 +3247,58 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+// state:svc.concurrency=alone,writer-holds-lock
+it.effect(
+  "subscribeOrchestrationV2Thread batches resume checks in one read transaction and skips replay queries at highWater",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:resume-single-tx");
+      let readTxCount = 0;
+      let statsCalls = 0;
+      let readEventsCalls = 0;
+      const baseEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+
+      const items = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 5,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap(Stream.runCollect),
+        provideServiceOverride(OrchestrationEventStore.OrchestrationEventStore, {
+          ...baseEvents,
+          holdsCursor: () => true,
+          withReadTransaction: (effect) => {
+            readTxCount += 1;
+            return effect;
+          },
+          latestAgentSequence: () => Effect.succeed(5),
+          prunedThroughSequence: Effect.succeed(0),
+          redactedThroughSequence: Effect.succeed(0),
+          getAgentReplayStats: () => {
+            statsCalls += 1;
+            return Effect.succeed({ eventCount: 0, rawPayloadBytes: 0, hasCreateEvent: false });
+          },
+          readAgentEvents: () => {
+            readEventsCalls += 1;
+            return Stream.empty;
+          },
+        }),
+        provideServiceOverride(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.empty,
+        }),
+      );
+
+      assert.strictEqual(readTxCount, 1);
+      assert.strictEqual(statsCalls, 0);
+      assert.strictEqual(readEventsCalls, 0);
+      assert.deepEqual(
+        Array.from(items).map((item) => item.kind),
+        ["synchronized"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in", () =>
   Effect.gen(function* () {
     const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
