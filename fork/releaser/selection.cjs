@@ -755,13 +755,10 @@ function classifyGateFailure({ exitCode, logText } = {}) {
   };
 }
 
-// Capability version a launch requires: a checkout predating the serializer
-// has no supersede logic and would bypass coalescing unserialized, so it
-// refuses to launch. Capability, not commit ancestry: rebases rewrite ids.
-// Version 2 also carries the Cards/migration admission check below: a
-// checkout at version 1 could supersede a good lane with a candidate whose
-// Cards screens or migration history had regressed (cf617b0 killed
-// 40e7867's Android lane on 2027-01-02).
+// Capability version a launch requires, checked by capability not commit
+// ancestry (rebases rewrite ids). Version 2+ also carries the Cards and
+// migration admission check below, so a predating checkout cannot supersede
+// a good lane with a regressed candidate.
 const RELEASER_SERIALIZER_VERSION = 3;
 
 /**
@@ -784,15 +781,8 @@ function serializerCapabilityReason({ headRev, serializerVersion, hasSupersede }
 }
 
 // Admission: a candidate may not launch (and so may not supersede a running
-// lane) unless its tree carries the required Cards source wires and the
-// canonical migration sequence. `files` maps repo paths to file text at the
-// candidate rev (missing path = empty). Mirrors the promotion gate wires:
-// every Cards surface passes its filter into the deck atom, no surface
-// snoozes directly with INDEFINITE_SNOOZE_UNTIL, Nitro picks a snooze via
-// chooseThreadSnooze, Nitro request cards keep their footer above the
-// keyboard (KeyboardInset) and the moving question subtree is clipped below
-// the header (overflow hidden on the flex:1 View), and Migrations.ts carries
-// 210/211/212 in order.
+// lane) unless its tree carries the Cards wires and canonical migrations
+// (210/211/212). `files` maps repo paths to candidate text; missing = empty.
 const CARDS_ADMISSION_SCREENS = [
   "apps/web/src/components/chat/AttentionDeck.tsx",
   "apps/mobile/src/features/threads/CardsScreen.tsx",
