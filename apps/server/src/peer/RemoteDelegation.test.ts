@@ -2962,6 +2962,22 @@ it.effect(
         expect(before.runs.filter((run) => run.ordinal > active.ordinal)).toHaveLength(50);
 
         yield* a.call("task_cancel", { taskId: started });
+        // Stop holds every queued run. The stopped run's end then releases the unattended ones.
+        let held = false;
+        yield* a.orchestrator
+          .streamStoredEventsFrom({ threadId: remoteThreadId, afterSequence: 0 })
+          .pipe(
+            Stream.filter(({ event }) => {
+              if (
+                event.type !== "run.updated" ||
+                event.payload.userMessageId !== MessageId.make("message:newer:49")
+              )
+                return false;
+              held ||= event.payload.queueHeld === true;
+              return held && event.payload.queueHeld !== true;
+            }),
+            Stream.runHead,
+          );
 
         const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
         expect(runs.find((run) => run.id === activeId)?.status).toBe("interrupted");
