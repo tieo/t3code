@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -74,6 +76,32 @@ const STEP_TIMEOUTS: Record<ProbeStep, Duration.Duration> = {
   cleanup: Duration.seconds(15),
 };
 
+/**
+ * Host load stretches every provider answer by roughly the queue depth: at a load
+ * average of four per core a healthy turn start needs about four times its idle
+ * bound (measured 36-48 s answers against the 30 s bound on a host at load
+ * 40-50 on 12 cores, rolling back healthy deploys). Bounds therefore scale with
+ * measured load per core, capped at fourfold, so a loaded host does not read as
+ * a dead server while a truly silent one still fails every step.
+ */
+export const probeTimeoutScale = (loadPerCore: number): number =>
+  Math.min(4, Math.max(1, loadPerCore));
+
+export const scaledTimeouts = (loadPerCore: number): Record<ProbeStep, Duration.Duration> => {
+  const scale = probeTimeoutScale(loadPerCore);
+  return {
+    connect: Duration.times(STEP_TIMEOUTS.connect, scale),
+    auth: Duration.times(STEP_TIMEOUTS.auth, scale),
+    create: Duration.times(STEP_TIMEOUTS.create, scale),
+    "turn start": Duration.times(STEP_TIMEOUTS["turn start"], scale),
+    reply: Duration.times(STEP_TIMEOUTS.reply, scale),
+    cleanup: Duration.times(STEP_TIMEOUTS.cleanup, scale),
+  };
+};
+
+const loadPerCore = (): number =>
+  (NodeOS.loadavg()[0] ?? 0) / Math.max(1, NodeOS.cpus().length);
+
 export class ProbeFailure extends Schema.TaggedError<ProbeFailure>()("ProbeFailure", {
   step: ProbeStep,
   detail: Schema.String,
@@ -119,12 +147,12 @@ const runStep = Effect.fn("probe.step")(function* <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) {
   const startedAt = yield* Clock.currentTimeMillis;
+  const bound = scaledTimeouts(loadPerCore())[step];
   const value = yield* effect.pipe(
     Effect.mapError((cause) => (isProbeFailure(cause) ? cause : fail(step, describeCause(cause)))),
     Effect.timeoutOrElse({
-      duration: STEP_TIMEOUTS[step],
-      orElse: () =>
-        Effect.fail(fail(step, `no answer within ${Duration.format(STEP_TIMEOUTS[step])}`)),
+      duration: bound,
+      orElse: () => Effect.fail(fail(step, `no answer within ${Duration.format(bound)}`)),
     }),
   );
   const endedAt = yield* Clock.currentTimeMillis;
