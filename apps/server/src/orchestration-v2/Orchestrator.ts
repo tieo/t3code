@@ -5497,13 +5497,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
     const monitorSubject =
       external === undefined ? failedMonitorRun(queuedMessage.notification) : undefined;
-    const writeStartChecked: typeof writeSystemEventsChecked =
-      external === undefined
-        ? writeSystemEventsChecked
-        : (events, effects = []) =>
-            writeStart(events, effects).pipe(
-              Effect.as(events as Array<OrchestrationV2DomainEvent>),
-            );
+    const writeStartChecked = Effect.fnUntraced(function* (
+      events: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>,
+      effects: ReadonlyArray<PendingOrchestrationEffectV2> = [],
+      options: {
+        readonly updateDelegatedCompletionOnly?: boolean;
+        readonly onlyIf?: Effect.Effect<boolean>;
+      } = {},
+    ) {
+      if (external === undefined) {
+        return yield* writeSystemEventsChecked(events, effects, options);
+      }
+      yield* writeStart(events, effects);
+      return [...events] as Array<OrchestrationV2DomainEvent>;
+    });
     const started = yield* writeStartChecked(
       [
         ...(thread === projection.thread

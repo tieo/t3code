@@ -10,7 +10,10 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { OrchestrationV2DispatchCommandResult } from "@t3tools/contracts/orchestrationV2";
+import {
+  MonitorFailedRun,
+  OrchestrationV2DispatchCommandResult,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentLinksResult,
@@ -24,7 +27,6 @@ import {
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
-  MonitorFailedRun,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   type OrchestratorMcpQueueEntry,
