@@ -71,6 +71,20 @@ export function moveQueuedRun(
   });
 }
 
+/**
+ * Runs a person placed in the queue by hand: a move renumbers queue positions, so position
+ * order no longer follows the ordinal order a plain dispatch produces. Explicit placements
+ * (manual reorders, promoted steers) keep the order they were given.
+ */
+function hasExplicitQueuePlacement(queued: ReadonlyArray<OrchestrationV2Run>): boolean {
+  return queued.some((run, index) => index > 0 && run.ordinal < queued[index - 1]!.ordinal);
+}
+
+/** A direct human message: sent by the user, not by a scheduled task. */
+function isDirectHumanMessage(message: OrchestrationV2ConversationMessage | undefined): boolean {
+  return message?.createdBy === "user" && message.scheduledTaskId === undefined;
+}
+
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {
@@ -79,8 +93,12 @@ export function queuedRunsInDeliveryOrder(
 
   const queuedIds = new Set(queued.map((run) => run.userMessageId));
   const laneByMessageId = new Map<MessageId, (typeof LANES)[number]>();
+  const messageById = new Map<MessageId, OrchestrationV2ConversationMessage>();
   for (const message of projection.messages) {
-    if (queuedIds.has(message.id)) laneByMessageId.set(message.id, queueLane(message));
+    if (queuedIds.has(message.id)) {
+      laneByMessageId.set(message.id, queueLane(message));
+      messageById.set(message.id, message);
+    }
   }
   queued.sort(byQueuePosition);
   const laneOf = (run: OrchestrationV2Run) => laneByMessageId.get(run.userMessageId) ?? "message";
@@ -90,36 +108,55 @@ export function queuedRunsInDeliveryOrder(
   // The provider already runs a turn it started by itself; anything T3 prompts waits behind it there.
   const providerWakes = queued.filter((run) => providerWakeMessageIds.has(run.userMessageId));
   const regularQueued = queued.filter((run) => !providerWakeMessageIds.has(run.userMessageId));
-  if (regularQueued.every((run) => laneOf(run) === "message"))
-    return [...providerWakes, ...regularQueued];
-  const lanes = LANES.map((lane) => ({
-    runs: regularQueued.filter((run) => laneOf(run) === lane),
-    index: 0,
-  }));
-  // Each lane keeps its queue order and the lanes interleave by request time, so no kind can
-  // hold another back while more of it keeps arriving.
-  const ordered = providerWakes;
-  for (;;) {
-    let next:
-      | { readonly lane: (typeof lanes)[number]; readonly run: OrchestrationV2Run }
-      | undefined;
-    for (const lane of lanes) {
-      const run = lane.runs[lane.index];
-      if (
-        run !== undefined &&
-        (next === undefined ||
-          DateTime.toEpochMillis(run.requestedAt) < DateTime.toEpochMillis(next.run.requestedAt) ||
-          (DateTime.toEpochMillis(run.requestedAt) ===
-            DateTime.toEpochMillis(next.run.requestedAt) &&
-            run.ordinal < next.run.ordinal))
-      ) {
-        next = { lane, run };
+  let ordered: ReadonlyArray<OrchestrationV2Run>;
+  if (regularQueued.every((run) => laneOf(run) === "message")) {
+    ordered = [...providerWakes, ...regularQueued];
+  } else {
+    const lanes = LANES.map((lane) => ({
+      runs: regularQueued.filter((run) => laneOf(run) === lane),
+      index: 0,
+    }));
+    // Each lane keeps its queue order and the lanes interleave by request time, so no kind can
+    // hold another back while more of it keeps arriving.
+    const interleaved: OrchestrationV2Run[] = [...providerWakes];
+    for (;;) {
+      let next:
+        | { readonly lane: (typeof lanes)[number]; readonly run: OrchestrationV2Run }
+        | undefined;
+      for (const lane of lanes) {
+        const run = lane.runs[lane.index];
+        if (
+          run !== undefined &&
+          (next === undefined ||
+            DateTime.toEpochMillis(run.requestedAt) <
+              DateTime.toEpochMillis(next.run.requestedAt) ||
+            (DateTime.toEpochMillis(run.requestedAt) ===
+              DateTime.toEpochMillis(next.run.requestedAt) &&
+              run.ordinal < next.run.ordinal))
+        ) {
+          next = { lane, run };
+        }
       }
+      if (next === undefined) break;
+      interleaved.push(next.run);
+      next.lane.index += 1;
     }
-    if (next === undefined) return prioritizeCardAnswers(ordered, projection.messages);
-    ordered.push(next.run);
-    next.lane.index += 1;
+    ordered = prioritizeCardAnswers(interleaved, projection.messages);
   }
+  // A direct human message never waits behind queued agent runs: the person is in the room
+  // now, and every automatic delivery behind them still arrives in its own turn afterwards.
+  // Provider wakes keep the front (their turn already runs), and a queue the user placed by
+  // hand keeps that placement. Human runs keep their relative delivery order.
+  if (hasExplicitQueuePlacement(queued)) return ordered;
+  const wakeIds = new Set(providerWakes.map((run) => run.id));
+  const isHumanRun = (run: OrchestrationV2Run) =>
+    !wakeIds.has(run.id) && isDirectHumanMessage(messageById.get(run.userMessageId));
+  if (!ordered.some(isHumanRun)) return ordered;
+  return [
+    ...ordered.filter((run) => wakeIds.has(run.id)),
+    ...ordered.filter(isHumanRun),
+    ...ordered.filter((run) => !wakeIds.has(run.id) && !isHumanRun(run)),
+  ];
 }
 
 function prioritizeCardAnswers(

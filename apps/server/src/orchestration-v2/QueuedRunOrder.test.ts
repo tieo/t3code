@@ -162,6 +162,278 @@ describe("queued run delivery order", () => {
     ]);
   });
 
+  // Incident my3p9o03-1b59ed15: a direct human message waits behind every agent run queued
+  // before it (run 4559 started minutes after six agent runs). It must go first instead.
+  const agentNotification = {
+    notification: {
+      kind: "command",
+      commandId: "command:notification",
+      providerInstanceId: "provider-instance",
+      queuedAtEpochMs: 1,
+    },
+  };
+  const agentQueue = () => ({
+    messages: [
+      { id: "message:agent-1", createdBy: "agent", ...delegatedCompletion },
+      { id: "message:agent-2", createdBy: "agent", ...agentNotification },
+      { id: "message:agent-3", createdBy: "agent" },
+      { id: "message:agent-4", createdBy: "agent", ...delegatedCompletion },
+      { id: "message:agent-5", createdBy: "agent", ...agentNotification },
+      { id: "message:agent-6", createdBy: "agent" },
+    ],
+    runs: [
+      {
+        id: "run:agent-1",
+        ordinal: 1,
+        queuePosition: 1,
+        requestedAt: at("10:00:00"),
+        status: "queued",
+        userMessageId: "message:agent-1",
+      },
+      {
+        id: "run:agent-2",
+        ordinal: 2,
+        queuePosition: 2,
+        requestedAt: at("10:01:00"),
+        status: "queued",
+        userMessageId: "message:agent-2",
+      },
+      {
+        id: "run:agent-3",
+        ordinal: 3,
+        queuePosition: 3,
+        requestedAt: at("10:02:00"),
+        status: "queued",
+        userMessageId: "message:agent-3",
+      },
+      {
+        id: "run:agent-4",
+        ordinal: 4,
+        queuePosition: 4,
+        requestedAt: at("10:03:00"),
+        status: "queued",
+        userMessageId: "message:agent-4",
+      },
+      {
+        id: "run:agent-5",
+        ordinal: 5,
+        queuePosition: 5,
+        requestedAt: at("10:04:00"),
+        status: "queued",
+        userMessageId: "message:agent-5",
+      },
+      {
+        id: "run:agent-6",
+        ordinal: 6,
+        queuePosition: 6,
+        requestedAt: at("10:05:00"),
+        status: "queued",
+        userMessageId: "message:agent-6",
+      },
+    ],
+  });
+  const agentIds = [
+    "run:agent-1",
+    "run:agent-2",
+    "run:agent-3",
+    "run:agent-4",
+    "run:agent-5",
+    "run:agent-6",
+  ];
+
+  // state:svc.capacity=cpu-loaded,room
+  it("delivers a direct human message ahead of six queued agent runs", () => {
+    const agents = agentQueue();
+    const projection = {
+      messages: [...agents.messages, { id: "message:human", createdBy: "user" }],
+      runs: [
+        ...agents.runs,
+        {
+          id: "run:human",
+          ordinal: 7,
+          queuePosition: 7,
+          requestedAt: at("10:06:00"),
+          status: "queued",
+          userMessageId: "message:human",
+        },
+      ],
+    } as never;
+
+    expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual([
+      "run:human",
+      ...agentIds,
+    ]);
+  });
+
+  it("keeps the delivery order of an agent-only queue unchanged", () => {
+    const projection = agentQueue() as never;
+
+    expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual(agentIds);
+  });
+
+  it("keeps multiple direct human messages in their own order ahead of agent runs", () => {
+    const projection = {
+      messages: [
+        { id: "message:agent-1", createdBy: "agent", ...delegatedCompletion },
+        { id: "message:human-1", createdBy: "user" },
+        { id: "message:agent-2", createdBy: "agent", ...agentNotification },
+        { id: "message:human-2", createdBy: "user" },
+        { id: "message:agent-3", createdBy: "agent" },
+      ],
+      runs: [
+        {
+          id: "run:agent-1",
+          ordinal: 1,
+          queuePosition: 1,
+          requestedAt: at("10:00:00"),
+          status: "queued",
+          userMessageId: "message:agent-1",
+        },
+        {
+          id: "run:human-1",
+          ordinal: 2,
+          queuePosition: 2,
+          requestedAt: at("10:01:00"),
+          status: "queued",
+          userMessageId: "message:human-1",
+        },
+        {
+          id: "run:agent-2",
+          ordinal: 3,
+          queuePosition: 3,
+          requestedAt: at("10:02:00"),
+          status: "queued",
+          userMessageId: "message:agent-2",
+        },
+        {
+          id: "run:human-2",
+          ordinal: 4,
+          queuePosition: 4,
+          requestedAt: at("10:03:00"),
+          status: "queued",
+          userMessageId: "message:human-2",
+        },
+        {
+          id: "run:agent-3",
+          ordinal: 5,
+          queuePosition: 5,
+          requestedAt: at("10:04:00"),
+          status: "queued",
+          userMessageId: "message:agent-3",
+        },
+      ],
+    } as never;
+
+    expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual([
+      "run:human-1",
+      "run:human-2",
+      "run:agent-1",
+      "run:agent-2",
+      "run:agent-3",
+    ]);
+  });
+
+  it("keeps a manual reorder ahead of a direct human message", () => {
+    // The user moved agent-2 to the front and placed the human message behind it: queue
+    // positions no longer follow ordinal order, which is how moveQueuedRun records a move.
+    const projection = {
+      messages: [
+        { id: "message:agent-1", createdBy: "agent" },
+        { id: "message:agent-2", createdBy: "agent" },
+        { id: "message:human", createdBy: "user" },
+      ],
+      runs: [
+        {
+          id: "run:agent-1",
+          ordinal: 1,
+          queuePosition: 3,
+          requestedAt: at("10:00:00"),
+          status: "queued",
+          userMessageId: "message:agent-1",
+        },
+        {
+          id: "run:agent-2",
+          ordinal: 2,
+          queuePosition: 1,
+          requestedAt: at("10:01:00"),
+          status: "queued",
+          userMessageId: "message:agent-2",
+        },
+        {
+          id: "run:human",
+          ordinal: 3,
+          queuePosition: 2,
+          requestedAt: at("10:02:00"),
+          status: "queued",
+          userMessageId: "message:human",
+        },
+      ],
+    } as never;
+
+    expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual([
+      "run:agent-2",
+      "run:human",
+      "run:agent-1",
+    ]);
+  });
+
+  it("keeps a running provider wake ahead of a direct human message", () => {
+    const projection = {
+      messages: [
+        {
+          id: "message:wake",
+          createdBy: "agent",
+          creationSource: "provider",
+          ...agentNotification,
+        },
+        { id: "message:agent-1", createdBy: "agent", ...delegatedCompletion },
+        { id: "message:human", createdBy: "user" },
+        { id: "message:agent-2", createdBy: "agent" },
+      ],
+      runs: [
+        {
+          id: "run:wake",
+          ordinal: 1,
+          queuePosition: 1,
+          requestedAt: at("10:00:00"),
+          status: "queued",
+          userMessageId: "message:wake",
+        },
+        {
+          id: "run:agent-1",
+          ordinal: 2,
+          queuePosition: 2,
+          requestedAt: at("10:01:00"),
+          status: "queued",
+          userMessageId: "message:agent-1",
+        },
+        {
+          id: "run:human",
+          ordinal: 3,
+          queuePosition: 3,
+          requestedAt: at("10:02:00"),
+          status: "queued",
+          userMessageId: "message:human",
+        },
+        {
+          id: "run:agent-2",
+          ordinal: 4,
+          queuePosition: 4,
+          requestedAt: at("10:03:00"),
+          status: "queued",
+          userMessageId: "message:agent-2",
+        },
+      ],
+    } as never;
+
+    expect(queuedRunsInDeliveryOrder(projection).map((run) => run.id)).toEqual([
+      "run:wake",
+      "run:human",
+      "run:agent-1",
+      "run:agent-2",
+    ]);
+  });
+
   it("keeps a requeued wake ahead of the later wakes it was placed before", () => {
     const projection = {
       messages: [
