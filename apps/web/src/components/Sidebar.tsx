@@ -742,8 +742,19 @@ function useSidebarThreads(input: {
             canShowLess: showAll && hidden.length > 0,
           };
         });
+  // The open thread of a project the filter hides has no folder, and must not leave the list.
+  const unfiledActiveThreads =
+    projectFolders === null
+      ? EMPTY_THREADS
+      : routeThreadOnly(activeThreads, routeRowThreadKey).filter(
+          (thread) =>
+            !projectFolders.some((folder) =>
+              folder.threads.some((filed) => threadShellKey(filed) === threadShellKey(thread)),
+            ),
+        );
   const orderedThreads = [
     ...pinnedThreads,
+    ...unfiledActiveThreads,
     ...(projectFolders === null
       ? activeThreads
       : projectFolders.flatMap((folder) => folder.threads)),
@@ -793,6 +804,7 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
+    unfiledActiveThreads,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1642,6 +1654,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
+    unfiledActiveThreads,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -4671,6 +4684,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       continue;
                     }
                     if (projectFolders !== null && item.marker === "active-placeholder") {
+                      for (const thread of unfiledActiveThreads) {
+                        add(threadShellKey(thread), rowType("active"), () =>
+                          renderThreadRow(thread, "active"),
+                        );
+                      }
                       for (const folder of projectFolders) {
                         const folderRow = sidebarFolderRowId(folder.group.projectKey);
                         const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
