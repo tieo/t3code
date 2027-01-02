@@ -211,6 +211,42 @@ export function filterWithoutMovedCopies<T extends MovableThread>(
  * A moved copy remains reachable by exact ID. Lists that already removed copies
  * with a visible continuation can also match the remaining copies by title.
  */
+type SearchChildThread = Pick<EnvironmentThreadShell, "lineage"> & {
+  readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+};
+
+/**
+ * A delegated or subagent thread: hidden from every list, but findable by a typed title search.
+ * Side chats and workflow steps stay hidden everywhere; they live inside their parent or run.
+ */
+export function isSearchChildThread(thread: SearchChildThread): boolean {
+  return (
+    (thread.delegatedFrom != null || thread.lineage.relationshipToParent === "subagent") &&
+    thread.lineage.sideChat !== true &&
+    thread.lineage.workflowStep !== true
+  );
+}
+
+/** The parent title a child row is marked with, from its delegation or the parent row itself. */
+export function searchChildParentTitle(
+  thread: SearchChildThread & { readonly environmentId: EnvironmentId },
+  threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly id: string;
+    readonly title?: string;
+  }>,
+): string | null {
+  if (thread.delegatedFrom != null) return thread.delegatedFrom.title ?? null;
+  const parentThreadId = thread.lineage.parentThreadId;
+  if (parentThreadId === null) return null;
+  return (
+    threads.find(
+      (candidate) =>
+        candidate.environmentId === thread.environmentId && candidate.id === parentThreadId,
+    )?.title ?? null
+  );
+}
+
 export function filterSearchableThreads<
   T extends MovableThread &
     Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
@@ -218,12 +254,20 @@ export function filterSearchableThreads<
       readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
     },
 >(threads: ReadonlyArray<T>, visibleListQuery?: string, exactThreadId?: string): T[] {
+  const typedTitleSearch =
+    visibleListQuery !== undefined && titleQueryWords(visibleListQuery).length > 0;
   return filterWithoutMovedCopies(
     threads,
-    (thread) =>
-      thread.archivedAt === null &&
-      thread.delegatedFrom == null &&
-      isListedThreadLineage(thread.lineage),
+    (thread) => {
+      if (thread.archivedAt !== null) return false;
+      if (!isSearchChildThread(thread)) return isListedThreadLineage(thread.lineage);
+      return (
+        thread.id === exactThreadId ||
+        (typedTitleSearch &&
+          thread.title !== undefined &&
+          threadTitleMatchesQuery(thread.title, visibleListQuery))
+      );
+    },
     {
       ...(exactThreadId === undefined ? {} : { exactThreadId }),
       allowDeparted: (thread) =>

@@ -41,6 +41,25 @@ const excludedThreadSql = (alias: string) => `
   )
 `;
 
+/**
+ * Threads eligible for a typed title search: delegated and subagent threads included, since a
+ * user who types their title is looking for that thread; side chats, workflow steps, departed
+ * moves, archived and deleted threads stay out.
+ */
+export const searchableThreadTitleCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+  sql.literal(`(
+  ${alias}.deleted_at IS NULL
+  AND ${alias}.archived_at IS NULL
+  AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.sideChat') END) IS NOT 1
+  AND NOT (
+    json_valid(${alias}.payload_json) IS 1
+    AND (
+      json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
+      OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
+    )
+  )
+)`);
+
 /** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
 export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
   sql.literal(`(

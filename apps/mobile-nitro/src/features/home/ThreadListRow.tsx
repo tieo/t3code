@@ -49,7 +49,10 @@ import {
   providerInstanceNameLabel,
   type ThreadRowProviderInstance,
 } from "@t3tools/client-runtime/state/thread-provider-instance";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import {
+  isSearchChildThread,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import {
@@ -880,6 +883,24 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
   const statusColor =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  // A delegated or subagent thread reaches a row only through a typed search.
+  const parentTitle =
+    thread.delegatedFrom?.title ??
+    (!isSearchChildThread(thread) ||
+    thread.lineage.relationshipToParent !== "subagent" ||
+    thread.lineage.parentThreadId === null
+      ? null
+      : (appAtomRegistry.get(
+          environmentThreadShells.threadShellAtom({
+            environmentId: thread.environmentId,
+            threadId: thread.lineage.parentThreadId,
+          }),
+        )?.title ?? null));
+  const parentLabel = isSearchChildThread(thread)
+    ? parentTitle
+      ? m(msg`Subagent of ${{ parentTitle }}`)
+      : m(msg("Subagent"))
+    : null;
   return (
     <ThreadRowLines
       layout={
@@ -985,15 +1006,28 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       }
       error={threadCardError(thread, card.status, theme, tone)}
       belowTitle={
-        context.searchMatch === undefined ? undefined : (
+        parentLabel === null && context.searchMatch === undefined ? undefined : (
           <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
-            <SearchMatchExcerpt
-              match={context.searchMatch}
-              query={context.searchQuery}
-              fontSize={13}
-              tone={tone}
-              style={fadeStyle}
-            />
+            {parentLabel === null ? null : (
+              <Text
+                fontSize={13}
+                color={tone.muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                style={fadeStyle}
+              >
+                {parentLabel}
+              </Text>
+            )}
+            {context.searchMatch === undefined ? null : (
+              <SearchMatchExcerpt
+                match={context.searchMatch}
+                query={context.searchQuery}
+                fontSize={13}
+                tone={tone}
+                style={fadeStyle}
+              />
+            )}
           </View>
         )
       }

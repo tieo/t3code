@@ -49,6 +49,7 @@ import {
   nonPlaceholderMessageCondition,
   plainSearchText,
   searchableThreadCondition,
+  searchableThreadTitleCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
@@ -446,8 +447,9 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
 }
 
 // Settled predicates repeat the active shell index expressions so SQLite filters on the index
-// before it reads and parses payload_json. One multi-path extract returns the scored fields as a
-// JSON array, in decodeOlderSettledFields order, so each row's payload is parsed once.
+// before it reads payload_json; one multi-path extract returns the scored fields as a JSON
+// array, in decodeOlderSettledFields order, parsed once. Titles use the title condition
+// (delegated/subagent included); agent and message search keep the stricter one.
 export const olderSettledTitleCandidatesQuery = (
   sql: SqlClient.SqlClient,
   { before, projectIds }: { readonly before: string; readonly projectIds: string | null },
@@ -465,7 +467,7 @@ export const olderSettledTitleCandidatesQuery = (
     ON projects.project_id = threads.project_id
   WHERE (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledOverride') END) = 'settled'
     AND (CASE WHEN json_valid(threads.payload_json) THEN json_extract(threads.payload_json, '$.settledAt') END) < ${before}
-    AND ${searchableThreadCondition(sql, "threads")}
+    AND ${searchableThreadTitleCondition(sql, "threads")}
     AND projects.deleted_at IS NULL
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
 `;

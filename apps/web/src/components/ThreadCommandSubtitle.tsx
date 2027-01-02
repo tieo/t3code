@@ -32,6 +32,8 @@ function WorkspaceIcon(props: { variant: ThreadCommandSubtitleVariant; isWorktre
 }
 
 export function ThreadCommandSubtitle(props: {
+  /** "Subagent of …" for a delegated or subagent thread found by a typed search. */
+  parentLabel?: string | null;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectTitle: string | null;
@@ -54,8 +56,16 @@ export function ThreadCommandSubtitle(props: {
   const projectLabel = props.projectTitle?.trim() || null;
   const environmentLabel = props.environmentLabel?.trim() || null;
   const branchLabel = props.branch?.trim() || null;
+  const parentLabel = props.parentLabel?.trim() || null;
 
-  if (!projectLabel && !environmentLabel && !branchLabel && !props.isCurrent && !showHarness) {
+  if (
+    !parentLabel &&
+    !projectLabel &&
+    !environmentLabel &&
+    !branchLabel &&
+    !props.isCurrent &&
+    !showHarness
+  ) {
     return null;
   }
 
@@ -66,6 +76,14 @@ export function ThreadCommandSubtitle(props: {
         props.className,
       )}
     >
+      {parentLabel ? (
+        <>
+          <span className="max-w-max flex-1 truncate" dir={textDirection(parentLabel)}>
+            {parentLabel}
+          </span>
+          {projectLabel || environmentLabel || branchLabel ? <CommandPaletteMetaDot /> : null}
+        </>
+      ) : null}
       {projectLabel && props.project ? (
         <ProjectFavicon
           project={props.project}

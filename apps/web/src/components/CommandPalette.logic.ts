@@ -17,6 +17,8 @@ import {
 import {
   filterSearchableThreads,
   insertLead,
+  isSearchChildThread,
+  searchChildParentTitle,
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
@@ -490,6 +492,8 @@ export type BuildThreadActionItemsThread = Pick<
 export function buildThreadActionItems<TThread extends BuildThreadActionItemsThread>(
   input: {
     threads: ReadonlyArray<TThread>;
+    /** The typed query, so delegated and subagent threads appear when their title matches it. */
+    searchQuery?: string | undefined;
     exactThreadId?: string | undefined;
     activeThread?: Pick<Thread, "environmentId" | "id">;
     projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
@@ -504,7 +508,11 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = filterSearchableThreads(input.threads, undefined, input.exactThreadId);
+  const visibleThreads = filterSearchableThreads(
+    input.threads,
+    input.searchQuery,
+    input.exactThreadId,
+  );
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
@@ -512,6 +520,12 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 
+    if (isSearchChildThread(thread)) {
+      const parentTitle = searchChildParentTitle(thread, input.threads);
+      descriptionParts.push(
+        parentTitle ? resolve(msg`Subagent of ${{ parentTitle }}`) : resolve(msg("Subagent")),
+      );
+    }
     if (projectTitle) {
       descriptionParts.push(projectTitle);
     }
