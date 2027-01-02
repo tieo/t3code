@@ -607,6 +607,60 @@ it.live("marks a job lost at once when its runner's pid belongs to another proce
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.live("queues and relaunches a job whose runner launch was refused, then runs it once", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const input = { stateDir, dispatched, launches: false };
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const started = yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        receiptOnlyOnSuccess: false,
+      });
+      const dir = NodePath.dirname(started.outputPath);
+      // The scope wrapper refused the launch (a frozen slice): the launcher's
+      // stderr names it, and the launcher ended before any runner recorded itself.
+      NodeFS.appendFileSync(started.outputPath, "Cannot start frozen unit t3-job.scope\n");
+      NodeFS.writeFileSync(
+        NodePath.join(dir, JOB_FILES.launchFailure),
+        JSON.stringify({
+          exitCode: 1,
+          signal: null,
+          at: "2027-01-02T00:00:00.000Z",
+        }),
+      );
+      yield* jobs.sweep;
+      const queued = (yield* jobs.list({ threadId })).jobs;
+      assert.lengthOf(queued, 1);
+      assert.equal(queued[0]?.status, "queued");
+      assert.lengthOf(dispatched, 1);
+      assert.include(String(dispatched[0]?.commandId), "launch-refused");
+      assert.include(wakeTexts(dispatched)[0], "queued");
+      assert.include(wakeTexts(dispatched)[0], "Cannot start frozen unit");
+      // The next attempt is allowed to launch for real once the relaunch
+      // interval has passed; the runner then runs the command to completion.
+      (input as { launches: boolean }).launches = true;
+      NodeFS.writeFileSync(
+        NodePath.join(dir, JOB_FILES.launchFailure),
+        JSON.stringify({ exitCode: 1, signal: null, at: "2027-01-02T00:00:00.000Z" }),
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(dir, JOB_FILES.launch),
+        JSON.stringify({ attempts: 1, lastAtMs: 0 }),
+      );
+      yield* jobs.sweep;
+      yield* sweepWhenEnded(jobs, dir);
+      const listed = (yield* jobs.list({ threadId })).jobs;
+      assert.equal(listed[0]?.status, "exited");
+      assert.lengthOf(dispatched, 2);
+      assert.include(wakeTexts(dispatched)[1], "finished with exit code 0");
+    }).pipe(Effect.provide(jobsLayer(input)));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.live("stops a job through its scope and its stop file, never a signal to its pid", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();

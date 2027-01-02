@@ -40,6 +40,7 @@ import { forkParked } from "../serverActivation.ts";
 import { withJobRegistration } from "../workspace/workspaceLease.ts";
 import {
   JOB_FILES,
+  type JobLaunchFailure,
   type JobRunnerRecord,
   type JobSpec,
   type JobStatus,
@@ -65,6 +66,8 @@ const JOB_OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
 const SWEEP_INTERVAL = Duration.seconds(15);
 /** A runner that never wrote its record by then did not start. */
 const RUNNER_START_GRACE_MS = 60_000;
+/** A refused launch (for example a frozen slice) is retried at most this often per job. */
+const RUNNER_RELAUNCH_INTERVAL_MS = 30_000;
 /** Past its limit plus this, a job whose runner never reported is ended by the server. */
 const DEADLINE_GRACE_MS = 2 * 60_000;
 /** Ended jobs keep their row and output this long, so a late read of the output still works. */
@@ -76,7 +79,14 @@ const WAKE_RETRY_MAX_MS = 60 * 60_000;
 const WAKE_TAIL_LINES = 20;
 const WAKE_TAIL_CHARS = 2_000;
 
-export type JobState = "running" | "exited" | "failed" | "timed_out" | "stopped" | "lost";
+export type JobState =
+  | "queued"
+  | "running"
+  | "exited"
+  | "failed"
+  | "timed_out"
+  | "stopped"
+  | "lost";
 /** Why a job was stopped; only a job that ended by itself, or by its limit, wakes its thread. */
 type StopReason = "agent" | "thread_closed";
 
@@ -266,6 +276,10 @@ const writeSpec = (dir: string, spec: JobSpec) => {
   NodeFS.writeFileSync(NodePath.join(dir, JOB_FILES.spec), JSON.stringify(spec));
 };
 
+const writeLaunch = (path: string, attempts: number, lastAtMs: number) => {
+  NodeFS.writeFileSync(path, JSON.stringify({ attempts, lastAtMs }));
+};
+
 const formatDuration = (ms: number) => {
   const minutes = Math.floor(ms / 60_000);
   const seconds = Math.round((ms % 60_000) / 1000);
@@ -333,7 +347,9 @@ const jobWakeText = (input: {
           ? "was stopped at its time limit"
           : input.state === "stopped"
             ? "was stopped from outside T3"
-            : "ended without reporting its result (its runner died, for example in an out-of-memory kill or a reboot)";
+            : input.state === "queued"
+              ? "is queued: its runner launch was refused, so its command has not run yet; it will be relaunched until its deadline"
+              : "ended without reporting its result (its runner died, for example in an out-of-memory kill or a reboot)";
   return [
     `T3 job ${name} ${how} after ${formatDuration(input.durationMs)}. Full output: ${input.outputPath}`,
     ...(tail.length === 0 ? [] : ["Last lines:", "```", tail, "```"]),
@@ -501,6 +517,71 @@ const make = Effect.gen(function* () {
     );
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  // Assigned once the sweep is defined below; a refused launch forks it to settle at once.
+  let sweepOnce: Effect.Effect<void, JobsError> | undefined;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+
+  // Launcher stderr goes to a file (a scope refusal is otherwise lost); a
+  // non-zero launch exit before any runner record drops a marker the sweep
+  // queues and relaunches at once. The marker is deleted before a relaunch
+  // spawn, so it can only name the latest attempt.
+  const spawnRunner = (
+    dir: string,
+    launch: { readonly command: string; readonly args: ReadonlyArray<string> },
+    env: Record<string, string>,
+    appendLog: boolean,
+  ) => {
+    const launchLogPath = NodePath.join(dir, JOB_FILES.launchLog);
+    const launchLogFd = NodeFS.openSync(launchLogPath, appendLog ? "a" : "w");
+    let launchEnded = false;
+    const noteLaunchFailure = (exitCode: number | null, signal: string | null, error?: string) => {
+      if (launchEnded) return;
+      launchEnded = true;
+      try {
+        if (
+          NodeFS.existsSync(NodePath.join(dir, JOB_FILES.runner)) ||
+          NodeFS.existsSync(NodePath.join(dir, JOB_FILES.status))
+        )
+          return;
+        const failure: JobLaunchFailure = {
+          exitCode,
+          signal,
+          ...(error === undefined ? {} : { error }),
+          // oxlint-disable-next-line effecttsgo/global-date -- a child-process callback outside the Effect runtime
+          at: new Date().toISOString(),
+        };
+        NodeFS.writeFileSync(NodePath.join(dir, JOB_FILES.launchFailure), JSON.stringify(failure));
+        const launchLog = NodeFS.readFileSync(launchLogPath, "utf8").trim();
+        if (launchLog.length > 0) {
+          NodeFS.appendFileSync(NodePath.join(dir, JOB_FILES.output), `${launchLog}\n`);
+        }
+      } catch {
+        return;
+      }
+      if (sweepOnce !== undefined) runFork(sweepOnce.pipe(Effect.ignore));
+    };
+    let child: NodeChildProcess.ChildProcess;
+    try {
+      child = NodeChildProcess.spawn(launch.command, [...launch.args], {
+        cwd: dir,
+        env,
+        detached: true,
+        stdio: ["ignore", "ignore", launchLogFd],
+        windowsHide: true,
+      });
+    } catch (cause) {
+      NodeFS.closeSync(launchLogFd);
+      throw cause;
+    }
+    NodeFS.closeSync(launchLogFd);
+    child.on("error", (error) => noteLaunchFailure(null, null, error.message));
+    child.on("close", (code, signal) => {
+      if (code === 0 && signal === null) return;
+      noteLaunchFailure(code, signal);
+    });
+    child.unref();
+  };
 
   const newJobId = () => `t3job-${NodeCrypto.randomBytes(6).toString("hex")}` as T3JobId;
 
@@ -738,17 +819,7 @@ const make = Effect.gen(function* () {
         );
     yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
     yield* Effect.try({
-      try: () => {
-        const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
-          cwd: dir,
-          env,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        child.on("error", () => {});
-        child.unref();
-      },
+      try: () => spawnRunner(dir, launch, env, false),
       catch: (cause) =>
         new JobsError({ reason: "launch", detail: "Could not start the job's runner.", cause }),
     }).pipe(
@@ -787,12 +858,12 @@ const make = Effect.gen(function* () {
       predicates.length === 0
         ? sql<JobRow>`
             SELECT * FROM t3_jobs
-            ORDER BY CASE WHEN state = 'running' THEN 0 ELSE 1 END ASC, created_at DESC, rowid DESC
+            ORDER BY CASE WHEN state IN ('running', 'queued') THEN 0 ELSE 1 END ASC, created_at DESC, rowid DESC
             LIMIT ${limit}`
         : sql<JobRow>`
             SELECT * FROM t3_jobs
             WHERE ${sql.and(predicates)}
-            ORDER BY CASE WHEN state = 'running' THEN 0 ELSE 1 END ASC, created_at DESC, rowid DESC
+            ORDER BY CASE WHEN state IN ('running', 'queued') THEN 0 ELSE 1 END ASC, created_at DESC, rowid DESC
             LIMIT ${limit}`
     ).pipe(Effect.mapError(storageError("list")));
     return {
@@ -850,13 +921,13 @@ const make = Effect.gen(function* () {
       return yield* new JobsError({ reason: "not_found", detail: `No job ${input.jobId} here.` });
     // A job that already ended keeps its wake; the next sweep records and sends it.
     if (
-      row.state !== "running" ||
+      (row.state !== "running" && row.state !== "queued") ||
       (row.worker_environment_id === null &&
         NodeFS.existsSync(NodePath.join(row.dir, JOB_FILES.status)))
     )
       return { state: "ended" as const };
     yield* sql`UPDATE t3_jobs SET stop_reason = 'agent', wake = 'none'
-      WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
+      WHERE job_id = ${row.job_id} AND state IN ('running', 'queued')`.pipe(
       Effect.mapError(storageError("update")),
     );
     yield* requestStop(row);
@@ -888,7 +959,7 @@ const make = Effect.gen(function* () {
         ended_at = ${update.endedAt},
         wake = CASE WHEN receipt_only_on_success = 1 AND ${update.state} = 'exited'
           THEN 'none' ELSE wake END
-      WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
+      WHERE job_id = ${row.job_id} AND state IN ('running', 'queued')`.pipe(
       Effect.mapError(storageError("update")),
       Effect.tap(() =>
         row.wake === "none" || (row.receipt_only_on_success === 1 && update.state === "exited")
@@ -907,11 +978,125 @@ const make = Effect.gen(function* () {
     if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) {
       if (row.stop_reason === null)
         yield* sql`UPDATE t3_jobs SET stop_reason = 'thread_closed', wake = 'none'
-          WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
+          WHERE job_id = ${row.job_id} AND state IN ('running', 'queued')`.pipe(
           Effect.mapError(storageError("update")),
         );
       yield* requestStop(row);
     }
+  });
+
+  /**
+   * Tells the owner its job is queued because the runner launch was refused, quoting the
+   * refusal. Its own receipt, distinct from the terminal wake's, so the shared receipt
+   * cannot swallow the terminal wake (or this notice) as a duplicate.
+   */
+  const dispatchLaunchRefused = Effect.fn("Jobs.dispatchLaunchRefused")(function* (
+    row: JobRow,
+    failure: JobLaunchFailure,
+  ) {
+    const thread = yield* projections
+      .findThread(ThreadId.make(row.thread_id))
+      .pipe(Effect.mapError(storageError("read the thread of")));
+    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
+    const outputPath = NodePath.join(row.dir, JOB_FILES.output);
+    const refusal =
+      outputTail(outputPath).trim() ||
+      failure.error ||
+      (failure.exitCode === null
+        ? "the launcher ended with no output"
+        : `exit code ${failure.exitCode}`);
+    const name = row.label === null ? row.job_id : `${row.label} (${row.job_id})`;
+    const text = [
+      `T3 job ${name} is queued: its runner launch was refused, so its command has not run yet. It will be relaunched until its deadline. Full output: ${outputPath}`,
+      "Refusal:",
+      refusal,
+    ].join("\n");
+    yield* threads
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:t3-job:${row.job_id}:launch-refused`),
+        threadId: ThreadId.make(row.thread_id),
+        messageId: MessageId.make(`message:t3-job:${row.job_id}:launch-refused`),
+        text,
+        attachments: [],
+        notification: {
+          source: { kind: "command" },
+          outcome: "failed",
+          summary: `T3 job ${row.label ?? row.job_id} queued (runner launch refused)`,
+          detail: text,
+        },
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      })
+      .pipe(Effect.ignore);
+  });
+
+  /**
+   * The runner never started: its launch was refused before exec (for example a frozen slice
+   * made systemd-run refuse the scope), so the command never ran. Relaunch it at a bounded
+   * rate until its deadline instead of losing it; the job reads queued throughout.
+   */
+  const relaunchRunner = Effect.fn("Jobs.relaunchRunner")(function* (row: JobRow, nowMs: number) {
+    const launchPath = NodePath.join(row.dir, JOB_FILES.launch);
+    const previous = readJson<{ attempts: number; lastAtMs: number }>(launchPath);
+    if (previous !== undefined && nowMs - previous.lastAtMs < RUNNER_RELAUNCH_INTERVAL_MS) return;
+    if (row.stop_reason !== null || NodeFS.existsSync(NodePath.join(row.dir, JOB_FILES.stop))) {
+      yield* finish(row, { state: "lost", exitCode: null, endedAt: yield* now });
+      return;
+    }
+    const thread = yield* projections
+      .findThread(ThreadId.make(row.thread_id))
+      .pipe(Effect.mapError(storageError("read the thread of")));
+    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) {
+      yield* sql`UPDATE t3_jobs SET stop_reason = 'thread_closed', wake = 'none'
+        WHERE job_id = ${row.job_id} AND state IN ('running', 'queued')`.pipe(
+        Effect.mapError(storageError("update")),
+      );
+      return yield* finish(row, { state: "lost", exitCode: null, endedAt: yield* now });
+    }
+    const attempts = (previous?.attempts ?? 0) + 1;
+    const env = {
+      ...process.env,
+      T3CODE_THREAD_ID: row.thread_id,
+      T3CODE_JOB_ID: row.job_id,
+    };
+    const launch = yield* agentScope.wrap({
+      command: self.command,
+      args: selfInvocationArgs(self, ["__job-runner", row.dir]),
+      name: "job",
+      env,
+      survivesRestart: true,
+    });
+    // The stale marker names the previous attempt only; this spawn writes a fresh one if
+    // it too is refused, and a runner record wins over either.
+    yield* Effect.try({
+      try: () => NodeFS.rmSync(NodePath.join(row.dir, JOB_FILES.launchFailure), { force: true }),
+      catch: storageError("clear the launch failure of"),
+    }).pipe(Effect.ignore);
+    const spawned = yield* Effect.result(
+      Effect.try({
+        try: () => spawnRunner(row.dir, launch, env, true),
+        catch: storageError("launch the queued runner for"),
+      }),
+    );
+    if (spawned._tag === "Failure")
+      yield* Effect.logWarning("Could not relaunch a queued T3 job runner", {
+        jobId: row.job_id,
+        error: spawned.failure.message,
+      });
+    yield* Effect.try({
+      try: () => writeLaunch(launchPath, attempts, nowMs),
+      catch: storageError("record the runner launch for"),
+    }).pipe(Effect.ignore);
+    yield* sql`UPDATE t3_jobs SET state = 'queued', unit = ${launch.unit ?? row.unit}
+      WHERE job_id = ${row.job_id} AND state IN ('running', 'queued')`.pipe(
+      Effect.mapError(storageError("update")),
+    );
+    yield* Effect.logWarning("A T3 job runner never started; queued and relaunching it", {
+      jobId: row.job_id,
+      attempts,
+    });
   });
 
   const retryCapacity = Effect.fn("Jobs.retryCapacity")(function* (row: JobRow, json: string) {
@@ -1005,9 +1190,32 @@ const make = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const createdMs = epochMillis(row.created_at);
     const runner = readJson<JobRunnerRecord>(NodePath.join(row.dir, JOB_FILES.runner));
+    const pastDeadline = nowMs - createdMs > row.max_run_ms + DEADLINE_GRACE_MS;
+    if (runner !== undefined && row.state === "queued" && runnerAlive(runner)) {
+      yield* sql`UPDATE t3_jobs SET state = 'running'
+        WHERE job_id = ${row.job_id} AND state = 'queued'`.pipe(
+        Effect.mapError(storageError("update")),
+      );
+    } else if (runner === undefined && !pastDeadline) {
+      // A launch marker bypasses the start grace into queued + bounded relaunch
+      // (mydrfqlo-1c98614a); without one, only a grace-expired start relaunches.
+      const launchFailure = readJson<JobLaunchFailure>(
+        NodePath.join(row.dir, JOB_FILES.launchFailure),
+      );
+      if (launchFailure !== undefined) {
+        if (row.state !== "queued") {
+          yield* sql`UPDATE t3_jobs SET state = 'queued'
+            WHERE job_id = ${row.job_id} AND state IN ('running', 'queued')`.pipe(
+            Effect.mapError(storageError("update")),
+          );
+          yield* dispatchLaunchRefused(row, launchFailure);
+        }
+        return yield* relaunchRunner(row, nowMs);
+      }
+      if (nowMs - createdMs > RUNNER_START_GRACE_MS) return yield* relaunchRunner(row, nowMs);
+    }
     const gone =
       runner === undefined ? nowMs - createdMs > RUNNER_START_GRACE_MS : !runnerAlive(runner);
-    const pastDeadline = nowMs - createdMs > row.max_run_ms + DEADLINE_GRACE_MS;
     if (gone || pastDeadline) {
       if (!gone) yield* requestStop(row);
       // A dead runner can leave its command running in the scope, which systemd still knows as ours.
@@ -1147,7 +1355,7 @@ const make = Effect.gen(function* () {
     );
     const expired = yield* sql<Pick<JobRow, "job_id" | "dir">>`
       SELECT job_id, dir FROM t3_jobs
-      WHERE ended_at < ${cutoff} AND state != 'running' AND wake != 'pending'`.pipe(
+      WHERE ended_at < ${cutoff} AND state NOT IN ('running', 'queued') AND wake != 'pending'`.pipe(
       Effect.mapError(storageError("read")),
     );
     for (const row of expired) {
@@ -1216,9 +1424,10 @@ const make = Effect.gen(function* () {
   });
 
   const sweep: JobsShape["sweep"] = Effect.gen(function* () {
-    const running = yield* sql<JobRow>`SELECT * FROM t3_jobs WHERE state = 'running'`.pipe(
-      Effect.mapError(storageError("read")),
-    );
+    const running =
+      yield* sql<JobRow>`SELECT * FROM t3_jobs WHERE state IN ('running', 'queued')`.pipe(
+        Effect.mapError(storageError("read")),
+      );
     yield* Effect.forEach(
       running,
       (row) =>
@@ -1233,7 +1442,7 @@ const make = Effect.gen(function* () {
       { concurrency: 4, discard: true },
     );
     const owed = yield* sql<JobRow>`
-      SELECT * FROM t3_jobs WHERE state != 'running' AND wake = 'pending'
+      SELECT * FROM t3_jobs WHERE state NOT IN ('running', 'queued') AND wake = 'pending'
         AND (wake_next_at IS NULL OR wake_next_at <= ${yield* now})`.pipe(
       Effect.mapError(storageError("read")),
     );
@@ -1259,6 +1468,7 @@ const make = Effect.gen(function* () {
     );
     yield* prune();
   }).pipe(sweepLock.withPermits(1), Effect.withSpan("Jobs.sweep"));
+  sweepOnce = sweep;
 
   yield* sweep.pipe(
     Effect.catch((error) => Effect.logWarning("T3 job sweep failed", { error: error.message })),

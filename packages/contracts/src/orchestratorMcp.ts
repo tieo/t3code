@@ -1696,6 +1696,7 @@ export const OrchestratorMcpJobStartResult = Schema.Struct({
 export type OrchestratorMcpJobStartResult = typeof OrchestratorMcpJobStartResult.Type;
 
 export const T3JobStatus = Schema.Literals([
+  "queued",
   "running",
   "exited",
   "failed",
@@ -1709,7 +1710,7 @@ export const OrchestratorMcpJobListInput = Schema.Struct({
   jobId: Schema.optional(T3JobId),
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: Schema.optional(ThreadId),
-  statuses: Schema.optional(Schema.Array(T3JobStatus).check(Schema.isMaxLength(6))),
+  statuses: Schema.optional(Schema.Array(T3JobStatus).check(Schema.isMaxLength(7))),
   limit: Schema.optional(clampedPositiveInt(100)),
 });
 export type OrchestratorMcpJobListInput = typeof OrchestratorMcpJobListInput.Type;
