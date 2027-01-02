@@ -863,24 +863,13 @@ function threadCardError(
     : null;
 }
 
-/**
- * The card in a customized layout, as apps/mobile's ThreadRowLines draws every card. The Thread
- * rows preview draws its samples with it. A function, not a component: a row stays one fiber and
- * reads the theme and language once.
- */
-export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
-  const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context);
-  const pr = threadPrBadge(thread);
-  const outline = props.outline;
-  const provider = threadCardProvider(thread, context);
-  const fadeOpacity = card.fade ? FADE_OPACITY : 1;
-  const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
-  const hostPressure = live?.hostPressure ?? null;
-  const project = context.project;
-  const tone = props.tone ?? themeRowStyles(theme).screenTone;
-  const statusColor =
-    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+function threadSearchDetails(
+  thread: EnvironmentThreadShell,
+  context: Pick<ThreadRowContext, "project" | "searchMatch" | "searchQuery">,
+  tone: ThreadRowTone,
+  m: MessageResolver,
+  fadeStyle?: typeof OPACITY_FULL_STYLE | typeof OPACITY_DIM_STYLE,
+) {
   // A delegated or subagent thread reaches a row only through a typed search.
   const parentTitle =
     thread.delegatedFrom?.title ??
@@ -901,6 +890,55 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       ? m(msg`Subagent of ${{ parentTitle }}`)
       : m(msg("Subagent"))
     : null;
+  if (parentLabel === null && context.searchMatch === undefined) return null;
+  return (
+    <View
+      {...(fadeStyle === undefined
+        ? {}
+        : { layout: context.project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT })}
+    >
+      {parentLabel === null ? null : (
+        <Text
+          fontSize={13}
+          color={tone.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          {...(fadeStyle === undefined ? {} : { style: fadeStyle })}
+        >
+          {parentLabel}
+        </Text>
+      )}
+      {context.searchMatch === undefined ? null : (
+        <SearchMatchExcerpt
+          match={context.searchMatch}
+          query={context.searchQuery}
+          fontSize={13}
+          tone={tone}
+          {...(fadeStyle === undefined ? {} : { style: fadeStyle })}
+        />
+      )}
+    </View>
+  );
+}
+
+/**
+ * The card in a customized layout, as apps/mobile's ThreadRowLines draws every card. The Thread
+ * rows preview draws its samples with it. A function, not a component: a row stays one fiber and
+ * reads the theme and language once.
+ */
+export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
+  const { thread, context, live } = props;
+  const card = threadCardStatus(thread, props.wokeAt, context);
+  const pr = threadPrBadge(thread);
+  const outline = props.outline;
+  const provider = threadCardProvider(thread, context);
+  const fadeOpacity = card.fade ? FADE_OPACITY : 1;
+  const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
+  const hostPressure = live?.hostPressure ?? null;
+  const project = context.project;
+  const tone = props.tone ?? themeRowStyles(theme).screenTone;
+  const statusColor =
+    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   return (
     <ThreadRowLines
       layout={
@@ -1004,32 +1042,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         ) : undefined
       }
       error={threadCardError(thread, card.status, theme, tone)}
-      belowTitle={
-        parentLabel === null && context.searchMatch === undefined ? undefined : (
-          <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
-            {parentLabel === null ? null : (
-              <Text
-                fontSize={13}
-                color={tone.muted}
-                numberOfLines={1}
-                iosRenderer="label"
-                style={fadeStyle}
-              >
-                {parentLabel}
-              </Text>
-            )}
-            {context.searchMatch === undefined ? null : (
-              <SearchMatchExcerpt
-                match={context.searchMatch}
-                query={context.searchQuery}
-                fontSize={13}
-                tone={tone}
-                style={fadeStyle}
-              />
-            )}
-          </View>
-        )
-      }
+      belowTitle={threadSearchDetails(thread, context, tone, m, fadeStyle)}
     />
   );
 }
@@ -1181,17 +1194,7 @@ function defaultThreadCard(
           })}
         </View>
       </View>
-      {context.searchMatch === undefined ? null : (
-        <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
-          <SearchMatchExcerpt
-            match={context.searchMatch}
-            query={context.searchQuery}
-            fontSize={13}
-            tone={tone}
-            style={fadeStyle}
-          />
-        </View>
-      )}
+      {threadSearchDetails(thread, context, tone, m, fadeStyle)}
       <View layout={project === null ? SUB_ROW_FLUSH_LAYOUT : SUB_ROW_INSET_LAYOUT}>
         {error !== null ? (
           <Text
@@ -1876,14 +1879,7 @@ function ThreadListRowView(props: ThreadRowData) {
               style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             />
           )}
-          {context.searchMatch === undefined ? null : (
-            <SearchMatchExcerpt
-              match={context.searchMatch}
-              query={context.searchQuery}
-              fontSize={13}
-              tone={tone}
-            />
-          )}
+          {threadSearchDetails(thread, context, tone, m)}
         </View>
         {hostPressure === null ? null : (
           <ThreadHostPressureIcon
