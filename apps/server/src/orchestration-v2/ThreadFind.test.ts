@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -37,6 +38,7 @@ import * as Tracer from "effect/Tracer";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -903,6 +905,39 @@ describe("V2 thread find", () => {
       assert.equal(frames[1]!.match?.entryId, "message:500");
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("reports a search that keeps the user waiting for its first result", () => {
+    const reports: string[] = [];
+    const reporting = ErrorReporting.ErrorReporting.of({
+      enabled: true,
+      report: (report) => {
+        reports.push(report.kind);
+      },
+      flush: () => Promise.resolve(),
+    });
+    return Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([item("message", 1, "needle")]);
+      yield* projection.searchThread({ threadId, query: "needle" });
+      assert.deepEqual(reports, []);
+
+      // The payload read takes four seconds on the test clock.
+      yield* projection
+        .searchThread({ threadId, query: "other" })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) =>
+            statement.compile()[0].includes("AS sequence")
+              ? TestClock.adjust("4 seconds").pipe(Effect.as(statement))
+              : Effect.succeed(statement),
+          ),
+        );
+      assert.deepEqual(reports, ["thread-find-slow"]);
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(Layer.provide(Layer.succeed(ErrorReporting.ErrorReporting, reporting))),
+      ),
+    );
+  });
 
   it.effect("filters visual candidates in the covering index, without reading payloads", () =>
     Effect.gen(function* () {
