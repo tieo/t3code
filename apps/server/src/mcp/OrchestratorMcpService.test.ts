@@ -7470,8 +7470,8 @@ describe("thread list rows", () => {
       activeProviderThreadId: null,
       lineage: { rootThreadId: ThreadId.make(id), parentThreadId: null, relationshipToParent: null },
       forkedFrom: null,
-      createdBy: "system",
-      creationSource: "server",
+      createdBy: "user",
+      creationSource: "web",
       latestRunId: RunId.make(`${id}:latest`),
       activeRunId: null,
       activityRunStatus: undefined,
@@ -7502,6 +7502,7 @@ describe("thread list rows", () => {
   it("shapes probe, running, pending-question and snoozed threads with attention, card and held start", () => {
     const probe = item("thread:probe", {
       createdBy: "system",
+      creationSource: "server",
       attention: {
         runId: RunId.make("thread:probe:latest"),
         sourceRunId: RunId.make("thread:probe:latest"),
@@ -7548,6 +7549,11 @@ describe("thread list rows", () => {
     assert.notProperty(runningRow, "settledAt");
     assert.notProperty(runningRow, "snoozedUntil");
     assert.notProperty(runningRow, "pendingBackgroundTasks");
+    assert.notProperty(runningRow, "createdBy");
+    assert.notProperty(runningRow, "creationSource");
+    assert.notProperty(runningRow, "runtimeMode");
+    assert.notProperty(runningRow, "createdAt");
+    assert.equal(rows[0]?.createdBy, "system");
     assert.equal(rows[4]?.snoozedUntil, "2027-01-02T01:00:00.000Z");
     assert.equal(rows[4]?.snoozeReason, "signal:job");
     assert.isTrue(rows.some((row) => row.link !== undefined));

@@ -1471,6 +1471,9 @@ export function threadListRowFor(
   const {
     projectId,
     latestRunId: _latestRunId,
+    createdBy,
+    creationSource,
+    runtimeMode,
     interactionMode,
     linkedPullRequest,
     pullRequests,
@@ -1481,6 +1484,7 @@ export function threadListRowFor(
     snoozed: _snoozed,
     snoozedUntil,
     snoozeReason,
+    createdAt: _createdAt,
     pinned,
     blockedOnThreadWait,
     pendingBackgroundTasks,
@@ -1494,6 +1498,9 @@ export function threadListRowFor(
     ...(settledAt === null ? {} : { settledAt }),
     ...(snoozedUntil === null ? {} : { snoozedUntil }),
     ...(snoozeReason == null ? {} : { snoozeReason }),
+    ...(createdBy === "user" ? {} : { createdBy }),
+    ...(creationSource === "web" ? {} : { creationSource }),
+    ...(runtimeMode === "full-access" ? {} : { runtimeMode }),
     ...(projectId === listedProjectId ? {} : { projectId }),
     ...(interactionMode === "default" ? {} : { interactionMode }),
     ...withoutUnset({
