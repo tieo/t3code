@@ -7737,6 +7737,7 @@
   "897828fd7229e34a": "Grok, Composer i Auto korzystają z tego limitu.",
   "897996e9c77ad677": "pytaj przed wątkiem historia czatu",
   "897ab4f1eaf1f32a": "Tokio",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "8989a7161d9ee018": "Pozwala innym urządzeniom otwierać lokalne serwery tego komputera: karty przeglądarki wczytane na urządzeniu, Otwórz na tym urządzeniu i przekierowanie portów. Wyłączone: karty przeglądarki streamują z tego komputera.",
   "89925bf629ed0b61": ["przeniósł to do ", ["state"]],
   "89934e70e0b21355": [

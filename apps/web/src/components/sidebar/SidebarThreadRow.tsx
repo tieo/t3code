@@ -106,10 +106,12 @@ import {
 } from "../Icons";
 import {
   hasUnseenCompletion,
+  heldStartDeferral,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
+import { startDeferralReasonText } from "@t3tools/client-runtime/state/thread-execution";
 import {
   animateSidebarLayoutChanges,
   resolveSidebarRowAccessibility,
@@ -792,6 +794,8 @@ export function resolveThreadStatusPresentation(
     readonly goal: boolean;
     readonly woke: boolean;
     readonly unread: boolean;
+    /** Why a held start waits, when its run has not started yet. */
+    readonly heldStartReason?: string | null;
   },
 ) {
   return input.status === "preparing" || input.status === "working"
@@ -807,7 +811,12 @@ export function resolveThreadStatusPresentation(
       }
     : input.status === "waiting"
       ? {
-          label: gt({ context: "thread status" })`Waiting`,
+          label:
+            input.heldStartReason == null
+              ? gt({ context: "thread status" })`Waiting`
+              : gt({
+                  context: "thread status: waiting for its turn to start, with the reason it waits",
+                })`Waiting: ${{ reason: input.heldStartReason }}`,
           icon: "waiting" as const,
           className: "text-muted-foreground",
         }
@@ -880,6 +889,7 @@ export function resolveSidebarThreadStatus(
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
+  const heldStart = status === "waiting" ? heldStartDeferral(thread) : null;
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
@@ -897,6 +907,8 @@ export function resolveSidebarThreadStatus(
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
+          heldStartReason:
+            heldStart === null ? null : startDeferralReasonText(heldStart.reason),
         });
   return { status, topStatus, isWoke, isUnread };
 }
@@ -911,7 +923,9 @@ export function ThreadTopStatusLabel(props: {
     status === "preparing" || status === "working"
       ? resolveWorkingStartedAt(thread)
       : status === "waiting"
-        ? (thread.latestRun?.completedAt ?? null)
+        ? heldStartDeferral(thread) !== null
+          ? null
+          : (thread.latestRun?.completedAt ?? null)
         : null;
   return (
     <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>

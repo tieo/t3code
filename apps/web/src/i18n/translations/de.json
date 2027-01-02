@@ -7348,6 +7348,7 @@
   "897828fd7229e34a": "Grok, Composer und Auto nutzen dieses Kontingent.",
   "897996e9c77ad677": "vorher fragen thread chatverlauf",
   "897ab4f1eaf1f32a": "Tokio",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "8989a7161d9ee018": "Erlaubt anderen Geräten, die lokalen Server dieses Rechners zu öffnen: auf dem Gerät geladene Browser-Tabs, Auf diesem Gerät öffnen und Portweiterleitung. Aus: Browser-Tabs werden von diesem Rechner gestreamt.",
   "89925bf629ed0b61": ["hat dies nach ", ["state"], " verschoben"],
   "89934e70e0b21355": [

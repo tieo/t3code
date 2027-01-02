@@ -7210,6 +7210,7 @@
   "897828fd7229e34a": "Grok, Composer y Auto usan esta asignación.",
   "897996e9c77ad677": "preguntar antes hilo historial de chat",
   "897ab4f1eaf1f32a": "Tokio",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "8989a7161d9ee018": "Permite que otros dispositivos abran los servidores locales de esta máquina: pestañas del navegador cargadas en el dispositivo, Abrir en este dispositivo y reenvío de puertos. Desactivado: las pestañas del navegador se transmiten desde esta máquina.",
   "89925bf629ed0b61": ["movió esta issue a ", ["state"]],
   "89934e70e0b21355": [

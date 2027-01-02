@@ -2235,6 +2235,50 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("shells carry a starting run's start deferral until it clears", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("start-deferral");
+    const { runs } = yield* store.getThreadProjection(threadId);
+    const run = runs[0]!;
+    const now = yield* DateTime.now;
+    const retryAt = DateTime.makeUnsafe(DateTime.formatIso(now));
+    const held = {
+      ...run,
+      status: "starting" as const,
+      startedAt: null,
+      completedAt: null,
+      startDeferral: { reason: "local_turn_limit" as const, retryAt },
+    };
+    yield* store.apply(runEvent("start-deferral:held", "run.updated", held, now));
+    const heldProjection = yield* store.getThreadProjection(threadId);
+    const heldSqlShell = (yield* store.getShellSnapshot()).threads.find(
+      (row) => row.id === threadId,
+    )!;
+    for (const shell of [
+      heldSqlShell,
+      ProjectionStore.threadShellFromProjection(heldProjection),
+    ]) {
+      assert.equal(shell.activityRunStatus, "starting");
+      assert.equal(shell.startDeferral?.reason, "local_turn_limit");
+    }
+
+    const { startDeferral: _cleared, ...cleared } = held;
+    yield* store.apply(runEvent("start-deferral:cleared", "run.updated", cleared, now));
+    const clearedProjection = yield* store.getThreadProjection(threadId);
+    const clearedSqlShell = (yield* store.getShellSnapshot()).threads.find(
+      (row) => row.id === threadId,
+    )!;
+    for (const shell of [
+      clearedSqlShell,
+      ProjectionStore.threadShellFromProjection(clearedProjection),
+    ]) {
+      assert.equal(shell.activityRunStatus, "starting");
+      assert.isUndefined(shell.startDeferral);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "SQL and memory shells count active subagents during a running turn without counting owed deliveries",
   () =>

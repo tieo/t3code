@@ -4569,6 +4569,7 @@
   "8970e5abf453eb43": "O app desktop nesta máquina fecha e reabre para atualizar.",
   "89761ede903fb92e": "Não disponível neste ambiente",
   "897828fd7229e34a": "Grok, Composer e Auto usam esta cota.",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "898d04352debc06e": "Abre a thread",
   "89925bf629ed0b61": ["moveu esta issue para ", ["state"]],
   "899d14ca4313cbfc": "Não foi possível cancelar o registro do servidor.",

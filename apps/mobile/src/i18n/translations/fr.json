@@ -4599,6 +4599,7 @@
   "8970e5abf453eb43": "L’app de bureau de cette machine se ferme et se relance pour se mettre à jour.",
   "89761ede903fb92e": "Non disponible dans cet environnement",
   "897828fd7229e34a": "Grok, Composer et Auto utilisent ce quota.",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "898d04352debc06e": "Ouvre le fil",
   "89925bf629ed0b61": ["a déplacé ce ticket vers ", ["state"]],
   "899d14ca4313cbfc": "Impossible de désinscrire le serveur.",

@@ -4922,6 +4922,7 @@
   "8970e5abf453eb43": "Aplikacja desktopowa na tym komputerze zamknie się i uruchomi ponownie, aby się zaktualizować.",
   "89761ede903fb92e": "Niedostępne na tym środowisku",
   "897828fd7229e34a": "Grok, Composer i Auto korzystają z tego limitu.",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "898d04352debc06e": "Otwiera wątek",
   "89925bf629ed0b61": ["przeniósł to do ", ["state"]],
   "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",

@@ -148,6 +148,8 @@ import {
   resolveThreadListSnoozeMenuSelection,
   resolveThreadListSnoozePresets,
   resolveThreadListStatus,
+  heldStartDeferral,
+  heldStartDeferralLabel,
   resolveThreadListSwipeActions,
   resolveThreadSwipeButtons,
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -322,9 +324,17 @@ function ThreadListDuration(props: {
 /** The status a row with `status` shows, or undefined when it shows none. */
 export function threadRowStatusLabel(
   status: ThreadListStatus,
-  options: { readonly goalActive: boolean; readonly unread: boolean },
+  options: {
+    readonly goalActive: boolean;
+    readonly unread: boolean;
+    /** The resolved "Waiting: <reason>" label for a held start, when the run waits to start. */
+    readonly heldStartLabel?: string | null;
+  },
 ): StatusLabel | undefined {
   const label = STATUS_LABEL_BY_STATUS[status];
+  if (label && status === "waiting" && options.heldStartLabel) {
+    return { ...label, label: options.heldStartLabel };
+  }
   if (label && status === "working" && options.goalActive) {
     return { ...label, label: msg({ context: "thread status, working toward a goal" })`Goal` };
   }
@@ -1673,6 +1683,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     goalActive: thread.goal?.status === "active",
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
+    heldStartLabel:
+      status === "waiting" ? heldStartDeferralLabel(thread, m) : null,
   });
   const limitResetAt = status === "limited" ? limitedThreadContinuesAt(thread) : null;
   // Subscribing to the boolean re-renders a row once when its reset passes, not every minute.
@@ -2531,7 +2543,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           status === "preparing" || status === "working"
             ? resolveThreadWorkingStartedAt(thread)
             : status === "waiting"
-              ? (thread.latestRun?.completedAt ?? null)
+              ? heldStartDeferral(thread) !== null
+                ? null
+                : (thread.latestRun?.completedAt ?? null)
               : null,
       }}
     />

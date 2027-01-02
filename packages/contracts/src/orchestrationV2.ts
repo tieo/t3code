@@ -3255,6 +3255,13 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activityRunStatus: Schema.optional(
     Schema.NullOr(Schema.Literals(["preparing", "starting", "running", "waiting"])),
   ),
+  /** Why the activity run still waits to start and when it is next tried. Absent from older servers and once the run starts. */
+  startDeferral: Schema.optional(
+    Schema.Struct({
+      reason: OrchestrationV2StartDeferralReason,
+      retryAt: Schema.DateTimeUtc,
+    }),
+  ),
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Set only while some run blocks a user-started move, a queued one held after Stop included. */
   handoffBlocked: Schema.optional(Schema.Literal(true)),
@@ -3372,6 +3379,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.activeRunId),
   activityRunStartedAt: OrchestrationV2ThreadShell.fields.activityRunStartedAt,
   activityRunStatus: OrchestrationV2ThreadShell.fields.activityRunStatus,
+  startDeferral: OrchestrationV2ThreadShell.fields.startDeferral,
   blockedOnThreadWait: OrchestrationV2ThreadShell.fields.blockedOnThreadWait,
   handoffBlocked: OrchestrationV2ThreadShell.fields.handoffBlocked,
   status: Schema.optionalKey(OrchestrationV2ThreadShell.fields.status),

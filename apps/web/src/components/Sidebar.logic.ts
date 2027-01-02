@@ -7,6 +7,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
+  heldStartDeferralLabel,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
@@ -1158,6 +1159,8 @@ export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,
   resolve: MessageResolver = mSource,
 ): string | null {
+  const heldLabel = heldStartDeferralLabel(thread, resolve);
+  if (heldLabel !== null) return heldLabel;
   // A guest waiting doesn't hide that the agent is still working.
   switch (resolveThreadListStatus({ ...thread, pendingGuestMessageCount: 0 })) {
     case "approval":

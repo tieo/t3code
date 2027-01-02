@@ -143,6 +143,11 @@ export interface ThreadRuntimeSummary {
   /** The record `lastError` came from, with its change time so a repeated failure differs. */
   readonly lastErrorSource?: string | null;
   readonly usageLimitResetAt?: string | null;
+  /** Why a starting run still waits to start, when the server reported it. */
+  readonly startDeferral?: {
+    readonly reason: NonNullable<OrchestrationV2ThreadShell["startDeferral"]>["reason"];
+    readonly retryAt: string;
+  } | null;
   readonly updatedAt: string;
 }
 
@@ -236,6 +241,8 @@ export interface EnvironmentThreadShell {
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   readonly runtime: ThreadRuntimeSummary | null;
+  /** Why the activity run still waits to start, when the server reported it. Absent from older servers. */
+  readonly startDeferral?: ThreadRuntimeSummary["startDeferral"];
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
@@ -352,6 +359,10 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
     lastErrorClass: thread.lastErrorClass ?? null,
     lastErrorCode: thread.lastErrorCode ?? null,
     usageLimitResetAt: thread.usageLimitResetAt ?? null,
+    startDeferral:
+      thread.startDeferral === undefined
+        ? null
+        : { reason: thread.startDeferral.reason, retryAt: iso(thread.startDeferral.retryAt) },
     updatedAt: iso(thread.updatedAt),
   };
 }
@@ -442,6 +453,7 @@ export function presentThreadShell(
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
     runtime,
+    startDeferral: runtime?.startDeferral ?? null,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
     ...(thread.latestUserAuthoredMessageAt === undefined

@@ -64,6 +64,8 @@ import {
 import { resolveSettledThreadTimestamp, resolveThreadActivityTimestamp } from "./threadSort.ts";
 import {
   hasUnseenCompletion,
+  heldStartDeferral,
+  heldStartDeferralLabel,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListRowStatusInput,
@@ -435,7 +437,12 @@ export function resolveThreadListWokeAt(
     : null;
 }
 
-export { resolveThreadListStatus, resolveThreadListRowStatus };
+export {
+  resolveThreadListStatus,
+  resolveThreadListRowStatus,
+  heldStartDeferral,
+  heldStartDeferralLabel,
+};
 
 /** The minute snooze menus resolve their times against. */
 export function threadListMinute(now: string) {

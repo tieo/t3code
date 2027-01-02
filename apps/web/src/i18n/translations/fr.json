@@ -7253,6 +7253,7 @@
   "897828fd7229e34a": "Grok, Composer et Auto utilisent ce quota.",
   "897996e9c77ad677": "demander avant fil historique de discussion",
   "897ab4f1eaf1f32a": "Tokyo",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "8989a7161d9ee018": "Permet à d’autres appareils d’ouvrir les serveurs locaux de cette machine : onglets de navigateur chargés sur l’appareil, Ouvrir sur cet appareil et redirection de ports. Désactivé : les onglets du navigateur sont diffusés depuis cette machine.",
   "89925bf629ed0b61": ["a déplacé ce ticket vers ", ["state"]],
   "89934e70e0b21355": [

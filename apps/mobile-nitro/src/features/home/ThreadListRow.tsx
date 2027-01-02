@@ -25,6 +25,7 @@ import {
   resolveThreadListSnoozeMenuSelection,
   resolveThreadListSnoozePresets,
   resolveThreadListStatus,
+  heldStartDeferral,
   resolveThreadListSwipeActions,
   resolveThreadSwipeButtons,
   hasDefaultThreadSwipes,
@@ -70,6 +71,7 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
+import { startDeferralReasonText } from "@t3tools/client-runtime/state/thread-execution";
 import { sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import { memo, type ReactNode, useRef } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -610,21 +612,32 @@ function threadCardStatus(
     isActive: false,
     isSelected: selected,
   });
+  const held = status === "waiting" ? heldStartDeferral(thread) : null;
+  const waitingEntry = STATUS_BY_STATUS[status];
   return {
     status,
     showsWoke,
     entry:
-      status === "working" && thread.goal?.status === "active"
-        ? GOAL_STATUS
-        : // A completion read from rows that are still checking in can be old news.
-          (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
+      held !== null && waitingEntry !== undefined
+        ? {
+            ...waitingEntry,
+            label: msg({
+              context: "thread status: waiting for its turn to start, with the reason it waits",
+            })`Waiting: ${{ reason: startDeferralReasonText(held.reason) }}`,
+          }
+        : status === "working" && thread.goal?.status === "active"
+          ? GOAL_STATUS
+          : // A completion read from rows that are still checking in can be old news.
+            (waitingEntry ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
     /** When a limited thread can continue next; the row reads the clock when it draws. */
     limitedAt: status === "limited" ? limitedThreadContinuesAt(thread) : null,
     /** When the timer after the label started, or null for no timer. */
     timerStartedAt: !busy
       ? null
       : status === "waiting"
-        ? (thread.latestRun?.completedAt ?? null)
+        ? held !== null
+          ? null
+          : (thread.latestRun?.completedAt ?? null)
         : resolveThreadWorkingStartedAt(thread),
     showsTimer: busy,
     muteTitle:

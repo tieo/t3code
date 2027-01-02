@@ -2182,6 +2182,8 @@ type ShellThreadRow = {
   readonly handoff_blocked: number;
   readonly activity_run_status: string | null;
   readonly activity_run_started_at: string | null;
+  readonly activity_run_start_deferral_reason: string | null;
+  readonly activity_run_start_deferral_retry_at: string | null;
   readonly runless_work_status: string | null;
   readonly runless_work_started_at: string | null;
   readonly last_error: string | null;
@@ -3184,6 +3186,9 @@ export function threadShellFromProjection(
       ? { handoffBlocked: true as const }
       : {}),
     activityRunStatus: activityRun?.status ?? runlessWorkStatus,
+    ...(activityRun?.startDeferral === undefined
+      ? {}
+      : { startDeferral: activityRun.startDeferral }),
     activityRunStartedAt:
       activityRun !== null
         ? orchestrationV2RunWorkStartedAt(activityRun)
@@ -3431,6 +3436,7 @@ type ShellThreadState = {
   readonly handoffBlocked: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
+  readonly startDeferral?: OrchestrationV2ThreadShell["startDeferral"];
   readonly lastError: string | null;
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
@@ -3532,6 +3538,9 @@ function shellFromState(input: {
     ...(input.state.handoffBlocked ? { handoffBlocked: true as const } : {}),
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
+    ...(input.state.startDeferral === undefined
+      ? {}
+      : { startDeferral: input.state.startDeferral }),
     status: input.state.latestRunStatus,
     lastError: input.state.lastError,
     lastErrorClass: input.state.lastErrorClass,
@@ -14946,6 +14955,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 json_extract(activity.payload_json, '$.startedAt'),
                 activity.requested_at
               ) AS activity_run_started_at,
+              json_extract(activity.payload_json, '$.startDeferral.reason') AS activity_run_start_deferral_reason,
+              json_extract(activity.payload_json, '$.startDeferral.retryAt') AS activity_run_start_deferral_retry_at,
               ${runlessWorkShellColumn("status")} AS runless_work_status,
               ${runlessWorkShellColumn("started_at")} AS runless_work_started_at,
               (
@@ -16081,9 +16092,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         runStatus === null ? runlessWorkActivityStatus(row.runless_work_status) : null;
       const startedAt =
         runlessStatus === null ? row.activity_run_started_at : row.runless_work_started_at;
+      const deferralRetryAt =
+        runStatus === "starting" ? row.activity_run_start_deferral_retry_at : null;
+      const deferralReason =
+        deferralRetryAt === null ? null : row.activity_run_start_deferral_reason;
       return {
         activityRunStatus: runStatus ?? runlessStatus,
         activityRunStartedAt: startedAt === null ? null : DateTime.makeUnsafe(startedAt),
+        ...(deferralReason === null || deferralRetryAt === null
+          ? {}
+          : {
+              startDeferral: {
+                reason: deferralReason as NonNullable<
+                  OrchestrationV2ThreadShell["startDeferral"]
+                >["reason"],
+                retryAt: DateTime.makeUnsafe(deferralRetryAt),
+              },
+            }),
       };
     };
 

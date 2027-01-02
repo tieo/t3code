@@ -193,7 +193,7 @@ export type ProviderDrivers = ReadonlyArray<
   Pick<ServerProvider, "instanceId" | "driver" | "displayName">
 >;
 
-function startDeferralReasonText(
+export function startDeferralReasonText(
   reason: NonNullable<OrchestrationV2ThreadProjection["runs"][number]["startDeferral"]>["reason"],
 ): string {
   switch (reason) {

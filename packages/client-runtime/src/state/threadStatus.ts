@@ -2,6 +2,7 @@
 import { mSource, msg, type M } from "gt-i18n";
 
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
+import { startDeferralReasonText } from "./threadExecution.ts";
 import { THREAD_STATUS_TEXT } from "./threadActivityAnnouncement.ts";
 import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -32,7 +33,10 @@ export type ThreadListStatusInput = Pick<
   | "remoteWorking"
 > & {
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+  readonly source?:
+    | Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest" | "startDeferral">
+    | undefined;
+  readonly startDeferral?: EnvironmentThreadShell["startDeferral"];
   readonly modelSelection?: EnvironmentThreadShell["modelSelection"] | undefined;
 };
 
@@ -100,12 +104,47 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
   return null;
 }
 
+export type HeldStartDeferral = {
+  readonly reason: NonNullable<
+    NonNullable<EnvironmentThreadShell["source"]["startDeferral"]>
+  >["reason"];
+};
+
+/** The deferral holding this thread's starting run, from whichever shape carried it. */
+export function heldStartDeferral(
+  thread: Pick<ThreadListStatusInput, "runtime" | "source" | "startDeferral">,
+): HeldStartDeferral | null {
+  if (thread.runtime !== null && thread.runtime !== undefined && thread.runtime.status !== "starting") {
+    return null;
+  }
+  const held =
+    thread.runtime?.startDeferral ?? thread.startDeferral ?? thread.source?.startDeferral;
+  return held ?? null;
+}
+
+/** A held start's row label: waiting, and why. Null when the run is not held. */
+export function heldStartDeferralLabel(
+  thread: Pick<ThreadListStatusInput, "runtime" | "source" | "startDeferral">,
+  resolve: M = mSource,
+): string | null {
+  const held = heldStartDeferral(thread);
+  if (held === null) return null;
+  return resolve(
+    msg({
+      context: "thread status: waiting for its turn to start, with the reason it waits",
+    })`Waiting: ${{ reason: startDeferralReasonText(held.reason) }}`,
+  );
+}
+
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
   const request = resolveThreadRequest(thread);
   if (request) return request;
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+    return "waiting";
+  }
+  if (heldStartDeferral(thread) !== null) {
     return "waiting";
   }
   if (thread.runtime?.status === "preparing") {

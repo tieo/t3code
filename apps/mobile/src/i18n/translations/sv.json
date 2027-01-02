@@ -4481,6 +4481,7 @@
   "8970e5abf453eb43": "Skrivbordsappen på den här maskinen stängs och startas om för att uppdateras.",
   "89761ede903fb92e": "Inte tillgänglig i den här miljön",
   "897828fd7229e34a": "Grok, Composer och Auto använder den här kvoten.",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "898d04352debc06e": "Öppnar tråden",
   "89925bf629ed0b61": ["flyttade det här till ", ["state"]],
   "899d14ca4313cbfc": "Kunde inte avregistrera servern.",

@@ -4658,6 +4658,7 @@
   "8970e5abf453eb43": "Die Desktop-App auf diesem Rechner wird zum Aktualisieren geschlossen und neu gestartet.",
   "89761ede903fb92e": "In dieser Umgebung nicht verfügbar",
   "897828fd7229e34a": "Grok, Composer und Auto nutzen dieses Kontingent.",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "898d04352debc06e": "Öffnet den Thread",
   "89925bf629ed0b61": ["hat dies nach ", ["state"], " verschoben"],
   "899d14ca4313cbfc": "Der Server konnte nicht abgemeldet werden.",

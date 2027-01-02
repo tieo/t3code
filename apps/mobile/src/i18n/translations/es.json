@@ -4573,6 +4573,7 @@
   "8970e5abf453eb43": "La app de escritorio de esta máquina se cierra y se vuelve a abrir para actualizarse.",
   "89761ede903fb92e": "No disponible en este entorno",
   "897828fd7229e34a": "Grok, Composer y Auto usan esta asignación.",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "898d04352debc06e": "Abre el hilo",
   "89925bf629ed0b61": ["movió esta issue a ", ["state"]],
   "899d14ca4313cbfc": "No se pudo dar de baja el servidor.",

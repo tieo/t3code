@@ -1,10 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
+import { presentThreadShell } from "./models.ts";
+import { v2Now, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   formatLimitClock,
+  heldStartDeferralLabel,
   limitedThreadContinuesAt,
   limitedThreadStatusLabel,
   limitResetAhead,
+  resolveThreadListRowStatus,
 } from "./threadStatus.ts";
 
 describe("limitedThreadStatusLabel", () => {
@@ -73,5 +78,31 @@ describe("a Limited row on the work laptop, every seat full", () => {
         limitContinuation: continuation("run:earlier"),
       }),
     ).toBe("Limited · Tue 00:09");
+  });
+});
+
+// state:svc.lifecycle=*
+describe("a starting run held for a slot", () => {
+  const environmentId = EnvironmentId.make("environment-v2");
+  const startingShell = (startDeferral: typeof v2ThreadShell.startDeferral) =>
+    presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      status: "starting",
+      activityRunStatus: "starting",
+      latestRunId: v2ThreadShell.latestRunId,
+      ...(startDeferral === undefined ? {} : { startDeferral }),
+    });
+  const retryAt = v2Now;
+
+  it("reads Waiting with its reason, not Working", () => {
+    const thread = startingShell({ reason: "local_turn_limit", retryAt });
+    expect(resolveThreadListRowStatus(thread)).toBe("waiting");
+    expect(heldStartDeferralLabel(thread)).toBe("Waiting: local turn limit");
+  });
+
+  it("a starting run without a deferral still reads Working", () => {
+    const thread = startingShell(undefined);
+    expect(resolveThreadListRowStatus(thread)).toBe("working");
+    expect(heldStartDeferralLabel(thread)).toBeNull();
   });
 });

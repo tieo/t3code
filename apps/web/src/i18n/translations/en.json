@@ -6993,6 +6993,7 @@
   "897828fd7229e34a": "Grok, Composer, and Auto use this allowance.",
   "897996e9c77ad677": "ask before thread chat history",
   "897ab4f1eaf1f32a": "Tokyo",
+  "89822d7d4db08e1f": ["Waiting: ", ["reason"]],
   "8989a7161d9ee018": "Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.",
   "89925bf629ed0b61": ["moved this to ", ["state"]],
   "89934e70e0b21355": [
