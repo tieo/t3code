@@ -8473,7 +8473,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
 it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))(
   "failed turn-end checkpoint capture",
   (it) => {
-    it.effect.each(["waiting", "interrupted"] as const)(
+    it.effect.each(["waiting", "interrupted", "running"] as const)(
       "releases the ended run and preserves Stop from %s",
       (status) =>
         Effect.gen(function* () {
@@ -8521,7 +8521,8 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))(
               creationSource: "web",
             });
           }
-          const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(threadId);
+          const { runs, nodes, checkpointScopes } =
+            yield* orchestrator.getThreadProjection(threadId);
           const run = runs[0]!;
           const { providerThreadId, rootNodeId } = run;
           if (providerThreadId === null || rootNodeId === null) {
@@ -8558,6 +8559,22 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))(
                   completedAt: finishedAt,
                 },
               },
+              ...(status === "running"
+                ? [
+                    {
+                      id: EventId.make(`${threadId}:root-completed`),
+                      type: "node.updated" as const,
+                      threadId,
+                      runId: run.id,
+                      occurredAt: finishedAt,
+                      payload: {
+                        ...nodes.find(({ id }) => id === rootNodeId)!,
+                        status: "completed" as const,
+                        completedAt: finishedAt,
+                      },
+                    },
+                  ]
+                : []),
               {
                 id: EventId.make(`${threadId}:run`),
                 type: "run.updated",
@@ -8569,7 +8586,7 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))(
                   activeAttemptId,
                   status,
                   startedAt: finishedAt,
-                  completedAt: status === "waiting" ? null : finishedAt,
+                  completedAt: status === "interrupted" ? finishedAt : null,
                 },
               },
             ],
@@ -8597,11 +8614,21 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))(
             failure.lastError ?? "",
             /persisted checkpoint capture target is incomplete/,
           );
+          if (status === "running") {
+            const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+            yield* recovery.recover;
+          }
           const after = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(
             after.runs.find(({ id }) => id === run.id)?.status,
-            status === "waiting" ? "completed" : "interrupted",
+            status === "interrupted" ? "interrupted" : "completed",
           );
+          if (status === "running") {
+            assert.oneOf(after.runs.find(({ id }) => id === queued!.id)?.status, [
+              "queued",
+              "starting",
+            ]);
+          }
           if (status === "waiting") {
             yield* events.stream({ threadId }).pipe(
               Stream.filter(
