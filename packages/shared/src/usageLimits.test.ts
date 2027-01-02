@@ -345,6 +345,57 @@ describe("new thread model fallback", () => {
       });
     });
 
+    // state:svc.capacity=quota-exhausted,room
+    it("pauses an Astra thread instead of walking to the next entry", () => {
+      const astra = { instanceId: current.instanceId, model: "gpt-6.3-astra" };
+      const astraSeat = (astraUsedPercent: number) =>
+        provider({
+          instanceId: current.instanceId,
+          driver: replay,
+          models: ["gpt-6.3-astra", "showcase"].map((slug) => ({
+            slug,
+            name: slug,
+            isCustom: false,
+            capabilities: null,
+          })),
+          usageLimits: {
+            checkedAt: "2026-09-03T11:55:00.000Z",
+            windows: [
+              {
+                ...window,
+                id: "astra",
+                usedPercent: astraUsedPercent,
+                modelIds: ["gpt-6.3-astra"],
+              },
+              { ...window, id: "room", usedPercent: 10, modelIds: ["showcase"] },
+            ],
+          },
+        });
+      const astraChain = [
+        { driver: replay, model: "gpt-6.3-astra", seatGroup: "personal" },
+        { driver: replay, model: "showcase", seatGroup: "personal" },
+      ];
+      // Out of quota on Astra: no move to the entry with room; the send stays
+      // on Astra and pauses there instead of falling back.
+      expect(
+        send({
+          current: astra,
+          requested: astra,
+          modelChain: astraChain,
+          providers: [astraSeat(100)],
+        }),
+      ).toBeNull();
+      // Control: a working Astra seat (room) runs as before, also unmoved.
+      expect(
+        send({
+          current: astra,
+          requested: astra,
+          modelChain: astraChain,
+          providers: [astraSeat(40)],
+        }),
+      ).toBeNull();
+    });
+
     it("leaves quota routing to the external recovery owner", () => {
       expect(
         send({

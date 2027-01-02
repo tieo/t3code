@@ -578,6 +578,55 @@ describe("seatMoveCommands", () => {
     assert.isNull(seatMoveCommands(thread, context(), [source], nowMs, groups, moveOn));
   });
 
+  it("pauses an Astra thread out of quota instead of walking the chain", () => {
+    const astra = { ...source.models[0]!, slug: "gpt-6.3-astra" };
+    const codex = ProviderDriverKind.make("codex");
+    const failedSeat = provider("astra-primary", [window(100)], { driver: codex, models: [astra] });
+    const otherSeat = provider("astra-other", [window(10)], { driver: codex, models: [astra] });
+    const providers = [failedSeat, otherSeat, provider("claude-b", [window(10)])];
+    const personal = new Map(providers.map((seat) => [seat.instanceId, "personal"]));
+    const astraContext = context({
+      failedInstanceId: failedSeat.instanceId,
+      failedModel: astra.slug,
+      currentModelSelection: { instanceId: failedSeat.instanceId, model: astra.slug },
+      limitedInstances: [
+        {
+          instanceId: failedSeat.instanceId,
+          model: astra.slug,
+          resetAt: thread.usageLimitResetAt!,
+        },
+      ],
+    });
+    const rule = {
+      ...moveOn,
+      chain: [
+        { driver: codex, model: astra.slug, seatGroup: "personal" },
+        {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-opus",
+          seatGroup: "personal",
+        },
+      ],
+      tryOtherSeats: true,
+    };
+    // Out of quota on Astra: no seat move and no chain walk; it waits for its reset.
+    assert.isNull(seatMoveCommands(thread, astraContext, providers, nowMs, personal, rule));
+    // Control: the reset passed and its own seat has room, so it continues
+    // on Astra itself (a continue, never a switch).
+    const freed = provider("astra-primary", [window(10)], { driver: codex, models: [astra] });
+    const passedThread = { ...thread, usageLimitResetAt: "2026-10-19T11:00:00.000Z" };
+    const commands = seatMoveCommands(
+      passedThread,
+      { ...astraContext, limitedInstances: [] },
+      [freed, ...providers.slice(1)],
+      nowMs,
+      personal,
+      rule,
+    );
+    assert.isNotNull(commands);
+    assert.isUndefined(switchTarget(commands));
+  });
+
   it("only sends configured models to a restricted gateway after a seat fails", () => {
     const opus = { ...source.models[0]!, slug: "claude-opus-5-5" };
     const gemini = { ...source.models[1]!, slug: "gemini-web-auto", isCustom: true };

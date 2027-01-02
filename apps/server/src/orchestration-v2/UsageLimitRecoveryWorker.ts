@@ -17,6 +17,7 @@ import { routineSpan } from "@t3tools/shared/observability";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import { chainEntryNamesModel, chainEntryServedBy } from "@t3tools/shared/modelChain";
 import {
+  isAstraModel,
   modelUsageState,
   pickBySeatRoom,
   quotaEpochSupersedesLimit,
@@ -214,6 +215,9 @@ function limitedThreadPlan(
     seat?.models.find(
       (model) => model.slug === current.model || model.aliases?.includes(current.model),
     )?.slug ?? current.model;
+  // An Astra thread out of quota pauses until its reset: no seat move and no chain walk.
+  // A dead seat is not quota, so seat-failure recovery (dead set) still applies.
+  if (dead === undefined && isAstraModel(currentModel)) return { target: null, weighed };
   const driver =
     seat?.driver ??
     chain.find((entry) => entry.model === current.model)?.driver ??
