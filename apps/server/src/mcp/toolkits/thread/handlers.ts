@@ -225,14 +225,29 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
       code: "invalid_request",
       message: "The pending user-input request was not found.",
     });
-  if (request.status !== "pending")
+  if (request.status !== "pending") {
+    const hasAnswer =
+      [
+        ...Object.values(request.answers ?? {}),
+        ...Object.values(item.questionAnswer?.answers ?? {}),
+      ].some((answer) => {
+        if (typeof answer === "string") return answer.trim().length > 0;
+        if (Array.isArray(answer)) return answer.length > 0;
+        return answer != null;
+      }) ||
+      Object.values(item.questionAnswer?.attachmentsByQuestionId ?? {}).some(
+        (attachments) => (attachments?.length ?? 0) > 0,
+      );
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message:
-        request.status === "resolved"
-          ? "The user-input request was already answered."
-          : `The user-input request is no longer pending (${request.status}).`,
+        request.status !== "resolved"
+          ? `The user-input request is no longer pending (${request.status}).`
+          : hasAnswer
+            ? "The user-input request was already answered."
+            : "The user-input request closed without a recorded answer.",
     });
+  }
   return { ...context, request, item };
 });
 /** A field the chosen action needs. `null` counts as given, as in `beforeRunId: null`. */
