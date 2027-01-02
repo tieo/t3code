@@ -196,6 +196,13 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             {question.header}
           </Text>
         ) : null}
+        {question.decision?.htmlRender ? (
+          <QuestionVisual
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            render={question.decision.htmlRender}
+          />
+        ) : null}
         {question.decision ? (
           <CardMarkdown
             markdown={question.decision.context}
@@ -204,13 +211,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             workspaceRoot={props.workspaceRoot}
             setDirection={setDirection}
             preserveSoftBreaks
-          />
-        ) : null}
-        {question.decision?.htmlRender ? (
-          <QuestionVisual
-            environmentId={props.environmentId}
-            threadId={props.threadId}
-            render={question.decision.htmlRender}
           />
         ) : null}
         {question.multiSelect ? (

@@ -404,9 +404,6 @@ export function PendingUserInputCard(props: {
               {question.header}
             </Text>
           ) : null}
-          {question.decision ? (
-            <MessageMarkdown threadRef={props.threadRef} text={question.decision.context} />
-          ) : null}
           {question.decision?.htmlRender ? (
             <TimelineHtmlRender
               decision
@@ -417,6 +414,9 @@ export function PendingUserInputCard(props: {
               threadId={props.threadRef.threadId}
               render={question.decision.htmlRender}
             />
+          ) : null}
+          {question.decision ? (
+            <MessageMarkdown threadRef={props.threadRef} text={question.decision.context} />
           ) : null}
           {hint ? (
             <Text fontSize={14} color={theme.secondary}>
