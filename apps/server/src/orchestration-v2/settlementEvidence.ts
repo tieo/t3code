@@ -58,10 +58,8 @@ const partialVerification: ReadonlyArray<RegExp> = [
 ];
 
 // Relay promise: completion rests on another thread/session's future or gated work.
-// A past-tense already-landed prerequisite by another session is evidence, not a
-// promise: "Another session landed the equivalent fix meanwhile" in a done report
-// must not refuse. Only future/gated forms (will, promised, going to, has to,
-// pending) count.
+// Only future/gated forms (will, promised, going to, has to, pending) count: "Another
+// session landed the equivalent fix meanwhile" in a done report is evidence, not a promise.
 const relayPromise: ReadonlyArray<RegExp> = [
   /\bin\s+(?:the\s+)?release\s+gate\b/iu,
   /\b(?:another|other|that)\s+(?:thread|session)\b[^.!?\n]*(?:will|promis\w*|going\s+to|has\s+to|needs?\s+to|must|pending|queued\s+to)\b/iu,
