@@ -762,7 +762,7 @@ function classifyGateFailure({ exitCode, logText } = {}) {
 // checkout at version 1 could supersede a good lane with a candidate whose
 // Cards screens or migration history had regressed (cf617b0 killed
 // 40e7867's Android lane on 2027-01-02).
-const RELEASER_SERIALIZER_VERSION = 2;
+const RELEASER_SERIALIZER_VERSION = 3;
 
 /**
  * Why this checkout must refuse to launch, or undefined when it may proceed.
@@ -789,13 +789,20 @@ function serializerCapabilityReason({ headRev, serializerVersion, hasSupersede }
 // candidate rev (missing path = empty). Mirrors the promotion gate wires:
 // every Cards surface passes its filter into the deck atom, no surface
 // snoozes directly with INDEFINITE_SNOOZE_UNTIL, Nitro picks a snooze via
-// chooseThreadSnooze, and Migrations.ts carries 210/211/212 in order.
+// chooseThreadSnooze, Nitro request cards keep their footer above the
+// keyboard (KeyboardInset) and the moving question subtree is clipped below
+// the header (overflow hidden on the flex:1 View), and Migrations.ts carries
+// 210/211/212 in order.
 const CARDS_ADMISSION_SCREENS = [
   "apps/web/src/components/chat/AttentionDeck.tsx",
   "apps/mobile/src/features/threads/CardsScreen.tsx",
   "apps/mobile-nitro/src/features/thread/CardsScreen.tsx",
 ];
 const CARDS_ADMISSION_NITRO = "apps/mobile-nitro/src/features/thread/CardsScreen.tsx";
+const CARDS_ADMISSION_NITRO_REQUEST_CARDS =
+  "apps/mobile-nitro/src/features/thread/RequestCards.tsx";
+const CARDS_ADMISSION_KEYBOARD_INSET = '<KeyboardInset layout={{ flex: 1, gap: 8 }}>';
+const CARDS_ADMISSION_PREVIEW_CLIP = '<View layout={{ flex: 1, overflow: "hidden" }}>';
 const CARDS_ADMISSION_MIGRATIONS = "apps/server/src/persistence/Migrations.ts";
 const CARDS_ADMISSION_MIGRATION_NAMES = [
   "210_BackgroundCommandPayloadOuterGuard",
@@ -816,6 +823,12 @@ function cardsAdmissionReason(files) {
   }
   if (!text(CARDS_ADMISSION_NITRO).includes("chooseThreadSnooze(")) {
     return `${CARDS_ADMISSION_NITRO} does not call chooseThreadSnooze(`;
+  }
+  if (!text(CARDS_ADMISSION_NITRO).includes(CARDS_ADMISSION_PREVIEW_CLIP)) {
+    return `${CARDS_ADMISSION_NITRO} does not clip the question subtree with ${CARDS_ADMISSION_PREVIEW_CLIP}`;
+  }
+  if (!text(CARDS_ADMISSION_NITRO_REQUEST_CARDS).includes(CARDS_ADMISSION_KEYBOARD_INSET)) {
+    return `${CARDS_ADMISSION_NITRO_REQUEST_CARDS} does not keep its footer above the keyboard with ${CARDS_ADMISSION_KEYBOARD_INSET}`;
   }
   const migrations = text(CARDS_ADMISSION_MIGRATIONS);
   let previous = -1;
