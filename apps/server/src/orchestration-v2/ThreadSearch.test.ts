@@ -1303,6 +1303,57 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
     }),
   );
 
+  it.effect("names the parent of an older settled child past the child title limit", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:older-child-parent");
+      const parent = ThreadId.make("thread:older-child-parent");
+      const exact = ThreadId.make("thread:older-child-exact");
+      const older = ThreadId.make("thread:older-child-settled");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(parent, project, { title: "Parent" }),
+          thread(exact, project, { title: "Harbor", subagentOf: parent }),
+          thread(older, project, {
+            title: "Harbor plans",
+            subagentOf: parent,
+            settledAt: at(10),
+            updatedAt: at(20),
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      const results = yield* ThreadSearch.searchThreadsWithOlderSettledRows({
+        request: {
+          query: "harbor",
+          titlesOnly: true,
+          includeChildTitles: true,
+          olderSettledBefore: DateTime.formatIso(at(30)),
+          projectIds: [project],
+          limit: 1,
+        },
+        search: search.search,
+        searchOlderSettled: search.searchOlderSettled,
+        sql,
+        readThreads: (threadIds) =>
+          projections.readShellSnapshot({ location: "active", threadIds }),
+        latestSequence: Effect.succeed(7),
+      });
+
+      assert.deepEqual(
+        Object.fromEntries(
+          (results.threads ?? []).map(({ id, searchParentTitle }) => [id, searchParentTitle]),
+        ),
+        { [older]: "Parent", [exact]: "Parent" },
+      );
+    }),
+  );
+
   it.effect("adds older settled rows to message hits, or alone for titles only", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
