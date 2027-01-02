@@ -1225,7 +1225,9 @@ test("Cards/migration admission passes the proven tree and refuses regressed can
     "apps/web/src/components/chat/AttentionDeck.tsx": "cardsDeckAtom(scope, filter)",
     "apps/mobile/src/features/threads/CardsScreen.tsx": "cardsDeckAtom(scope, filter)",
     "apps/mobile-nitro/src/features/thread/CardsScreen.tsx":
-      "cardsDeckAtom(scope, filter) chooseThreadSnooze(card.thread, presets, m)",
+      'cardsDeckAtom(scope, filter) chooseThreadSnooze(card.thread, presets, m) <View layout={{ flex: 1, overflow: "hidden" }}>',
+    "apps/mobile-nitro/src/features/thread/RequestCards.tsx":
+      "<KeyboardInset layout={{ flex: 1, gap: 8 }}>",
     "apps/server/src/persistence/Migrations.ts":
       "210_BackgroundCommandPayloadOuterGuard 211_BackgroundCommandIndexJsonValid 212_CardReviewJournal",
   };
@@ -1245,6 +1247,16 @@ test("Cards/migration admission passes the proven tree and refuses regressed can
     "apps/mobile-nitro/src/features/thread/CardsScreen.tsx": "cardsDeckAtom(scope, filter)",
   };
   NodeAssert.match(cardsAdmissionReason(noPickers), /chooseThreadSnooze/);
+  // 17d07f87f72 shape: IME inset present, preview clip missing.
+  const noClip = {
+    ...good,
+    "apps/mobile-nitro/src/features/thread/CardsScreen.tsx":
+      "cardsDeckAtom(scope, filter) chooseThreadSnooze(card.thread, presets, m)",
+  };
+  NodeAssert.match(cardsAdmissionReason(noClip), /overflow: "hidden"/);
+  // e534a46 shape: neither the keyboard inset footer nor the clip.
+  const noInset = { ...good, "apps/mobile-nitro/src/features/thread/RequestCards.tsx": "" };
+  NodeAssert.match(cardsAdmissionReason(noInset), /KeyboardInset/);
   const wrongOrder = {
     ...good,
     "apps/server/src/persistence/Migrations.ts":
