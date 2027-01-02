@@ -99,8 +99,7 @@ export const scaledTimeouts = (loadPerCore: number): Record<ProbeStep, Duration.
   };
 };
 
-const loadPerCore = (): number =>
-  (NodeOS.loadavg()[0] ?? 0) / Math.max(1, NodeOS.cpus().length);
+const loadPerCore = (): number => (NodeOS.loadavg()[0] ?? 0) / Math.max(1, NodeOS.cpus().length);
 
 export class ProbeFailure extends Schema.TaggedError<ProbeFailure>()("ProbeFailure", {
   step: ProbeStep,
