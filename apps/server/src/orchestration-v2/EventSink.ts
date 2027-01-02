@@ -504,6 +504,9 @@ const layerBase: Layer.Layer<
     ) =>
       runOutcomes.record(outcomes).pipe(
         Effect.andThen(
+          outcomes.length ? (effectOutbox.notifyStartRoom ?? Effect.void) : Effect.void,
+        ),
+        Effect.andThen(
           Effect.sync(() => {
             if (
               events.some(

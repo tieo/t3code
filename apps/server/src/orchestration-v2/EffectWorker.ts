@@ -113,7 +113,6 @@ export const pressureDeferralRetryDelayMs = (consecutiveDeferrals: number): numb
 
 const LONG_START_DEFERRAL_REPORT_MS = 300_000;
 const AGED_START_PRESSURE_BYPASS_MS = 600_000;
-const AGED_START_LOCAL_BYPASS_MS = 30 * 60_000;
 
 // A retry is the first opportunity to apply the age exemption. Keep the
 // normal backoff for gates that still apply after the threshold.
@@ -127,9 +126,6 @@ export function startRetryBeforeExemption(
   switch (reason) {
     case "pressure_hold":
       threshold = AGED_START_PRESSURE_BYPASS_MS;
-      break;
-    case "local_turn_limit":
-      threshold = AGED_START_LOCAL_BYPASS_MS;
       break;
     case "rate_cap":
     case "sender_thread_cap":
@@ -270,7 +266,10 @@ export const layerExecutorWithOptions = (
     // A turn is "starting" both while deferred and while the provider connects.
     // Reserve only admitted starts, until the durable running write takes over.
     const admitting = yield* Semaphore.make(1);
-    const connecting = new Set<RunId>();
+    const connecting = Option.getOrElse(
+      yield* Effect.serviceOption(RunPlacement.ConnectingTurns),
+      () => new Set<RunId>(),
+    );
     const localCapacity = Effect.fnUntraced(function* (health: HostHealth) {
       const countLimit =
         (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)))
@@ -491,20 +490,20 @@ export const layerExecutorWithOptions = (
           ? nowForAgeMs - requestedAtMs >= AGED_START_PRESSURE_BYPASS_MS
           : priorDeferral !== undefined &&
             nowForAgeMs - priorDeferral.sinceMs >= AGED_START_PRESSURE_BYPASS_MS;
-      const agedPastLocalLimit =
-        requestedAtMs !== undefined && nowForAgeMs - requestedAtMs >= AGED_START_LOCAL_BYPASS_MS;
       const pressureExempt = startExempt || agedPastPressure;
       const pressure =
         effect.request.type === "provider-turn.start" && !startExempt
           ? yield* startPressure
           : "unknown";
       const hostHasRoom = pressure === "open";
+      // Aged turns keep first-in-line FIFO order via wakeDeferredStarts rather
+      // than bypassing the per-host turn cap and piling past it under load.
       const hold: { readonly reason: OrchestrationV2StartDeferralReason } | undefined =
         effect.request.type !== "provider-turn.start"
           ? undefined
           : !pressureExempt && pressure === "held"
             ? { reason: "pressure_hold" }
-            : yield* reserveLocal(runId, startExempt || agedPastLocalLimit, hostHasRoom).pipe(
+            : yield* reserveLocal(runId, startExempt, hostHasRoom).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("Unable to check local turn capacity", { cause }).pipe(
                     Effect.as({ reason: "capacity_unavailable" as const }),
@@ -587,10 +586,7 @@ export const layerExecutorWithOptions = (
         runMessage.scheduledTaskId === undefined &&
         priorHold?.reason === "pressure_hold";
       const remaining = recovering ? DateTime.toEpochMillis(priorHold.retryAt) - nowForAgeMs : 0;
-      if (
-        willRetry &&
-        (refusal !== null || (recovering && (remaining > 0 || readHealth().saturated)))
-      ) {
+      if (refusal !== null || (recovering && (remaining > 0 || readHealth().saturated))) {
         const retryDelayMs = remaining > 0 ? remaining : START_BREAKER_RETRY_DELAY_MS;
         // A refusal never reached the provider. Keep the same outbox entry and
         // its carried job results without spending a provider attempt.
@@ -624,8 +620,7 @@ export const layerExecutorWithOptions = (
             nowMs,
           });
         const target = wakeBurstTargetForMessage(effect.threadId, runMessage, {
-          // The concurrency cap has no age exemption of its own; no start waits past this bound.
-          ...(wakePriority || agedPastLocalLimit ? { priority: true as const } : {}),
+          ...(wakePriority ? { priority: true as const } : {}),
           ...(aged ? { aged: true as const } : {}),
         });
         const admission = yield* Ref.modify(wakeLimiter, (state) => {
@@ -1668,6 +1663,7 @@ type ClaimFilter = Omit<
 };
 
 export interface OrchestrationEffectWorkerV2Shape {
+  readonly awaitStartRoom?: Effect.Effect<void>;
   readonly wakeDeferredStarts?: Effect.Effect<void>;
   readonly awaitWork: (lane: EffectOutbox.EffectLane) => Effect.Effect<void>;
   readonly runOnce: (
@@ -1956,6 +1952,7 @@ export const layerWithOptions = (
       );
 
       return OrchestrationEffectWorkerV2.of({
+        ...(outbox.awaitStartRoom ? { awaitStartRoom: outbox.awaitStartRoom } : {}),
         wakeDeferredStarts: Effect.gen(function* () {
           if (!probeNeeded || !executor.freeStartSlots) return;
           probeNeeded = false;
@@ -2036,7 +2033,12 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         : DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
 
       if (worker.wakeDeferredStarts) {
-        yield* Effect.sleep("2 seconds").pipe(
+        // Completions wake the oldest starts immediately. Keep the timer for
+        // changes to pressure and memory without a local run ending.
+        const released =
+          worker.awaitStartRoom?.pipe(Effect.timeoutOption("2 seconds")) ??
+          Effect.sleep("2 seconds");
+        yield* released.pipe(
           Effect.andThen(worker.wakeDeferredStarts),
           Effect.forever,
           Effect.forkIn(scope),

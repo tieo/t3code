@@ -58,7 +58,12 @@ const signalTime = Effect.fn("RunPlacement.signalTime")(function* (path: string)
   );
 });
 
-export const layerPressure = Layer.merge(
+export class ConnectingTurns extends Context.Service<ConnectingTurns, Set<RunId>>()(
+  "t3/scheduling/ConnectingTurns",
+) {}
+
+export const layerPressure = Layer.mergeAll(
+  Layer.sync(ConnectingTurns, () => new Set<RunId>()),
   Layer.effect(PressureHoldTime, signalTime("/run/agent-pressure/hold")),
   Layer.effect(PressureRoomTime, signalTime("/run/agent-pressure/room")),
 );
