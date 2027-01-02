@@ -12138,6 +12138,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
       /** The run that asked the question this message answers. */
       readonly answeredRunId?: RunId | undefined;
+      /** An agent's answer reads as a user reply but never takes over an unstarted wake. */
+      readonly answeredByAgent?: boolean;
     },
   ) {
     let command = requested;
@@ -13045,6 +13047,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queuedRunStop === undefined &&
       goalCommand === null &&
       freshContext !== true &&
+      options?.answeredByAgent !== true &&
       dispatchMode.type === "queue_after_active"
     ) {
       const takeoverRunId = humanTakeoverOfPrestartAutomaticRun(projection, command);
@@ -18524,6 +18527,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           preserveQueueHold: true,
           askingProviderThreadId: approvalTurnItem?.providerThreadId ?? undefined,
           answeredRunId: requestNode?.runId ?? undefined,
+          answeredByAgent: command.createdBy === "agent",
         });
         return yield* recordSubagentFollowup(answer, events, requestNode?.runId ?? undefined).pipe(
           mapDispatchError(answer),
