@@ -142,7 +142,7 @@ export interface ThreadActionMenuState {
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
-  readonly attentionTarget?: "maybe" | "result" | undefined;
+  readonly attentionTarget?: "result" | undefined;
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
@@ -421,10 +421,7 @@ export function buildSidebarThreadMenuItems(
       ? [
           {
             id: "move-attention" as const,
-            label:
-              state.attentionTarget === "maybe"
-                ? resolve(msg("Move to Maybe"))
-                : resolve(msg("Move to main list")),
+            label: resolve(msg("Move to main list")),
           },
         ]
       : []),
@@ -637,10 +634,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "move-attention" as const,
-            label:
-              state.attentionTarget === "maybe"
-                ? resolve(msg("Move to Maybe"))
-                : resolve(msg("Move to main list")),
+            label: resolve(msg("Move to main list")),
           },
         ]
       : []),

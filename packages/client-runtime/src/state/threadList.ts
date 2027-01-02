@@ -248,10 +248,13 @@ export function threadAttentionMove(
     isThreadWorking(thread)
   )
     return null;
+  // Only a routine completion can be promoted into the main list. Maybe and
+  // unclassified completions already list in Active, so moving them is moot.
+  if (attention.kind !== "routine") return null;
   return {
     runId: attention.runId,
     from: attention.kind,
-    to: attention.kind === "result" || attention.kind === "unclassified" ? "maybe" : "result",
+    to: "result",
   };
 }
 
@@ -292,7 +295,6 @@ export interface ThreadListPartition<T> {
   readonly workingThreads: readonly T[];
   readonly snoozedThreads: readonly T[];
   readonly settledThreads: readonly T[];
-  readonly maybeThreads: readonly T[];
   readonly routineThreads: readonly T[];
   readonly searchableThreads: readonly T[];
   readonly nextSnoozeWakeAt: string | null;
@@ -313,7 +315,6 @@ export function partitionThreadList<T extends PartitionableThread>(
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const pinned: T[] = [];
   const active: T[] = [];
-  const maybeThreads: T[] = [];
   const routineThreads: T[] = [];
   const working: T[] = [];
   const snoozed: T[] = [];
@@ -360,53 +361,26 @@ export function partitionThreadList<T extends PartitionableThread>(
         checkWorking(thread),
     });
     const attention = thread.source?.attention;
-    const isIdleEmptyAgentThread =
-      thread.latestRun == null &&
-      thread.latestUserMessageAt == null &&
-      thread.latestUserAuthoredMessageAt == null &&
-      (thread.source?.createdBy === "agent" || thread.source?.createdBy === "system");
-    const isInterruptedAgentLaunch =
-      thread.latestRun?.status === "interrupted" &&
-      thread.latestRun.startedAt === null &&
-      thread.source?.createdBy === "agent" &&
-      thread.latestUserAuthoredMessageAt === null &&
-      attention == null &&
-      thread.source.forkedFrom == null &&
-      thread.movedFrom == null &&
-      thread.runtime?.lastError == null &&
-      thread.latestRun.runId === deriveThreadRunId(thread.id, 1);
     const currentCompletedAttention =
       attention &&
       thread.latestRun?.status === "completed" &&
       thread.latestRun.runId === attention.runId
         ? attention.kind
         : null;
-    // Collapse rows that ask nothing of the user: maybe/unclassified completions,
-    // self-recovering limit/seat failures, cancelled runs, and agent launches interrupted before starting.
-    // A later classification, request, or run moves the row back out on its own.
-    const collapsesToMaybe =
-      isIdleEmptyAgentThread ||
-      isInterruptedAgentLaunch ||
-      currentCompletedAttention === "maybe" ||
-      (thread.latestRun?.status === "completed" &&
-        (attention == null ||
-          (attention.kind === "unclassified" && thread.latestRun.runId === attention.runId))) ||
-      (thread.latestRun?.status === "failed" &&
-        (thread.runtime?.lastErrorClass === "usage_limit" ||
-          thread.runtime?.lastErrorClass === "seat_unavailable")) ||
-      thread.latestRun?.status === "cancelled";
+    // Routine completions stay searchable but unlisted. Every other finished
+    // shape, including unclassified, maybe, cancelled, and self-recovering
+    // limit or seat failures, lists in Active until it is settled or snoozed.
     if (
       ownSection === "active" &&
       !thread.group &&
       thread.settledOverride == null &&
-      (collapsesToMaybe || currentCompletedAttention === "routine") &&
+      currentCompletedAttention === "routine" &&
       !thread.source?.pendingRuntimeRequest &&
       !needsAction &&
       !queuedThreadKeys?.has(key) &&
       !checkWorking(thread)
     ) {
-      if (currentCompletedAttention === "routine") routineThreads.push(thread);
-      else maybeThreads.push(thread);
+      routineThreads.push(thread);
       continue;
     }
     pushToSection(ownSection, thread, pinned, active, working, snoozed, settled);
@@ -442,13 +416,11 @@ export function partitionThreadList<T extends PartitionableThread>(
     workingThreads,
     snoozedThreads,
     settledThreads,
-    maybeThreads,
     routineThreads,
     searchableThreads: [
       ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
-      ...maybeThreads,
       ...snoozedThreads,
       ...settledThreads,
       ...routineThreads,

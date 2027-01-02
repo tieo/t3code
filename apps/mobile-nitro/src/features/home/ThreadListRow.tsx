@@ -2126,8 +2126,7 @@ function threadRowMenu(input: {
       ? [
           {
             id: "move-attention",
-            title:
-              attentionTarget === "maybe" ? m(msg("Move to Maybe")) : m(msg("Move to main list")),
+            title: m(msg("Move to main list")),
             image: "list.bullet",
           },
         ]
