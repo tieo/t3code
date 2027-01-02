@@ -8,7 +8,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import {
   deleteOnInterrupt,
   probeTimeoutScale,
@@ -20,50 +19,45 @@ import {
 const projectId = ProjectId.make("probe-project");
 const threadId = ThreadId.make("5b72c88d-424b-4e05-b533-7690d1ba70ed");
 
-/** A server that answers searches through the real handler, holding one old probe thread. */
-const serverWithLeftover = (createdAt: DateTime.Utc, deleted: Array<string>) =>
-  ({
-    "orchestration.searchThreads": (request: Record<string, unknown>) =>
-      ThreadSearch.searchThreadsWithOlderSettledRows({
-        request: request as never,
-        search: () =>
-          Effect.succeed({
-            matches: [
-              { threadId, projectId, title: "T3 Code probe 2027-01-02T00:25:36.921Z", source: "title" },
-            ],
-          } as never),
-        searchOlderSettled: () => Effect.succeed([]),
-        sql: undefined as never,
-        readThreads: () => Effect.die("not read"),
-        latestSequence: Effect.succeed(0),
-      }),
-    "orchestration.getThreadProjection": () => Effect.succeed({ thread: { createdAt } }),
+const shellThread = (id: string, over: Record<string, unknown>) => ({
+  id: ThreadId.make(id),
+  projectId,
+  creationSource: "server",
+  title: "T3 Code probe 2027-01-02T00:25:36.921Z",
+  ...over,
+});
+
+/** A server whose shell holds one old probe thread among rows the sweep must leave alone. */
+const sweep = Effect.gen(function* () {
+  yield* TestClock.setTime(Date.parse("2027-01-02T02:00:00Z"));
+  const now = yield* DateTime.now;
+  const old = DateTime.subtractDuration(now, "1 hour");
+  const threads = [
+    shellThread(threadId, { createdAt: old }),
+    shellThread("young", { createdAt: DateTime.subtractDuration(now, "1 minute") }),
+    shellThread("mention", { createdAt: old, title: "Why does T3 Code probe fail" }),
+    shellThread("by-hand", { createdAt: old, creationSource: "web" }),
+    shellThread("elsewhere", { createdAt: old, projectId: ProjectId.make("other-project") }),
+  ];
+  const deleted: Array<string> = [];
+  const http = {
+    orchestration: { shellSnapshot: () => Effect.succeed({ threads }) },
+  } as never;
+  const rpc = {
     "orchestration.dispatchCommand": (command: { threadId: string }) =>
       Effect.sync(() => {
         deleted.push(command.threadId);
         return { sequence: 1 };
       }),
-  }) as never;
-
-const sweepAfter = (age: "1 hour" | "1 minute") =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2027-01-02T02:00:00Z"));
-    const deleted: Array<string> = [];
-    const createdAt = DateTime.subtractDuration(yield* DateTime.now, age);
-    const removed = yield* sweepLeftovers(serverWithLeftover(createdAt, deleted), projectId);
-    return { removed, deleted };
-  }).pipe(Effect.provide(SecureRandom.layerWebCrypto));
+  } as never;
+  const removed = yield* sweepLeftovers(http, rpc, projectId);
+  return { removed, deleted };
+}).pipe(Effect.provide(SecureRandom.layerWebCrypto));
 
 describe("probe thread cleanup", () => {
-  it.effect("removes an old leftover that the server only returns with message matches", () =>
+  it.effect("removes the old probe thread and nothing else in the shell", () =>
     Effect.gen(function* () {
-      expect(yield* sweepAfter("1 hour")).toEqual({ removed: 1, deleted: [threadId] });
-    }),
-  );
-
-  it.effect("leaves a young probe thread that another probe may own", () =>
-    Effect.gen(function* () {
-      expect(yield* sweepAfter("1 minute")).toEqual({ removed: 0, deleted: [] });
+      expect(yield* sweep).toEqual({ removed: 1, deleted: [threadId] });
     }),
   );
 
