@@ -207,8 +207,7 @@ type TransientRejection =
   | "local_turn_limit"
   | "stale_snapshot"
   | "memory_psi_pressure"
-  | "insufficient_available_memory"
-  | "desktop_ui_active";
+  | "insufficient_available_memory";
 
 function checkStaticEligibility(
   node: HostNodeSnapshot,
@@ -257,22 +256,16 @@ function checkTransientEligibility(
   if (node.memAvailableGiB < requiredMemGiB) {
     return "insufficient_available_memory";
   }
-  // The worker defers automatic starts at this load. Warm locality must not
-  // prefer a deferred turn to an eligible peer that can start it now.
+  // Older peers publish only the combined count of jobs, queued and active turns.
+  // Prefer the worker's actual start budget whenever it is available.
   if (
     workload.kind !== "user_local_interactive" &&
     workload.kind !== "job" &&
-    (node.loadAverage ?? 0) > node.cores &&
-    node.activeRuns >= node.maxConcurrentRuns
+    (node.availableTurnSlots === undefined
+      ? (node.loadAverage ?? 0) > node.cores && node.activeRuns >= node.maxConcurrentRuns
+      : node.availableTurnSlots === 0)
   ) {
     return "local_turn_limit";
-  }
-  if (
-    node.roles.includes("desktop") &&
-    node.uiActive &&
-    workload.kind !== "user_local_interactive"
-  ) {
-    return "desktop_ui_active";
   }
   return null;
 }

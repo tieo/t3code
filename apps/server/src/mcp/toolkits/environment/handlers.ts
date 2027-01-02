@@ -346,7 +346,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                   label: descriptor.label,
                   settings: current,
                   resources: snapshot,
-                  activeRuns: yield* yield* ClusterScheduler.makeActiveRunsCount,
+                  ...(yield* yield* ClusterScheduler.makeHostWork),
                   loadAverage: (yield* HostResources.HostSystemProbes).loadavg()[0],
                   draining: yield* underPressure(yield* PressureHoldTime),
                   providers,

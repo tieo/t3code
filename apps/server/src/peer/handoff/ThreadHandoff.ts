@@ -575,6 +575,28 @@ const make = Effect.gen(function* () {
     } as const;
   });
 
+  // Decide before accepting a move. Losing Git metadata between acceptance
+  // and departure must never silently change a checkout into a folder move.
+  const plainProject = Effect.fn("ThreadHandoff.plainProject")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    if (yield* managedFolders.isScratchProject(thread.projectId)) return false;
+    const project = yield* projects.getById(thread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (!project || project.trackedFolders?.length) return false;
+    const root = path.resolve(project.workspaceRoot);
+    if (thread.worktreePath !== null && path.resolve(thread.worktreePath) !== root) return false;
+    if (path.dirname(root) === root || (yield* git.canPack(root))) return false;
+    return yield* Effect.gen(function* () {
+      return (
+        (yield* fileSystem.lstat(root)).type === "Directory" &&
+        !(yield* fileSystem.exists(path.join(root, ".git")))
+      );
+    }).pipe(Effect.orElseSucceed(() => false));
+  });
+
   /** A scratch folder that has become a Git checkout still moves with its history. */
   const remoteProject = Effect.fn("ThreadHandoff.remoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
@@ -875,6 +897,21 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const hash = yield* PullProtocol.makeDigest;
+  const placementRevision = (
+    thread: OrchestrationV2AppThread,
+    runId: RunId,
+    messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  ) =>
+    hash(
+      thread.id,
+      runId,
+      thread.projectId,
+      thread.worktreePath ?? "",
+      JSON.stringify([thread.modelSelection, thread.runtimeMode, thread.interactionMode]),
+      JSON.stringify(messages.map(({ id, role, text, runId }) => [id, role, text, runId])),
+    );
+
   const readHistory = (threadId: ThreadId, placing: boolean) =>
     threads
       .getThreadRecords(threadId, ["messages"], {
@@ -1109,7 +1146,8 @@ const make = Effect.gen(function* () {
     let receiverBase: string | undefined;
     const attempt = Effect.gen(function* () {
       const projectId =
-        handoff.sentScratch !== undefined
+        handoff.sentScratch !== undefined ||
+        (handoff.projectId === undefined && (yield* plainProject(thread)))
           ? undefined
           : (handoff.projectId ??
             (yield* remoteProject(scope, handoff.environmentId, thread, undefined, false)));
@@ -1170,6 +1208,16 @@ const make = Effect.gen(function* () {
             );
       if (typeof placementData === "string")
         return yield* new ThreadHandoffError({ reason: "refused", message: placementData });
+      if (
+        handoff.placementRunId &&
+        handoff.placementRevision &&
+        handoff.placementRevision !==
+          (yield* placementRevision(thread, handoff.placementRunId, records.messages))
+      )
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "Placement inputs changed.",
+        });
       const subagents = yield* subagentsOf(threadId);
       const checkouts = new Map<string, string>();
       for (const { child } of subagents.listed.toReversed()) {
@@ -1200,9 +1248,10 @@ const make = Effect.gen(function* () {
             message: "The No project folder is unavailable.",
           });
         }
+        const plain = yield* plainProject(thread);
         const archive = yield* HandoffScratch.pack(
-          project.workspaceRoot,
-          thread.worktreePath,
+          plain ? path.dirname(project.workspaceRoot) : project.workspaceRoot,
+          plain ? project.workspaceRoot : thread.worktreePath,
           tempDir,
           handoff.placementRunId !== undefined,
         ).pipe(
@@ -1234,8 +1283,15 @@ const make = Effect.gen(function* () {
           message: "The checkout for this move is unavailable.",
         });
       }
+      const useDestination =
+        handoff.useDestinationProject === true && handoff.placementRunId === undefined;
+      if (useDestination && !handoff.confirmingImport && !(yield* plainProject(thread)))
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "The source project changed during the move.",
+        });
       const packed =
-        projectId === undefined || cwd === undefined || saved || recovery.upload
+        useDestination || projectId === undefined || cwd === undefined || saved || recovery.upload
           ? undefined
           : yield* git
               .pack({
@@ -1249,7 +1305,6 @@ const make = Effect.gen(function* () {
                 extras: requested,
               })
               .pipe(
-                // A folder outside git is refused too: moving only the conversation leaves its files behind.
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
@@ -1322,6 +1377,7 @@ const make = Effect.gen(function* () {
           ? yield* conversation(threadId, handoff, reports)
           : (_withContext: boolean) => placedMessages;
       const importArgs = {
+        ...(handoff.placementRevision ? { placementRevision: handoff.placementRevision } : {}),
         source: {
           environmentId: hereId,
           threadId,
@@ -1386,6 +1442,7 @@ const make = Effect.gen(function* () {
       const importThere = sendImport.pipe(
         Effect.catchIf(
           (failure) =>
+            !handoff.placementRevision &&
             mayHaveLanded &&
             failure.code === "invalid_request" &&
             !ALREADY_IMPORTED_REFUSAL.test(failure.message),
@@ -1456,6 +1513,40 @@ const make = Effect.gen(function* () {
           : second;
       });
       let reply = yield* sendOrResend;
+      // A receiver missing the base can still take this exact generation.
+      // Retry the bundle against its reported base before racing revocation.
+      if (
+        reply._tag === "Failure" &&
+        bundle &&
+        !handoff.confirmingImport &&
+        !replaceBundle &&
+        reply.failure.code === "thread_not_found" &&
+        reply.failure.handoffBase !== undefined
+      ) {
+        receiverBase = reply.failure.handoffBase;
+        delete recovery.upload;
+        replaceBundle = true;
+        return yield* fromRemote(reply.failure);
+      }
+      if (handoff.placementRevision && reply._tag === "Failure") {
+        // A missing thread does not rule out a delayed import. Only the matching
+        // persisted rejection makes the source runnable again.
+        uncertain = true;
+        const revoked = yield* Effect.result(
+          forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, {
+            ...importArgs,
+            messages: [],
+            revokePlacement: true,
+          }),
+        );
+        if (
+          revoked._tag === "Failure" &&
+          revoked.failure.code === "thread_not_found" &&
+          revoked.failure.message === `Placement revoked: ${handoff.handoffId}`
+        )
+          uncertain = false;
+        return yield* fromRemote(reply.failure);
+      }
       // The receiver forgets pending upload owners on restart. A lost reply alone
       // must still confirm the saved upload, even when the source folder is gone.
       if (
@@ -1491,22 +1582,6 @@ const make = Effect.gen(function* () {
         reply = yield* sendOrResend;
       }
       if (reply._tag === "Success") return reply.success;
-      // Only a definitive pre-import refusal permits replacing an initial upload.
-      // An uncertain reply must always be reconciled against the saved fence. Manual
-      // moves take the same recovery: the receiver's verified base travels back in the
-      // refusal, and repacking against it carries what its mirror lacks.
-      if (
-        bundle &&
-        !handoff.confirmingImport &&
-        !replaceBundle &&
-        reply.failure.code === "thread_not_found" &&
-        reply.failure.handoffBase !== undefined
-      ) {
-        receiverBase = reply.failure.handoffBase;
-        delete recovery.upload;
-        replaceBundle = true;
-        return yield* fromRemote(reply.failure);
-      }
       if (
         bundle !== undefined &&
         (reply.failure.code === "thread_not_found" || reply.failure.code === "invalid_request") &&
@@ -1545,6 +1620,7 @@ const make = Effect.gen(function* () {
           handoffId: handoff.handoffId,
           environmentId: handoff.environmentId,
           label: handoff.label,
+          ...(handoff.placementRunId ? { placementRunId: handoff.placementRunId } : {}),
           lastError: result.failure.message,
         },
         handoff.autoAccepted === true,
@@ -1651,12 +1727,12 @@ const make = Effect.gen(function* () {
           Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
           Effect.orElseSucceed(() => undefined),
         ));
-      // The move would refuse it once accepted, so no destination is offered.
       const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
       const scratch =
         notGit &&
-        records.thread.worktreePath !== null &&
-        (yield* managedFolders.isScratchProject(records.thread.projectId));
+        ((records.thread.worktreePath !== null &&
+          (yield* managedFolders.isScratchProject(records.thread.projectId))) ||
+          (yield* plainProject(records.thread)));
       const options = yield* Effect.forEach(
         listed,
         (link) =>
@@ -1722,7 +1798,6 @@ const make = Effect.gen(function* () {
   type RequestCard = Effect.Success<ReturnType<typeof requestCards>>[number];
 
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-  const hash = yield* PullProtocol.makeDigest;
   const pulls = yield* KeyedLock.make<ThreadId>();
   const answerPull: ThreadHandoff["Service"]["answerPull"] = Effect.fn("ThreadHandoff.answerPull")(
     function* (caller, input) {
@@ -2108,6 +2183,7 @@ const make = Effect.gen(function* () {
       readonly turnItemId?: TurnItemId | undefined;
       readonly continuationPrompt?: string | undefined;
       readonly placementRunId?: RunId;
+      readonly placementRevision?: string;
     },
     agentInitiated: boolean,
   ) {
@@ -2165,15 +2241,24 @@ const make = Effect.gen(function* () {
       input.projectId ??
       (request?.environmentId === input.environmentId ? request.projectId : undefined);
     // Resolved once and kept, so a restart mid-move lands in the same project.
-    const projectId = yield* remoteProject(
-      scopeFor(thread),
-      input.environmentId,
-      thread,
-      projectHint,
-      agentInitiated && input.placementRunId === undefined,
-    );
+    const plain = input.placementRunId === undefined && (yield* plainProject(thread));
+    // A named peer project already holds the files the agent needs. With
+    // no named target, carry the folder into an isolated scratch workspace.
+    const projectId =
+      plain && projectHint === undefined
+        ? undefined
+        : yield* remoteProject(
+            scopeFor(thread),
+            input.environmentId,
+            thread,
+            projectHint,
+            agentInitiated && input.placementRunId === undefined,
+          );
     const token = (yield* random.uuidV4()).replaceAll("-", "");
-    const handoffId = input.placementRunId === undefined ? token : `place-${token}`;
+    const handoffId =
+      input.placementRunId === undefined
+        ? token
+        : `place-${token}${input.placementRevision ? "-v2" : ""}`;
     const busy = records.runs.some((run) =>
       ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
     );
@@ -2182,6 +2267,7 @@ const make = Effect.gen(function* () {
       environmentId: input.environmentId,
       label: link.label,
       projectId,
+      ...(plain && projectId !== undefined ? { useDestinationProject: true as const } : {}),
       // The balancer's placement of an unstarted turn has no agent waiting on it.
       ...(agentInitiated && input.placementRunId === undefined
         ? { autoAccepted: true as const }
@@ -2197,6 +2283,13 @@ const make = Effect.gen(function* () {
           state: "departing",
           ...base,
           placementRunId: input.placementRunId,
+          ...(input.placementRevision
+            ? {
+                placementRevision: input.placementRevision,
+                prepareUntilMs:
+                  (yield* Clock.currentTimeMillis) + ClusterPlacement.MAX_SNAPSHOT_AGE_MS,
+              }
+            : {}),
         };
         yield* setHandoff(input.threadId, current, moving, "departing");
         recovering.set(input.threadId, { handoffId });
@@ -2437,7 +2530,15 @@ const make = Effect.gen(function* () {
         return true;
       const settings = yield* serverSettings.value.getSettings;
       if (!settings.handoffAutoAccept) return yield* stay("auto_accept_disabled");
-      if (thread.handoff !== undefined) return yield* stay("existing_handoff");
+      if (
+        thread.handoff !== undefined &&
+        !(
+          thread.handoff.state === "failed" &&
+          thread.handoff.placementRunId &&
+          thread.handoff.placementRunId !== runId
+        )
+      )
+        return yield* stay("existing_handoff");
       if (settings.balanceNeverMoveThreadIds.includes(threadId)) return yield* stay("never_move");
       if (thread.pinnedAt != null) return yield* stay("pinned");
       if (thread.settledOverride === "active") return yield* stay("active_override");
@@ -2507,10 +2608,19 @@ const make = Effect.gen(function* () {
       const nodes = () =>
         snapshots
           .filter((node) => refused[node.environmentId] === undefined)
-          .map((node) => ({
-            ...node,
-            activeRuns: node.activeRuns + (reservations.get(node.environmentId) ?? 0),
-          }));
+          .map((node) => {
+            const reserved = reservations.get(node.environmentId) ?? 0;
+            if (!reserved) return node;
+            return {
+              ...node,
+              activeRuns: node.activeRuns + reserved,
+              ...(node.availableTurnSlots === undefined
+                ? {}
+                : {
+                    availableTurnSlots: Math.max(0, node.availableTurnSlots - reserved),
+                  }),
+            };
+          });
       const choose = (at: number) =>
         ClusterPlacement.chooseHost(workload, nodes(), at, (id, reason) => {
           refused[id] = reason;
@@ -2552,12 +2662,17 @@ const make = Effect.gen(function* () {
         if (decision.kind !== "place" || decision.environmentId === hereId)
           return yield* stay(decision.reason, refused);
         const target = decision.environmentId;
+        const guarded = snapshots.find((node) => node.environmentId === target)?.placementReceipts;
+        const revision = guarded
+          ? yield* placementRevision(thread, runId, history.messages)
+          : undefined;
         reservations.set(target, (reservations.get(target) ?? 0) + 1);
         const result = yield* startMove(
           {
             threadId,
             environmentId: target,
             placementRunId: runId,
+            ...(revision ? { placementRevision: revision } : {}),
             continuationPrompt: message.text,
           },
           true,

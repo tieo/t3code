@@ -1,3 +1,4 @@
+// state:svc.capacity=cpu-loaded,room
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
@@ -20,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
@@ -149,7 +151,14 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
   return Layer.mergeAll(
     baseRuntime,
     ThreadImportService.layer.pipe(
-      Layer.provide(Layer.mergeAll(baseRuntime, decoratedThreads, NodeCrypto.layer)),
+      Layer.provide(
+        Layer.mergeAll(
+          baseRuntime,
+          decoratedThreads,
+          NodeCrypto.layer,
+          CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ),
+      ),
     ),
   );
 };
@@ -317,4 +326,50 @@ it.effect("an import whose request is cut finishes once, and a retry gets its ou
       );
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
+);
+
+it.effect(
+  "a revoked placement cannot start on a late delivery, and a claim survives a lost reply",
+  () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+      yield* Effect.gen(function* () {
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const move = {
+          ...request,
+          source: { ...source, handoffId: "place-delayed-v2" },
+          placementRevision: "a".repeat(64),
+        };
+        const rejected = yield* Effect.result(
+          imports.importThread({ ...move, revokePlacement: true }),
+        );
+        assert.equal(rejected._tag, "Failure");
+        if (rejected._tag === "Failure")
+          assert.equal(rejected.failure.message, "Placement revoked: place-delayed-v2");
+        const missing = yield* Effect.result(
+          imports.importThread({ ...request, source: move.source }),
+        );
+        assert.equal(missing._tag, "Failure");
+        const late = yield* Effect.result(imports.importThread(move));
+        assert.equal(late._tag, "Failure");
+        assert.deepEqual(yield* Ref.get(dispatched), []);
+        const fresh = { ...move, source: { ...source, handoffId: "place-fresh-v2" } };
+        const claimed = yield* imports.importThread(fresh);
+        assert.isNotNull(claimed.runId);
+        const revoke = yield* Effect.result(
+          imports.importThread({ ...fresh, revokePlacement: true }),
+        );
+        assert.equal(revoke._tag, "Failure");
+        if (revoke._tag === "Failure")
+          assert.notEqual(revoke.failure.message, "Placement revoked: place-fresh-v2");
+        const changed = yield* Effect.result(
+          imports.importThread({ ...fresh, placementRevision: "b".repeat(64) }),
+        );
+        assert.equal(changed._tag, "Failure");
+        const retry = yield* imports.importThread(fresh);
+        assert.equal(retry.runId, claimed.runId);
+        assert.equal(retry.created, false);
+        assert.equal(new Set(yield* Ref.get(dispatched)).size, 1);
+      }).pipe(Effect.provide(layerFor(dispatched)));
+    }),
 );

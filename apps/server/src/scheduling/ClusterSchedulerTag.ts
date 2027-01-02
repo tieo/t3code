@@ -14,34 +14,55 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 
+import { memoryStartLimit } from "../orchestration-v2/hostHealth.ts";
+import { ConnectingTurns } from "./RunPlacement.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import type { PlacementDecision, PlacementWorkload } from "./ClusterPlacement.ts";
 
-export const makeActiveRunsCount = Effect.serviceOption(SqlClient.SqlClient).pipe(
-  Effect.map((sqlOption) =>
+export const makeHostWork = Effect.all([
+  Effect.serviceOption(SqlClient.SqlClient),
+  Effect.serviceOption(ConnectingTurns),
+]).pipe(
+  Effect.map(([sqlOption, connecting]) =>
     Option.match(sqlOption, {
-      onNone: () => Effect.succeed(0),
+      onNone: () => Effect.succeed({ activeRuns: 0, occupiedTurns: 0 }),
       onSome: (sql) => {
-        let hasJobs = false;
+        let workerColumn = false;
+        let capacityColumn = false;
         return Effect.gen(function* () {
-          if (!hasJobs) {
-            // The jobs service creates its table on activation. A server without it runs no jobs.
-            hasJobs =
-              (yield* sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 't3_jobs'`)
-                .length > 0;
+          // A forwarded job has an origin receipt and a worker row. Only the
+          // worker consumes local capacity. The jobs layer upgrades old tables
+          // during activation, so check again until the column is present.
+          let jobs = sql`0`;
+          if (!workerColumn || !capacityColumn) {
+            const columns = yield* sql<{ name: string }>`PRAGMA table_info(t3_jobs)`;
+            capacityColumn = columns.some(({ name }) => name === "capacity_json");
+            workerColumn = columns.some(({ name }) => name === "worker_environment_id");
+            if (columns.length) jobs = sql`(SELECT COUNT(*) FROM t3_jobs WHERE state = 'running')`;
           }
-          const jobs = hasJobs
-            ? sql`(SELECT COUNT(*) FROM t3_jobs WHERE state = 'running')`
-            : sql`0`;
+          if (workerColumn)
+            jobs = sql`(SELECT COUNT(*) FROM t3_jobs WHERE state = 'running' AND worker_environment_id IS NULL ${capacityColumn ? sql`AND capacity_json IS NULL` : sql``})`;
+          // A connection can already have its running row. Count the union once,
+          // including starts whose projection has not yet caught up.
+          const starting = Option.isSome(connecting) ? [...connecting.value] : [];
+          const running = starting.length
+            ? sql`status = 'running' AND run_id NOT IN ${sql.in(starting)}`
+            : sql`status = 'running'`;
           // SQLite matches the partial recovery index only with this order of statuses.
-          const rows = yield* sql<{ readonly count: number }>`SELECT COUNT(*) + ${jobs} AS count
+          const rows = yield* sql<{ readonly count: number; readonly running: number }>`
+            SELECT COUNT(*) + ${jobs} AS count, COUNT(*) FILTER (WHERE ${running}) AS running
             FROM orchestration_v2_projection_runs
             WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
               AND (status <> 'queued' OR json_extract(payload_json, '$.queueHeld') IS NOT 1)`;
-          return Number(rows[0]!.count);
+          return {
+            activeRuns: Number(rows[0]!.count),
+            occupiedTurns: Number(rows[0]!.running) + starting.length,
+          };
         }).pipe(
           Effect.catch((cause) =>
-            Effect.logWarning("Unable to count local work", { cause }).pipe(Effect.as(undefined)),
+            Effect.logWarning("Unable to count local work", { cause }).pipe(
+              Effect.as({ activeRuns: undefined, occupiedTurns: undefined }),
+            ),
           ),
         );
       },
@@ -121,6 +142,7 @@ export function buildLocalHostNodeSnapshot(input: {
   };
   readonly loadAverage?: number | undefined;
   readonly activeRuns: number | undefined;
+  readonly occupiedTurns?: number | undefined;
   readonly draining: boolean;
   readonly providers?: ReadonlyArray<UsableProviderSeatInput> | undefined;
 }): HostNodeSnapshot {
@@ -162,6 +184,7 @@ export function buildLocalHostNodeSnapshot(input: {
         }
       : {}),
     maxConcurrentRuns,
+    placementReceipts: true,
     sampledAtMs: Math.max(0, Math.floor(input.resources.sampledAt)),
     cores,
     ...(input.loadAverage === undefined ? {} : { loadAverage: input.loadAverage }),
@@ -170,6 +193,15 @@ export function buildLocalHostNodeSnapshot(input: {
     memAvailableGiB,
     psi: input.resources.psi ?? ZERO_HOST_PSI,
     activeRuns: Math.max(0, Math.floor(input.activeRuns ?? 0)),
+    ...(input.occupiedTurns === undefined
+      ? {}
+      : {
+          availableTurnSlots: Math.max(
+            0,
+            Math.min(maxConcurrentRuns, memoryStartLimit(input.resources.availableMemoryBytes)) -
+              input.occupiedTurns,
+          ),
+        }),
     uiActive: input.resources.uiActive === true,
     draining: input.draining || input.activeRuns === undefined,
   };

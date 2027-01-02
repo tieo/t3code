@@ -22,7 +22,7 @@ import * as ServerSettingsService from "../serverSettings.ts";
 import { underPressure, PressureHoldTime } from "./RunPlacement.ts";
 import { chooseHost as chooseHostPure } from "./ClusterPlacement.ts";
 import {
-  makeActiveRunsCount,
+  makeHostWork,
   buildLocalHostNodeSnapshot,
   ClusterScheduler,
   type ClusterSchedulerShape,
@@ -49,7 +49,7 @@ const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const providerRegistryOption = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const refresh = yield* Semaphore.make(1);
-  const activeRunsCount = yield* makeActiveRunsCount;
+  const readHostWork = yield* makeHostWork;
   const pressureHoldTime = yield* PressureHoldTime;
 
   const probes = yield* HostResources.HostSystemProbes;
@@ -57,13 +57,13 @@ const make = Effect.gen(function* () {
   const peerCacheRef = yield* Ref.make<CachedPeerSnapshots | null>(null);
 
   const localSnapshot: Effect.Effect<HostNodeSnapshot> = Effect.gen(function* () {
-    const [descriptor, settings, resources, activeRuns, draining, pressure, providers] =
+    const [descriptor, settings, resources, work, draining, pressure, providers] =
       yield* Effect.all(
         [
           environment.getDescriptor,
           settingsService.getSettings.pipe(Effect.orDie),
           hostResources.read,
-          activeRunsCount,
+          readHostWork,
           Ref.get(drainingRef),
           underPressure(pressureHoldTime),
           Option.match(providerRegistryOption, {
@@ -79,7 +79,7 @@ const make = Effect.gen(function* () {
       label: descriptor.label,
       settings,
       resources,
-      activeRuns,
+      ...work,
       draining: draining || pressure,
       providers,
     });

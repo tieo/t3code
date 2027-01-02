@@ -235,6 +235,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
      * thread here — coordination an agent sends mid-turn is part of the asking.
      */
     autoAccepted: Schema.optionalKey(Schema.Literal(true)),
+    useDestinationProject: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -245,8 +246,11 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     /** Kept from the pending move: a failure then wakes the agent that asked. */
     autoAccepted: Schema.optionalKey(Schema.Literal(true)),
+    useDestinationProject: Schema.optionalKey(Schema.Literal(true)),
     /** The sole unstarted turn reserved by the outbox for this move. */
     placementRunId: Schema.optionalKey(RunId),
+    placementRevision: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+    prepareUntilMs: Schema.optionalKey(NonNegativeInt),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
     sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
@@ -260,6 +264,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
   }),
   Schema.Struct({
     state: Schema.Literal("failed"),
+    placementRunId: Schema.optionalKey(RunId),
     handoffId: TrimmedNonEmptyString,
     environmentId: EnvironmentId,
     label: Schema.String,
