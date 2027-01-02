@@ -142,7 +142,7 @@ export interface JobsShape {
     },
     JobsError
   >;
-  /** Lists active and recent jobs, running first and newest first within each group. */
+  /** Lists running jobs by default; pass `statuses` for ended ones. Newest first within each group. */
   readonly list: (input?: {
     readonly threadId?: ThreadId | undefined;
     readonly statuses?: ReadonlyArray<JobState> | undefined;
@@ -599,7 +599,7 @@ const make = Effect.gen(function* () {
   const list: JobsShape["list"] = Effect.fn("Jobs.list")(function* (input) {
     const limit = Math.min(100, Math.max(1, input?.limit ?? 50));
     const statuses =
-      input?.statuses !== undefined && input.statuses.length > 0 ? input.statuses : undefined;
+      input?.statuses !== undefined && input.statuses.length > 0 ? input.statuses : ["running"];
     const predicates = [
       ...(input?.threadId === undefined ? [] : [sql`thread_id = ${input.threadId}`]),
       ...(statuses === undefined ? [] : [sql.in("state", statuses)]),

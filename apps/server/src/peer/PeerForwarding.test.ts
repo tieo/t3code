@@ -1478,6 +1478,7 @@ it.effect("lists and stops T3 jobs on a linked environment respecting access and
       // Any authorized caller can list jobs on the linked host.
       const listed = yield* a.call("thread:laptop-plan", "t3_job_list", {
         environmentId: box.environmentId,
+        statuses: ["running", "exited"],
       });
       expect(failureOf(listed)).toBeUndefined();
       expect(listed.structuredContent).toEqual({

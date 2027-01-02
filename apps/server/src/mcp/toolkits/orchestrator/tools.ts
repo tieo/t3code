@@ -206,7 +206,7 @@ const JobStartTool = Tool.make("t3_job_start", {
 
 const JobListTool = Tool.make("t3_job_list", {
   description:
-    "List active and recent T3 jobs (running first, then newest). Filter by `threadId` or `statuses`.",
+    "List running T3 jobs (newest first). Pass `statuses` for ended ones (exited, failed, timed_out, stopped, lost). Filter by `threadId` too.",
   parameters: OrchestratorMcpJobListInput,
   success: OrchestratorMcpJobListResult,
   failure: OrchestratorMcpFailure,

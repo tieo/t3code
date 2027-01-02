@@ -133,7 +133,7 @@ const listCommand = Command.make("list", {
   ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("List active and recent T3 jobs."),
+  Command.withDescription("List running T3 jobs; pass --status for ended ones."),
   Command.withHandler((flags) =>
     withThreadTools(
       { ...flags, clientLabel: "t3 job cli" },

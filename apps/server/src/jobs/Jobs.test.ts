@@ -847,6 +847,21 @@ it.effect(
             timedOut: false,
           }),
         );
+        const failed = yield* jobs.start({
+          threadId,
+          command: "false",
+          cwd: stateDir,
+          label: "lint",
+        });
+        NodeFS.writeFileSync(
+          NodePath.join(NodePath.dirname(failed.outputPath), JOB_FILES.status),
+          JSON.stringify({
+            endedAt: "2026-12-28T01:30:00.000Z",
+            exitCode: 1,
+            stopped: false,
+            timedOut: false,
+          }),
+        );
         yield* jobs.sweep;
         yield* TestClock.adjust("1 second");
         const running = yield* jobs.start({
@@ -856,6 +871,7 @@ it.effect(
           label: "git repack",
         });
 
+        // state:svc.lifecycle=*
         const all = yield* jobs.list();
         assert.deepEqual(
           all.jobs.map((job) => ({
@@ -877,15 +893,6 @@ it.effect(
               exitCode: null,
               outputPath: running.outputPath,
             },
-            {
-              jobId: ended.jobId,
-              label: "build",
-              threadId,
-              status: "exited",
-              endedAt: "2026-12-28T01:00:00.000Z",
-              exitCode: 0,
-              outputPath: ended.outputPath,
-            },
           ],
         );
         assert.isString(all.jobs[0]!.startedAt);
@@ -896,11 +903,21 @@ it.effect(
           [running.jobId],
         );
 
-        const forThread = yield* jobs.list({ threadId });
+        const endedJobs = yield* jobs.list({ statuses: ["exited", "failed"] });
+        assert.deepEqual(
+          endedJobs.jobs.map((job) => ({ jobId: job.jobId, status: job.status })),
+          [
+            { jobId: failed.jobId, status: "failed" },
+            { jobId: ended.jobId, status: "exited" },
+          ],
+        );
+
+        const forThread = yield* jobs.list({ threadId, statuses: ["exited"] });
         assert.deepEqual(
           forThread.jobs.map((job) => job.jobId),
           [ended.jobId],
         );
+        assert.deepEqual((yield* jobs.list({ threadId })).jobs, []);
 
         const limited = yield* jobs.list({ limit: 1 });
         assert.deepEqual(
