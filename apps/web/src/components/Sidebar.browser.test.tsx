@@ -1754,18 +1754,14 @@ describe("sidebar thread card layout", () => {
       .not.toBeInTheDocument();
     await expect.element(screen.getByText("Choose an account").first()).toBeVisible();
     await expect.element(screen.getByText("Duplicate report").first()).toBeVisible();
-    const rowBox = (title: string) =>
-      screen
-        .getByText(title)
-        .first()
-        .element()
-        .closest("[data-sidebar-row]")!
-        .getBoundingClientRect();
+    const row = (title: string) =>
+      screen.getByText(title).first().element().closest("[data-sidebar-row]")!;
+    const rowBox = (title: string) => row(title).getBoundingClientRect();
     await expect
       .poll(() => {
         const report = rowBox("Duplicate report");
         const question = rowBox("Choose an account");
-        const viewport = report
+        const viewport = row("Duplicate report")
           .closest('[data-slot="scroll-area-viewport"]')!
           .getBoundingClientRect();
         return (
