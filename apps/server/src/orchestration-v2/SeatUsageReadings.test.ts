@@ -336,7 +336,7 @@ describe("dispatch with a recorded model limit", () => {
   const driver = ProviderDriverKind.make("codex");
   const current = {
     instanceId,
-    model: "gpt-6.3-astra",
+    model: "gpt-6.3-sol",
     options: [{ id: "reasoningEffort", value: "medium" }],
   };
   const fallback = { instanceId, model: "gpt-6.2-sol" };
