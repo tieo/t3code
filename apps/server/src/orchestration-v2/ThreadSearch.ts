@@ -1476,7 +1476,9 @@ const searchChildTitles = Effect.fn("ThreadSearch.searchChildTitles")(function* 
   request: OrchestrationV2SearchThreadsInput,
 ) {
   const words = threadTitleSearchWords(request.query);
-  if (words.length === 0) return new Map<ThreadId, string | null>();
+  if (words.length === 0) {
+    return { ids: [] as Array<ThreadId>, parentTitles: new Map<ThreadId, string | null>() };
+  }
 
   const exactTitle = words.join(" ");
   const normalizedQuery = foldSearchQuery(request.query);
@@ -1495,9 +1497,11 @@ const searchChildTitles = Effect.fn("ThreadSearch.searchChildTitles")(function* 
   });
   // The SQL order breaks ties between titles with the same match quality.
   matches.sort((left, right) => right.exact - left.exact || right.quality - left.quality);
-  return new Map(
-    matches.slice(0, request.limit ?? 50).map(({ id, parentTitle }) => [id, parentTitle]),
-  );
+  // A row another path returns needs its parent's title too, past the limit.
+  return {
+    ids: matches.slice(0, request.limit ?? 50).map(({ id }) => id),
+    parentTitles: new Map(matches.map(({ id, parentTitle }) => [id, parentTitle])),
+  };
 });
 
 /**
@@ -1539,8 +1543,8 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
   const children =
     includeChildTitles === true
       ? yield* searchChildTitles(input.sql, request)
-      : new Map<ThreadId, string | null>();
-  const threadIds = [...new Set([...olderIds, ...children.keys()])];
+      : { ids: [], parentTitles: new Map<ThreadId, string | null>() };
+  const threadIds = [...new Set([...olderIds, ...children.ids])];
   const rows = yield* loadOlderSettledThreadsPage({
     sql: input.sql,
     listThreads: Effect.succeed({ threadIds, counts: [] }),
@@ -1551,7 +1555,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
     ...messages,
     snapshotSequence: rows.snapshotSequence,
     threads: rows.threads.map((thread) => {
-      const searchParentTitle = children.get(thread.id);
+      const searchParentTitle = children.parentTitles.get(thread.id);
       return searchParentTitle == null ? thread : { ...thread, searchParentTitle };
     }),
   };
