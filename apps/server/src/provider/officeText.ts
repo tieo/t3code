@@ -10,12 +10,15 @@ const markdownOptions = { maxBytes: 1024 * 1024, blockMarkers: false };
 const engines = {
   ".docx": async (bytes: Uint8Array) => {
     const { exportDocxMarkdown } = await import("@betteroffice/docx");
-    return exportDocxMarkdown(bytes, {
-      revisionView: "accepted",
-      stories: ["body", "footnotes", "endnotes", "comments"],
-      maxBlocks: 10_000,
-      ...markdownOptions,
-    });
+    return exportDocxMarkdown(
+      bytes,
+      {
+        revisionView: "accepted",
+        stories: ["body", "footnotes", "endnotes", "comments"],
+        maxBlocks: 10_000,
+      },
+      markdownOptions,
+    );
   },
   ".xlsx": async (bytes: Uint8Array) => {
     const { exportXlsxMarkdown } = await import("@betteroffice/xlsx");
@@ -27,7 +30,7 @@ const engines = {
   },
   ".pptx": async (bytes: Uint8Array) => {
     const { exportPptxMarkdown } = await import("@betteroffice/pptx");
-    return exportPptxMarkdown(bytes, { includeNotes: true, ...markdownOptions });
+    return exportPptxMarkdown(bytes, { includeNotes: true }, markdownOptions);
   },
 };
 
