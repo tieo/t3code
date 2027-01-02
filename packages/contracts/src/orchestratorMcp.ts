@@ -49,6 +49,7 @@ import {
   OrchestrationV2FileOperation,
   OrchestrationV2LinkedSender,
   OrchestrationV2RunStatus,
+  OrchestrationV2StartDeferralReason,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
   type OrchestrationV2ThreadHandoff,
@@ -555,6 +556,22 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestratorMcpThreadBackgroundTask)),
   /** A question or approval waits on an answer. Absent from linked environments that predate it. */
   waitingForInput: Schema.optional(Schema.Boolean),
+  /** What the latest run declared it leaves behind, when it declared anything. Absent otherwise. */
+  attention: Schema.optional(
+    Schema.Struct({
+      kind: Schema.Literals(["input", "result", "maybe", "routine", "unclassified"]),
+      summary: Schema.optional(Schema.String),
+    }),
+  ),
+  /** True when a question or approval waits on the user, or the latest run's attention is `input`: a card. Absent when none waits. */
+  card: Schema.optional(Schema.Literal(true)),
+  /** Why the activity run still waits to start, when it is held. Absent otherwise. */
+  startDeferral: Schema.optional(
+    Schema.Struct({
+      reason: OrchestrationV2StartDeferralReason,
+      retryAt: IsoDateTime,
+    }),
+  ),
   /** Queued runs behind the latest one. Absent unless queue info was asked for, or from linked environments that predate it. */
   queuedRunCount: Schema.optional(NonNegativeInt),
   /** Distinct hold reasons among this thread's queued runs (restart/stop/failure/usageLimit). Absent when none were asked for or none hold. */
@@ -576,8 +593,8 @@ export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem
 /**
  * A listed thread. Clients outside a thread (the CLI, linked environments on other versions) get
  * every `OrchestratorMcpThreadListItem` field. An agent's rows leave out most unset and default ones,
- * a `projectId` the list already names, and `latestRunId`, which `t3_thread_read` returns. They
- * always have `settledAt` and `snoozedUntil`, null when it is neither, so not the matching booleans.
+ * a `projectId` the list already names, and `latestRunId`, which `t3_thread_read` returns.
+ * `settledAt` and `snoozedUntil` appear only while settled or snoozed, so not the matching booleans.
  */
 export const OrchestratorMcpThreadListRow = OrchestratorMcpThreadListItem.mapFields(
   Struct.mapPick(
@@ -587,7 +604,9 @@ export const OrchestratorMcpThreadListRow = OrchestratorMcpThreadListItem.mapFie
       "interactionMode",
       "linkedPullRequest",
       "settled",
+      "settledAt",
       "snoozed",
+      "snoozedUntil",
       "parentThreadId",
       "relationshipToParent",
     ],

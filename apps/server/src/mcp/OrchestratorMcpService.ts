@@ -1376,7 +1376,7 @@ const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["st
   "waiting",
 ]);
 
-function listItemFromShell(
+export function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
@@ -1412,6 +1412,33 @@ function listItemFromShell(
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...threadBackgroundWork(shell),
     waitingForInput: shell.pendingRuntimeRequest !== null,
+    ...(shell.attention !== undefined &&
+    shell.latestRunId !== null &&
+    shell.attention.runId === shell.latestRunId
+      ? {
+          attention: {
+            kind: shell.attention.kind,
+            ...(shell.attention.summary === undefined
+              ? {}
+              : { summary: shell.attention.summary }),
+          },
+        }
+      : {}),
+    ...(shell.pendingRuntimeRequest !== null ||
+    (shell.attention !== undefined &&
+      shell.latestRunId !== null &&
+      shell.attention.runId === shell.latestRunId &&
+      shell.attention.kind === "input")
+      ? { card: true as const }
+      : {}),
+    ...(shell.startDeferral === undefined
+      ? {}
+      : {
+          startDeferral: {
+            reason: shell.startDeferral.reason,
+            retryAt: DateTime.formatIso(shell.startDeferral.retryAt),
+          },
+        }),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(shell),
@@ -1450,7 +1477,10 @@ export function threadListRowFor(
     pullRequestCount,
     openPullRequestCount,
     settled: _settled,
+    settledAt,
     snoozed: _snoozed,
+    snoozedUntil,
+    snoozeReason,
     pinned,
     blockedOnThreadWait,
     pendingBackgroundTasks,
@@ -1461,6 +1491,9 @@ export function threadListRowFor(
   } = item;
   return {
     ...row,
+    ...(settledAt === null ? {} : { settledAt }),
+    ...(snoozedUntil === null ? {} : { snoozedUntil }),
+    ...(snoozeReason == null ? {} : { snoozeReason }),
     ...(projectId === listedProjectId ? {} : { projectId }),
     ...(interactionMode === "default" ? {} : { interactionMode }),
     ...withoutUnset({

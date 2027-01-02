@@ -7441,3 +7441,132 @@ describe("OrchestratorMcpService send model switch", () => {
     }),
   );
 });
+
+// state:svc.lifecycle=*
+describe("thread list rows", () => {
+  const now = DateTime.makeUnsafe("2027-01-02T00:00:00.000Z");
+  const nowMs = DateTime.toEpochMillis(now);
+  const scope = {
+    environmentId: EnvironmentId.make("environment:list-row-test"),
+    threadGroups: false,
+    client: undefined,
+  } as unknown as McpInvocationScope;
+  const projectId = ProjectId.make("project:list-row-test");
+  const shell = (
+    id: string,
+    extra: Partial<OrchestrationV2ThreadShell>,
+  ): OrchestrationV2ThreadShell =>
+    ({
+      id: ThreadId.make(id),
+      projectId,
+      title: `Thread ${id}`,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      pendingModelSelection: null,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { rootThreadId: ThreadId.make(id), parentThreadId: null, relationshipToParent: null },
+      forkedFrom: null,
+      createdBy: "system",
+      creationSource: "server",
+      latestRunId: RunId.make(`${id}:latest`),
+      activeRunId: null,
+      activityRunStatus: undefined,
+      status: "completed",
+      pendingRuntimeRequest: null,
+      latestVisibleMessage: null,
+      latestUserMessageAt: now,
+      hasActionableProposedPlan: false,
+      pendingBackgroundTasks: [],
+      providerInstanceHistory: [],
+      goal: null,
+      itemCount: 3,
+      visibleItemCount: 3,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+      ...extra,
+    }) as unknown as OrchestrationV2ThreadShell;
+  const item = (id: string, extra: Partial<OrchestrationV2ThreadShell>) =>
+    OrchestratorMcpService.listItemFromShell(scope, shell(id, extra), nowMs, false);
+  const rowFor = (value: ReturnType<typeof item>) =>
+    OrchestratorMcpService.threadListRowFor({ thread: ThreadId.make("thread:caller") }, projectId, value);
+
+  it("shapes probe, running, pending-question and snoozed threads with attention, card and held start", () => {
+    const probe = item("thread:probe", {
+      createdBy: "system",
+      attention: {
+        runId: RunId.make("thread:probe:latest"),
+        sourceRunId: RunId.make("thread:probe:latest"),
+        kind: "routine",
+      },
+      latestRunQuiet: true,
+    });
+    const running = item("thread:running", { status: "running", activityRunStatus: "running" });
+    const question = item("thread:question", {
+      status: "running",
+      activityRunStatus: "running",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("request:question"),
+        kind: "user_input",
+        createdAt: now,
+        blocking: true,
+      },
+    });
+    const held = item("thread:held", {
+      status: "starting",
+      activityRunStatus: "starting",
+      startDeferral: { reason: "local_turn_limit", retryAt: now },
+    });
+    const snoozed = item("thread:snoozed", {
+      snoozedUntil: DateTime.makeUnsafe("2027-01-02T01:00:00.000Z"),
+      snoozeReason: "signal:job",
+    });
+
+    assert.deepEqual(probe.attention, { kind: "routine" });
+    assert.isUndefined(probe.card);
+    assert.equal(running.status, "running");
+    assert.isUndefined(running.attention);
+    assert.isUndefined(running.card);
+    assert.isTrue(question.card);
+    assert.isTrue(question.waitingForInput);
+    assert.deepEqual(held.startDeferral, { reason: "local_turn_limit", retryAt: "2027-01-02T00:00:00.000Z" });
+    assert.isTrue(snoozed.snoozed);
+
+    const items = [probe, running, question, held, snoozed];
+    const rows = items.map(rowFor);
+    const runningRow = rows[1]!;
+    assert.notProperty(runningRow, "card");
+    assert.notProperty(runningRow, "attention");
+    assert.notProperty(runningRow, "settledAt");
+    assert.notProperty(runningRow, "snoozedUntil");
+    assert.notProperty(runningRow, "pendingBackgroundTasks");
+    assert.equal(rows[4]?.snoozedUntil, "2027-01-02T01:00:00.000Z");
+    assert.equal(rows[4]?.snoozeReason, "signal:job");
+    assert.isTrue(rows.some((row) => row.link !== undefined));
+
+    const fullBytes = new TextEncoder().encode(JSON.stringify({ threads: items })).length;
+    const rowBytes = new TextEncoder().encode(JSON.stringify({ threads: rows })).length;
+    assert.isAtMost(rowBytes, fullBytes * 0.7);
+  });
+
+  it("attention from an older run is not listed", () => {
+    const stale = item("thread:stale-attention", {
+      attention: {
+        runId: RunId.make("thread:other"),
+        sourceRunId: RunId.make("thread:other"),
+        kind: "input",
+        summary: "old question",
+      },
+    });
+    assert.isUndefined(stale.attention);
+    assert.isUndefined(stale.card);
+  });
+});
