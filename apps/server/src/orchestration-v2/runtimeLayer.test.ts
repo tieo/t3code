@@ -4883,17 +4883,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         const after = yield* orchestrator.getThreadProjection(recipient.threadId);
         const runFor = (id: string) => after.runs.find((run) => run.userMessageId === key(id));
+        // A direct human message never waits behind queued agent runs, so it starts
+        // ahead of the monitor alerts; each alert revalidates when its turn comes.
+        assert.equal(runFor("ordinary-user-message")?.status, "starting");
+        assert.equal(runFor("monitor-first-alert")?.status, "queued");
+        const ordinaryRun = runFor("ordinary-user-message");
+        assert.isDefined(ordinaryRun);
+        yield* eventSink.write({
+          commandId: CommandId.make(`command:runtime-reconcile:${key("ordinary-done")}`),
+          events: [update(ordinaryRun, "completed", "ordinary-done")],
+        });
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(key("start-recipient-queue-again")),
+          threadId: recipient.threadId,
+        });
+        const final = yield* orchestrator.getThreadProjection(recipient.threadId);
+        const finalRunFor = (id: string) => final.runs.find((run) => run.userMessageId === key(id));
         assert.equal(
-          runFor("monitor-first-alert")?.status,
+          finalRunFor("monitor-first-alert")?.status,
           scenario === "still failed" ? "starting" : "cancelled",
         );
-        assert.isTrue(after.messages.some((message) => message.id === key("monitor-first-alert")));
-        assert.equal(
-          runFor("ordinary-user-message")?.status,
-          scenario === "recovered" ? "starting" : "queued",
-        );
+        assert.isTrue(final.messages.some((message) => message.id === key("monitor-first-alert")));
         if (scenario === "failed again") {
-          assert.equal(runFor("monitor-new-alert")?.status, "starting");
+          assert.equal(finalRunFor("monitor-new-alert")?.status, "starting");
         }
       }),
   );
