@@ -2,8 +2,10 @@ import { hostFilterAdmits } from "@t3tools/client-runtime/state/host-filter";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
+  isSearchChildThread,
   leadFor,
   nextShownOrder,
+  searchChildParentTitle,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -152,7 +154,8 @@ type PaletteActiveThread = {
 
 /**
  * Every visible thread as a palette item. Its own hook, so the rows are cached on the
- * threads alone and keep their identity while the query changes.
+ * threads alone and keep their identity while the query changes. The typed query rides along
+ * so a delegated or subagent thread appears when its title matches it.
  */
 function useThreadActionItems(input: {
   readonly query: string;
@@ -180,6 +183,7 @@ function useThreadActionItems(input: {
   return buildThreadActionItems(
     {
       threads,
+      searchQuery: query,
       exactThreadId,
       ...(projectEnvironmentLocationById.size > 1
         ? {
@@ -205,8 +209,18 @@ function useThreadActionItems(input: {
           providerEntryByEnvironmentAndInstanceId.get(
             `${thread.environmentId}:${modelInstanceId}`,
           ) ?? null;
+        const parentTitle = isSearchChildThread(thread)
+          ? searchChildParentTitle(thread, allThreads)
+          : null;
         return (
           <ThreadCommandSubtitle
+            parentLabel={
+              parentTitle
+                ? gt`Subagent of ${{ parentTitle }}`
+                : isSearchChildThread(thread)
+                  ? gt`Subagent`
+                  : null
+            }
             project={projectByKey.get(projectKey) ?? null}
             projectIconFallbacks={projectIconFallbacksByKey.get(projectKey) ?? []}
             projectTitle={projectTitle ?? null}

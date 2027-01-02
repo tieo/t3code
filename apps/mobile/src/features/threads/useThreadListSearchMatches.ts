@@ -78,7 +78,7 @@ export function useThreadListSearchMatches(input: {
   const subjectByKey = useMemo(
     () =>
       new Map(
-        (hasMatches ? filterSearchableThreads(input.threads) : []).map((thread) => [
+        (hasMatches ? filterSearchableThreads(input.threads, input.query) : []).map((thread) => [
           threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
           threadSearchSubject(
             thread,
@@ -87,7 +87,7 @@ export function useThreadListSearchMatches(input: {
           ),
         ]),
       ),
-    [environmentLabelById, hasMatches, input.threads, projectTitleByKey],
+    [environmentLabelById, hasMatches, input.threads, input.query, projectTitleByKey],
   );
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];

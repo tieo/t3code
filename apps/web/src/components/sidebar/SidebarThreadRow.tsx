@@ -23,7 +23,10 @@ import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import {
+  isSearchChildThread,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
@@ -2506,9 +2509,19 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
   const messages = useMessages();
+  const gt = useGT();
   const thread =
     useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
     props.thread;
+  const showParentLabel = isSearchChildThread(thread);
+  const parentShell = useQuietThreadShell(
+    showParentLabel && thread.lineage.relationshipToParent === "subagent"
+      ? thread.lineage.parentThreadId === null
+        ? null
+        : scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
+      : null,
+  );
+  const parentTitle = thread.delegatedFrom?.title ?? parentShell?.title ?? null;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,
@@ -2694,6 +2707,14 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>
+          {showParentLabel ? (
+            <span
+              className="truncate text-xs text-muted-foreground/70"
+              dir={textDirection(parentTitle ?? "")}
+            >
+              {parentTitle ? gt`Subagent of ${{ parentTitle }}` : gt`Subagent`}
+            </span>
+          ) : null}
           {props.searchMatch ? (
             <ThreadSearchMatchExcerpt
               match={{
