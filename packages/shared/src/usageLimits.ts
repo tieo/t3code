@@ -602,11 +602,13 @@ export function resolveNewThreadModelSelection(input: {
   };
 }
 
+/** Whether a model slug names an Astra model; quota-limited Astra threads pause rather than fall back. */
+export const isAstraModel = (model: string): boolean => /astra/i.test(model);
+
 /**
  * Where a message to a thread goes once its model reads full, with
- * `continueLimitedThreadsDownModelChain` on: the pick the limit move makes, so the message never
- * fails on the full model before the thread is moved. Null keeps the send as it is: the setting is
- * off, the message picks another model itself, or the readings show room or cannot tell.
+ * `continueLimitedThreadsDownModelChain` on. Null means no move: setting off, an explicit
+ * other pick, room or unreadable readings, or an Astra model, which pauses instead.
  */
 export function limitedSendSelection(input: {
   readonly current: ModelSelection;
@@ -622,7 +624,9 @@ export function limitedSendSelection(input: {
   if (
     input.settings.providerRecoveryOwner === "external" ||
     !input.settings.continueLimitedThreadsDownModelChain ||
-    input.modelChain.length < 2
+    input.modelChain.length < 2 ||
+    // An Astra thread out of quota pauses on its own seat; it never falls back to another model.
+    isAstraModel(input.current.model)
   ) {
     return null;
   }
