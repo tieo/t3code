@@ -55,9 +55,13 @@ const jobsLayer = (input: {
   readonly archived?: () => boolean;
   /** false: the runner never starts, so a test can write its files itself. */
   readonly launches?: boolean;
+  /** The launcher refuses pre-start, as systemd-run does for a frozen slice. */
+  readonly launchFails?: boolean;
   readonly unit?: string;
   readonly stoppedUnits?: Array<string>;
   readonly dispatchFails?: boolean;
+  /** Completed by the first dispatch, so a test can await the wake itself. */
+  readonly firstDispatch?: Deferred.Deferred<void>;
   /** Threads whose delegated task the service settled because a job could not wake them. */
   readonly released?: Array<ThreadId>;
   /** Scopes a stopping server handed over, and those the service has settled. */
@@ -145,9 +149,17 @@ const jobsLayer = (input: {
           dispatch: (command) =>
             Effect.suspend(() => {
               input.dispatched.push(command);
-              return input.dispatchFails === true
-                ? Effect.fail(new Error("dispatch refused") as never)
-                : Effect.succeed({} as never);
+              const signal =
+                input.firstDispatch === undefined
+                  ? Effect.void
+                  : Deferred.succeed(input.firstDispatch, undefined);
+              return signal.pipe(
+                Effect.andThen(
+                  input.dispatchFails === true
+                    ? Effect.fail(new Error("dispatch refused") as never)
+                    : Effect.succeed({} as never),
+                ),
+              );
             }),
           recoverDelegatedTask: (id) => Effect.sync(() => void input.released?.push(id)),
         }),
@@ -157,13 +169,18 @@ const jobsLayer = (input: {
             Effect.succeed({
               command: process.execPath,
               args:
-                input.launches === false
-                  ? ["-e", ""]
-                  : [
-                      "--input-type=module",
+                input.launchFails === true
+                  ? [
                       "-e",
-                      `const m = await import(${JSON.stringify(runnerUrl)}); await m.runJobRunnerCli([${JSON.stringify(args.at(-1))}]);`,
-                    ],
+                      'require("node:fs").writeSync(2, "Failed to start transient scope unit: Cannot start frozen unit\\n"); process.exit(1);',
+                    ]
+                  : input.launches === false
+                    ? ["-e", ""]
+                    : [
+                        "--input-type=module",
+                        "-e",
+                        `const m = await import(${JSON.stringify(runnerUrl)}); await m.runJobRunnerCli([${JSON.stringify(args.at(-1))}]);`,
+                      ],
               ...(input.unit === undefined ? {} : { unit: input.unit }),
             }),
           stop: (unit) => Effect.sync(() => input.stoppedUnits?.push(unit)),
@@ -605,6 +622,32 @@ it.live("stops a job through its scope and its stop file, never a signal to its 
     assert.deepEqual(stoppedUnits, ["t3code-job-0123abcd.scope"]);
     assert.lengthOf(dispatched, 0);
     assert.deepEqual(released, [threadId]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+// state:svc.capacity=frozen,unfrozen
+it.live("settles a job at once when its launch is refused before the runner starts", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const firstDispatch = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const sql = yield* SqlClient.SqlClient;
+      const started = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      // The refusal settles and wakes by itself, with no sweep a test drives and
+      // no advance past the runner-start grace (mydrfqlo-1c98614a).
+      yield* Deferred.await(firstDispatch).pipe(Effect.timeout("10 seconds"));
+      assert.lengthOf(dispatched, 1);
+      const wake = dispatched[0]!;
+      if (wake.type !== "message.dispatch") return assert.fail("not a message");
+      assert.include(wake.text, "Cannot start frozen unit");
+      assert.deepEqual(
+        yield* sql<{ readonly state: string; readonly exit_code: number | null }>`
+          SELECT state, exit_code FROM t3_jobs WHERE job_id = ${started.jobId}`,
+        [{ state: "failed", exit_code: 1 }],
+      );
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, launchFails: true, firstDispatch })));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

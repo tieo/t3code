@@ -40,6 +40,7 @@ import { forkParked } from "../serverActivation.ts";
 import { withJobRegistration } from "../workspace/workspaceLease.ts";
 import {
   JOB_FILES,
+  type JobLaunchFailure,
   type JobRunnerRecord,
   type JobSpec,
   type JobStatus,
@@ -386,6 +387,10 @@ const make = Effect.gen(function* () {
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
+  // Assigned once the sweep is defined below; a refused launch forks it to settle at once.
+  let sweepOnce: Effect.Effect<void, JobsError> | undefined;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
     const validateCwd = Effect.try({
       try: () => {
@@ -560,14 +565,65 @@ const make = Effect.gen(function* () {
     yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
     yield* Effect.try({
       try: () => {
-        const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
-          cwd: dir,
-          env,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
+        // The launcher's stderr goes to a file in the job's directory: a scope
+        // refusal ("Cannot start frozen unit") is otherwise lost, and a non-zero
+        // launch exit before the runner records itself drops a marker the sweep
+        // settles at once, wake included, instead of after the start grace.
+        const launchLogPath = NodePath.join(dir, JOB_FILES.launchLog);
+        const launchLogFd = NodeFS.openSync(launchLogPath, "w");
+        let launchEnded = false;
+        const noteLaunchFailure = (
+          exitCode: number | null,
+          signal: string | null,
+          error?: string,
+        ) => {
+          if (launchEnded) return;
+          launchEnded = true;
+          try {
+            if (
+              NodeFS.existsSync(NodePath.join(dir, JOB_FILES.runner)) ||
+              NodeFS.existsSync(NodePath.join(dir, JOB_FILES.status))
+            )
+              return;
+            const failure: JobLaunchFailure = {
+              exitCode,
+              signal,
+              ...(error === undefined ? {} : { error }),
+              // oxlint-disable-next-line effecttsgo/global-date -- a child-process callback outside the Effect runtime
+              at: new Date().toISOString(),
+            };
+            NodeFS.writeFileSync(
+              NodePath.join(dir, JOB_FILES.launchFailure),
+              JSON.stringify(failure),
+            );
+            const launchLog = NodeFS.readFileSync(launchLogPath, "utf8").trim();
+            if (launchLog.length > 0) {
+              NodeFS.appendFileSync(NodePath.join(dir, JOB_FILES.output), `${launchLog}\n`);
+            }
+          } catch {
+            return;
+          }
+          if (sweepOnce !== undefined) runFork(sweepOnce.pipe(Effect.ignore));
+        };
+        let child: NodeChildProcess.ChildProcess;
+        try {
+          child = NodeChildProcess.spawn(launch.command, [...launch.args], {
+            cwd: dir,
+            env,
+            detached: true,
+            stdio: ["ignore", "ignore", launchLogFd],
+            windowsHide: true,
+          });
+        } catch (cause) {
+          NodeFS.closeSync(launchLogFd);
+          throw cause;
+        }
+        NodeFS.closeSync(launchLogFd);
+        child.on("error", (error) => noteLaunchFailure(null, null, error.message));
+        child.on("close", (code, signal) => {
+          if (code === 0 && signal === null) return;
+          noteLaunchFailure(code, signal);
         });
-        child.on("error", () => {});
         child.unref();
       },
       catch: (cause) =>
@@ -700,6 +756,19 @@ const make = Effect.gen(function* () {
             ? "exited"
             : "failed";
       return yield* finish(row, { state, exitCode: status.exitCode, endedAt: status.endedAt });
+    }
+    // The launcher refused or died before the runner started (mydrfqlo-1c98614a):
+    // settle now instead of waiting out the start grace. A late status still wins.
+    const launchFailure = readJson<JobLaunchFailure>(
+      NodePath.join(row.dir, JOB_FILES.launchFailure),
+    );
+    if (launchFailure !== undefined) {
+      if (NodeFS.existsSync(statusPath)) return;
+      return yield* finish(row, {
+        state: "failed",
+        exitCode: launchFailure.exitCode,
+        endedAt: launchFailure.at,
+      });
     }
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const createdMs = epochMillis(row.created_at);
@@ -961,6 +1030,7 @@ const make = Effect.gen(function* () {
     );
     yield* prune();
   }).pipe(sweepLock.withPermits(1), Effect.withSpan("Jobs.sweep"));
+  sweepOnce = sweep;
 
   yield* sweep.pipe(
     Effect.catch((error) => Effect.logWarning("T3 job sweep failed", { error: error.message })),

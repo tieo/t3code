@@ -12,9 +12,21 @@ export const JOB_FILES = {
   runner: "runner.json",
   output: "output.log",
   status: "status.json",
+  /** The launcher's stderr (the scope wrapper, before the runner starts). */
+  launchLog: "launch.log",
+  /** The launcher ended before the runner recorded itself: the job never started. */
+  launchFailure: "launch-failure.json",
   /** The server's stop request: the runner watches for it, so the server never signals a pid. */
   stop: "stop",
 } as const;
+
+/** Written by the server when the launcher refuses or dies before the runner starts. */
+export interface JobLaunchFailure {
+  readonly exitCode: number | null;
+  readonly signal: string | null;
+  readonly error?: string;
+  readonly at: string;
+}
 
 export interface JobSpec {
   /** The server's HostProcess.Platform, so the runner needs no runtime lookup of its own. */
