@@ -4479,8 +4479,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       failedRun !== null &&
       (failedRun.status === "failed" || failedRun.status === "interrupted") &&
       failedRun.startedAt === null &&
+      failedRun.completedAt !== null &&
       DateTime.toEpochMillis(queuedRun.requestedAt) <=
-        DateTime.toEpochMillis(failedRun.completedAt ?? failedRun.updatedAt);
+        DateTime.toEpochMillis(failedRun.completedAt);
     // The command projection can omit the failed run's error item, and the helper refuses
     // interrupted runs; a run dispatched before that failure still needs its class to hold.
     const latestFailure =
