@@ -220,9 +220,11 @@ export type PartitionableThread = Pick<
   };
 };
 
-export function threadAttentionMove(
-  thread: PartitionableThread,
-): import("@t3tools/contracts/orchestrationV2").ThreadAttentionMove | null {
+export function threadAttentionMove(thread: PartitionableThread):
+  | (import("@t3tools/contracts/orchestrationV2").ThreadAttentionMove & {
+      readonly to: "result";
+    })
+  | null {
   const attention = thread.source?.attention;
   if (
     !attention ||
