@@ -70,8 +70,14 @@ it.each([false, true])(
     try {
       await using _screen = await render(
         <RegistryContext value={registry}>
-          <button type="button">Switch chat</button>
-          <AttentionDeckView deck={deck} onClose={() => {}} inline={inline} />
+          <div className="flex h-[600px]">
+            <aside>
+              <button type="button">Switch chat</button>
+            </aside>
+            <div className="relative min-w-0 flex-1">
+              <AttentionDeckView deck={deck} onClose={() => {}} inline={inline} />
+            </div>
+          </div>
         </RegistryContext>,
       );
       if (inline) {
