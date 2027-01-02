@@ -104,7 +104,9 @@ describe("runMigrations", () => {
           [207, "SharedSessionSubagentIndexes"],
           [208, "LaunchNotices"],
           [209, "SubagentThreadIndex"],
-          [210, "CardReviewJournal"],
+          [210, "BackgroundCommandPayloadOuterGuard"],
+          [211, "BackgroundCommandIndexJsonValid"],
+          [212, "CardReviewJournal"],
         ],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
