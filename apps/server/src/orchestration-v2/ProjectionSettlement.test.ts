@@ -161,6 +161,41 @@ const createItem = Effect.fn(function* (
   });
 });
 
+it.effect("includes first-run approvals in the projection used to wake group snoozes", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread("sleeping-approval", {
+      group: { id: "sleeping-group", name: "Sleeping group" },
+      snoozedAt: old,
+      snoozedUntil: DateTime.add(now, { hours: 1 }),
+    });
+    const nodeId = NodeId.make("node:sleeping-approval");
+    const requestId = RuntimeRequestId.make("request:sleeping-approval");
+    yield* createRun(threadId, "waiting", 1, { rootNodeId: nodeId });
+    yield* store.apply({
+      id: EventId.make("event:sleeping-approval"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "command",
+        status: "pending",
+        responseCapability: { type: "not_resumable", reason: "Process stopped" },
+        createdAt: now,
+        resolvedAt: null,
+      },
+    });
+    assert.isNotNull((yield* store.getThread(threadId)).snoozedUntil);
+    assert.deepEqual(yield* store.getSettlementCandidates(threadId), []);
+    const [candidate] = yield* store.getSettlementCandidates(threadId, { includeSnoozed: true });
+    assert.deepInclude(candidate?.pendingRuntimeRequest, { id: requestId, kind: "command" });
+  }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect(
   "sql: discovers settlement work with the same activity and background semantics as the shell",
   () =>

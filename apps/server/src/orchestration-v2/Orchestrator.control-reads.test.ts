@@ -4638,6 +4638,121 @@ const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
     return { run, sessionId, providerThreadId };
   });
 
+it.effect("allows snooze after a rewind discards the input turn", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:rewound-question");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:rewound-question"));
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const completed = { ...run, status: "completed" as const, completedAt: now };
+    yield* store.apply({
+      id: EventId.make("rewound-question:completed"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: completed,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("rewound-question:input"),
+      threadId,
+      attention: { runId: run.id, sourceRunId: run.id, kind: "input", summary: "Review" },
+    });
+    yield* store.apply({
+      id: EventId.make("rewound-question:rolled-back"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...completed, status: "rolled_back" },
+    });
+    const shell = yield* store.getThreadShell(threadId);
+    assert.equal(shell?.status, "rolled_back");
+    assert.equal(shell?.latestRunId, shell?.attention?.runId);
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      threadId,
+      commandId: CommandId.make("rewound-question:snooze"),
+      snapshotAt: (yield* store.getThread(threadId)).updatedAt,
+      snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+      snoozeReason: "External wait",
+    });
+    assert.isNotNull((yield* store.getThread(threadId)).snoozedUntil);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["input", "plan", "idle"] as const)(
+  "joins a sleeping group with %s and snoozes only the idle thread",
+  (state) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const group = { id: "sleeping-group", name: "Sleeping group" };
+      const memberId = ThreadId.make("thread:sleeping-member");
+      const { run: memberRun } = yield* seedActiveThread(memberId, RunId.make("run:member"));
+      const threadId = ThreadId.make("thread:joining-member");
+      const { run } = yield* seedActiveThread(threadId, RunId.make("run:joiner"));
+      yield* Effect.forEach([run, memberRun], (completed) =>
+        store.apply({
+          id: EventId.make(`${completed.id}:completed`),
+          type: "run.updated",
+          threadId: completed.threadId,
+          occurredAt: now,
+          payload: { ...completed, status: "completed", completedAt: now },
+        }),
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("sleeping-member:group"),
+        threadId: memberId,
+        group,
+      });
+      const wakeAt = DateTime.add(now, { hours: 1 });
+      yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        threadId: memberId,
+        commandId: CommandId.make("sleeping-member:snooze"),
+        snoozedUntil: DateTime.formatIso(wakeAt),
+        snoozeReason: "External wait",
+      });
+      if (state === "input") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("joining-member:input"),
+          threadId,
+          attention: { runId: run.id, sourceRunId: run.id, kind: "input", summary: "Review" },
+        });
+      }
+      if (state === "plan") {
+        yield* store.apply({
+          id: EventId.make("joining-member:plan"),
+          type: "plan.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: PlanId.make("joining-member:plan"),
+            threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId!,
+            kind: "proposed_plan",
+            status: "active",
+            markdown: "# Plan",
+          },
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("joining-member:group"),
+        threadId,
+        group,
+      });
+      const thread = yield* store.getThread(threadId);
+      assert.deepEqual(thread.group, group);
+      assert.deepEqual(thread.snoozedUntil ?? null, state === "idle" ? wakeAt : null);
+    }).pipe(Effect.provide(makeTestLayerWith({ threadGroupsEnabled: true })())),
+);
+
 it.effect("refuses snooze while a proposed plan awaits approval", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread:snooze-proposed-plan");

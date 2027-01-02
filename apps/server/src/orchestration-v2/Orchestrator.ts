@@ -159,7 +159,6 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   backgroundWorkHoldsCompletion,
-  backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   isPullRequestWatchTask,
@@ -9183,6 +9182,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Sidebar corrections leave updatedAt unchanged, so the timestamp alone cannot invalidate a sweep.
       if (
         command.snapshotAt !== undefined &&
+        thread.attention?.kind !== "input" &&
         protectsReview(thread.attention) &&
         shell?.latestRunId === thread.attention?.runId
       )
@@ -9225,13 +9225,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const shell = yield* projectionStore
           .getThreadShell(command.threadId)
           .pipe(mapDispatchError(command));
-        // Unlike a snooze the user picks, a join never hides a card, a guest message or a failure.
-        const needsUser =
-          shell === null ||
-          shell.pendingRuntimeRequest !== null ||
-          (shell.pendingGuestMessageCount ?? 0) > 0 ||
-          backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ||
-          shell.status === "failed";
+        const needsUser = shell === null || snoozeNeedsUser(shell) || shell.status === "failed";
         if (!needsUser && (yield* snoozeBlocker(command, projection)) === null) {
           groupSnoozedUntil = wakeTime;
         }

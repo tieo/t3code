@@ -2243,7 +2243,7 @@ type SettlementThreadRow = Pick<
   readonly latest_run_queue_hold_reason: string | null;
   readonly latest_run_queue_retry_at: string | null;
   readonly pending_request_id: string | null;
-  readonly pending_request_kind: string | null;
+  readonly pending_request_kind: OrchestrationV2RuntimeRequest["kind"] | null;
   readonly pending_request_created_at: string | null;
   readonly pending_request_blocking: number | null;
   readonly latest_assistant_text_tail: string | null;
@@ -15737,11 +15737,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   activityRunStartedAt: null,
                   pendingRuntimeRequest:
                     row.pending_request_id !== null &&
-                    row.pending_request_kind === "user_input" &&
+                    row.pending_request_kind !== null &&
                     row.pending_request_created_at !== null
                       ? {
                           id: RuntimeRequestId.make(row.pending_request_id),
-                          kind: "user_input" as const,
+                          kind: row.pending_request_kind,
                           createdAt: DateTime.makeUnsafe(row.pending_request_created_at),
                           blocking: row.pending_request_blocking !== 0,
                         }
