@@ -308,122 +308,122 @@ const probeProgram = Effect.fn("probe.run")(function* (input: {
   );
 
   yield* Effect.gen(function* () {
-  const created = yield* runStep(
-    "create",
-    Effect.gen(function* () {
-      const projectId = yield* ensureProbeProject(http, input.workspace);
-      const swept = yield* sweepLeftovers(http, rpc, projectId).pipe(
-        Effect.catch((cause) =>
-          Console.log(
-            `create     leftover probe threads not removed: ${describeCause(cause)}`,
-          ).pipe(Effect.as(0)),
-        ),
-      );
-      const launched = yield* rpc["orchestration.launchThread"]({
-        commandId: CommandId.make(yield* uuid),
-        // Not a person's message: server-created threads are not user prompts.
-        creationSource: "server",
-        threadId,
-        projectId,
-        title: `${PROBE_THREAD_TITLE} ${DateTime.formatIso(yield* DateTime.now)}`,
-        generateTitle: false,
-        modelSelection: {
-          instanceId: ProviderInstanceId.make(input.provider),
-          model: input.model,
-        },
-        // The prompt needs no tool; anything that would ask stops the probe instead of acting.
-        runtimeMode: "approval-required",
-        interactionMode: "default",
-        workspaceStrategy: { type: "root" },
-        initialMessage: { text: PROBE_PROMPT, attachments: [] },
-      });
-      return { projection: launched.projection, swept };
-    }),
-  );
-  yield* report(
-    "create",
-    created.ms,
-    created.value.swept === 0 ? "" : `removed ${created.value.swept} leftover probe threads`,
-  );
-
-  const turn = Effect.gen(function* () {
-    const started = yield* Deferred.make<void, ProbeFailure>();
-    const finished = yield* Deferred.make<string, ProbeFailure>();
-    const apply = Effect.fn("probe.applyProjection")(function* (
-      projection: OrchestrationV2ThreadProjection,
-    ) {
-      const state = readTurnState(projection);
-      switch (state._tag) {
-        case "pending":
-          return;
-        case "started":
-          yield* Deferred.succeed(started, undefined);
-          return;
-        case "replied":
-          yield* Deferred.succeed(started, undefined);
-          yield* Deferred.succeed(finished, state.text);
-          return;
-        case "failed":
-        case "usageLimit": {
-          const failure = fail(state.step, state.detail, state._tag === "usageLimit");
-          yield* Deferred.fail(started, failure);
-          yield* Deferred.fail(finished, failure);
-          return;
-        }
-      }
-    });
-    yield* apply(created.value.projection);
-    yield* rpc["orchestration.subscribeThread"]({ threadId }).pipe(
-      Stream.mapEffect((item) =>
-        item.kind === "snapshot"
-          ? Effect.succeedSome(item.projection)
-          : item.kind === "event"
-            ? rpc["orchestration.getThreadProjection"]({ threadId }).pipe(Effect.asSome)
-            : Effect.succeedNone,
-      ),
-      Stream.runForEach((projection) =>
-        Option.isSome(projection) ? apply(projection.value) : Effect.void,
-      ),
-      Effect.matchEffect({
-        onFailure: (cause) => {
-          const failure = fail("reply", `the thread stream failed: ${describeCause(cause)}`);
-          return Deferred.fail(started, failure).pipe(
-            Effect.andThen(Deferred.fail(finished, failure)),
-          );
-        },
-        onSuccess: () => {
-          const failure = fail("reply", "the server ended the thread stream before the reply");
-          return Deferred.fail(started, failure).pipe(
-            Effect.andThen(Deferred.fail(finished, failure)),
-          );
-        },
+    const created = yield* runStep(
+      "create",
+      Effect.gen(function* () {
+        const projectId = yield* ensureProbeProject(http, input.workspace);
+        const swept = yield* sweepLeftovers(http, rpc, projectId).pipe(
+          Effect.catch((cause) =>
+            Console.log(
+              `create     leftover probe threads not removed: ${describeCause(cause)}`,
+            ).pipe(Effect.as(0)),
+          ),
+        );
+        const launched = yield* rpc["orchestration.launchThread"]({
+          commandId: CommandId.make(yield* uuid),
+          // Not a person's message: server-created threads are not user prompts.
+          creationSource: "server",
+          threadId,
+          projectId,
+          title: `${PROBE_THREAD_TITLE} ${DateTime.formatIso(yield* DateTime.now)}`,
+          generateTitle: false,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make(input.provider),
+            model: input.model,
+          },
+          // The prompt needs no tool; anything that would ask stops the probe instead of acting.
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: { text: PROBE_PROMPT, attachments: [] },
+        });
+        return { projection: launched.projection, swept };
       }),
-      Effect.forkScoped,
     );
-    const turnStart = yield* runStep("turn start", Deferred.await(started));
-    yield* report("turn start", turnStart.ms);
-    const reply = yield* runStep("reply", Deferred.await(finished));
-    const text = oneLine(reply.value);
     yield* report(
-      "reply",
-      reply.ms,
-      text === PROBE_REPLY ? `"${text}"` : `"${text.slice(0, 80)}" (not the asked text)`,
+      "create",
+      created.ms,
+      created.value.swept === 0 ? "" : `removed ${created.value.swept} leftover probe threads`,
     );
-  }).pipe(Effect.scoped);
 
-  const turnExit = yield* Effect.exit(turn);
-  // Runs even when the turn failed, so the thread does not stay in the user's views.
-  const cleanupExit = yield* Effect.exit(runStep("cleanup", deleteThread));
-  if (Exit.isSuccess(cleanupExit)) yield* report("cleanup", cleanupExit.value.ms);
-  if (Exit.isFailure(turnExit)) {
-    if (Exit.isFailure(cleanupExit)) {
-      yield* Console.log(
-        `cleanup    failed: ${describeCause(cleanupExit.cause)}; the next probe removes the thread`,
+    const turn = Effect.gen(function* () {
+      const started = yield* Deferred.make<void, ProbeFailure>();
+      const finished = yield* Deferred.make<string, ProbeFailure>();
+      const apply = Effect.fn("probe.applyProjection")(function* (
+        projection: OrchestrationV2ThreadProjection,
+      ) {
+        const state = readTurnState(projection);
+        switch (state._tag) {
+          case "pending":
+            return;
+          case "started":
+            yield* Deferred.succeed(started, undefined);
+            return;
+          case "replied":
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.succeed(finished, state.text);
+            return;
+          case "failed":
+          case "usageLimit": {
+            const failure = fail(state.step, state.detail, state._tag === "usageLimit");
+            yield* Deferred.fail(started, failure);
+            yield* Deferred.fail(finished, failure);
+            return;
+          }
+        }
+      });
+      yield* apply(created.value.projection);
+      yield* rpc["orchestration.subscribeThread"]({ threadId }).pipe(
+        Stream.mapEffect((item) =>
+          item.kind === "snapshot"
+            ? Effect.succeedSome(item.projection)
+            : item.kind === "event"
+              ? rpc["orchestration.getThreadProjection"]({ threadId }).pipe(Effect.asSome)
+              : Effect.succeedNone,
+        ),
+        Stream.runForEach((projection) =>
+          Option.isSome(projection) ? apply(projection.value) : Effect.void,
+        ),
+        Effect.matchEffect({
+          onFailure: (cause) => {
+            const failure = fail("reply", `the thread stream failed: ${describeCause(cause)}`);
+            return Deferred.fail(started, failure).pipe(
+              Effect.andThen(Deferred.fail(finished, failure)),
+            );
+          },
+          onSuccess: () => {
+            const failure = fail("reply", "the server ended the thread stream before the reply");
+            return Deferred.fail(started, failure).pipe(
+              Effect.andThen(Deferred.fail(finished, failure)),
+            );
+          },
+        }),
+        Effect.forkScoped,
       );
+      const turnStart = yield* runStep("turn start", Deferred.await(started));
+      yield* report("turn start", turnStart.ms);
+      const reply = yield* runStep("reply", Deferred.await(finished));
+      const text = oneLine(reply.value);
+      yield* report(
+        "reply",
+        reply.ms,
+        text === PROBE_REPLY ? `"${text}"` : `"${text.slice(0, 80)}" (not the asked text)`,
+      );
+    }).pipe(Effect.scoped);
+
+    const turnExit = yield* Effect.exit(turn);
+    // Runs even when the turn failed, so the thread does not stay in the user's views.
+    const cleanupExit = yield* Effect.exit(runStep("cleanup", deleteThread));
+    if (Exit.isSuccess(cleanupExit)) yield* report("cleanup", cleanupExit.value.ms);
+    if (Exit.isFailure(turnExit)) {
+      if (Exit.isFailure(cleanupExit)) {
+        yield* Console.log(
+          `cleanup    failed: ${describeCause(cleanupExit.cause)}; the next probe removes the thread`,
+        );
+      }
+      return yield* turnExit;
     }
-    return yield* turnExit;
-  }
-  if (Exit.isFailure(cleanupExit)) return yield* cleanupExit;
+    if (Exit.isFailure(cleanupExit)) return yield* cleanupExit;
   }).pipe(deleteOnInterrupt(deleteThread));
   const endedAt = yield* Clock.currentTimeMillis;
   yield* Console.log(`probe ok in ${((endedAt - probeStartedAt) / 1000).toFixed(1)} s`);

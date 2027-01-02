@@ -8,12 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  deleteOnInterrupt,
-  probeTimeoutScale,
-  scaledTimeouts,
-  sweepLeftovers,
-} from "./probe.ts";
+import { deleteOnInterrupt, probeTimeoutScale, scaledTimeouts, sweepLeftovers } from "./probe.ts";
 
 // state:svc.lifecycle=running,killed
 const projectId = ProjectId.make("probe-project");
