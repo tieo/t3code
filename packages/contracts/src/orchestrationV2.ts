@@ -4307,8 +4307,6 @@ export const OrchestrationV2Command = Schema.Union([
     expectedEmpty: Schema.optional(Schema.Boolean),
     attentionMove: Schema.optional(ThreadAttentionMove),
     attentionDeclaration: Schema.optional(ThreadAttentionDeclaration),
-    /** Server-only: the declaration came from the completed run's end-of-reply marker. */
-    attentionDeclarationAfterCompletion: Schema.optional(Schema.Boolean),
     attention: Schema.optional(ThreadAttention),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     compactWindowTokens: Schema.optional(Schema.NullOr(ThreadCompactWindowTokens)),

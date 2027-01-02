@@ -1,4 +1,5 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { type AttentionDeclaration, stripAttentionMarkerEvent } from "./attentionMarker.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -823,6 +824,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** Records the attention marker a reply of this run ended with. */
+  readonly declareAttention?: (marker: AttentionDeclaration) => Effect.Effect<void>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** The run's start retry row, which a start failure advances and any other ending settles. */
   readonly loadStartRetry?: () => Effect.Effect<StartRetryItem | undefined, ProjectionStoreV2Error>;
@@ -2277,6 +2280,23 @@ export const layer: Layer.Layer<
         // Per-event routing and lifecycle bookkeeping share the run's tracing boundary.
         // A finished reply records its images' sizes once, so clients reserve their space on
         // first render instead of resizing rows as each asset URL arrives.
+        // Runs before an event can join the shared provider commit, which a command must not
+        // be dispatched from, and before the run can end.
+        const takeAttentionMarker = Effect.fnUntraced(function* (
+          event: ProviderAdapter.ProviderAdapterEvent,
+        ) {
+          const stripped = stripAttentionMarkerEvent(event);
+          const threadId =
+            stripped.event.type === "message.updated"
+              ? stripped.event.message.threadId
+              : stripped.event.type === "turn_item.updated"
+                ? stripped.event.turnItem.threadId
+                : undefined;
+          if (stripped.marker !== undefined && threadId === input.run.threadId) {
+            yield* input.declareAttention?.(stripped.marker) ?? Effect.void;
+          }
+          return stripped.event;
+        });
         const withMessageMediaSizes = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
         ) {
@@ -2853,6 +2873,7 @@ export const layer: Layer.Layer<
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
               Stream.tap(() => Queue.offer(eventArrivals, undefined)),
+              Stream.mapEffect(takeAttentionMarker),
               Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),

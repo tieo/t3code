@@ -12,11 +12,6 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { ProcessRunner } from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
 import { announcedWork } from "./announcedWork.ts";
-import {
-  parseAttentionMarker,
-  stripAttentionMarker,
-  validateAttentionDeclaration,
-} from "./attentionMarker.ts";
 import { HookTextRecorder } from "./HookTextRecorder.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -323,62 +318,8 @@ const make = Effect.gen(function* () {
       if (!isListedThreadLineage(thread.lineage) || thread.lineage.parentThreadId !== null) return;
       // A message already waiting starts the next turn anyway.
       if (records.runs.some((candidate) => candidate.status === "queued")) return;
-      const rawReply = turnReply(records.turnItems, records.messages);
-      if (rawReply === null) return;
-      // The end-of-reply attention marker carries the same declaration the
-      // t3_thread_attention tool call carries, with no extra model call.
-      const marker = parseAttentionMarker(rawReply);
-      const reply = marker?.text ?? rawReply;
-      let markerDeclaration: { readonly runId: string; readonly vote: string } | undefined;
-      if (marker !== null) {
-        const parsed = marker.declaration;
-        const validated =
-          parsed === null
-            ? null
-            : validateAttentionDeclaration({
-                vote: parsed.vote,
-                summary: parsed.summary,
-                hasPendingUserInputCard: false,
-              });
-        yield* engine
-          .dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make(`server:attention-marker:${run.id}`),
-            threadId: thread.id,
-            attentionDeclarationAfterCompletion: true,
-            ...(parsed !== null && validated?.ok === true
-              ? {
-                  attentionDeclaration: {
-                    runId: run.id,
-                    vote: parsed.vote,
-                    ...("summary" in validated && validated.summary !== undefined
-                      ? { summary: validated.summary }
-                      : {}),
-                    ...(parsed.parkOnJobId === undefined
-                      ? {}
-                      : { parkOnJobId: parsed.parkOnJobId }),
-                  },
-                }
-              : {}),
-          } as never)
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("attention marker dispatch failed", {
-                threadId: thread.id,
-                runId: run.id,
-                cause,
-              }),
-            ),
-          );
-        if (parsed === null || validated?.ok !== true) {
-          yield* Effect.logWarning("attention marker carries no usable declaration", {
-            threadId: thread.id,
-            runId: run.id,
-          });
-        } else {
-          markerDeclaration = { runId: run.id, vote: parsed.vote };
-        }
-      }
+      const reply = turnReply(records.turnItems, records.messages);
+      if (reply === null) return;
 
       const reasons: Array<string> = [];
       const checks: Array<string> = [];
@@ -415,9 +356,7 @@ const make = Effect.gen(function* () {
         const opening = started.messages.at(0);
         const asked = lastUserMessage(records.turnItems);
         const assistantTexts = assistantTextsOf(
-          records.messages
-            .filter((message) => !message.streaming)
-            .map((message) => stripAttentionMarker(message.text)),
+          records.messages.filter((message) => !message.streaming).map((message) => message.text),
         );
         const toolCalls = toolCallsWithin(
           toolCallsOf(records.turnItems),
@@ -429,9 +368,7 @@ const make = Effect.gen(function* () {
           run_id: run.id,
           ...(declaration?.runId === run.id
             ? { attention_declaration: { runId: declaration.runId, vote: declaration.vote } }
-            : markerDeclaration !== undefined
-              ? { attention_declaration: markerDeclaration }
-              : {}),
+            : {}),
           session_id: thread.id,
           thread_id: thread.id,
           provider: thread.providerInstanceId,

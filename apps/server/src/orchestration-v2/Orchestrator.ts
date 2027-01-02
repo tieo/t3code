@@ -142,7 +142,6 @@ import {
   combineQueuedCheckNotice,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
-import { stripAttentionMarker } from "./attentionMarker.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -9046,7 +9045,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "attention",
               "attentionMove",
               "attentionDeclaration",
-              "attentionDeclarationAfterCompletion",
             ].includes(field),
         ) ||
         shell === null ||
@@ -9061,14 +9059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (shell.pendingGuestMessageCount ?? 0) > 0)) ||
         thread.archivedAt !== null ||
         thread.handoff?.state === "departed" ||
-        (declaration &&
-          declaration.runId !== shell.activeRunId &&
-          !(
-            command.attentionDeclarationAfterCompletion === true &&
-            declaration.runId === shell.latestRunId &&
-            shell.status === "completed" &&
-            shell.activeRunId === null
-          )) ||
+        (declaration && declaration.runId !== shell.activeRunId) ||
         (decision &&
           (decision.runId !== shell.latestRunId ||
             shell.status !== "completed" ||
@@ -9096,8 +9087,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.attentionDeclaration?.runId === declaration.runId &&
         thread.attentionDeclaration.vote === declaration.vote &&
         thread.attentionDeclaration.summary === declaration.summary &&
-        thread.attentionDeclaration.parkOnJobId === declaration.parkOnJobId &&
-        command.attentionDeclarationAfterCompletion !== true
+        thread.attentionDeclaration.parkOnJobId === declaration.parkOnJobId
       )
         return;
     }
@@ -9911,42 +9901,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
-    // A marker declaration records the vote the reply already carries; the marker
-    // line itself never stays in the visible reply.
-    if (
-      command.type === "thread.metadata.update" &&
-      command.attentionDeclarationAfterCompletion === true
-    ) {
-      const shell = yield* projectionStore
-        .getThreadShell(command.threadId)
-        .pipe(mapDispatchError(command));
-      const markerRunId = command.attentionDeclaration?.runId ?? shell?.latestRunId ?? null;
-      if (
-        markerRunId !== null &&
-        shell !== null &&
-        shell.status === "completed" &&
-        shell.activeRunId === null
-      ) {
-        const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
-          runIds: [markerRunId],
-          messageRoles: ["assistant"],
-        });
-        for (const message of messages) {
-          const text = stripAttentionMarker(message.text);
-          if (text === message.text) continue;
-          yield* emit(
-            events,
-            command,
-          )({
-            type: "message.updated",
-            threadId: command.threadId,
-            providerInstanceId: updatedThread.providerInstanceId,
-            occurredAt: now,
-            payload: { ...message, text },
-          });
-        }
-      }
-    }
     if (command.type === "thread.pull-request.watch" && command.watching) {
       yield* resumeQueuedPullRequestWakes(command, thread, updatedThread, now, events);
     }

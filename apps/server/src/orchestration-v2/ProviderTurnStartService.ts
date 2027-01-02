@@ -125,6 +125,7 @@ import {
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
+import type { AttentionDeclaration } from "./attentionMarker.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as SeatUsageReadings from "./SeatUsageReadings.ts";
 import {
@@ -526,6 +527,8 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly runId: RunId;
     readonly willRetry?: boolean;
     readonly launchSlot?: DelegateLaunches.LaunchSlot | undefined;
+    /** Records the attention marker a reply of this run ended with. */
+    readonly declareAttention?: ((marker: AttentionDeclaration) => Effect.Effect<void>) | undefined;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -4387,6 +4390,9 @@ export const layer: Layer.Layer<
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
         readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
+        ...(input.declareAttention === undefined
+          ? {}
+          : { declareAttention: input.declareAttention }),
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         loadStartRetry: runControls.loadStartRetry,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,

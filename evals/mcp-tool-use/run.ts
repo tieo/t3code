@@ -115,6 +115,7 @@ import {
 import { notListedHint } from "../../apps/server/src/peer/PeerForwarding.ts";
 import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
+import { parseAttentionMarker } from "../../apps/server/src/orchestration-v2/attentionMarker.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
@@ -3549,6 +3550,14 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
     if (response.stop_reason !== "tool_use") {
       stopReason = response.stop_reason ?? "unknown";
       finalText = texts.join("\n\n");
+      // The marker records what the tool records, so cases grade both as the same call.
+      const ended = parseAttentionMarker(finalText);
+      if (ended !== null) {
+        finalText = ended.text;
+        if (ended.declaration !== null) {
+          calls.push({ step, tool: "t3_thread_attention", input: { ...ended.declaration } });
+        }
+      }
       break;
     }
     if (

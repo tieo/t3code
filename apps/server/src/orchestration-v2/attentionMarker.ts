@@ -1,19 +1,28 @@
-import type { ThreadAttentionVote } from "@t3tools/contracts/orchestrationV2";
+import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import type {
+  OrchestrationV2Command,
+  ThreadAttentionVote,
+} from "@t3tools/contracts/orchestrationV2";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
 
 /**
  * End-of-reply attention marker, last non-empty line: `::t3-attention{...}`.
- * Carries the same declaration as `t3_thread_attention`; the reactor records it
- * and the marker line is stripped from the visible reply.
+ * Carries the same declaration as `t3_thread_attention`. The run takes it off the
+ * reply before anything stores or publishes it, and records it while still active.
  */
 const ATTENTION_SUMMARY_MAX_CHARS = 400;
 
+export interface AttentionDeclaration {
+  readonly vote: typeof ThreadAttentionVote.Type;
+  readonly summary?: string;
+  readonly parkOnJobId?: string;
+}
+
 export interface ParsedAttentionMarker {
   /** The declaration fields, present only when the marker JSON and vote are valid. */
-  readonly declaration: {
-    readonly vote: typeof ThreadAttentionVote.Type;
-    readonly summary?: string;
-    readonly parkOnJobId?: string;
-  } | null;
+  readonly declaration: AttentionDeclaration | null;
   /** The reply text with the marker line removed. */
   readonly text: string;
 }
@@ -109,3 +118,79 @@ export function validateAttentionDeclaration(input: {
   }
   return { ok: true, summary: normalized };
 }
+
+const MARKER_NAME = "::t3-attention";
+
+/** A streaming reply without a last line that is, or may still become, the marker. */
+function holdAttentionMarker(text: string): string {
+  const end = text.trimEnd().length;
+  const start = text.lastIndexOf("\n", end - 1) + 1;
+  const line = text.slice(start, end).trim();
+  if (!line.startsWith(":")) return text;
+  return MARKER_NAME.startsWith(line) || line.startsWith(MARKER_NAME)
+    ? text.slice(0, start).trimEnd()
+    : text;
+}
+
+/** The event with the marker taken off the assistant reply it carries. */
+export function stripAttentionMarkerEvent(event: ProviderAdapter.ProviderAdapterEvent): {
+  readonly event: ProviderAdapter.ProviderAdapterEvent;
+  readonly marker?: AttentionDeclaration;
+} {
+  const reply =
+    event.type === "message.updated" && event.message.role === "assistant"
+      ? event.message
+      : event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+        ? event.turnItem
+        : undefined;
+  if (reply === undefined) return { event };
+  const parsed = reply.streaming ? null : parseAttentionMarker(reply.text);
+  const text = reply.streaming ? holdAttentionMarker(reply.text) : (parsed?.text ?? reply.text);
+  if (text === reply.text) return { event };
+  const stripped =
+    event.type === "message.updated"
+      ? { ...event, message: { ...event.message, text } }
+      : event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+        ? { ...event, turnItem: { ...event.turnItem, text } }
+        : event;
+  return { event: stripped, ...(parsed?.declaration ? { marker: parsed.declaration } : {}) };
+}
+
+/** Records a marker the way `t3_thread_attention` records a call, under the same rules. */
+export const declareAttentionMarker = Effect.fn("attentionMarker.declare")(function* <E, R>(
+  dispatch: (command: OrchestrationV2Command) => Effect.Effect<unknown, E, R>,
+  input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly marker: AttentionDeclaration;
+  },
+) {
+  const { vote, summary, parkOnJobId } = input.marker;
+  const validated = validateAttentionDeclaration({
+    vote,
+    summary,
+    hasPendingUserInputCard: false,
+  });
+  if (!validated.ok) {
+    yield* Effect.logWarning("attention marker carries no usable declaration", {
+      threadId: input.threadId,
+      runId: input.runId,
+      reason: validated.message,
+    });
+    return;
+  }
+  const attentionDeclaration = {
+    runId: input.runId,
+    vote,
+    ...(validated.summary === undefined ? {} : { summary: validated.summary }),
+    ...(parkOnJobId === undefined ? {} : { parkOnJobId }),
+  };
+  yield* dispatch({
+    type: "thread.metadata.update",
+    threadId: input.threadId,
+    commandId: CommandId.make(
+      `server:attention-marker:${canonicalJsonDigest(attentionDeclaration)}`,
+    ),
+    attentionDeclaration,
+  });
+});

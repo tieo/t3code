@@ -1,8 +1,13 @@
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import {
+  declareAttentionMarker,
   parseAttentionMarker,
   stripAttentionMarker,
+  stripAttentionMarkerEvent,
   validateAttentionDeclaration,
 } from "./attentionMarker.ts";
 
@@ -110,3 +115,38 @@ it("validateAttentionDeclaration requires standalone summaries for input and res
     false,
   );
 });
+
+const reply = (text: string, streaming: boolean) =>
+  ({ type: "message.updated", message: { role: "assistant", text, streaming } }) as never;
+const textOf = (event: unknown) => (event as { message: { text: string } }).message.text;
+
+it("never shows a marker that is still streaming", () => {
+  const marker = '::t3-attention{"vote":"nothing"}';
+  for (let length = 1; length <= marker.length; length++) {
+    const held = stripAttentionMarkerEvent(reply(`Done.\n${marker.slice(0, length)}`, true));
+    assert.strictEqual(textOf(held.event), "Done.");
+    assert.strictEqual(held.marker, undefined);
+  }
+  const finished = stripAttentionMarkerEvent(reply(`Done.\n${marker}`, false));
+  assert.strictEqual(textOf(finished.event), "Done.");
+  assert.deepStrictEqual(finished.marker, { vote: "nothing" });
+});
+
+it.effect("declares a marker as the tool does, and nothing the tool would refuse", () =>
+  Effect.gen(function* () {
+    const sent: Array<unknown> = [];
+    const dispatch = (command: OrchestrationV2Command) =>
+      Effect.sync(() => {
+        if (command.type === "thread.metadata.update") sent.push(command.attentionDeclaration);
+      });
+    const ids = { threadId: ThreadId.make("thread:1"), runId: RunId.make("run:1") };
+    yield* declareAttentionMarker(dispatch, {
+      ...ids,
+      marker: { vote: "nothing", summary: "ignored", parkOnJobId: "t3job-0123456789ab" },
+    });
+    yield* declareAttentionMarker(dispatch, { ...ids, marker: { vote: "result" } });
+    assert.deepStrictEqual(sent, [
+      { runId: "run:1", vote: "nothing", parkOnJobId: "t3job-0123456789ab" },
+    ]);
+  }),
+);

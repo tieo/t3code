@@ -47,6 +47,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { declareAttentionMarker } from "./attentionMarker.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { logFailure } from "../serverShutdown.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -701,7 +702,27 @@ export const layerExecutorWithOptions = (
         ? Ref.update(wakeLimiter, releaseWakeBurstSlot)
         : Effect.void;
       return yield* providerTurnStart
-        .start({ threadId: effect.threadId, runId, willRetry, launchSlot })
+        .start({
+          threadId: effect.threadId,
+          runId,
+          willRetry,
+          launchSlot,
+          declareAttention: (marker) =>
+            declareAttentionMarker(threads.dispatch, {
+              threadId: effect.threadId,
+              runId,
+              marker,
+            }).pipe(
+              Effect.timeout("10 seconds"),
+              Effect.catchCause((cause) =>
+                Effect.logError("Failed to record a reply's attention marker", {
+                  threadId: effect.threadId,
+                  runId,
+                  cause,
+                }),
+              ),
+            ),
+        })
         .pipe(
           Effect.ensuring(releaseWakeSlot),
           Effect.tap(() => clearStartDeferral(effect, runId)),
