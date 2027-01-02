@@ -4363,6 +4363,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
       storedQueuedRun = nextQueuedRun(projection);
     }
+    // With no unheld candidate, a usage-limit-held head still goes through the gates below:
+    // they re-hold it (or rewrite its hold reason) while its seat is spent, and start it once
+    // the run has moved or the quota was superseded. Held user runs are never picked blind.
+    if (
+      storedQueuedRun === undefined &&
+      options?.queuedRunId === undefined &&
+      external === undefined
+    ) {
+      const head = queuedRunsInDeliveryOrder(projection)[0];
+      if (head?.queueHoldReason === "usageLimit") storedQueuedRun = head;
+    }
     // A wake that outlived some of its pull requests tells only the current ones.
     const currentWake =
       storedQueuedRun === undefined
@@ -4589,7 +4600,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !(oversized && queuedRun.freshContext === true) &&
       failedRun?.providerInstanceId === queuedRun.providerInstanceId &&
       usageLimitSharesQuota;
-    if (worktreeMissing || instanceDisabled || providerFailed || dispatchedBeforeFailure) {
+    // A run dispatched before the failure waits behind it only while it still targets the
+    // failed seat: a move off that seat, or an externally validated recovery target, leaves
+    // the failure behind. A usage limit on a model outside the failed model's quota bucket
+    // does not apply either; that gate already ran above as the blocking-limit check.
+    const dispatchedBeforeFailureBlocks =
+      dispatchedBeforeFailure &&
+      external === undefined &&
+      failedRun !== null &&
+      !isProviderWakeRun(projection, failedRun) &&
+      failedRun.providerInstanceId === queuedRun.providerInstanceId &&
+      (failureClass !== "usage_limit" || usageLimitSharesQuota);
+    if (worktreeMissing || instanceDisabled || providerFailed || dispatchedBeforeFailureBlocks) {
       if (external !== undefined) return;
       // Holding the next fresh occurrence blocks every later tick of the same task.
       const failedTaskId =
@@ -6500,7 +6522,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       })),
     );
     yield* applyPendingModelSelection(threadId);
-    yield* startNextQueuedRun(threadId);
+    // The retry already re-read the failure schedule above; the start must not re-hold the
+    // queue behind the failure it is retrying, exactly as a user's resume does not.
+    yield* startNextQueuedRun(threadId, { userStarted: true });
   });
 
   // The scheduled continuation of a failed run with nothing queued behind it. Every condition is
@@ -10266,7 +10290,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               messages.find((message) => message.id === run.userMessageId),
             ),
         );
-        for (const run of [...followingPinned, ...followingConversation]) {
+        // Runs already on the destination selection keep it, but a usage-limit hold taken
+        // while the thread sat on the limited seat follows the thread off it too.
+        const alreadyOnTarget = runs.filter(
+          (run) =>
+            !followingPinnedIds.has(run.id) &&
+            run.queueHoldReason === "usageLimit" &&
+            modelSelectionsEqual(run.modelSelection, command.modelSelection),
+        );
+        for (const run of alreadyOnTarget) {
           yield* emit(
             events,
             command,
@@ -10276,7 +10308,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: command.modelSelection.instanceId,
             occurredAt: now,
-            payload: runOnSelection(run, command.modelSelection),
+            payload: withoutQueueHoldMetadata(run, false),
+          });
+        }
+        for (const run of [...followingPinned, ...followingConversation]) {
+          // Moving off the seat whose limit held the run releases that hold; the start
+          // check re-holds it if the new selection's seat is spent anyway.
+          const moved =
+            run.queueHoldReason === "usageLimit"
+              ? withoutQueueHoldMetadata(runOnSelection(run, command.modelSelection), false)
+              : runOnSelection(run, command.modelSelection);
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: command.modelSelection.instanceId,
+            occurredAt: now,
+            payload: moved,
           });
         }
       }
@@ -13617,7 +13668,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const released = heldRunsToRelease.has(queued);
       const follows = followingRuns.has(queued);
       if (!released && !follows) continue;
-      const payload = released ? withoutQueueHoldMetadata(queued, false) : queued;
+      // A run following off a limited seat leaves that seat's limit hold behind; the start
+      // check re-holds it if the seat it lands on is spent anyway.
+      const payload =
+        released || (follows && queued.queueHoldReason === "usageLimit")
+          ? withoutQueueHoldMetadata(queued, false)
+          : queued;
       yield* emit(
         events,
         command,
