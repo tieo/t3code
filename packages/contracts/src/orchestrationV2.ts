@@ -737,6 +737,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Why the thread sleeps: the external wait named by whoever snoozed it. Absent on legacy snoozes. */
   snoozeReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Wake-on-success jobs captured when this snooze began. Absent on legacy snoozes. */
+  snoozeJobIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** False when a question or approval leaves this snooze in place; absent means it wakes the thread. */
   snoozeWakesOnRequest: Schema.optional(Schema.Boolean),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),

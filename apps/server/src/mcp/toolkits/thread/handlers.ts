@@ -48,7 +48,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
-import { isSnoozeSignal, jobWakesThread } from "../../../orchestration-v2/ThreadSnooze.ts";
+import { jobWakesThread } from "../../../orchestration-v2/ThreadSnooze.ts";
 import * as ThreadTending from "../../../orchestration-v2/ThreadTending.ts";
 import { ThreadToolkit } from "./tools.ts";
 
@@ -991,16 +991,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 .getThreadShell(projection.thread.id)
                 .pipe(Effect.mapError(dispatchFailure));
               if (shell === null) return yield* unavailable();
-              if (
-                shell.pendingRuntimeRequest !== null ||
-                (shell.pendingGuestMessageCount ?? 0) > 0
-              ) {
-                return yield* new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message:
-                    "Thread has a pending request for the user; snooze refused so the question stays visible.",
-                });
-              }
               const snoozeReason = input.snoozeReason?.trim();
               if (!snoozeReason) {
                 return yield* new OrchestratorMcpFailure({
@@ -1027,14 +1017,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   message: "Raise a card for the user with ask_decision or t3_thread_attention.",
                 });
               }
-              const signalSnooze = isSnoozeSignal(snoozeReason);
+              const signalSnooze = snoozeReason.startsWith("signal:");
               const deadline = Date.parse(input.snoozedUntil ?? "");
-              if (snoozeReason.startsWith("signal:") && !signalSnooze) {
-                return yield* new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message: "Use an exact snooze signal name from the tool description.",
-                });
-              }
               if (
                 !signalSnooze &&
                 (!Number.isFinite(deadline) || deadline >= Date.parse(INDEFINITE_SNOOZE_UNTIL))
@@ -1111,7 +1095,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         if (
           input.action === "snooze" &&
           input.threadIds.length > 1 &&
-          !isSnoozeSignal(input.snoozeReason?.trim())
+          input.snoozeReason?.trim().startsWith("signal:") !== true
         ) {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",

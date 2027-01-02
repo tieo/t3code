@@ -1,4 +1,8 @@
-import type { ThreadJobHold } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import {
+  backgroundWorkNeedsUserAction,
+  type ThreadJobHold,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 export const snoozeSignals = [
   "signal:job",
@@ -17,4 +21,25 @@ export function jobWakesThread(job: ThreadJobHold, completedAtMs: number | null)
   // A receipt-only success clears the wake in storage. A failed job still owes its wake.
   if (job.running) return job.receiptOnlyOnSuccess !== true;
   return job.endedAtMs === null || completedAtMs === null || job.endedAtMs >= completedAtMs;
+}
+
+export function snoozeNeedsUser(
+  thread:
+    | (Pick<
+        OrchestrationV2ThreadShell,
+        | "pendingRuntimeRequest"
+        | "pendingGuestMessageCount"
+        | "pendingBackgroundTasks"
+        | "attention"
+        | "latestRunId"
+      > & { readonly hasActionableProposedPlan?: boolean })
+    | null,
+): boolean {
+  return (
+    thread?.pendingRuntimeRequest != null ||
+    (thread?.pendingGuestMessageCount ?? 0) > 0 ||
+    backgroundWorkNeedsUserAction(thread?.pendingBackgroundTasks ?? []) ||
+    (thread?.attention?.kind === "input" && thread.attention.runId === thread.latestRunId) ||
+    thread?.hasActionableProposedPlan === true
+  );
 }

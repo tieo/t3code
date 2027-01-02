@@ -4638,6 +4638,136 @@ const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
     return { run, sessionId, providerThreadId };
   });
 
+it.effect("refuses unknown snooze signals at dispatch", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:unknown-snooze-signal");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:unknown-snooze-signal"));
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      id: EventId.make("snooze-unknown-signal:run"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
+    });
+    const result = yield* Effect.result(
+      orchestrator.dispatch({
+        type: "thread.snooze",
+        threadId,
+        commandId: CommandId.make("snooze:unknown-signal"),
+        snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+        snoozeReason: "signal:unknown",
+      }),
+    );
+    assert.equal(result._tag, "Failure");
+    if (result._tag === "Failure") {
+      assert.propertyVal(
+        result.failure,
+        "cause",
+        "Use an exact snooze signal name supported by the server.",
+      );
+    }
+    assert.isNull((yield* store.getThread(threadId)).snoozedUntil ?? null);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses snooze while a proposed plan awaits approval", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:snooze-proposed-plan");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:snooze-proposed-plan"));
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      id: EventId.make("snooze-proposed-plan:run"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
+    });
+    yield* store.apply({
+      id: EventId.make("snooze-proposed-plan:plan"),
+      type: "plan.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: PlanId.make("plan:snooze-proposed-plan"),
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId!,
+        kind: "proposed_plan",
+        status: "active",
+        markdown: "# Plan",
+      },
+    });
+    const result = yield* Effect.result(
+      orchestrator.dispatch({
+        type: "thread.snooze",
+        threadId,
+        commandId: CommandId.make("snooze:proposed-plan"),
+        snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+        snoozeReason: "signal:user-resume",
+      }),
+    );
+    assert.equal(result._tag, "Failure");
+    if (result._tag === "Failure") {
+      assert.propertyVal(
+        result.failure,
+        "cause",
+        `Thread ${threadId} has a pending request for the user and cannot be snoozed.`,
+      );
+    }
+    assert.isNull((yield* store.getThread(threadId)).snoozedUntil ?? null);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("persists only the running jobs that owe a wake on success", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:snooze-job-ids");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:snooze-job-ids"));
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      id: EventId.make("snooze-job-ids:run"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
+    });
+    yield* sql`CREATE TABLE t3_jobs (
+      job_id TEXT, thread_id TEXT, label TEXT, state TEXT, wake TEXT,
+      ended_at TEXT, receipt_only_on_success INTEGER
+    )`;
+    yield* sql`INSERT INTO t3_jobs VALUES
+      ('wake-job', ${threadId}, NULL, 'running', 'pending', NULL, 0),
+      ('receipt-only', ${threadId}, NULL, 'running', 'pending', NULL, 1),
+      ('stopping', ${threadId}, NULL, 'running', 'none', NULL, 0),
+      ('finished', ${threadId}, NULL, 'exited', 'pending', ${DateTime.formatIso(now)}, 0)`;
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      threadId,
+      commandId: CommandId.make("snooze:job-ids"),
+      snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+      snoozeReason: "signal:job",
+    });
+
+    assert.deepEqual((yield* store.getSettlementCandidates(threadId))[0]?.snoozeJobIds, [
+      "wake-job",
+    ]);
+    yield* orchestrator.dispatch({
+      type: "thread.unsnooze",
+      threadId,
+      commandId: CommandId.make("unsnooze:job-ids"),
+      reason: "user",
+    });
+    assert.isUndefined((yield* store.getThread(threadId)).snoozeJobIds);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("checks for user input under the snooze dispatch lock", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread:snooze-race");

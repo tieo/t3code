@@ -96,6 +96,7 @@ import {
   type ServerSettings as ServerSettingsValue,
   resolveProviderInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
+  INDEFINITE_SNOOZE_UNTIL,
 } from "@t3tools/contracts/settings";
 import {
   type ThreadPullRequestLink,
@@ -159,7 +160,6 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   backgroundWorkHoldsCompletion,
-  backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   isPullRequestWatchTask,
@@ -261,6 +261,7 @@ import {
   tendingObservation,
   ThreadTendingGuard,
 } from "./ThreadTendingState.ts";
+import { isSnoozeSignal, jobWakesThread, snoozeNeedsUser } from "./ThreadSnooze.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   DispatchModeLimit,
@@ -1783,14 +1784,22 @@ function withSnoozeWake(
   startsWaking: boolean | null,
 ): OrchestrationV2AppThread {
   const clearsReason = thread.snoozedUntil == null && thread.snoozeReason != null;
+  const clearsJobs =
+    thread.snoozeJobIds !== undefined &&
+    (thread.snoozedUntil == null || thread.snoozeReason !== "signal:job");
   if (
     startsWaking === null &&
     !clearsReason &&
+    !clearsJobs &&
     (thread.snoozedUntil != null || thread.snoozeWakesOnRequest === undefined)
   )
     return thread;
   const { snoozeWakesOnRequest: _previous, ...rest } = thread;
-  const normalized = clearsReason ? { ...rest, snoozeReason: null } : rest;
+  const normalized = {
+    ...rest,
+    ...(clearsReason ? { snoozeReason: null } : {}),
+    ...(clearsJobs ? { snoozeJobIds: undefined } : {}),
+  };
   return startsWaking === false ? { ...normalized, snoozeWakesOnRequest: false } : normalized;
 }
 
@@ -9166,31 +9175,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       restoredUnsettledAt = parsed.value;
     }
     let snoozedUntil: DateTime.Utc | null = null;
+    let snoozeJobIds: ReadonlyArray<string> | undefined;
     if (command.type === "thread.snooze") {
+      const reason = command.snoozeReason;
+      if (reason?.startsWith("signal:") && !isSnoozeSignal(reason)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Use an exact snooze signal name supported by the server.",
+        });
+      }
       const projection = yield* loadSnoozeRecords(command);
-      if (command.snapshotAt !== undefined && threadHasUnfinishedWork(projection)) return;
       // Sidebar corrections leave updatedAt unchanged, so the timestamp alone cannot invalidate a sweep.
       const shell = yield* projectionStore
         .getThreadShell(command.threadId)
         .pipe(mapDispatchError(command));
-      if (
-        command.snapshotAt !== undefined &&
-        protectsReview(thread.attention) &&
-        shell?.latestRunId === thread.attention?.runId
-      )
-        return;
-      if (
-        shell?.pendingRuntimeRequest != null ||
-        (shell?.pendingGuestMessageCount ?? 0) > 0 ||
-        backgroundWorkNeedsUserAction(shell?.pendingBackgroundTasks ?? []) ||
-        (shell?.attention?.kind === "input" && shell.attention.runId === shell.latestRunId)
-      ) {
+      if (snoozeNeedsUser(shell)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: `Thread ${command.threadId} has a pending request for the user and cannot be snoozed.`,
         });
       }
+      if (command.snapshotAt !== undefined && threadHasUnfinishedWork(projection)) return;
+      if (
+        command.snapshotAt !== undefined &&
+        protectsReview(thread.attention) &&
+        shell?.latestRunId === thread.attention?.runId
+      )
+        return;
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
       if (
         Option.isNone(parsedSnoozedUntil) ||
@@ -9202,7 +9215,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} snooze wake time ${command.snoozedUntil} is not in the future.`,
         });
       }
-      const blocker = yield* snoozeBlocker(command, projection);
+      const blocker = yield* snoozeBlocker(projection);
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -9210,7 +9223,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} ${blocker} and cannot be snoozed.`,
         });
       }
-      snoozedUntil = parsedSnoozedUntil.value;
+      if (reason === "signal:job") {
+        const jobs = yield* projectionStore
+          .getThreadJobHolds(command.threadId)
+          .pipe(mapDispatchError(command));
+        snoozeJobIds = jobs
+          .filter((job) => job.running && jobWakesThread(job, null))
+          .map((job) => job.jobId);
+      }
+      snoozedUntil =
+        snoozeJobIds === undefined
+          ? parsedSnoozedUntil.value
+          : DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL);
     }
     let groupSnoozedUntil: DateTime.Utc | null = null;
     if (
@@ -9230,13 +9254,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .getThreadShell(command.threadId)
           .pipe(mapDispatchError(command));
         // Unlike a snooze the user picks, a join never hides a card, a guest message or a failure.
-        const needsUser =
-          shell === null ||
-          shell.pendingRuntimeRequest !== null ||
-          (shell.pendingGuestMessageCount ?? 0) > 0 ||
-          backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ||
-          shell.status === "failed";
-        if (!needsUser && (yield* snoozeBlocker(command, projection)) === null) {
+        const needsUser = shell === null || snoozeNeedsUser(shell) || shell.status === "failed";
+        if (!needsUser && (yield* snoozeBlocker(projection)) === null) {
           groupSnoozedUntil = wakeTime;
         }
       }
@@ -9405,6 +9424,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             snoozedUntil,
             snoozeReason: command.snoozeReason ?? null,
+            snoozeJobIds,
             limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
             snoozedAt: now,
             updatedAt: now,
@@ -9568,6 +9588,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
               ? {
                   snoozedUntil: DateTime.makeUnsafe(limitRecovery.resetAt),
+                  ...(thread.snoozeJobIds === undefined
+                    ? {}
+                    : { snoozeJobIds: undefined, snoozeReason: null }),
                   // Recovery updates acknowledge the same stopped run; their timestamps must not trigger fresh failure wakes.
                   snoozedAt: now,
                 }
@@ -19551,8 +19574,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     loadProjectionForCommand(command, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER);
 
   const snoozeBlocker = (
-    _command: OrchestrationV2ServerCommand,
-    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
   ): Effect.Effect<string | null> =>
     Effect.sync(() => {
       if (projection.thread.archivedAt !== null) {
@@ -19576,9 +19598,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.runs.some((run) => run.status === "queued" && run.queueHoldReason !== "backup")
       ) {
         return "has a queued run";
-      }
-      if (projection.runtimeRequests.some((request) => request.status === "pending")) {
-        return "has a pending request for the user";
       }
       return null;
     });

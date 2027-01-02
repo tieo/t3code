@@ -810,19 +810,25 @@ describe("orchestrator MCP toolkit", () => {
             threadId: tendingThreadId,
             action: "snooze",
             snoozeReason,
+            snoozedUntil: "2099-01-01T00:00:00.000Z",
           });
         const observed = (result: { readonly structuredContent?: unknown }) =>
           (result.structuredContent as { readonly observation: unknown }).observation;
-        expect((yield* snooze("signal:fixture-original")).isError).not.toBe(true);
+        const unknownSignal = yield* snooze("signal:fixture-unknown");
+        expect(unknownSignal.isError).toBe(true);
+        expect(unknownSignal.content).toEqual([
+          { type: "text", text: expect.stringContaining("exact snooze signal") },
+        ]);
+        expect((yield* snooze("initial checkpoint")).isError).not.toBe(true);
         const first = observed(yield* tend({ action: "observe" }));
-        expect((yield* snooze("signal:fixture-replaced")).isError).not.toBe(true);
+        expect((yield* snooze("replacement checkpoint")).isError).not.toBe(true);
         const stale = yield* tend({ action: "unsnooze", expected: first });
         expect(stale.isError).toBe(true);
         expect(stale.content).toEqual([
           { type: "text", text: expect.stringContaining("changed since it was observed") },
         ]);
         const replacement = observed(yield* tend({ action: "observe" }));
-        expect(replacement).toMatchObject({ snooze: { reason: "signal:fixture-replaced" } });
+        expect(replacement).toMatchObject({ snooze: { reason: "replacement checkpoint" } });
         const applied = yield* tend({ action: "unsnooze", expected: replacement });
         expect(applied.structuredContent).toMatchObject({ status: "applied" });
         expect(observed(yield* tend({ action: "observe" }))).toMatchObject({ snooze: null });

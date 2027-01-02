@@ -410,7 +410,11 @@ export type ProjectionSettlementCandidate = Pick<
 > &
   Pick<
     OrchestrationV2AppThread,
-    "lastSnoozeWakeAt" | "attentionDeclaration" | "attentionFeedback" | "settleOnMerge"
+    | "lastSnoozeWakeAt"
+    | "attentionDeclaration"
+    | "attentionFeedback"
+    | "settleOnMerge"
+    | "snoozeJobIds"
   > & {
     readonly lastVisitedAt?: OrchestrationV2AppThread["lastVisitedAt"] | undefined;
     readonly opens?: OrchestrationV2AppThread["opens"] | undefined;
@@ -1866,7 +1870,7 @@ const clearThreadSnooze = (
   thread: OrchestrationV2AppThread,
   wakeAt: DateTime.Utc,
 ): OrchestrationV2AppThread => {
-  const { snoozeWakesOnRequest: _clearedWake, ...rest } = thread;
+  const { snoozeWakesOnRequest: _clearedWake, snoozeJobIds: _clearedJobs, ...rest } = thread;
   return {
     ...rest,
     snoozedUntil: null,
@@ -2418,6 +2422,7 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   snoozedUntil: fields.snoozedUntil,
   snoozedAt: fields.snoozedAt,
   snoozeReason: fields.snoozeReason,
+  snoozeJobIds: fields.snoozeJobIds,
   historyOrigin: fields.historyOrigin,
   snoozeWakesOnRequest: fields.snoozeWakesOnRequest,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
@@ -3727,7 +3732,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             '$.pinnedAt', NULL,
             '$.pinOrderKey', NULL
           ),
-          '$.snoozeWakesOnRequest'
+          '$.snoozeWakesOnRequest', '$.snoozeJobIds'
         )
       WHERE json_valid(payload_json)
         AND json_extract(payload_json, '$.handoff.state') = 'departed'
@@ -3754,7 +3759,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           '$.snoozeReason', NULL,
           '$.lastSnoozeWakeAt', COALESCE(json_extract(payload_json, '$.lastSnoozeWakeAt'), updated_at)
         ),
-        '$.snoozeWakesOnRequest'
+        '$.snoozeWakesOnRequest', '$.snoozeJobIds'
       )
       WHERE json_valid(payload_json)
         AND (
@@ -4295,7 +4300,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ELSE json_extract(payload_json, '$.lastSnoozeWakeAt')
                   END
                 ),
-                '$.snoozeWakesOnRequest'
+                '$.snoozeWakesOnRequest', '$.snoozeJobIds'
               )
               WHERE thread_id = ${event.threadId}
                 AND (

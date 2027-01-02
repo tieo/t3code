@@ -860,7 +860,7 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
   );
 });
 
-it.effect("requires a real snooze signal or a finite event checkpoint", () => {
+it.effect("passes signal snoozes through and requires checkpoints for timed waits", () => {
   const dispatched: Array<unknown> = [];
   let jobs: ReadonlyArray<
     import("@t3tools/shared/orchestrationV2PendingBackgroundWork").ThreadJobHold
@@ -885,11 +885,6 @@ it.effect("requires a real snooze signal or a finite event checkpoint", () => {
       [{}, "Snooze requires snoozeReason"],
       [{ snoozeReason: "quota reset" }, "finite checkpoint"],
       [{ snoozeReason: "quota reset", snoozedUntil: "9999-12-31T23:59:59Z" }, "finite checkpoint"],
-      [
-        { snoozeReason: "signal:unknown", snoozedUntil: "9999-12-31T23:59:59Z" },
-        "exact snooze signal",
-      ],
-      [{ snoozeReason: "signal:usage-limit-reset waiting for quota" }, "exact snooze signal"],
       [{ snoozeReason: "waiting on user", snoozedUntil: finite }, "Raise a card"],
       [{ snoozeReason: "waiting for user decision", snoozedUntil: finite }, "Raise a card"],
       [

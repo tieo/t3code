@@ -74,7 +74,7 @@ import {
   DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
   pendingLimitRecoveryAutoResume,
 } from "./usageLimitRecovery.ts";
-import { isSnoozeSignal, jobWakesThread } from "./ThreadSnooze.ts";
+import { isSnoozeSignal, jobWakesThread, snoozeNeedsUser } from "./ThreadSnooze.ts";
 import { evaluateSettlementEvidence, settlementRefusalReason } from "./settlementEvidence.ts";
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt"> & {
@@ -433,13 +433,7 @@ export function threadWaitSnoozeUntil(
   if (thread.unansweredMessageIds?.length) return null;
   if (thread.archivedAt !== null || thread.settledOverride != null) return null;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return null;
-  if (thread.pendingRuntimeRequest !== null || (thread.pendingGuestMessageCount ?? 0) > 0)
-    return null;
-  if (
-    thread.activityRunStatus != null ||
-    backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])
-  )
-    return null;
+  if (snoozeNeedsUser(thread) || thread.activityRunStatus != null) return null;
   if (needsReview(thread) || hasActionableNextStep(thread)) return null;
   const completed = toMillis(thread.latestRunCompletedAt);
   if (
@@ -460,9 +454,9 @@ export function threadWaitSnoozeUntil(
       : null;
   }
   // Queued work has its own recovery policy. The command handler refuses to snooze it.
-  if (thread.status !== "completed" || bound <= nowMs || threadHasQueuedTurnStart(thread, nowMs))
-    return null;
-  if (jobPending) return { untilMs: bound, signal: "job" };
+  if (thread.status !== "completed" || threadHasQueuedTurnStart(thread, nowMs)) return null;
+  if (jobPending) return { untilMs: Date.parse(INDEFINITE_SNOOZE_UNTIL), signal: "job" };
+  if (bound <= nowMs) return null;
   if (threadWaitsOnBackgroundWork(thread, nowMs))
     return { untilMs: bound, signal: "background-wake" };
   if (thread.pendingBackgroundTasks?.some(isPullRequestWatchTask))
@@ -883,21 +877,25 @@ export const make = Effect.gen(function* () {
               reason: "system",
             });
           const reason = thread.snoozeReason;
+          if (until !== null && isSnoozeSignal(reason) && snoozeNeedsUser(thread)) {
+            waitingSnoozedIds.add(id);
+            yield* unsnooze();
+            return;
+          }
+          if (until !== null && reason === "signal:job" && thread.snoozeJobIds !== undefined) {
+            waitingSnoozedIds.add(id);
+            const recorded = thread.snoozeJobIds;
+            if (jobs.some((job) => job.running && recorded.includes(job.jobId))) return;
+            yield* unsnooze();
+            return;
+          }
           if (
             until !== null &&
             isSnoozeSignal(reason) &&
-            (until === Date.parse(INDEFINITE_SNOOZE_UNTIL) || thread.settledOverride === "settled")
+            (until === Date.parse(INDEFINITE_SNOOZE_UNTIL) ||
+              (thread.settledOverride === "settled" && reason !== "signal:job"))
           ) {
             waitingSnoozedIds.add(id);
-            if (
-              thread.pendingRuntimeRequest !== null ||
-              (thread.pendingGuestMessageCount ?? 0) > 0 ||
-              backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []) ||
-              (thread.attention?.kind === "input" && thread.attention.runId === thread.latestRunId)
-            ) {
-              yield* unsnooze();
-              return;
-            }
             if (reason === "signal:user-resume") return;
             if (reason === "signal:job" && jobWakes) return;
             if (reason === "signal:background-wake" && backgroundWakePending(thread, nowMs)) return;
@@ -982,6 +980,21 @@ export const make = Effect.gen(function* () {
               waitingSnoozedIds.add(id);
             }
           }
+          if (until !== null && reason === "signal:job") {
+            waitingSnoozedIds.add(id);
+            if (
+              until > nowMs &&
+              jobWakes &&
+              !review.has(id) &&
+              !wakeFailed &&
+              !thread.hasQueuedRun
+            ) {
+              yield* scheduleDeadline(id, until, nowMs);
+              return;
+            }
+            yield* unsnooze();
+            return;
+          }
           const failure =
             (settings.autoSnoozeWaitingThreads || automatic) &&
             thread.status === "failed" &&
@@ -1002,7 +1015,7 @@ export const make = Effect.gen(function* () {
                       }
                     : thread,
                   nowMs,
-                  jobWakes,
+                  jobs.some((job) => job.running && jobWakesThread(job, null)),
                 )
               : null;
           if (until !== null && until > nowMs && !automatic) {
@@ -1014,7 +1027,7 @@ export const make = Effect.gen(function* () {
             (settings.autoSnoozeWaitingThreads || thread.snoozeReason === `signal:${wait.signal}`)
           ) {
             waitingSnoozedIds.add(id);
-            yield* scheduleDeadline(id, wait.untilMs, nowMs);
+            if (wait.signal !== "job") yield* scheduleDeadline(id, wait.untilMs, nowMs);
             if (until === wait.untilMs && thread.snoozeReason === `signal:${wait.signal}`) return;
             yield* orchestrator.dispatch({
               type: "thread.snooze",
@@ -1860,7 +1873,11 @@ export const make = Effect.gen(function* () {
           Effect.andThen(enqueueFullSweep()),
         );
       case "thread.metadata-updated":
-        return retryHeldSettleScripts;
+        return event.payload.attention?.kind === "input"
+          ? retryHeldSettleScripts.pipe(Effect.andThen(enqueueThread(event.threadId)))
+          : retryHeldSettleScripts;
+      case "plan.updated":
+        return event.payload.kind === "proposed_plan" ? enqueueThread(event.threadId) : Effect.void;
       case "runtime-request.updated":
       case "thread.snoozed":
       case "thread.unsnoozed":

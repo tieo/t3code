@@ -686,7 +686,7 @@ const make = Effect.gen(function* () {
       Effect.tap(() =>
         row.wake === "none" || (row.receipt_only_on_success === 1 && update.state === "exited")
           ? releaseJob(row)
-          : Effect.void,
+          : PubSub.publish(releases, ThreadId.make(row.thread_id)),
       ),
     );
 
@@ -805,7 +805,15 @@ const make = Effect.gen(function* () {
     const thread = yield* projections
       .findThread(ThreadId.make(row.thread_id))
       .pipe(Effect.mapError(storageError("read the thread of")));
-    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return;
+    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return true;
+    const jobIds = thread.snoozeJobIds;
+    if (jobIds !== undefined && jobIds.length > 0) {
+      // A completion message starts a turn, which would clear a wait for the remaining jobs.
+      const running = yield* sql`SELECT 1 FROM t3_jobs
+        WHERE thread_id = ${row.thread_id} AND state = 'running'
+          AND job_id IN ${sql.in(jobIds)} LIMIT 1`.pipe(Effect.mapError(storageError("read")));
+      if (running.length > 0) return false;
+    }
     yield* threads.dispatch(wakeCommand(row)).pipe(
       Effect.mapError(
         (cause) =>
@@ -816,12 +824,14 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    return true;
   });
 
   const wake = Effect.fn("Jobs.wake")(function* (row: JobRow) {
     const sent = yield* Effect.exit(dispatchWake(row));
     if (sent._tag === "Success") {
-      return yield* markWakeSent(row);
+      if (sent.value) yield* markWakeSent(row);
+      return;
     }
     const attempts = row.wake_attempts + 1;
     if (attempts >= MAX_WAKE_ATTEMPTS) {

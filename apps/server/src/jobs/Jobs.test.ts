@@ -53,6 +53,7 @@ const jobsLayer = (input: {
   readonly stateDir: string;
   readonly dispatched: Array<Dispatched>;
   readonly archived?: () => boolean;
+  readonly snoozeJobIds?: () => ReadonlyArray<string>;
   /** false: the runner never starts, so a test can write its files itself. */
   readonly launches?: boolean;
   readonly unit?: string;
@@ -139,6 +140,7 @@ const jobsLayer = (input: {
               id,
               archivedAt: input.archived?.() === true ? "2026-12-10T00:00:00.000Z" : null,
               deletedAt: null,
+              snoozeJobIds: input.snoozeJobIds?.(),
             } as never),
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -368,6 +370,51 @@ it.effect("wakes once per completed job across restarts and retries", () =>
       yield* jobs.sweep;
       assert.lengthOf(dispatched, 4);
     }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("defers job completion messages until all recorded jobs are terminal", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    let snoozeJobIds: ReadonlyArray<string> = [];
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const sql = yield* SqlClient.SqlClient;
+      const start = () =>
+        jobs.start({
+          threadId,
+          command: "true",
+          cwd: stateDir,
+          receiptOnlyOnSuccess: false,
+        });
+      const first = yield* start();
+      const last = yield* start();
+      snoozeJobIds = [first.jobId, last.jobId];
+      const later = yield* start();
+      const endedAt = DateTime.formatIso(yield* DateTime.now);
+      const finish = (jobId: string) => sql`UPDATE t3_jobs
+        SET state = 'exited', ended_at = ${endedAt}, exit_code = 0 WHERE job_id = ${jobId}`;
+      yield* finish(later.jobId);
+      yield* finish(first.jobId);
+      yield* jobs.sweep;
+      assert.deepEqual(dispatched, []);
+      yield* finish(last.jobId);
+      yield* jobs.sweep;
+      yield* jobs.sweep;
+      assert.sameMembers(
+        dispatched.map(({ commandId }) => commandId),
+        [
+          `command:t3-job:${first.jobId}`,
+          `command:t3-job:${last.jobId}`,
+          `command:t3-job:${later.jobId}`,
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        jobsLayer({ stateDir, dispatched, launches: false, snoozeJobIds: () => snoozeJobIds }),
+      ),
+    );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

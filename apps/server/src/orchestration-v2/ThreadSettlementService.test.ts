@@ -11,6 +11,7 @@ import type {
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 
 import { ATTENTION_TURN_CHANGED_MESSAGE, decideThreadAttention } from "./threadAttention.ts";
@@ -62,6 +63,7 @@ describe("emulator owner completion", () => {
 type SettlementShell = OrchestrationV2ThreadShell &
   Pick<
     ProjectionStore.ProjectionSettlementCandidate,
+    | "snoozeJobIds"
     | "latestResumingMessageAt"
     | "lastSnoozeWakeAt"
     | "latestRunQueueHeld"
@@ -1071,6 +1073,7 @@ describe("delegated limit recovery sweep", () => {
   const runInitialSweep = (options: {
     readonly candidates: ReadonlyArray<ProjectionStore.ProjectionSettlementCandidate>;
     readonly releaseJob?: ThreadId;
+    readonly autoSnoozeWaitingThreads?: boolean;
     readonly jobs?: ReadonlyArray<
       import("@t3tools/shared/orchestrationV2PendingBackgroundWork").ThreadJobHold
     >;
@@ -1106,6 +1109,7 @@ describe("delegated limit recovery sweep", () => {
           NodeServices.layer,
           ServerSettings.layerTest({
             autoResumeLimitedThreads: options.autoResumeLimitedThreads ?? true,
+            autoSnoozeWaitingThreads: options.autoSnoozeWaitingThreads ?? true,
           }),
           Layer.succeed(Orchestrator.OrchestratorV2, {
             streamDomainEvents: Stream.empty,
@@ -1517,6 +1521,99 @@ describe("delegated limit recovery sweep", () => {
       });
       expect(result.dispatched).toEqual([]);
       expect(result.warnings).toEqual([]);
+    }),
+  );
+
+  it.effect("wakes for plan approval and leaves a user-requested pause in place", () =>
+    Effect.gen(function* () {
+      const sleeping = {
+        status: "completed" as const,
+        latestRunId: runId,
+        latestRunCompletedAt: at(-60_000),
+        snoozedAt: at(-30_000),
+        snoozedUntil: DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL),
+        snoozeReason: "signal:user-resume",
+      };
+      const result = yield* runInitialSweep({
+        candidates: [
+          shell({ ...sleeping, id: ThreadId.make("plan"), hasActionableProposedPlan: true }),
+          shell({ ...sleeping, id: ThreadId.make("user-paused") }),
+        ],
+      });
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({ type: "thread.unsnooze", threadId: "plan" }),
+      ]);
+    }),
+  );
+
+  it.effect("automatically snoozes for a job beyond the old four-hour deadline", () =>
+    Effect.gen(function* () {
+      const result = yield* runInitialSweep({
+        jobs: [{ jobId: "build", label: "Build", running: true, wake: "pending", endedAtMs: null }],
+        candidates: [
+          shell({
+            status: "completed",
+            latestRunId: runId,
+            latestRunCompletedAt: at(-DAY_MS),
+          }),
+        ],
+      });
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({
+          type: "thread.snooze",
+          snoozeReason: "signal:job",
+          snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+        }),
+      ]);
+    }),
+  );
+
+  it.effect("releases the recorded job wait even if a newer job is running", () =>
+    Effect.gen(function* () {
+      const sleeping = {
+        status: "completed" as const,
+        latestRunId: runId,
+        latestRunCompletedAt: at(-60_000),
+        snoozedAt: at(-30_000),
+        snoozedUntil: DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL),
+        snoozeReason: "signal:job",
+      };
+      const result = yield* runInitialSweep({
+        jobs: [
+          { jobId: "done", label: null, running: false, wake: "pending", endedAtMs: NOW_MS },
+          { jobId: "running", label: null, running: true, wake: "pending", endedAtMs: null },
+        ],
+        candidates: [
+          shell({ ...sleeping, id: ThreadId.make("done"), snoozeJobIds: ["done"] }),
+          shell({ ...sleeping, id: ThreadId.make("running"), snoozeJobIds: ["done", "running"] }),
+        ],
+      });
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({ type: "thread.unsnooze", threadId: "done" }),
+      ]);
+    }),
+  );
+
+  it.effect("keeps a legacy finite job snooze with automatic snoozing off", () =>
+    Effect.gen(function* () {
+      const sleeping = {
+        status: "completed" as const,
+        latestRunId: runId,
+        latestRunCompletedAt: at(-60_000),
+        snoozedAt: at(-30_000),
+        snoozeReason: "signal:job",
+      };
+      const result = yield* runInitialSweep({
+        autoSnoozeWaitingThreads: false,
+        jobs: [{ jobId: "build", label: "Build", running: true, wake: "pending", endedAtMs: null }],
+        candidates: [
+          shell({ ...sleeping, id: ThreadId.make("future"), snoozedUntil: at(60_000) }),
+          shell({ ...sleeping, id: ThreadId.make("expired"), snoozedUntil: at(-1_000) }),
+        ],
+      });
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({ type: "thread.unsnooze", threadId: "expired" }),
+      ]);
     }),
   );
 
