@@ -79,24 +79,45 @@ describe("partitionThreadList", () => {
     ]);
   });
 
-  it("collapses completions nobody classified, usage-limit and seat failures, and cancelled runs into Maybe", () => {
+  it("keeps completions nobody classified, maybe completions, usage-limit and seat failures, and cancelled runs in Active", () => {
     const partition = partitionThreadList({
       threads: [
         runShell("never-classified", { status: "completed" }),
         runShell("unclassified", { status: "completed", attentionKind: "unclassified" }),
+        runShell("uncertain", { status: "completed", attentionKind: "maybe" }),
         runShell("limited", { status: "failed", lastErrorClass: "usage_limit" }),
         runShell("no-seat", { status: "failed", lastErrorClass: "seat_unavailable" }),
         runShell("stopped", { status: "cancelled" }),
       ],
       now: "2026-04-10T12:00:00.000Z",
     });
-    expect(partition.maybeThreads.map((thread) => thread.id)).toEqual([
-      "never-classified",
-      "unclassified",
+    expect(partition.activeThreads.map((thread) => thread.id).sort()).toEqual([
       "limited",
+      "never-classified",
       "no-seat",
       "stopped",
+      "uncertain",
+      "unclassified",
     ]);
+    expect(partition.routineThreads).toEqual([]);
+    expect(partition.searchableThreads).toHaveLength(6);
+  });
+
+  it("leaves snoozed and settled classifications unchanged for former Maybe shapes", () => {
+    const snoozed = runShell("snoozed-maybe", { status: "completed", attentionKind: "maybe" });
+    const settled = runShell("settled-unclassified", {
+      status: "completed",
+      attentionKind: "unclassified",
+    }) as unknown as Record<string, unknown>;
+    const partition = partitionThreadList({
+      threads: [
+        { ...snoozed, snoozedUntil: "2026-04-11T09:00:00.000Z" },
+        { ...settled, settledOverride: "settled" } as unknown as EnvironmentThreadShell,
+      ],
+      now: "2026-04-10T12:00:00.000Z",
+    });
+    expect(partition.snoozedThreads.map((thread) => thread.id)).toEqual(["snoozed-maybe"]);
+    expect(partition.settledThreads.map((thread) => thread.id)).toEqual(["settled-unclassified"]);
     expect(partition.activeThreads).toEqual([]);
   });
 
@@ -120,7 +141,6 @@ describe("partitionThreadList", () => {
       ],
       now: "2026-04-10T12:00:00.000Z",
     });
-    expect(partition.maybeThreads).toEqual([]);
     expect(partition.activeThreads.map((thread) => thread.id).sort()).toEqual([
       "input",
       "interrupted",
@@ -131,7 +151,7 @@ describe("partitionThreadList", () => {
     ]);
   });
 
-  it("keeps routine completions searchable without placing them in Maybe", () => {
+  it("keeps routine completions searchable without listing them, while maybe completions stay in Active", () => {
     const routine = runShell("routine", { status: "completed", attentionKind: "routine" });
     const stale = runShell("stale-routine", {
       status: "completed",
@@ -153,18 +173,18 @@ describe("partitionThreadList", () => {
       now: "2026-04-10T12:00:00.000Z",
     });
 
-    expect(partition.maybeThreads.map((thread) => thread.id)).toEqual(["uncertain"]);
     expect(partition.activeThreads.map((thread) => thread.id).sort()).toEqual([
       "failure",
       "result",
       "stale-routine",
+      "uncertain",
     ]);
     expect(partition.pinnedThreads.map((thread) => thread.id)).toEqual(["pinned-routine"]);
     expect(partition.searchableThreads).toContain(routine);
     expect(partition.settledThreads).toEqual([]);
   });
 
-  it("collapses 0-item idle agent/system threads into Maybe while keeping user drafts active", () => {
+  it("keeps 0-item idle agent/system threads in Active alongside user drafts", () => {
     const idleAgent = shell("morning-wake-up", null) as unknown as Record<string, unknown>;
     idleAgent.latestRun = null;
     idleAgent.latestUserMessageAt = null;
@@ -192,10 +212,10 @@ describe("partitionThreadList", () => {
       now: "2026-12-29T13:45:00.000Z",
     });
 
-    expect(partition.maybeThreads.map((thread) => thread.id)).toEqual([
+    expect(partition.activeThreads.map((thread) => thread.id).sort()).toEqual([
       "morning-wake-up",
       "system-empty",
+      "user-draft",
     ]);
-    expect(partition.activeThreads.map((thread) => thread.id)).toEqual(["user-draft"]);
   });
 });
