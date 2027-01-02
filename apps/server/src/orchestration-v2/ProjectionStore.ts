@@ -2242,6 +2242,7 @@ type SettlementThreadRow = Pick<
   readonly latest_run_queue_held: number | null;
   readonly latest_run_queue_hold_reason: string | null;
   readonly latest_run_queue_retry_at: string | null;
+  readonly pending_link_request_payload_json: string | null;
   readonly pending_request_id: string | null;
   readonly pending_request_kind: OrchestrationV2RuntimeRequest["kind"] | null;
   readonly pending_request_created_at: string | null;
@@ -15503,32 +15504,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE request.thread_id = t.thread_id AND request.status = 'pending'
                     AND request.kind != 'user_input'
                 )
-                AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_turn_items link
-                    INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
-                  WHERE link.thread_id = t.thread_id
-                    AND link.type = 'link_request' AND link.status = 'waiting'
-                    -- linkCardStillAsks: once the user writes or a later run completes after the
-                    -- card, it stops asking.
-                    AND NOT EXISTS (
-                      SELECT 1 FROM orchestration_v2_projection_runs later
-                      WHERE later.thread_id = t.thread_id AND later.status = 'completed'
-                        AND later.requested_at > COALESCE(
-                          json_extract(link.payload_json, '$.startedAt'), link.updated_at
-                        )
-                        AND NOT ${isSilentShellRun("later")}
-                    )
-                    AND NOT EXISTS (
-                      SELECT 1 FROM orchestration_v2_projection_messages message
-                      WHERE message.thread_id = t.thread_id AND message.role = 'user'
-                        AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                        AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
-                        AND NOT ${isIdleCompactionMessage("message")}
-                        AND message.updated_at > COALESCE(
-                          json_extract(link.payload_json, '$.startedAt'), link.updated_at
-                        )
-                    )
-                )) AS settlement_eligible,
+                AND waiting_link.turn_item_id IS NULL) AS settlement_eligible,
+              waiting_link.payload_json AS pending_link_request_payload_json,
               r.run_id AS latest_run_id,
               r.status AS latest_run_status,
               r.requested_at AS latest_run_requested_at,
@@ -15649,6 +15626,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               LIMIT 1
             )
+            LEFT JOIN orchestration_v2_projection_turn_items waiting_link ON waiting_link.turn_item_id = (
+                  SELECT link.turn_item_id FROM orchestration_v2_projection_turn_items link
+                    INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
+                  WHERE link.thread_id = t.thread_id
+                    AND link.type = 'link_request' AND link.status = 'waiting'
+                    -- linkCardStillAsks: once the user writes or a later run completes after the
+                    -- card, it stops asking.
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs later
+                      WHERE later.thread_id = t.thread_id AND later.status = 'completed'
+                        AND later.requested_at > COALESCE(
+                          json_extract(link.payload_json, '$.startedAt'), link.updated_at
+                        )
+                        AND NOT ${isSilentShellRun("later")}
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_messages message
+                      WHERE message.thread_id = t.thread_id AND message.role = 'user'
+                        AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                        AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                        AND NOT ${isIdleCompactionMessage("message")}
+                        AND message.updated_at > COALESCE(
+                          json_extract(link.payload_json, '$.startedAt'), link.updated_at
+                        )
+                    )
+                  ORDER BY link.updated_at DESC, link.turn_item_id DESC
+                  LIMIT 1
+            )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND t.archived_at IS NULL
               AND ${indexedField("$.handoff.state")} IS NOT 'departed'
@@ -15745,7 +15750,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           createdAt: DateTime.makeUnsafe(row.pending_request_created_at),
                           blocking: row.pending_request_blocking !== 0,
                         }
-                      : null,
+                      : row.pending_link_request_payload_json === null
+                        ? null
+                        : secretRequestAsPendingInput(
+                            yield* decodeTurnItemPayload(row.pending_link_request_payload_json),
+                          ),
                   pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:

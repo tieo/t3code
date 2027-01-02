@@ -9119,6 +9119,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The reset time has passed. Retry the thread manually.",
         });
       }
+      const recoverySnooze =
+        command.limitRecovery.snooze ??
+        (thread.limitRecovery?.runId === command.limitRecovery.runId &&
+          thread.limitRecovery.resetAt === command.limitRecovery.resetAt &&
+          thread.limitRecovery.snooze);
+      if (recoverySnooze && resetMs > DateTime.toEpochMillis(now)) {
+        const shell = yield* projectionStore
+          .getThreadShell(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (snoozeNeedsUser(shell)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} has a pending request for the user and cannot be snoozed.`,
+          });
+        }
+      }
       if (thread.settledOverride === "settled") {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

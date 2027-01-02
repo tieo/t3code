@@ -1839,6 +1839,8 @@ export const make = Effect.gen(function* () {
         return event.payload.opens ? enqueueThread(event.threadId) : Effect.void;
       case "turn-item.updated": {
         const item = event.payload;
+        if (item.type === "link_request" && item.status === "waiting")
+          return enqueueThread(event.threadId);
         if (
           item.type === "command_execution" &&
           !isOrchestrationV2WorkActive(item.status) &&

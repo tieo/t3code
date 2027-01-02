@@ -543,16 +543,34 @@ it.effect("the agent asks without waiting, and the user links the box after its 
           secretStatus,
         });
       yield* recordSecret("pending");
-      // A running turn can no longer be snoozed; the turn ends first.
       yield* endRun(a);
-      yield* a.orchestrator.dispatch({
-        type: "thread.snooze",
-        commandId: CommandId.make("command:snooze-secret"),
-        threadId,
-        snoozedUntil: "2099-01-01T00:00:00.000Z",
-        snoozeReason: "test: snooze",
+      const snoozedAt = yield* DateTime.now;
+      // Seed an existing snooze to exercise credential save while the link card is still open.
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:snoozed-secret"),
+            type: "thread.snoozed",
+            threadId,
+            occurredAt: snoozedAt,
+            payload: {
+              ...(yield* a.projections.getThread(threadId)),
+              snoozedAt,
+              snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+              snoozeReason: "test: snooze",
+            },
+          },
+        ],
       });
       expect((yield* a.projections.getThread(threadId)).snoozedUntil).not.toBeNull();
+      const [wakeCandidate] = yield* a.projections.getSettlementCandidates(threadId, {
+        includeSnoozed: true,
+      });
+      expect(wakeCandidate?.pendingRuntimeRequest).toMatchObject({
+        id: card.id,
+        kind: "user_input",
+        userOnly: true,
+      });
       yield* recordSecret("saved");
       expect((yield* a.projections.getThread(threadId)).snoozedUntil).toBeNull();
 

@@ -34,6 +34,8 @@ import {
   CheckpointId,
   CheckpointRef,
   CommandId,
+  GuestMessageId,
+  GuestShareId,
   EnvironmentId,
   EventId,
   MessageId,
@@ -3123,15 +3125,35 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         snoozedUntil: "2099-07-25T09:00:00.000Z",
         snoozeReason: "test: snooze",
       };
-      yield* orchestrator.dispatch({
-        ...snooze,
-        commandId: CommandId.make("runtime-async-automatic-snooze"),
-        snapshotAt: beforeSnooze.thread.updatedAt,
-      });
+      const automatic = yield* orchestrator
+        .dispatch({
+          ...snooze,
+          commandId: CommandId.make("runtime-async-automatic-snooze"),
+          snapshotAt: beforeSnooze.thread.updatedAt,
+        })
+        .pipe(Effect.result);
+      assert.equal(automatic._tag, "Failure");
       assert.isNull(
         (yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil ?? null,
       );
-      yield* orchestrator.dispatch(snooze);
+      const priorSnooze = DateTime.subtract(now, { seconds: 1 });
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-async-question-earlier-snooze"),
+        events: [
+          {
+            id: EventId.make("runtime-async-question-earlier-snooze-event"),
+            type: "thread.snoozed",
+            threadId,
+            occurredAt: priorSnooze,
+            payload: {
+              ...beforeSnooze.thread,
+              snoozedAt: priorSnooze,
+              snoozedUntil: DateTime.makeUnsafe(snooze.snoozedUntil),
+              snoozeReason: snooze.snoozeReason,
+            },
+          },
+        ],
+      });
       const snoozed = yield* orchestrator.getThreadProjection(threadId);
       assert.isNotNull(snoozed.thread.snoozedUntil);
       yield* orchestrator.dispatch({
@@ -3150,26 +3172,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.deepEqual(snoozed.nodes, beforeSnooze.nodes);
       assert.deepEqual(snoozed.runs, beforeSnooze.runs);
 
-      // A question arriving after an earlier snooze must be acknowledged even
-      // when the user picks the same wake time again.
-      const priorSnooze = DateTime.makeUnsafe(DateTime.toEpochMillis(now) - 1_000);
-      yield* eventSink.write({
-        commandId: CommandId.make("runtime-async-question-earlier-snooze"),
-        events: [
-          {
-            id: EventId.make("runtime-async-question-earlier-snooze-event"),
-            type: "thread.snoozed",
-            threadId,
-            occurredAt: priorSnooze,
-            payload: { ...snoozed.thread, snoozedAt: priorSnooze },
-          },
-        ],
-      });
-      yield* orchestrator.dispatch({
-        ...snooze,
-        commandId: CommandId.make("runtime-async-question-resnooze"),
-      });
-      assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.snoozedAt, now);
+      const resnooze = yield* orchestrator.dispatch(snooze).pipe(Effect.result);
+      assert.equal(resnooze._tag, "Failure");
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.snoozedAt,
+        priorSnooze,
+      );
       yield* orchestrator.dispatch({
         type: "thread.unsnooze",
         commandId: CommandId.make("runtime-async-question-wake"),
@@ -9985,6 +9993,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "archive",
     "stop",
     "manual-snooze",
+    "pending-guest-message",
     "auto-settle",
     "auto-settle-disabled",
     "work-started-before-arm",
@@ -10074,6 +10083,56 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           },
         ],
       });
+      if (scenario === "pending-guest-message") {
+        const shareId = GuestShareId.make("share:recovery");
+        yield* orchestrator.dispatch({
+          type: "thread.guest-share.open",
+          commandId: CommandId.make("recovery:share"),
+          threadId,
+          shareId,
+          host: "env.t3.test",
+          expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.guest-share.redeem",
+          commandId: CommandId.make("recovery:redeem"),
+          threadId,
+          shareId,
+          guestName: "Sam",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.guest-message.submit",
+          commandId: CommandId.make("recovery:guest-message"),
+          threadId,
+          shareId,
+          guestMessageId: GuestMessageId.make("message:recovery-guest"),
+          text: "Can you review this?",
+        });
+        const recovery = {
+          type: "thread.metadata.update",
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true, snooze: true },
+        } as const;
+        const result = yield* Effect.exit(
+          orchestrator.dispatch({
+            ...recovery,
+            commandId: CommandId.make("recovery:guest-snooze"),
+          }),
+        );
+        assert.equal(result._tag, "Failure");
+        assert.isNull(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil ?? null,
+        );
+        yield* orchestrator.dispatch({
+          ...recovery,
+          commandId: CommandId.make("recovery:guest-resume"),
+          limitRecovery: { ...recovery.limitRecovery, snooze: false },
+        });
+        assert.isTrue(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
+        );
+        return;
+      }
       if (delegated) {
         const settings = yield* ServerSettings.ServerSettingsService;
         yield* settings.updateSettings({ autoResumeLimitedThreads: scenario === "auto-settle" });
