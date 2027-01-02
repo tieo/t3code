@@ -333,6 +333,9 @@ catalogs:
     tldts:
       specifier: 7.4.2
       version: 7.4.2
+    undici:
+      specifier: 8.12.4
+      version: 8.12.4
     unified:
       specifier: 11.0.5
       version: 11.0.5
