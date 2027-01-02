@@ -194,11 +194,13 @@ function cacheRenderedDocuments(documents: Iterable<CachedDocument>) {
   const kept = new Map<string, CachedDocument>();
   let chars = 0;
   for (const document of documents) {
-    chars += document.segments.reduce(
+    if (kept.size >= RENDERED_SNAPSHOT_MAX_ROWS) break;
+    const size = document.segments.reduce(
       (sum, text) => sum + text.length,
       document.sourceLength + (document.unparsed?.words.length ?? 0),
     );
-    if (chars > RENDERED_SNAPSHOT_MAX_CHARS || kept.size >= RENDERED_SNAPSHOT_MAX_ROWS) break;
+    if (chars + size > RENDERED_SNAPSHOT_MAX_CHARS) continue;
+    chars += size;
     kept.set(itemKey(document), document);
   }
   return kept;
