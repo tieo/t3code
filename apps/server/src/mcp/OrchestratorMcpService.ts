@@ -205,6 +205,7 @@ import {
 } from "./McpInvocationContext.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
+import { makeModelRecordsReader } from "./modelRecords.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import {
@@ -505,14 +506,14 @@ function listCapabilityModels(input: {
       return modelTerms.every((term) => text.includes(term));
     });
     const listed = matches.slice(0, LISTED_MODEL_LIMIT);
-    return { listed, omitted: matches.length - listed.length };
+    return { listed, omitted: matches.length - listed.length, hasMatch: matches.length > 0 };
   }
   const current = visible.filter((model) => !model.isLegacy);
   const shown = new Set(
     current.length <= FULL_CATALOG_LIMIT ? current : current.slice(0, LISTED_MODEL_LIMIT),
   );
   const listed = visible.filter((model) => input.isPinned(model) || shown.has(model));
-  return { listed, omitted: visible.length - listed.length };
+  return { listed, omitted: visible.length - listed.length, hasMatch: false };
 }
 
 /** Names advertised slugs to retry with: same last `/` segment first, else a short list. */
@@ -2042,6 +2043,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const sql = yield* SqlClient.SqlClient;
+  const readModelRecords = yield* makeModelRecordsReader;
 
   // What each thread of the given families waits on the user for through its children: a subagent
   // or side chat asking, or a task delegated to a linked environment, which that machine reports.
@@ -4012,7 +4014,9 @@ const make = Effect.gen(function* () {
                     slug,
                   ) ?? false,
               });
-      return {
+      const records = yield* readModelRecords;
+      let recordShown = false;
+      const result = {
         ...(approvedReader === undefined ? {} : { approvedReader }),
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -4039,7 +4043,7 @@ const make = Effect.gen(function* () {
                 favorite.provider === provider.instanceId &&
                 resolveModelFavoriteSlug([provider], favorite) === model.slug,
             );
-          const { listed, omitted } = listCapabilityModels({
+          const { listed, omitted, hasMatch } = listCapabilityModels({
             provider,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
             searchTerms,
@@ -4048,10 +4052,21 @@ const make = Effect.gen(function* () {
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               isFavorite(model),
           });
-          return {
+          const account = {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
             displayName: provider.displayName ?? null,
+            canRunChildTask: constraints.length === 0,
+            canRunCrossProviderChildTask: constraints.length === 0,
+            constraints: [...constraints],
+          };
+          // Nothing can be delegated to this account, so its catalog is dead weight.
+          // `models` stays because older linked servers require it.
+          if (constraints.length > 0) {
+            return { ...account, models: [], ...(hasMatch ? { hasMatch: true as const } : {}) };
+          }
+          return {
+            ...account,
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
               // The tier a child gets when its target names none, as resolveTarget picks it.
@@ -4067,8 +4082,11 @@ const make = Effect.gen(function* () {
               const serviceTier = childOptions?.find(
                 ({ id }) => id === STANDARD_SERVICE_TIER.id,
               )?.value;
+              const record = records?.lineFor(model.slug);
+              if (record !== undefined) recordShown = true;
               return {
                 id: model.slug,
+                ...(record === undefined ? {} : { record }),
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
                   ? {}
                   : { label: model.name }),
@@ -4086,9 +4104,6 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
           };
         }),
         features: {
@@ -4102,6 +4117,9 @@ const make = Effect.gen(function* () {
           maxBatchThreads: 20,
         },
       };
+      return records !== undefined && recordShown
+        ? { ...result, recordNote: records.note }
+        : result;
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
       const title = firstLineTitle(input.title);

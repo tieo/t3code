@@ -58,6 +58,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -2379,10 +2380,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const byId = new Map(
             capabilities.providers.map((provider) => [provider.providerInstanceId, provider]),
           );
+          const advertised = (entry: (typeof capabilities.providers)[number] | undefined) =>
+            entry?.canRunChildTask === false
+              ? []
+              : providers
+                  .find((provider) => provider.instanceId === entry?.providerInstanceId)
+                  ?.models.map((model) => model.slug);
           for (const provider of providers) {
+            const entry = byId.get(provider.instanceId);
             assert.deepEqual(
-              byId.get(provider.instanceId)?.models.map((model) => model.id),
-              provider.models.map((model) => model.slug),
+              entry?.models.map((model) => model.id),
+              advertised(entry),
             );
           }
 
@@ -2400,11 +2408,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           }));
           const refreshed = yield* service.capabilities(scope);
           for (const provider of providers) {
+            const entry = refreshed.providers.find(
+              (candidate) => candidate.providerInstanceId === provider.instanceId,
+            );
             assert.deepEqual(
-              refreshed.providers
-                .find((entry) => entry.providerInstanceId === provider.instanceId)
-                ?.models.map((model) => model.id),
-              provider.models.map((model) => model.slug),
+              entry?.models.map((model) => model.id),
+              advertised(entry),
             );
           }
 
@@ -2504,6 +2513,110 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  describe("model records", () => {
+    const disabledInstanceId = ProviderInstanceId.make("codex-off");
+    const slugs = ["gpt-5.4", "gemini-4-neon-high", "openai/gpt-5.4-mini", "unrecorded"];
+    const providers: ReadonlyArray<ServerProvider> = [codexInstanceId, disabledInstanceId].map(
+      (instanceId) => ({
+        ...providerSnapshot({
+          instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: instanceId === codexInstanceId,
+        }),
+        models: slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+      }),
+    );
+    const valid = JSON.stringify({
+      at: "2027-01-02T06:51:56.596Z",
+      note: "Share of tasks used as delivered.",
+      models: {
+        "gpt-5.4": "x".repeat(500),
+        "gemini-4-neon": "Neon line",
+        "gpt-5.4-mini": "Mini line",
+      },
+    });
+
+    const capabilitiesWith = (path: string | undefined, search?: string) =>
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.capabilities(scope, search === undefined ? {} : { search });
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers,
+            adapterInstanceIds: [codexInstanceId, disabledInstanceId],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
+              }),
+          }).pipe(
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown(
+                  path === undefined ? {} : { T3CODE_MODEL_RECORDS: path },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+    const recordFile = (content: string) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const directory = yield* fileSystem.makeTempDirectoryScoped();
+        const path = `${directory}/record.json`;
+        yield* fileSystem.writeFileString(path, content);
+        return path;
+      });
+
+    it.effect("shows model records for exact, effort-suffixed and OpenRouter slugs", () =>
+      Effect.gen(function* () {
+        const result = yield* capabilitiesWith(yield* recordFile(valid));
+        assert.deepEqual(
+          result.providers[0]?.models.map((model) => model.record),
+          ["x".repeat(400), "Neon line", "Mini line", undefined],
+        );
+        assert.equal(result.recordNote, "Share of tasks used as delivered. (2027-01-02)");
+      }),
+    );
+
+    it.effect("lists an account that cannot run a child without its models", () =>
+      Effect.gen(function* () {
+        const disabled = (yield* capabilitiesWith(undefined)).providers[1];
+        assert.deepEqual(disabled, {
+          providerInstanceId: disabledInstanceId,
+          driverKind: ProviderDriverKind.make("codex"),
+          displayName: null,
+          models: [],
+          canRunChildTask: false,
+          canRunCrossProviderChildTask: false,
+          constraints: ["Provider instance is disabled."],
+        });
+        assert.isTrue((yield* capabilitiesWith(undefined, "neon")).providers[1]?.hasMatch);
+        assert.isUndefined((yield* capabilitiesWith(undefined, "absent")).providers[1]?.hasMatch);
+      }),
+    );
+
+    it.effect("answers without records when the file cannot be used", () =>
+      Effect.gen(function* () {
+        const without = yield* capabilitiesWith(undefined);
+        const shown = yield* capabilitiesWith(yield* recordFile(valid));
+        assert.notDeepEqual(shown, without);
+        const paths = [
+          "/nonexistent/record.json",
+          yield* recordFile(valid + " ".repeat(256 * 1024)),
+          yield* recordFile("{"),
+          yield* recordFile(JSON.stringify({ at: "2027-01-02", models: [] })),
+        ];
+        for (const path of paths) {
+          assert.deepEqual(yield* capabilitiesWith(path), without);
+        }
+      }),
+    );
+  });
+
   describe("listed models", () => {
     const opencodeInstanceId = ProviderInstanceId.make("opencode");
     const model = (slug: string, extra: Partial<ServerProvider["models"][number]> = {}) => ({
@@ -2583,6 +2696,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         Effect.provide(
           layerOrchestratorMcp({
             settings: {
+              providerInstances: {
+                [opencodeInstanceId]: {
+                  driver: ProviderDriverKind.make("opencode"),
+                  enabled: true,
+                },
+              },
               favorites: [
                 { provider: codexInstanceId, model: "gpt-4" },
                 { provider: opencodeInstanceId, model: "oc/m10-previous" },
@@ -3419,6 +3538,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         });
         let delegated = false;
         const serviceLayer = layerOrchestratorMcp({
+          settings: {
+            providerInstances: {
+              [antigravityInstanceId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+              },
+              [ProviderInstanceId.make("opencode")]: {
+                driver: ProviderDriverKind.make("opencode"),
+                enabled: true,
+              },
+            },
+          },
           providers: [
             {
               ...providerSnapshot({
