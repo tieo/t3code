@@ -69,6 +69,7 @@ import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { useUsage } from "../../state/usage";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   enumerateDays,
@@ -124,6 +125,7 @@ import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
   breakdownHourLabel,
+  cacheHitRate,
   costTypeSegments,
   modelShare,
   sortModelsByTokens,
@@ -848,6 +850,20 @@ function UsageOverview({
     (peak, model) => Math.max(peak, metric === "tokens" ? model.totalTokens : model.costUsd),
     0,
   );
+  // Per-model and pooled speed/startup medians over the latest completed turns, from one environment.
+  const timingSource = selectedEnvironments.find(
+    (env) => env.isConnected && env.canReadDiagnostics,
+  );
+  const { data: timingData } = useEnvironmentQuery(
+    timingSource === undefined
+      ? null
+      : serverEnvironment.requestTiming({ environmentId: timingSource.environmentId, input: {} }),
+    m,
+  );
+  const timingByModel = new Map(
+    (timingData?.models ?? []).map((entry) => [`${entry.driver}:${entry.model}`, entry] as const),
+  );
+  const timingAggregate = timingData?.aggregate;
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   return (
@@ -1040,7 +1056,7 @@ function UsageOverview({
         <h2 className="text-sm font-medium text-foreground">
           <T>Totals</T>
         </h2>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-6">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-4 xl:grid-cols-8">
           <Metric
             loading={loadingPartial}
             label={gt`Processed tokens`}
@@ -1066,6 +1082,34 @@ function UsageOverview({
             label={gt({ context: "output tokens" })`Output`}
             value={formatTokens(merged.outputTokens, locale)}
           />
+          {merged.reasoningTokens > 0 ? (
+            <Metric
+              loading={loadingPartial}
+              label={gt`Reasoning`}
+              value={formatTokens(merged.reasoningTokens, locale)}
+              detail={
+                merged.outputTokens > 0
+                  ? gt`${{ share: formatPercent(merged.reasoningTokens / merged.outputTokens, undefined, locale) }} of output`
+                  : undefined
+              }
+            />
+          ) : null}
+          {timingAggregate?.tokensPerSecond != null ? (
+            <Metric
+              loading={loadingPartial}
+              label={gt`Speed`}
+              value={gt`${{ rate: Math.round(timingAggregate.tokensPerSecond.median).toLocaleString(locale) }} tokens/s`}
+              detail={gt`median, p90 ${{ rate: Math.round(timingAggregate.tokensPerSecond.p90).toLocaleString(locale) }} tokens/s`}
+            />
+          ) : null}
+          {timingAggregate?.startupMs != null ? (
+            <Metric
+              loading={loadingPartial}
+              label={gt`Startup`}
+              value={formatStartupMs(timingAggregate.startupMs.median, locale)}
+              detail={gt`median, p90 ${{ value: formatStartupMs(timingAggregate.startupMs.p90, locale) }}`}
+            />
+          ) : null}
           {fees === null ? (
             <Metric
               loading={loadingPartial}
@@ -1156,20 +1200,32 @@ function UsageOverview({
                   <T>Model</T>
                 </th>
                 <th className="py-2 pl-6 font-normal">
+                  <T>Tokens</T>
+                </th>
+                <th className="hidden py-2 pl-6 font-normal md:table-cell">
+                  <T>Reasoning</T>
+                </th>
+                <th className="hidden py-2 pl-6 font-normal md:table-cell">
+                  <T>Cache hit</T>
+                </th>
+                <th className="hidden py-2 pl-6 font-normal xl:table-cell">
+                  <T>Speed (median)</T>
+                </th>
+                <th className="hidden py-2 pl-6 font-normal xl:table-cell">
+                  <T>Startup (median)</T>
+                </th>
+                <th className="py-2 pl-6 font-normal">
                   <T>Cost</T>
                 </th>
-                <th className="hidden py-2 pl-6 font-normal sm:table-cell">
+                <th className="hidden py-2 pr-2 pl-6 font-normal sm:table-cell">
                   <T context="column heading, percentage share">Share</T>
-                </th>
-                <th className="py-2 pr-2 pl-6 font-normal">
-                  <T>Tokens</T>
                 </th>
               </tr>
             </thead>
             <tbody>
               {breakdownModels.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-muted-foreground">
+                  <td colSpan={9} className="py-6 text-center text-muted-foreground">
                     <T>No activity in this window.</T>
                   </td>
                 </tr>
@@ -1180,6 +1236,10 @@ function UsageOverview({
                   const hasBar = value > 0 && breakdownPeak > 0;
                   const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
                   const rowFigures = figureClass(loadingProviders.has(model.provider));
+                  const timing = timingByModel.get(
+                    `${PROVIDER_PRESENTATION[model.provider].driverKind}:${model.model}`,
+                  );
+                  const hitRate = cacheHitRate(model);
                   return (
                     <tr
                       key={key}
@@ -1210,6 +1270,27 @@ function UsageOverview({
                           </div>
                         ) : null}
                       </td>
+                      <td className={cn("py-2.5 pl-6", rowFigures)}>
+                        {formatTokens(model.totalTokens, locale)}
+                      </td>
+                      <td className={cn("hidden py-2.5 pl-6 md:table-cell", rowFigures)}>
+                        {model.tokens.reasoningTokens > 0
+                          ? formatTokens(model.tokens.reasoningTokens, locale)
+                          : ""}
+                      </td>
+                      <td className={cn("hidden py-2.5 pl-6 md:table-cell", rowFigures)}>
+                        {hitRate === null ? "" : formatPercent(hitRate, undefined, locale)}
+                      </td>
+                      <td className={cn("hidden py-2.5 pl-6 xl:table-cell", rowFigures)}>
+                        {timing?.tokensPerSecond == null
+                          ? ""
+                          : `${Math.round(timing.tokensPerSecond.median).toLocaleString(locale)} tok/s`}
+                      </td>
+                      <td className={cn("hidden py-2.5 pl-6 xl:table-cell", rowFigures)}>
+                        {timing?.startupMs == null
+                          ? ""
+                          : formatStartupMs(timing.startupMs.median, locale)}
+                      </td>
                       <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
                         {isModelCostUnknown(model) ? (
                           <span className="text-muted-foreground">
@@ -1219,11 +1300,8 @@ function UsageOverview({
                           formatCost(model.costUsd)
                         )}
                       </td>
-                      <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
+                      <td className={cn("hidden py-2.5 pr-2 pl-6 sm:table-cell", rowFigures)}>
                         {share === null ? "" : formatPercent(share, undefined, locale)}
-                      </td>
-                      <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
-                        {formatTokens(model.totalTokens, locale)}
                       </td>
                     </tr>
                   );
@@ -1331,10 +1409,12 @@ function figureClass(loading: boolean) {
 function Metric({
   label,
   value,
+  detail,
   loading,
 }: {
   readonly label: string;
   readonly value: string;
+  readonly detail?: string | undefined;
   readonly loading: boolean;
 }) {
   return (
@@ -1345,8 +1425,17 @@ function Metric({
       >
         {value}
       </dd>
+      {detail === undefined ? null : <dd className="text-xs text-muted-foreground">{detail}</dd>}
     </div>
   );
+}
+
+const TIMING_FRACTION_DIGITS = { maximumFractionDigits: 1 } as const;
+
+function formatStartupMs(ms: number, locale: string): string {
+  return ms < 1000
+    ? `${Math.round(ms).toLocaleString(locale)} ms`
+    : `${(ms / 1000).toLocaleString(locale, TIMING_FRACTION_DIGITS)} s`;
 }
 
 function UsageCoverageNotice({
@@ -2120,6 +2209,9 @@ function UsageSkeleton() {
             gt`Cached input`,
             gt`Uncached input`,
             gt({ context: "output tokens" })`Output`,
+            gt`Reasoning`,
+            gt`Speed`,
+            gt`Startup`,
             gt`Cache savings`,
           ]}
         />
@@ -2148,7 +2240,7 @@ function UsageSkeleton() {
 
 function MetricSkeletons({ labels }: { readonly labels: readonly string[] }) {
   return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
+    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-4 xl:grid-cols-8">
       {labels.map((label) => (
         <div key={label} className="flex flex-col gap-0.5">
           <span className="text-xs text-muted-foreground">{label}</span>

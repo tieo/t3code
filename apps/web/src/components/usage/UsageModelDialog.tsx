@@ -77,10 +77,22 @@ export function UsageModelDialog({
   const stats = [
     { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatCost(model.costUsd) },
     { label: gt`Tokens`, value: formatTokens(model.totalTokens, locale) },
+    model.tokens.reasoningTokens > 0
+      ? {
+          label: gt`Reasoning`,
+          value: formatTokens(model.tokens.reasoningTokens, locale),
+        }
+      : null,
     perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatCost(perMillion) },
     hitRate === null
       ? null
       : { label: gt`Cache hit`, value: formatPercent(hitRate, undefined, locale) },
+    model.sessions > 0
+      ? {
+          label: gt`Records / sessions`,
+          value: `${Math.round(model.records).toLocaleString(locale)} / ${Math.round(model.sessions).toLocaleString(locale)}`,
+        }
+      : { label: gt`Records`, value: Math.round(model.records).toLocaleString(locale) },
   ].filter((stat) => stat !== null);
 
   return (

@@ -1,6 +1,7 @@
 import {
   REQUEST_TIMING_WINDOW,
   summarizeModelTimings,
+  summarizePooledTimings,
   type TurnTimingSample,
 } from "@t3tools/shared/requestTiming";
 import * as DateTime from "effect/DateTime";
@@ -64,6 +65,7 @@ export const readRequestTiming = Effect.fn("RequestTiming.read")(function* () {
       ...model,
       driver: ProviderDriverKind.make(model.driver),
     })),
+    aggregate: summarizePooledTimings(samples),
   };
   return summary;
 });

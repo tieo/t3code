@@ -12,6 +12,7 @@ import {
   isClaudeResumeCompactionQuestion,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
+import { startupMs, tokensPerSecond } from "@t3tools/shared/requestTiming";
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
@@ -93,6 +94,89 @@ export function latestProviderTurnTokenUsage(
         (transfer.status === "pending" || transfer.resolution?.strategy === "native_fork"),
     )?.sourceTokenUsage ?? null
   );
+}
+
+/** One provider turn's measured usage for the thread details panel, newest first. */
+export interface RecentProviderTurnUsage {
+  readonly ordinal: number;
+  readonly status: string;
+  readonly startedAt: string | null;
+  readonly completedAt: string | null;
+  readonly durationMs: number | null;
+  readonly startupMs: number | null;
+  readonly generationTokensPerSecond: number | null;
+  readonly inputTokens: number | null;
+  readonly cachedInputTokens: number | null;
+  readonly cacheCreationTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly reasoningTokens: number | null;
+}
+
+function dateTimeToIso(value: OrchestrationV2ProviderTurn["startedAt"]): string | null {
+  return value == null ? null : DateTime.formatIso(value);
+}
+
+/**
+ * The newest turns of the active provider thread that carry timing or token usage, for the
+ * panel's recent-turns rows. Speed is output over the first-to-last output span ("generation
+ * speed"), the same definition the Usage page uses; tool pauses sit inside that span.
+ */
+export function deriveRecentProviderTurnUsage(
+  turns: ReadonlyArray<
+    Pick<
+      OrchestrationV2ProviderTurn,
+      | "ordinal"
+      | "status"
+      | "providerThreadId"
+      | "startedAt"
+      | "completedAt"
+      | "timing"
+      | "turnTokenUsage"
+    >
+  >,
+  providerThreadId: string | null | undefined,
+  limit = 10,
+): readonly RecentProviderTurnUsage[] {
+  const rows: RecentProviderTurnUsage[] = [];
+  for (const turn of turns) {
+    if (providerThreadId != null && turn.providerThreadId !== providerThreadId) continue;
+    if (turn.startedAt == null) continue;
+    if (turn.timing == null && turn.turnTokenUsage == null) continue;
+    const startedIso = dateTimeToIso(turn.startedAt);
+    const completedIso = dateTimeToIso(turn.completedAt);
+    const usage = turn.turnTokenUsage;
+    const sample =
+      turn.timing == null || startedIso == null
+        ? null
+        : {
+            driver: "",
+            model: turn.timing.model,
+            startedAt: startedIso,
+            firstOutputAt: turn.timing.firstOutputAt,
+            lastOutputAt: turn.timing.lastOutputAt,
+            outputTokens: turn.timing.outputTokens ?? usage?.outputTokens,
+          };
+    const durationMs =
+      startedIso !== null && completedIso !== null
+        ? Date.parse(completedIso) - Date.parse(startedIso)
+        : null;
+    rows.push({
+      ordinal: turn.ordinal,
+      status: turn.status,
+      startedAt: startedIso,
+      completedAt: completedIso,
+      durationMs: durationMs !== null && durationMs >= 0 ? durationMs : null,
+      startupMs: sample === null ? null : startupMs(sample),
+      generationTokensPerSecond: sample === null ? null : tokensPerSecond(sample),
+      inputTokens: usage?.inputTokens ?? null,
+      cachedInputTokens: usage?.cachedInputTokens ?? null,
+      cacheCreationTokens: usage?.cacheCreationTokens ?? null,
+      outputTokens: usage?.outputTokens ?? turn.timing?.outputTokens ?? null,
+      reasoningTokens: usage?.reasoningTokens ?? null,
+    });
+  }
+  rows.sort((a, b) => b.ordinal - a.ordinal);
+  return rows.slice(0, limit);
 }
 
 type CompactionItem = Extract<ThreadStructureTurnItem, { readonly type: "compaction" }>;
