@@ -1418,7 +1418,12 @@ describe("delegated limit recovery sweep", () => {
       const result = yield* runInitialSweep({
         candidates: [
           shell({ ...sleeping, id: ThreadId.make("decide"), snoozeReason: "signal:decide-card" }),
-          shell({ ...sleeping, id: ThreadId.make("manual"), snoozeReason: "tomorrow" }),
+          shell({
+            ...sleeping,
+            id: ThreadId.make("manual"),
+            pendingRuntimeRequest: null,
+            snoozeReason: "tomorrow",
+          }),
           shell({
             id: ThreadId.make("finished"),
             status: "completed",
@@ -1516,6 +1521,36 @@ describe("delegated limit recovery sweep", () => {
         ],
       });
       expect(result.dispatched).toEqual([]);
+      expect(result.warnings).toEqual([]);
+    }),
+  );
+
+  it.effect("wakes a snoozed thread for plan approval and keeps quiet snoozes", () =>
+    Effect.gen(function* () {
+      const sleeping = {
+        status: "completed" as const,
+        latestRunId: runId,
+        latestRunCompletedAt: at(-60_000),
+        snoozedAt: at(-30_000),
+        snoozedUntil: at(60_000),
+        snoozeReason: "External wait",
+      };
+      const result = yield* runInitialSweep({
+        jobs: [{ jobId: "build", label: "Build", running: true, wake: "none", endedAtMs: null }],
+        candidates: [
+          shell({ ...sleeping, id: ThreadId.make("plan"), hasActionableProposedPlan: true }),
+          shell({ ...sleeping, id: ThreadId.make("quiet") }),
+          shell({
+            ...sleeping,
+            id: ThreadId.make("finite-job"),
+            snoozeReason: "signal:job",
+            snoozedUntil: at(ThreadSettlementService.WAITING_SNOOZE_TOTAL_MS - 60_000),
+          }),
+        ],
+      });
+      expect(result.dispatched).toEqual([
+        expect.objectContaining({ type: "thread.unsnooze", threadId: "plan" }),
+      ]);
       expect(result.warnings).toEqual([]);
     }),
   );

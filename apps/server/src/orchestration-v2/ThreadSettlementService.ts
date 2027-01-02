@@ -68,6 +68,7 @@ import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { snoozeNeedsUser } from "./ThreadSnooze.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
 import {
   DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
@@ -424,13 +425,7 @@ export function threadWaitSnoozeUntil(
   if (thread.unansweredMessageIds?.length) return null;
   if (thread.archivedAt !== null || thread.settledOverride != null) return null;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return null;
-  if (thread.pendingRuntimeRequest !== null || (thread.pendingGuestMessageCount ?? 0) > 0)
-    return null;
-  if (
-    thread.activityRunStatus != null ||
-    backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])
-  )
-    return null;
+  if (snoozeNeedsUser(thread) || thread.activityRunStatus != null) return null;
   if (needsReview(thread) || hasActionableNextStep(thread)) return null;
   const completed = toMillis(thread.latestRunCompletedAt);
   if (
@@ -835,7 +830,7 @@ export const make = Effect.gen(function* () {
     if (mergedPullRequest !== null) yield* pauseQuietReads();
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
-    const threads = yield* projections.getSettlementCandidates(threadId);
+    const threads = yield* projections.getSettlementCandidates(threadId, { includeSnoozed: true });
     if (threads.length === 0) return;
     let projectShells = threadId === undefined ? yield* projectStore.listShells() : [];
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -849,6 +844,25 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const id = thread.id;
           const until = toMillis(thread.snoozedUntil);
+          const unsnooze = (wakeAt: number) =>
+            orchestrator.dispatch({
+              type: "thread.unsnooze",
+              commandId: CommandId.make(
+                `server:waiting-unsnooze:${id}:${toMillis(thread.snoozedAt)}:${wakeAt}:${toMillis(thread.updatedAt)}`,
+              ),
+              threadId: id,
+              snapshotAt: thread.updatedAt,
+              reason: "system",
+            });
+          if (until !== null && snoozeNeedsUser(thread)) {
+            waitingSnoozedIds.add(id);
+            yield* unsnooze(until);
+            return;
+          }
+          if (thread.snoozeWakeOnly) {
+            waitingSnoozedIds.add(id);
+            return;
+          }
           const automatic = automaticReasons.has(thread.snoozeReason ?? "");
           const jobs = yield* projections.getThreadJobHolds(id);
           // Same run scoping as background tasks: a job that ended before the latest run
@@ -964,15 +978,7 @@ export const make = Effect.gen(function* () {
           }
           if (until !== null) {
             waitingSnoozedIds.add(id);
-            yield* orchestrator.dispatch({
-              type: "thread.unsnooze",
-              commandId: CommandId.make(
-                `server:waiting-unsnooze:${id}:${toMillis(thread.snoozedAt)}:${until}:${toMillis(thread.updatedAt)}`,
-              ),
-              threadId: id,
-              snapshotAt: thread.updatedAt,
-              reason: "system",
-            });
+            yield* unsnooze(until);
             return;
           }
           const days = resolveProjectSettings(settings, thread.projectId).settings
@@ -1802,7 +1808,13 @@ export const make = Effect.gen(function* () {
           Effect.andThen(enqueueFullSweep()),
         );
       case "thread.metadata-updated":
-        return retryHeldSettleScripts;
+        return event.payload.attention?.kind === "input"
+          ? retryHeldSettleScripts.pipe(Effect.andThen(enqueueThread(event.threadId)))
+          : retryHeldSettleScripts;
+      case "plan.updated":
+        return event.payload.kind === "proposed_plan" && event.payload.status === "active"
+          ? enqueueThread(event.threadId)
+          : Effect.void;
       case "runtime-request.updated":
       case "thread.snoozed":
       case "thread.unsnoozed":

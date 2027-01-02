@@ -1129,12 +1129,19 @@ it.effect(
           }
         }
         if (mode === "live") {
-          yield* orchestrator.dispatch({
-            type: "thread.snooze",
-            commandId: CommandId.make("snooze-live-control"),
+          // Seed an existing snooze to exercise the answer's wake path.
+          const thread = yield* projections.getThread(threadId);
+          yield* projections.apply({
+            id: EventId.make("snooze-live-control"),
+            type: "thread.snoozed",
             threadId,
-            snoozedUntil: "2099-07-25T09:00:00.000Z",
-            snoozeReason: "test: snooze",
+            occurredAt: now,
+            payload: {
+              ...thread,
+              snoozedUntil: DateTime.makeUnsafe("2099-07-25T09:00:00.000Z"),
+              snoozedAt: now,
+              snoozeReason: "test: snooze",
+            },
           });
         }
         yield* orchestrator.dispatch(
@@ -4630,6 +4637,128 @@ const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
     });
     return { run, sessionId, providerThreadId };
   });
+
+it.effect("refuses snooze while a proposed plan awaits approval", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:snooze-proposed-plan");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:snooze-proposed-plan"));
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      id: EventId.make("snooze-proposed-plan:run"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
+    });
+    yield* store.apply({
+      id: EventId.make("snooze-proposed-plan:plan"),
+      type: "plan.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: PlanId.make("plan:snooze-proposed-plan"),
+        threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId!,
+        kind: "proposed_plan",
+        status: "active",
+        markdown: "# Plan",
+      },
+    });
+    const result = yield* Effect.result(
+      orchestrator.dispatch({
+        type: "thread.snooze",
+        threadId,
+        commandId: CommandId.make("snooze:proposed-plan"),
+        snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+        snoozeReason: "External wait",
+      }),
+    );
+    assert.equal(result._tag, "Failure");
+    if (result._tag === "Failure") {
+      assert.propertyVal(
+        result.failure,
+        "cause",
+        `Thread ${threadId} has a pending request for the user and cannot be snoozed.`,
+      );
+    }
+    assert.isNull((yield* store.getThread(threadId)).snoozedUntil ?? null);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["runtime request", "input attention", "background user action", "idle"] as const)(
+  "handles snooze with %s",
+  (state) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make(`thread:snooze:${state}`);
+      const { run, providerThreadId } = yield* seedActiveThread(threadId, RunId.make("run:snooze"));
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      yield* store.apply({
+        id: EventId.make("snooze:run"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...run, status: "completed", completedAt: now },
+      });
+      if (state === "runtime request") {
+        yield* store.apply({
+          id: EventId.make("snooze:request"),
+          type: "runtime-request.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: RuntimeRequestId.make("snooze:request"),
+            nodeId: run.rootNodeId!,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "not_resumable", reason: "Process stopped" },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        });
+      }
+      if (state === "input attention") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("snooze:attention"),
+          threadId,
+          attention: { runId: run.id, sourceRunId: run.id, kind: "input", summary: "Review" },
+        });
+      }
+      if (state === "background user action") {
+        const provider = (yield* store.getThreadProjection(threadId)).providerThreads.find(
+          (candidate) => candidate.id === providerThreadId,
+        )!;
+        yield* store.apply({
+          id: EventId.make("snooze:background"),
+          type: "provider-thread.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...provider,
+            pendingBackgroundTasks: [{ taskId: "sign-in", kind: "command", needsUserAction: true }],
+          },
+        });
+      }
+      const result = yield* Effect.result(
+        orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("snooze:attempt"),
+          threadId,
+          snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+          snoozeReason: "External wait",
+        }),
+      );
+      assert.equal(result._tag, state === "idle" ? "Success" : "Failure");
+      assert.equal((yield* store.getThread(threadId)).snoozedUntil != null, state === "idle");
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("keeps a sidebar correction through replay and rejects a late declaration", () =>
   Effect.gen(function* () {

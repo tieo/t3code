@@ -413,6 +413,7 @@ export type ProjectionSettlementCandidate = Pick<
   > & {
     readonly lastVisitedAt?: OrchestrationV2AppThread["lastVisitedAt"] | undefined;
     readonly opens?: OrchestrationV2AppThread["opens"] | undefined;
+    readonly snoozeWakeOnly?: boolean;
     readonly hasActionableProposedPlan?: boolean;
     readonly humanPrompt?: boolean;
     /**
@@ -1302,6 +1303,7 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
+    options?: { readonly includeSnoozed?: boolean },
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
@@ -2234,6 +2236,7 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
   | "has_actionable_proposed_plan"
 > & {
+  readonly settlement_eligible: number;
   readonly unseen_permission_denial: number | null;
   readonly latest_resuming_message_at: string | null;
   readonly latest_run_queue_held: number | null;
@@ -15411,13 +15414,121 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         1
       )
     )`;
-    const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
+    const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (
+      threadId,
+      options,
+    ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
             const rows = yield* sql<SettlementThreadRow>`
             SELECT t.thread_id, json_remove(t.payload_json, ${unusedSweepPaths}) AS payload_json,
               t.updated_at,
+              ((
+                  ${indexedField("$.settledOverride")} IS NULL
+                  OR (
+                    ${indexedField("$.settledOverride")} = 'active'
+                    AND ${indexedField("$.snoozedUntil")} IS NOT NULL
+                  )
+                )
+                AND ${indexedField("$.pinnedAt")} IS NULL
+                AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
+                AND (
+                  ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+                  OR NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_threads parent
+                    WHERE parent.thread_id = ${indexedField("$.lineage.parentThreadId")}
+                      AND parent.deleted_at IS NULL
+                      AND parent.archived_at IS NULL
+                      AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
+                  )
+                  -- A pinned or long-lived parent may never settle, so a child also settles once
+                  -- its own run has ended and its parent holds every result it produced. A
+                  -- provider-native child has no run of its own; its task record carries its state.
+                  OR (
+                    (
+                      r.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+                      OR (
+                        r.run_id IS NULL
+                        AND EXISTS (
+                          SELECT 1 FROM orchestration_v2_projection_subagents task
+                          WHERE task.child_thread_id = t.thread_id
+                        )
+                      )
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_subagents task
+                      WHERE task.child_thread_id = t.thread_id
+                        AND (
+                          (
+                            task.status NOT IN ('completed', 'failed', 'cancelled', 'interrupted')
+                            -- A native task that went idle with a completion time has reported back.
+                            AND NOT (
+                              task.origin = 'provider_native' AND task.status = 'idle'
+                              AND task.completed_at IS NOT NULL
+                            )
+                          )
+                          OR task.completion_delivery_state IN ('pending', 'claimed')
+                        )
+                    )
+                  )
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs active
+                  WHERE active.thread_id = t.thread_id
+                    AND active.status IN ('preparing', 'starting', 'running')
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs waiting
+                  WHERE waiting.thread_id = t.thread_id
+                    AND waiting.status = 'waiting' AND pending.runtime_request_id IS NULL
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs held
+                  LEFT JOIN orchestration_v2_projection_messages held_msg
+                    ON held_msg.message_id = json_extract(held.payload_json, '$.userMessageId')
+                  WHERE held.thread_id = t.thread_id
+                    AND held.status = 'queued'
+                    AND json_valid(held.payload_json)
+                    AND json_extract(held.payload_json, '$.queueHeld') IS 1
+                    AND (
+                      held_msg.message_id IS NULL OR (
+                        json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NULL
+                        AND json_extract(held_msg.payload_json, '$.notification') IS NULL
+                      )
+                    )
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+                  WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+                    AND request.kind != 'user_input'
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items link
+                    INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
+                  WHERE link.thread_id = t.thread_id
+                    AND link.type = 'link_request' AND link.status = 'waiting'
+                    -- linkCardStillAsks: once the user writes or a later run completes after the
+                    -- card, it stops asking.
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs later
+                      WHERE later.thread_id = t.thread_id AND later.status = 'completed'
+                        AND later.requested_at > COALESCE(
+                          json_extract(link.payload_json, '$.startedAt'), link.updated_at
+                        )
+                        AND NOT ${isSilentShellRun("later")}
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_messages message
+                      WHERE message.thread_id = t.thread_id AND message.role = 'user'
+                        AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                        AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                        AND NOT ${isIdleCompactionMessage("message")}
+                        AND message.updated_at > COALESCE(
+                          json_extract(link.payload_json, '$.startedAt'), link.updated_at
+                        )
+                    )
+                )) AS settlement_eligible,
               r.run_id AS latest_run_id,
               r.status AS latest_run_status,
               r.requested_at AS latest_run_requested_at,
@@ -15541,111 +15652,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND t.archived_at IS NULL
               AND ${indexedField("$.handoff.state")} IS NOT 'departed'
-              AND (
-                ${indexedField("$.settledOverride")} IS NULL
-                OR (
-                  ${indexedField("$.settledOverride")} = 'active'
-                  AND ${indexedField("$.snoozedUntil")} IS NOT NULL
-                )
-              )
-              AND ${indexedField("$.pinnedAt")} IS NULL
-              AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
-              AND (
-                ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
-                OR NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE parent.thread_id = ${indexedField("$.lineage.parentThreadId")}
-                    AND parent.deleted_at IS NULL
-                    AND parent.archived_at IS NULL
-                    AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
-                )
-                -- A pinned or long-lived parent may never settle, so a child also settles once
-                -- its own run has ended and its parent holds every result it produced. A
-                -- provider-native child has no run of its own; its task record carries its state.
-                OR (
-                  (
-                    r.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-                    OR (
-                      r.run_id IS NULL
-                      AND EXISTS (
-                        SELECT 1 FROM orchestration_v2_projection_subagents task
-                        WHERE task.child_thread_id = t.thread_id
-                      )
-                    )
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_subagents task
-                    WHERE task.child_thread_id = t.thread_id
-                      AND (
-                        (
-                          task.status NOT IN ('completed', 'failed', 'cancelled', 'interrupted')
-                          -- A native task that went idle with a completion time has reported back.
-                          AND NOT (
-                            task.origin = 'provider_native' AND task.status = 'idle'
-                            AND task.completed_at IS NOT NULL
-                          )
-                        )
-                        OR task.completion_delivery_state IN ('pending', 'claimed')
-                      )
-                  )
-                )
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs active
-                WHERE active.thread_id = t.thread_id
-                  AND active.status IN ('preparing', 'starting', 'running')
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs waiting
-                WHERE waiting.thread_id = t.thread_id
-                  AND waiting.status = 'waiting' AND pending.runtime_request_id IS NULL
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs held
-                LEFT JOIN orchestration_v2_projection_messages held_msg
-                  ON held_msg.message_id = json_extract(held.payload_json, '$.userMessageId')
-                WHERE held.thread_id = t.thread_id
-                  AND held.status = 'queued'
-                  AND json_valid(held.payload_json)
-                  AND json_extract(held.payload_json, '$.queueHeld') IS 1
-                  AND (
-                    held_msg.message_id IS NULL OR (
-                      json_extract(held_msg.payload_json, '$.delegatedCompletion') IS NULL
-                      AND json_extract(held_msg.payload_json, '$.notification') IS NULL
-                    )
-                  )
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runtime_requests request
-                WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-                  AND request.kind != 'user_input'
-              )
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items link
-                  INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
-                WHERE link.thread_id = t.thread_id
-                  AND link.type = 'link_request' AND link.status = 'waiting'
-                  -- linkCardStillAsks: once the user writes or a later run completes after the
-                  -- card, it stops asking.
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runs later
-                    WHERE later.thread_id = t.thread_id AND later.status = 'completed'
-                      AND later.requested_at > COALESCE(
-                        json_extract(link.payload_json, '$.startedAt'), link.updated_at
-                      )
-                      AND NOT ${isSilentShellRun("later")}
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_messages message
-                    WHERE message.thread_id = t.thread_id AND message.role = 'user'
-                      AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                      AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
-                      AND NOT ${isIdleCompactionMessage("message")}
-                      AND message.updated_at > COALESCE(
-                        json_extract(link.payload_json, '$.startedAt'), link.updated_at
-                      )
-                  )
-              )
+              AND (settlement_eligible IS TRUE ${
+                options?.includeSnoozed
+                  ? sql`OR ${indexedField("$.snoozedUntil")} IS NOT NULL`
+                  : sql``
+              })
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
             if (rows.length === 0) return [];
@@ -15674,6 +15685,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   snoozedAt: thread.snoozedAt ?? null,
                   ...(snoozeReason == null ? {} : { snoozeReason }),
                   ...(historyOrigin === undefined ? {} : { historyOrigin }),
+                  ...(row.settlement_eligible === 1 ? {} : { snoozeWakeOnly: true }),
                   humanPrompt: row.human_prompt === 1,
                   hasReviewOutput: row.has_review_output === 1,
                   hasQueuedRun: row.has_queued_run === 1,

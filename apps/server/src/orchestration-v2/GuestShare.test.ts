@@ -89,6 +89,40 @@ const sendGuestMessage = (orchestrator: Orchestrator.OrchestratorV2["Service"], 
     creationSource: "web",
   });
 
+it.effect("refuses snooze while a guest message awaits review", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("redeem-for-snooze"),
+      threadId,
+      shareId,
+      guestName: "Sam",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.guest-message.submit",
+      commandId: CommandId.make("submit-for-snooze"),
+      threadId,
+      shareId,
+      guestMessageId,
+      text: "Can you review this?",
+    });
+    const now = yield* DateTime.now;
+    const result = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make("snooze-with-guest-message"),
+        threadId,
+        snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+        snoozeReason: "External wait",
+      }),
+    );
+    assert.isTrue(Exit.isFailure(result));
+    assert.isNull((yield* projections.getThread(threadId)).snoozedUntil ?? null);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("redeems a guest link once and sends each guest message once, with its turn", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
