@@ -312,6 +312,8 @@ export interface ClaimOptions {
 }
 
 export interface EffectOutboxV2Shape {
+  readonly notifyStartRoom?: Effect.Effect<void>;
+  readonly awaitStartRoom?: Effect.Effect<void>;
   readonly hasDeferredStarts: Effect.Effect<boolean, EffectOutboxError>;
   readonly wakeDeferredStarts: (slots: number) => Effect.Effect<void, EffectOutboxError>;
   readonly awaitAvailable: (lane: EffectLane) => Effect.Effect<void>;
@@ -474,6 +476,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   EffectOutboxV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const startRoom = yield* Queue.dropping<void>(1);
     const available = {
       control: yield* Queue.dropping<void>(64),
       turns: yield* Queue.dropping<void>(64),
@@ -793,6 +796,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       notifyAvailable,
+      notifyStartRoom: Queue.offer(startRoom, undefined).pipe(Effect.asVoid),
+      awaitStartRoom: Queue.take(startRoom),
       hasDeferredStarts: sql`
         SELECT 1 FROM orchestration_v2_effect_outbox
         WHERE status = 'pending' AND effect_type = 'provider-turn.start'
@@ -808,10 +813,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       wakeDeferredStarts: Effect.fnUntraced(
         function* (slots) {
           const now = DateTime.formatIso(yield* DateTime.now);
-          // Count already promoted starts against the same budget until workers claim them.
+          // Claims sort by available_at. Restoring the original place in line
+          // prevents a newer start due before this wake from taking the slot.
+          // Already promoted starts still count until a worker claims them.
           const promoted = yield* sql`
-            UPDATE orchestration_v2_effect_outbox SET available_at = ${now}
-            WHERE available_at > ${now} AND effect_id IN (
+            UPDATE orchestration_v2_effect_outbox SET available_at = MIN(created_at, ${now})
+            WHERE available_at > MIN(created_at, ${now}) AND effect_id IN (
               SELECT candidate.effect_id FROM orchestration_v2_effect_outbox AS candidate
               WHERE ${claimableCandidatePredicate()}
                 AND candidate.effect_type = 'provider-turn.start'

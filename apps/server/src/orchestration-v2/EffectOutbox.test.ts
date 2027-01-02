@@ -210,6 +210,43 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }),
   );
 
+  it.effect("gives a released slot to the oldest deferred turn ahead of a newer due start", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      const workerId = "release";
+      for (const [ordinal, requested, later, retry] of [
+        [291, "2027-01-02T00:24:13.927Z", "2027-01-02T00:37:21.000Z", "2027-01-02T00:54:13.930Z"],
+        [293, "2027-01-02T01:06:34.194Z", "2027-01-02T01:09:45.000Z", "2027-01-02T01:36:34.605Z"],
+      ] as const) {
+        const first = `effect:held-${ordinal}`;
+        const second = `effect:new-${ordinal}`;
+        yield* TestClock.setTime(Date.parse(later) + 1_000);
+        yield* outbox.enqueue(
+          [first, second].map((id) => ({
+            id,
+            commandId: CommandId.make(`command:${id}`),
+            threadId: ThreadId.make(`thread:${id}`),
+            request: { type: "provider-turn.start" as const, runId: RunId.make(`run:${id}`) },
+          })),
+        );
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET created_at=${requested},available_at=${retry},last_error='local_turn_limit' WHERE effect_id=${first}`;
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET created_at=${later},available_at=${later} WHERE effect_id=${second}`;
+        yield* outbox.wakeDeferredStarts(1);
+        assert.equal(
+          Option.getOrThrow(yield* outbox.claimNext({ workerId, lane: "turns" })).id,
+          first,
+        );
+        yield* outbox.succeed({ effectId: first, workerId });
+        assert.equal(
+          Option.getOrThrow(yield* outbox.claimNext({ workerId, lane: "turns" })).id,
+          second,
+        );
+        yield* outbox.succeed({ effectId: second, workerId });
+      }
+    }),
+  );
+
   it.effect("allows only one worker to claim an available effect and wakes settle waiters", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
