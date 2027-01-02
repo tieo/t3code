@@ -1,8 +1,4 @@
-import {
-  ProjectId,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   foldSearchQuery,
   isMessageWordMatch,
