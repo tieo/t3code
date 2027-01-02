@@ -107,6 +107,7 @@ export interface ThreadJobHold {
   /** The wake its end owes the thread: still owed, sent, none asked for, or given up. */
   readonly wake: "pending" | "sent" | "none" | "failed";
   readonly endedAtMs: number | null;
+  readonly receiptOnlyOnSuccess?: boolean;
 }
 
 /** A running job, or one whose wake is still owed, starts another turn of its thread. */
@@ -131,6 +132,7 @@ export const LAST_TURN_WAIT_HOLD_MS = 4 * 60 * 60 * 1000;
 export interface LastTurn {
   readonly runId: string;
   readonly endedAtMs: number | null;
+  readonly receiptOnlyOnSuccess?: boolean;
 }
 
 /** A thread shell's latest run as the turn whose leftover work may count as a wait. */

@@ -1129,12 +1129,19 @@ it.effect(
           }
         }
         if (mode === "live") {
-          yield* orchestrator.dispatch({
-            type: "thread.snooze",
-            commandId: CommandId.make("snooze-live-control"),
+          // Seed an existing snooze to exercise the answer's wake path.
+          const thread = yield* projections.getThread(threadId);
+          yield* projections.apply({
+            id: EventId.make("snooze-live-control"),
+            type: "thread.snoozed",
             threadId,
-            snoozedUntil: "2099-07-25T09:00:00.000Z",
-            snoozeReason: "test: snooze",
+            occurredAt: now,
+            payload: {
+              ...thread,
+              snoozedUntil: DateTime.makeUnsafe("2099-07-25T09:00:00.000Z"),
+              snoozedAt: now,
+              snoozeReason: "test: snooze",
+            },
           });
         }
         yield* orchestrator.dispatch(
@@ -4631,6 +4638,118 @@ const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
     return { run, sessionId, providerThreadId };
   });
 
+it.effect("checks for user input under the snooze dispatch lock", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:snooze-race");
+    const { run, providerThreadId } = yield* seedActiveThread(
+      threadId,
+      RunId.make("run:snooze-race"),
+    );
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      id: EventId.make("snooze-race:run"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...run, status: "completed", completedAt: now },
+    });
+
+    assert.isNull((yield* store.getThreadShell(threadId))!.pendingRuntimeRequest);
+    // The question lands after the MCP preflight has read the shell.
+    const request = {
+      id: RuntimeRequestId.make("snooze-race:request"),
+      nodeId: run.rootNodeId!,
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "user_input",
+      status: "pending",
+      responseCapability: { type: "not_resumable", reason: "Process stopped" },
+      createdAt: now,
+      resolvedAt: null,
+    } as const;
+    yield* store.apply({
+      id: EventId.make("snooze-race:pending"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: request,
+    });
+    const command = {
+      type: "thread.snooze",
+      threadId,
+      commandId: CommandId.make("snooze-race:attempt"),
+      snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+      snoozeReason: "quota reset",
+    } as const;
+    const refused = yield* Effect.exit(orchestrator.dispatch(command));
+    assert.isTrue(Exit.isFailure(refused));
+    assert.isNull((yield* store.getThread(threadId)).snoozedUntil ?? null);
+
+    yield* store.apply({
+      id: EventId.make("snooze-race:resolved"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: { ...request, status: "resolved", resolvedAt: now },
+    });
+    const provider = (yield* store.getThreadProjection(threadId)).providerThreads.find(
+      (candidate) => candidate.id === providerThreadId,
+    )!;
+    const setUserAction = (needsUserAction: boolean) =>
+      store.apply({
+        id: EventId.make(`snooze-race:background:${needsUserAction}`),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...provider,
+          pendingBackgroundTasks: [
+            {
+              taskId: "sign-in",
+              kind: "command",
+              ...(needsUserAction ? { needsUserAction: true as const } : {}),
+            },
+          ],
+        },
+      });
+    yield* setUserAction(true);
+    assert.isTrue(
+      Exit.isFailure(
+        yield* Effect.exit(
+          orchestrator.dispatch({
+            ...command,
+            commandId: CommandId.make("snooze-race:background"),
+          }),
+        ),
+      ),
+    );
+    yield* setUserAction(false);
+    const setAttention = (kind: "input" | "result") =>
+      orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`snooze-race:attention:${kind}`),
+        threadId,
+        attention: { runId: run.id, sourceRunId: run.id, kind, summary: "Review the result" },
+      });
+    yield* setAttention("input");
+    assert.isTrue(
+      Exit.isFailure(
+        yield* Effect.exit(
+          orchestrator.dispatch({
+            ...command,
+            commandId: CommandId.make("snooze-race:attention"),
+          }),
+        ),
+      ),
+    );
+    yield* setAttention("result");
+    yield* orchestrator.dispatch({ ...command, commandId: CommandId.make("snooze-race:after") });
+    assert.isNotNull((yield* store.getThread(threadId)).snoozedUntil);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps a sidebar correction through replay and rejects a late declaration", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread:attention");
@@ -4834,8 +4953,8 @@ it.effect("guarded tending delivers one exact job wake across concurrent retries
       snoozedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
       snoozeReason: "signal:job",
     });
-    yield* sql`CREATE TABLE t3_jobs (job_id TEXT, thread_id TEXT, label TEXT, state TEXT, wake TEXT, ended_at TEXT)`;
-    yield* sql`INSERT INTO t3_jobs VALUES (${jobId}, ${threadId}, NULL, 'exited', 'pending', ${DateTime.formatIso(now)})`;
+    yield* sql`CREATE TABLE t3_jobs (job_id TEXT, thread_id TEXT, label TEXT, state TEXT, wake TEXT, ended_at TEXT, receipt_only_on_success INTEGER DEFAULT 0)`;
+    yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, state, wake, ended_at) VALUES (${jobId}, ${threadId}, NULL, 'exited', 'pending', ${DateTime.formatIso(now)})`;
 
     const dispatch = yield* deliver;
     const results = yield* Effect.all([dispatch, dispatch], { concurrency: "unbounded" });

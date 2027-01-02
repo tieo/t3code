@@ -127,6 +127,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
+import { snoozeSignals } from "./ThreadSnooze.ts";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import {
@@ -11740,7 +11741,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly state: string;
         readonly wake: ThreadJobHold["wake"];
         readonly ended_at: string | null;
-      }>`SELECT job_id, label, state, wake, ended_at FROM t3_jobs
+        readonly receipt_only_on_success: number;
+      }>`SELECT job_id, label, state, wake, ended_at, receipt_only_on_success FROM t3_jobs
         WHERE thread_id = ${threadId} AND (state = 'running' OR wake IN ('pending', 'failed'))`.pipe(
         Effect.mapError(controlReadError(threadId)),
       );
@@ -11748,6 +11750,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         jobId: row.job_id,
         label: row.label,
         running: row.state === "running",
+        receiptOnlyOnSuccess: row.receipt_only_on_success === 1,
         wake: row.wake,
         endedAtMs: row.ended_at === null ? null : Date.parse(row.ended_at),
       }));
@@ -15542,14 +15545,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND t.archived_at IS NULL
               AND ${indexedField("$.handoff.state")} IS NOT 'departed'
               AND (
-                ${indexedField("$.settledOverride")} IS NULL
+                -- An existing signal wait can resolve even after manual settlement.
+                (${indexedField("$.snoozedUntil")} IS NOT NULL
+                  AND ${indexedField("$.snoozeReason")} IN ${sql.in(snoozeSignals)})
                 OR (
-                  ${indexedField("$.settledOverride")} = 'active'
-                  AND ${indexedField("$.snoozedUntil")} IS NOT NULL
+                  (${indexedField("$.settledOverride")} IS NULL OR (
+                    ${indexedField("$.settledOverride")} = 'active'
+                    AND ${indexedField("$.snoozedUntil")} IS NOT NULL
+                  ))
+                  AND ${indexedField("$.pinnedAt")} IS NULL
+                  AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
                 )
               )
-              AND ${indexedField("$.pinnedAt")} IS NULL
-              AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
                 ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
                 OR NOT EXISTS (

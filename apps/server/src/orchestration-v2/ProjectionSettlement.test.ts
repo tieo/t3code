@@ -16,12 +16,15 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
+import * as Clock from "effect/Clock";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
@@ -33,6 +36,10 @@ import {
   pullRequestServiceTestLayer,
 } from "../../testkit/PullRequestFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -595,6 +602,218 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
       assert.deepEqual(settled, [owner, missingTime, stack]);
     }).pipe(Effect.provide(dependencies));
   }),
+);
+
+it.live("live settlement query keeps signal waits and clears them when their source ends", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const snoozedUntil = DateTime.makeUnsafe(INDEFINITE_SNOOZE_UNTIL);
+    const sleeping = { snoozedAt: old, snoozedUntil };
+    const job = yield* createThread("stopped-job", {
+      ...sleeping,
+      snoozeReason: "signal:job",
+      settledOverride: "settled",
+      settledAt: old,
+    });
+    yield* createRun(job);
+    const failedJob = yield* createThread("receipt-failure", {
+      ...sleeping,
+      snoozeReason: "signal:job",
+    });
+    yield* createRun(failedJob);
+    yield* sql`CREATE TABLE t3_jobs (
+      job_id TEXT, thread_id TEXT, label TEXT, state TEXT, wake TEXT,
+      ended_at TEXT, receipt_only_on_success INTEGER NOT NULL
+    )`;
+    yield* sql`INSERT INTO t3_jobs VALUES
+      ('stopped-job', ${job}, NULL, 'running', 'pending', NULL, 0),
+      ('receipt-failure', ${failedJob}, NULL, 'failed', 'pending', ${DateTime.formatIso(now)}, 1)`;
+
+    const background = yield* createThread("background-wake", {
+      ...sleeping,
+      snoozeReason: "signal:background-wake",
+    });
+    const runId = yield* createRun(background, "completed", 1, { completedAt: now });
+    const work = {
+      id: ProviderThreadId.make("provider-thread:background-wake"),
+      appThreadId: background,
+      ownerNodeId: null,
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId,
+      providerSessionId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: old,
+      updatedAt: now,
+      pendingBackgroundTasks: [{ taskId: "work", kind: "subagent", runId }],
+    } as const;
+    yield* store.apply({
+      id: EventId.make("background-wake:running"),
+      type: "provider-thread.updated",
+      threadId: background,
+      occurredAt: now,
+      payload: work,
+    });
+
+    const limited = yield* createThread("signal-limit", {
+      ...sleeping,
+      snoozeReason: "signal:usage-limit-reset",
+    });
+    const limitedRun = yield* createRun(limited, "failed", 1, { completedAt: now });
+    const reset = DateTime.add(now, { minutes: 1 });
+    yield* store.apply({
+      id: EventId.make("signal-limit:error"),
+      type: "turn-item.updated",
+      threadId: limited,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("signal-limit:error"),
+        type: "error",
+        threadId: limited,
+        runId: limitedRun,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed",
+        title: "Usage limit reached",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          message: "Plan limit reached.",
+          code: null,
+          retryable: null,
+          resetAt: DateTime.formatIso(reset),
+        },
+      },
+    });
+    const paused = yield* createThread("user-resume", {
+      ...sleeping,
+      snoozeReason: "signal:user-resume",
+    });
+    const timed = yield* createThread("timed-limit", {
+      snoozedAt: now,
+      snoozedUntil: reset,
+      snoozeReason: "quota reset",
+    });
+    const quiet = yield* createThread("quiet-settled", {
+      settledOverride: "settled",
+      settledAt: old,
+    });
+    assert.isEmpty(yield* store.getSettlementCandidates(quiet));
+    assert.include(
+      (yield* store.getSettlementCandidates()).map((candidate) => candidate.id),
+      job,
+    );
+    const service = yield* ThreadSettlementService.make;
+    const clock = yield* Clock.Clock;
+    let sweepTime = DateTime.toEpochMillis(now);
+    const sweep = (id?: ThreadId) =>
+      service.sweep(id).pipe(
+        Effect.provideService(Clock.Clock, {
+          currentTimeMillisUnsafe: () => sweepTime,
+          currentTimeMillis: Effect.sync(() => sweepTime),
+          currentTimeNanosUnsafe: () => BigInt(sweepTime) * 1_000_000n,
+          currentTimeNanos: Effect.sync(() => BigInt(sweepTime) * 1_000_000n),
+          monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+          monotonicTimeNanos: clock.monotonicTimeNanos,
+          sleep: (duration) => clock.sleep(duration),
+        }),
+      );
+    yield* sweep();
+
+    for (const id of [job, failedJob, background, limited, paused, timed]) {
+      assert.isNotNull((yield* store.getThread(id)).snoozedUntil, id);
+    }
+
+    yield* sql`UPDATE t3_jobs SET state = 'stopped', wake = 'none', ended_at = ${DateTime.formatIso(now)}
+      WHERE thread_id = ${job}`;
+    yield* store.apply({
+      id: EventId.make("background-wake:ended"),
+      type: "provider-thread.updated",
+      threadId: background,
+      occurredAt: now,
+      payload: { ...work, pendingBackgroundTasks: [] },
+    });
+    yield* sweep(job);
+    yield* sweep(background);
+    assert.isNull((yield* store.getThread(job)).snoozedUntil);
+    assert.equal((yield* store.getThread(job)).settledOverride, "settled");
+    assert.isNull((yield* store.getThread(background)).snoozedUntil);
+
+    sweepTime = DateTime.toEpochMillis(DateTime.add(now, { minutes: 6 }));
+    for (const id of [limited, timed, failedJob, paused]) yield* sweep(id);
+    assert.isNull((yield* store.getThread(limited)).snoozedUntil);
+    assert.isNull((yield* store.getThread(timed)).snoozedUntil);
+    assert.isNotNull((yield* store.getThread(failedJob)).snoozedUntil);
+    assert.isNotNull((yield* store.getThread(paused)).snoozedUntil);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeCrypto.layer,
+        NodeServices.layer,
+        ProjectStore.layer,
+        PendingSettleScripts.layer,
+        pullRequestServiceTestLayer(),
+        gitManagerTestLayer(),
+        ServerSettings.layerTest({
+          autoSnoozeWaitingThreads: false,
+          sidebarAutoSettleAfterDays: null,
+          sidebarAutoSettleOnMerge: false,
+        }),
+        Layer.succeed(
+          RepositoryIdentityResolver.RepositoryIdentityResolver,
+          {} as RepositoryIdentityResolver.RepositoryIdentityResolver["Service"],
+        ),
+        Layer.succeed(
+          TerminalManager.TerminalManager,
+          {} as TerminalManager.TerminalManager["Service"],
+        ),
+        Layer.succeed(
+          ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+          {} as ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"],
+        ),
+        Layer.effect(
+          Orchestrator.OrchestratorV2,
+          Effect.gen(function* () {
+            const store = yield* ProjectionStore.ProjectionStoreV2;
+            const dispatch: Orchestrator.OrchestratorV2["Service"]["dispatch"] = (command) =>
+              Effect.gen(function* () {
+                assert.equal(command.type, "thread.unsnooze");
+                if (command.type !== "thread.unsnooze") return yield* Effect.die(command);
+                const thread = yield* store.getThread(command.threadId).pipe(Effect.orDie);
+                yield* store
+                  .apply({
+                    id: EventId.make(command.commandId),
+                    type: "thread.unsnoozed",
+                    threadId: thread.id,
+                    occurredAt: now,
+                    payload: {
+                      ...thread,
+                      snoozedUntil: null,
+                      snoozedAt: null,
+                      snoozeReason: null,
+                    },
+                  })
+                  .pipe(Effect.orDie);
+                return { sequence: 0, storedEvents: [] };
+              });
+            return { dispatch } as Orchestrator.OrchestratorV2["Service"];
+          }),
+        ),
+      ).pipe(Layer.provideMerge(layerSql)),
+    ),
+  ),
 );
 
 it.effect("sql: lists only active threads with pull request links, oldest first", () =>

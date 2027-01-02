@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
 import { configureSeatRefusal } from "@t3tools/shared/modelChain";
+import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -47,6 +48,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import { isSnoozeSignal, jobWakesThread } from "../../../orchestration-v2/ThreadSnooze.ts";
 import * as ThreadTending from "../../../orchestration-v2/ThreadTending.ts";
 import { ThreadToolkit } from "./tools.ts";
 
@@ -999,13 +1001,54 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     "Thread has a pending request for the user; snooze refused so the question stays visible.",
                 });
               }
-              // Agent-solvable work stays visible: a running agent or a failed
-              // status is work only an agent can clear, not an external wait.
-              // An escalationRef names the owner carrying that work instead.
+              const snoozeReason = input.snoozeReason?.trim();
+              if (!snoozeReason) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "Snooze requires snoozeReason naming the external wait.",
+                });
+              }
               if (
-                shell !== null &&
+                /\bwaiting\s+(?:for|on)\s+(?:(?:the\s+)?user|you)(?=$|[,.;:!?]|\s+(?:to|until|for|on|before|while)\b)/i.test(
+                  snoozeReason,
+                ) ||
+                /\b(?:user(?:'s)?|your|his|her|their)\s+(?:decision|approval|answer|response|sign-?in|sign-?off|upload|review(?!\s+tests?\b)|purchase|confirmation)\b/i.test(
+                  snoozeReason,
+                ) ||
+                /\b(?:decision|approval|answer|response)\s+from\s+(?:the\s+)?(?:you|user)\b/i.test(
+                  snoozeReason,
+                ) ||
+                /\b(?:until\s+you|user\s+to)\s+(?:decide|approve|answer|respond|review|upload|confirm|lift|pay|sign\s*in)\b/i.test(
+                  snoozeReason,
+                )
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "Raise a card for the user with ask_decision or t3_thread_attention.",
+                });
+              }
+              const signalSnooze = isSnoozeSignal(snoozeReason);
+              const deadline = Date.parse(input.snoozedUntil ?? "");
+              if (snoozeReason.startsWith("signal:") && !signalSnooze) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "Use an exact snooze signal name from the tool description.",
+                });
+              }
+              if (
+                !signalSnooze &&
+                (!Number.isFinite(deadline) || deadline >= Date.parse(INDEFINITE_SNOOZE_UNTIL))
+              ) {
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "Snooze requires snoozedUntil naming a finite checkpoint for the external wait.",
+                });
+              }
+              if (
                 input.escalationRef === undefined &&
-                (shell.activeRunId !== null || shell.status === "failed")
+                (shell.activeRunId !== null ||
+                  (shell.status === "failed" && shell.lastErrorClass !== "usage_limit"))
               ) {
                 return yield* new OrchestratorMcpFailure({
                   code: "invalid_request",
@@ -1013,31 +1056,31 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     "Thread has agent-solvable work (an active run or a failed status); snooze refused so the work stays visible. Pass escalationRef naming its owner to snooze anyway.",
                 });
               }
-              const snoozeReason = input.snoozeReason?.trim();
-              if (!snoozeReason) {
-                return yield* new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message:
-                    "Snooze requires snoozeReason naming the external wait it sleeps on (quota reset, running job, user decision). Threads doing agent-solvable work stay visible.",
-                });
-              }
-              // A signal wake sleeps on its signal, not the clock; every other snooze must
-              // name its checkpoint, tied to the named event's ETA. No bare far-future wakes.
-              const signalSnooze = snoozeReason.startsWith("signal:");
-              if (
-                !signalSnooze &&
-                (input.snoozedUntil === undefined || input.snoozedUntil === INDEFINITE_SNOOZE_UNTIL)
-              ) {
-                return yield* new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message:
-                    "Snooze requires snoozedUntil naming the checkpoint tied to the event's ETA, or a signal: reason (for example signal:usage-limit-reset) for a signal wake with no clock checkpoint.",
-                });
+              if (!signalSnooze) {
+                const jobs = yield* threads
+                  .getThreadJobHolds(projection.thread.id)
+                  .pipe(Effect.mapError(dispatchFailure));
+                const completed = shell.latestRunCompletedAt;
+                const signal = jobs.some((job) =>
+                  jobWakesThread(job, completed == null ? null : DateTime.toEpochMillis(completed)),
+                )
+                  ? "signal:job"
+                  : shell.pendingBackgroundTasks?.some(isPullRequestWatchTask)
+                    ? "signal:pr-watch"
+                    : null;
+                if (signal !== null) {
+                  return yield* new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: `An existing wake owns this wait. Use snoozeReason "${signal}".`,
+                  });
+                }
               }
               command = {
                 ...common,
                 type: "thread.snooze",
-                snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+                snoozedUntil: signalSnooze
+                  ? INDEFINITE_SNOOZE_UNTIL
+                  : DateTime.formatIso(DateTime.makeUnsafe(deadline)),
                 snoozeReason,
               };
               break;
@@ -1068,7 +1111,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         if (
           input.action === "snooze" &&
           input.threadIds.length > 1 &&
-          !(input.snoozeReason?.trim() ?? "").startsWith("signal:")
+          !isSnoozeSignal(input.snoozeReason?.trim())
         ) {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",

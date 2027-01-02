@@ -860,16 +860,18 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
   );
 });
 
-it.effect(
-  "refuses a snooze without a reason and snoozes with one when no wake time is given",
-  () => {
-    const dispatched: Array<unknown> = [];
-    return Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const refused = yield* server
+it.effect("requires a real snooze signal or a finite event checkpoint", () => {
+  const dispatched: Array<unknown> = [];
+  let jobs: ReadonlyArray<
+    import("@t3tools/shared/orchestrationV2PendingBackgroundWork").ThreadJobHold
+  > = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const snooze = (arguments_: Record<string, unknown>) =>
+      server
         .callTool({
           name: "t3_thread_organize",
-          arguments: { action: "snooze", threadId },
+          arguments: { action: "snooze", threadId, ...arguments_ },
         })
         .pipe(
           Effect.provideService(
@@ -878,79 +880,85 @@ it.effect(
           ),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-      expect(refused.isError).toBe(true);
-      expect(refused.content).toEqual([
-        { type: "text", text: expect.stringContaining("Snooze requires snoozeReason") },
-      ]);
-      expect(dispatched).toEqual([]);
-      const result = yield* server
-        .callTool({
-          name: "t3_thread_organize",
-          arguments: {
-            action: "snooze",
-            snoozeReason: "signal:usage-limit-reset",
-            threadId,
-          },
-        })
-        .pipe(
-          Effect.provideService(
-            McpInvocationContext.McpInvocationContext,
-            clientScope("full-access"),
-          ),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(result.content).toEqual([
-        { type: "text", text: expect.not.stringContaining("snooze requires snoozedUntil") },
-      ]);
-      expect(dispatched).toMatchObject([
+    const finite = "2099-01-01T00:00:00.000Z";
+    for (const [arguments_, error] of [
+      [{}, "Snooze requires snoozeReason"],
+      [{ snoozeReason: "quota reset" }, "finite checkpoint"],
+      [{ snoozeReason: "quota reset", snoozedUntil: "9999-12-31T23:59:59Z" }, "finite checkpoint"],
+      [
+        { snoozeReason: "signal:unknown", snoozedUntil: "9999-12-31T23:59:59Z" },
+        "exact snooze signal",
+      ],
+      [{ snoozeReason: "signal:usage-limit-reset waiting for quota" }, "exact snooze signal"],
+      [{ snoozeReason: "waiting on user", snoozedUntil: finite }, "Raise a card"],
+      [{ snoozeReason: "waiting for user decision", snoozedUntil: finite }, "Raise a card"],
+      [
+        { snoozeReason: "waiting for a decision from the user", snoozedUntil: finite },
+        "Raise a card",
+      ],
+      [{ snoozeReason: "paused until you lift the pause", snoozedUntil: finite }, "Raise a card"],
+      [
         {
-          type: "thread.snooze",
-          snoozedUntil: "9999-12-31T23:59:59.000Z",
-          snoozeReason: "signal:usage-limit-reset",
+          threadIds: [threadId, ThreadId.make("mcp-core-snooze-second")],
+          snoozeReason: "external quota reset",
+          snoozedUntil: finite,
         },
-      ]);
-      const bulkRefused = yield* server
-        .callTool({
-          name: "t3_thread_organize",
-          arguments: {
-            action: "snooze",
-            threadIds: [threadId, ThreadId.make("mcp-core-snooze-second")],
-            snoozeReason: "waiting on external job",
-            snoozedUntil: "2099-01-01T00:00:00.000Z",
-          },
-        })
-        .pipe(
-          Effect.provideService(
-            McpInvocationContext.McpInvocationContext,
-            clientScope("full-access"),
-          ),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(bulkRefused.isError).toBe(true);
-      expect(bulkRefused.content).toEqual([
-        {
-          type: "text",
-          text: expect.stringContaining("Bulk snooze with one shared snoozedUntil is refused"),
-        },
-      ]);
-      expect(dispatched).toHaveLength(1);
-    }).pipe(
-      Effect.provide(
-        layerThreadServer({
-          // No active run: the agent-solvable gate would refuse before the
-          // snoozeReason check this test exercises.
-          seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null })],
-          wrapThreads: (real) => ({
-            dispatch: (command) =>
-              Effect.sync(() => {
-                dispatched.push(command);
-              }).pipe(Effect.andThen(real.dispatch(command))),
-          }),
+        "Bulk snooze",
+      ],
+    ] as const) {
+      const result = yield* snooze(arguments_);
+      expect.soft(result.isError, error).toBe(true);
+      expect.soft(result.content).toEqual([{ type: "text", text: expect.stringContaining(error) }]);
+    }
+    const job = {
+      jobId: "job",
+      label: null,
+      running: true,
+      wake: "pending",
+      endedAtMs: null,
+    } as const;
+    jobs = [job];
+    const timedQuota = { snoozeReason: "quota reset", snoozedUntil: finite };
+    expect((yield* snooze(timedQuota)).isError).toBe(true);
+    jobs = [{ ...job, running: false, receiptOnlyOnSuccess: true }];
+    expect((yield* snooze(timedQuota)).isError).toBe(true);
+    expect(dispatched).toEqual([]);
+
+    jobs = [{ ...job, receiptOnlyOnSuccess: true }];
+    expect((yield* snooze(timedQuota)).isError).not.toBe(true);
+    jobs = [{ ...job, wake: "none" }];
+    expect(
+      (yield* snooze({ snoozeReason: "waiting for user acceptance tests", snoozedUntil: finite }))
+        .isError,
+    ).not.toBe(true);
+    for (const snoozeReason of [
+      "signal:job",
+      "signal:usage-limit-reset",
+      "signal:background-wake",
+      "signal:user-resume",
+    ]) {
+      expect((yield* snooze({ snoozeReason })).isError).not.toBe(true);
+      expect(dispatched.at(-1)).toMatchObject({
+        type: "thread.snooze",
+        snoozedUntil: "9999-12-31T23:59:59.000Z",
+        snoozeReason,
+      });
+    }
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null })],
+        wrapThreads: (real) => ({
+          getThreadJobHolds: () => Effect.sync(() => jobs),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+            }).pipe(Effect.andThen(real.dispatch(command))),
         }),
-      ),
-    );
-  },
-);
+      }),
+    ),
+  );
+});
 
 it.effect("deletes another thread through organize", () => {
   const dispatched: Array<unknown> = [];

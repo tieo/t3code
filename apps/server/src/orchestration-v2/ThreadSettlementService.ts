@@ -18,6 +18,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
@@ -73,6 +74,7 @@ import {
   DELEGATED_LIMIT_RECOVERY_WAIT_MESSAGE,
   pendingLimitRecoveryAutoResume,
 } from "./usageLimitRecovery.ts";
+import { isSnoozeSignal, jobWakesThread } from "./ThreadSnooze.ts";
 import { evaluateSettlementEvidence, settlementRefusalReason } from "./settlementEvidence.ts";
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt"> & {
@@ -347,6 +349,13 @@ export function threadWaitsOnBackgroundWork(
   if (thread.status === "failed") return false;
   if (thread.latestRunId === null || thread.latestRunCompletedAt === null) return false;
   if (threadHasQueuedTurnStart(thread, nowMs)) return false;
+  return backgroundWakePending(thread, nowMs);
+}
+
+function backgroundWakePending(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  nowMs: number,
+) {
   const lastTurn = shellLastTurn(thread);
   return (thread.pendingBackgroundTasks ?? []).some(
     (task) =>
@@ -860,6 +869,60 @@ export const make = Effect.gen(function* () {
               job.running ||
               (jobHoldsCompletion(job) && (job.endedAtMs === null || job.endedAtMs >= completedMs)),
           );
+          const jobWakes = jobs.some((job) =>
+            jobWakesThread(job, toMillis(thread.latestRunCompletedAt)),
+          );
+          const unsnooze = () =>
+            orchestrator.dispatch({
+              type: "thread.unsnooze",
+              commandId: CommandId.make(
+                `server:waiting-unsnooze:${id}:${toMillis(thread.snoozedAt)}:${until}:${toMillis(thread.updatedAt)}`,
+              ),
+              threadId: id,
+              snapshotAt: thread.updatedAt,
+              reason: "system",
+            });
+          const reason = thread.snoozeReason;
+          if (
+            until !== null &&
+            isSnoozeSignal(reason) &&
+            (until === Date.parse(INDEFINITE_SNOOZE_UNTIL) || thread.settledOverride === "settled")
+          ) {
+            waitingSnoozedIds.add(id);
+            if (
+              thread.pendingRuntimeRequest !== null ||
+              (thread.pendingGuestMessageCount ?? 0) > 0 ||
+              backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []) ||
+              (thread.attention?.kind === "input" && thread.attention.runId === thread.latestRunId)
+            ) {
+              yield* unsnooze();
+              return;
+            }
+            if (reason === "signal:user-resume") return;
+            if (reason === "signal:job" && jobWakes) return;
+            if (reason === "signal:background-wake" && backgroundWakePending(thread, nowMs)) return;
+            if (
+              reason === "signal:pr-watch" &&
+              thread.pendingBackgroundTasks?.some(isPullRequestWatchTask)
+            )
+              return;
+            if (reason === "signal:usage-limit-reset" && thread.status === "failed") {
+              const shell = yield* projections.getThreadShell(id);
+              if (
+                shell?.latestRunId === thread.latestRunId &&
+                shell.lastErrorClass === "usage_limit"
+              ) {
+                const reset =
+                  Date.parse(shell.usageLimitResetAt ?? "") + USAGE_LIMIT_SNOOZE_BUFFER_MS;
+                if (reset > nowMs) {
+                  yield* scheduleDeadline(id, reset, nowMs);
+                  return;
+                }
+              }
+            }
+            yield* unsnooze();
+            return;
+          }
           const wakeFailed = jobs.some(
             (job) =>
               job.wake === "failed" &&
@@ -920,13 +983,13 @@ export const make = Effect.gen(function* () {
             }
           }
           const failure =
-            settings.autoSnoozeWaitingThreads &&
+            (settings.autoSnoozeWaitingThreads || automatic) &&
             thread.status === "failed" &&
             thread.lastErrorClass == null
               ? yield* projections.getThreadShell(id)
               : null;
           const wait =
-            settings.autoSnoozeWaitingThreads &&
+            (settings.autoSnoozeWaitingThreads || automatic) &&
             !review.has(id) &&
             !wakeFailed &&
             !thread.hasQueuedRun
@@ -939,14 +1002,17 @@ export const make = Effect.gen(function* () {
                       }
                     : thread,
                   nowMs,
-                  jobPending,
+                  jobWakes,
                 )
               : null;
           if (until !== null && until > nowMs && !automatic) {
             yield* scheduleDeadline(id, until, nowMs);
             return;
           }
-          if (wait !== null) {
+          if (
+            wait !== null &&
+            (settings.autoSnoozeWaitingThreads || thread.snoozeReason === `signal:${wait.signal}`)
+          ) {
             waitingSnoozedIds.add(id);
             yield* scheduleDeadline(id, wait.untilMs, nowMs);
             if (until === wait.untilMs && thread.snoozeReason === `signal:${wait.signal}`) return;
@@ -964,15 +1030,7 @@ export const make = Effect.gen(function* () {
           }
           if (until !== null) {
             waitingSnoozedIds.add(id);
-            yield* orchestrator.dispatch({
-              type: "thread.unsnooze",
-              commandId: CommandId.make(
-                `server:waiting-unsnooze:${id}:${toMillis(thread.snoozedAt)}:${until}:${toMillis(thread.updatedAt)}`,
-              ),
-              threadId: id,
-              snapshotAt: thread.updatedAt,
-              reason: "system",
-            });
+            yield* unsnooze();
             return;
           }
           const days = resolveProjectSettings(settings, thread.projectId).settings
@@ -1931,7 +1989,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return {
+  const service = {
     start,
     drain: Effect.andThen(
       fullSweeps.drain,
@@ -1939,4 +1997,5 @@ export const make = Effect.gen(function* () {
     ),
     checkAutomationSettlement,
   } satisfies ThreadSettlementServiceV2["Service"];
+  return { ...service, sweep: (threadId?: ThreadId) => runSweep(null, threadId) };
 });

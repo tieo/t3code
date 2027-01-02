@@ -1525,7 +1525,7 @@ describe("delegated limit recovery sweep", () => {
       const id = ThreadId.make("job-wait");
       const result = yield* runInitialSweep({
         releaseJob: id,
-        jobs: [{ jobId: "build", label: "Build", running: true, wake: "none", endedAtMs: null }],
+        jobs: [{ jobId: "build", label: "Build", running: true, wake: "pending", endedAtMs: null }],
         candidates: [
           shell({
             id,

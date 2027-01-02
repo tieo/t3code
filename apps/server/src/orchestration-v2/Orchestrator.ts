@@ -9170,11 +9170,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const projection = yield* loadSnoozeRecords(command);
       if (command.snapshotAt !== undefined && threadHasUnfinishedWork(projection)) return;
       // Sidebar corrections leave updatedAt unchanged, so the timestamp alone cannot invalidate a sweep.
-      if (command.snapshotAt !== undefined && protectsReview(thread.attention)) {
-        const shell = yield* projectionStore
-          .getThreadShell(command.threadId)
-          .pipe(mapDispatchError(command));
-        if (shell?.latestRunId === thread.attention?.runId) return;
+      const shell = yield* projectionStore
+        .getThreadShell(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (
+        command.snapshotAt !== undefined &&
+        protectsReview(thread.attention) &&
+        shell?.latestRunId === thread.attention?.runId
+      )
+        return;
+      if (
+        shell?.pendingRuntimeRequest != null ||
+        (shell?.pendingGuestMessageCount ?? 0) > 0 ||
+        backgroundWorkNeedsUserAction(shell?.pendingBackgroundTasks ?? []) ||
+        (shell?.attention?.kind === "input" && shell.attention.runId === shell.latestRunId)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} has a pending request for the user and cannot be snoozed.`,
+        });
       }
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
       if (
@@ -19562,12 +19577,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return "has a queued run";
       }
-      if (
-        projection.runtimeRequests.some(
-          (request) => request.status === "pending" && request.kind !== "user_input",
-        )
-      ) {
-        return "has a pending approval";
+      if (projection.runtimeRequests.some((request) => request.status === "pending")) {
+        return "has a pending request for the user";
       }
       return null;
     });
