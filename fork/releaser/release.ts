@@ -2462,9 +2462,9 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     const passed = [...values].flatMap(([name, value]) =>
       name === "rev" ? [] : value === true ? [`--${name}`] : [`--${name}`, value],
     );
-    const inherited = DETACHED_ENV_NAMES.filter((name) => process.env[name]).map(
-      (name) => `--setenv=${name}=${process.env[name]}`,
-    );
+    const inherited = (DETACHED_ENV_NAMES as ReadonlyArray<string>)
+      .filter((name) => process.env[name])
+      .map((name) => `--setenv=${name}=${process.env[name]}`);
     run("systemd-run", [
       "--user",
       `--unit=${unit}`,
@@ -2486,12 +2486,9 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     log(`Started ${unit}; rerunning this command follows it again`);
     startedUnit = true;
   }
-  // Abandoning the launcher (job stop, Ctrl-C) stops the detached unit
-  // too; otherwise it keeps building a revision nobody follows and its
-  // late lane admissions supersede the successor's queued lanes. Only the
-  // launcher that started the unit may stop it: a follower that merely
-  // joined must not kill someone else's publication. Once publishing has
-  // begun the unit finishes on its own instead.
+  // Abandoning the launcher (job stop, Ctrl-C) stops its detached unit too, else that unit's
+  // late lane admissions supersede the successor's queued lanes. A follower that merely joined
+  // must not kill someone else's publication, and a unit that began publishing finishes.
   if (startedUnit) {
     const withdrawPendingLanes = (): void => {
       const rev7 = sha.slice(0, 7);
@@ -2499,7 +2496,9 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
         .split(",")
         .map((peer) => peer.trim())
         .filter(Boolean);
-      const hosts = [...new Set([buildHost, NodeOS.hostname(), ...peers].filter(Boolean))];
+      const hosts = [...new Set([buildHost, NodeOS.hostname(), ...peers])].filter(
+        (host): host is string => Boolean(host),
+      );
       for (const host of hosts) {
         const local = host === NodeOS.hostname();
         const listed = local

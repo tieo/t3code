@@ -14207,15 +14207,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
       const allVisible = sql`FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${local.records.thread.id} ${visibleItems}`;
-      const boundaryAt = (edge: number) =>
-        Effect.gen(function* () {
-          const nearerEnd = edge >= totalItems / 2;
-          const order = sql.literal(nearerEnd ? "DESC" : "ASC");
-          return (yield* sql<typeof TimelineKey.Type>`
-              SELECT ordinal, turn_item_id ${allVisible}
-              ORDER BY ordinal ${order}, turn_item_id ${order}
-              LIMIT 1 OFFSET ${nearerEnd ? totalItems - 1 - edge : edge}`)[0];
-        });
+      const boundaryAt = Effect.fnUntraced(function* (edge: number) {
+        const nearerEnd = edge >= totalItems / 2;
+        const order = sql.literal(nearerEnd ? "DESC" : "ASC");
+        return (yield* sql<typeof TimelineKey.Type>`
+            SELECT ordinal, turn_item_id ${allVisible}
+            ORDER BY ordinal ${order}, turn_item_id ${order}
+            LIMIT 1 OFFSET ${nearerEnd ? totalItems - 1 - edge : edge}`)[0];
+      });
       const descending = options.beforePosition !== undefined;
       const after = options.afterPosition ?? -1;
       let bound = sql``;
