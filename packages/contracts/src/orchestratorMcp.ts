@@ -1074,10 +1074,14 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       favorite: Schema.optional(Schema.Literal(true)),
       /** Absent from older servers. */
       usage: Schema.optional(OrchestratorMcpModelUsage),
+      /** How this model did, from the machine's records file. */
+      record: Schema.optional(Schema.String),
     }),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
   omittedModels: Schema.optional(NonNegativeInt),
+  /** Set on an account that cannot run a child, and so lists no models, when `search` matches one. */
+  hasMatch: Schema.optional(Schema.Literal(true)),
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
@@ -1260,6 +1264,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   providers: Schema.Array(OrchestratorMcpProviderCapability),
+  /** What the models' `record` lines measure, and from when. */
+  recordNote: Schema.optional(Schema.String),
   approvedReader: Schema.optional(OrchestratorMcpApprovedReaderResult),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
