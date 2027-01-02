@@ -3606,7 +3606,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "nodes", "attempts", "providerThreads", "turnItems", "messages"],
-      { turnItemTypes: ["user_message"], messageRoles: ["user"] },
+      { turnItemTypes: ["user_message"], messageRoles: ["user"], runStatuses: ["queued"] },
     );
     const queuedRun =
       queuedRunId === undefined
@@ -3832,11 +3832,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // the same 1/5/15-minute retries the held queue gets, as a continuation of the failed run.
   const scheduleFailureContinuation = Effect.fn("Orchestrator.scheduleFailureContinuation")(
     function* (threadId: ThreadId) {
-      const { thread, runs, turnItems } = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["runs", "turnItems"],
-        { turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
-      );
+      // Only queued runs, failed runs and the latest executed run decide here; reading the whole
+      // run history would fail the dispatch that led here on an undecodable older run.
+      const records = yield* projectionStore
+        .getThreadRecords(threadId, ["runs", "turnItems"], {
+          turnItemTypes: ["error"],
+          turnItemStatuses: ["failed"],
+          runStatuses: ["failed", "queued"],
+          includeLatestExecutedRun: true,
+        })
+        .pipe(
+          Effect.catchTags({
+            ProjectionStoreReadError: (cause) =>
+              Effect.logWarning("Failed to schedule a failure continuation", {
+                threadId,
+                cause,
+              }).pipe(Effect.as(undefined)),
+          }),
+        );
+      if (records === undefined) return;
+      const { thread, runs, turnItems } = records;
       if (thread.archivedAt !== null || thread.deletedAt !== null) return;
       if (runs.some((run) => run.status === "queued")) return;
       const failedRun = latestExecutedRun(runs);
