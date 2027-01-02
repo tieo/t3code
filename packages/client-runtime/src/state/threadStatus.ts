@@ -111,10 +111,10 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   if (thread.runtime?.status === "preparing") {
     return "preparing";
   }
-  if (
-    thread.runtime !== null &&
-    ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
-  ) {
+  if (thread.runtime?.status === "queued" || thread.runtime?.status === "starting") {
+    return "preparing";
+  }
+  if (thread.runtime !== null && ["running", "waiting"].includes(thread.runtime.status)) {
     return "working";
   }
   if (thread.runtime?.status === "idle") {

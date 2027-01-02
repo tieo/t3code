@@ -1,13 +1,10 @@
 import { CommandId, EventId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { defaultMaxConcurrentRuns } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
-  OrchestrationV2StartDeferralReason,
 } from "@t3tools/contracts/orchestrationV2";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -54,31 +51,6 @@ import { forkParked } from "../serverActivation.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import { reportUnstartedSend } from "./StartFailureReport.ts";
 import { startNeedsAWait, startRetryDelayMs } from "./StartRetry.ts";
-import {
-  closedStartCircuitBreaker,
-  type HostHealth,
-  isStartCircuitBreakerOpen,
-  memoryStartLimit,
-  readHostHealth,
-  recordStartFailure,
-  recordStartSuccess,
-  START_BREAKER_RETRY_DELAY_MS,
-  startCircuitBreakerRefusal,
-} from "./hostHealth.ts";
-import {
-  AGED_WAKE_PRIORITY_MS,
-  DEFAULT_WAKE_BURST_LIMITER_CONFIG,
-  evaluateWakeBurstAdmission,
-  initialWakeBurstLimiterState,
-  isAgedWakePriorityTarget,
-  isAutomaticWakeMessage,
-  isPriorityWakeTarget,
-  releaseWakeBurstSlot,
-  wakeBurstPressureExempt,
-  wakeBurstTargetForMessage,
-  type WakeBurstDeferReason,
-  type WakeBurstLimiterConfig,
-} from "./wakeBurstLimiter.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -90,7 +62,7 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
     cause: Schema.optional(Schema.Defect()),
     /** The wait the failed effect asked for before its next attempt, overriding the default. */
     retryDelayMs: Schema.optional(Schema.Number),
-    /** True when the effect was intentionally deferred (e.g. wake-burst pacing) rather than failed. */
+    /** True when the effect was intentionally deferred rather than failed. */
     deferred: Schema.optional(Schema.Boolean),
     roomRetry: Schema.optional(
       Schema.Literals(["pressure_hold", "local_turn_limit", "concurrency_cap"]),
@@ -99,43 +71,6 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
 ) {}
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
-
-// Pressure deferrals back off exponentially (deferred retries preserve
-// attemptCount, so the streak count lives here keyed by effect id).
-const PRESSURE_DEFERRAL_BASE_MS = 3_000;
-export const PRESSURE_DEFERRAL_MAX_MS = 240_000;
-
-export const pressureDeferralRetryDelayMs = (consecutiveDeferrals: number): number =>
-  Math.min(
-    PRESSURE_DEFERRAL_MAX_MS,
-    PRESSURE_DEFERRAL_BASE_MS * 2 ** Math.max(0, consecutiveDeferrals - 1),
-  );
-
-const LONG_START_DEFERRAL_REPORT_MS = 300_000;
-const AGED_START_PRESSURE_BYPASS_MS = 600_000;
-
-// A retry is the first opportunity to apply the age exemption. Keep the
-// normal backoff for gates that still apply after the threshold.
-export function startRetryBeforeExemption(
-  reason: OrchestrationV2StartDeferralReason | WakeBurstDeferReason,
-  delayMs: number,
-  ageMs: number | undefined,
-): number {
-  if (ageMs === undefined) return delayMs;
-  let threshold: number;
-  switch (reason) {
-    case "pressure_hold":
-      threshold = AGED_START_PRESSURE_BYPASS_MS;
-      break;
-    case "rate_cap":
-    case "sender_thread_cap":
-      threshold = AGED_WAKE_PRIORITY_MS;
-      break;
-    default:
-      return delayMs;
-  }
-  return ageMs < threshold ? Math.min(delayMs, threshold - ageMs) : delayMs;
-}
 
 const isDeferredExecutionFailure = (cause: Cause.Cause<unknown>) =>
   Cause.findErrorOption(cause).pipe(
@@ -190,7 +125,6 @@ const startFailureWithoutAttemptIds = (cause: Cause.Cause<unknown>) =>
   );
 
 export interface OrchestrationEffectExecutorV2Shape {
-  readonly freeStartSlots?: Effect.Effect<number>;
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
@@ -202,16 +136,7 @@ export class OrchestrationEffectExecutorV2 extends Context.Service<
   OrchestrationEffectExecutorV2Shape
 >()("t3/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
 
-export interface OrchestrationEffectExecutorOptions {
-  readonly pressureRoomTime?: Effect.Effect<number | undefined>;
-  readonly pressureHoldTime?: Effect.Effect<number | undefined>;
-  readonly readHostHealth?: () => HostHealth;
-  readonly wakeBurstConfig?: Partial<WakeBurstLimiterConfig>;
-}
-
-export const layerExecutorWithOptions = (
-  executorOptions: OrchestrationEffectExecutorOptions = {},
-): Layer.Layer<
+export const layerExecutorWithOptions = (): Layer.Layer<
   OrchestrationEffectExecutorV2,
   never,
   | EventSink.EventSinkV2
@@ -242,161 +167,6 @@ export const layerExecutorWithOptions = (
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
     const placement = yield* Effect.serviceOption(RunPlacement.RunPlacement);
-    const eventSink = yield* EventSink.EventSinkV2;
-    const holdTime = executorOptions.pressureHoldTime ?? (yield* RunPlacement.PressureHoldTime);
-    const roomTime = executorOptions.pressureRoomTime ?? (yield* RunPlacement.PressureRoomTime);
-    const startPressure = RunPlacement.startPressure(holdTime, roomTime);
-    const readHealth = executorOptions.readHostHealth ?? readHostHealth;
-    const wakeBurstConfig: WakeBurstLimiterConfig = {
-      ...DEFAULT_WAKE_BURST_LIMITER_CONFIG,
-      ...executorOptions.wakeBurstConfig,
-    };
-    // Session-start circuit breaker: opens on a failure into a saturated host or after
-    // repeated start failures, and refuses new starts until the host recovers.
-    const startBreaker = yield* Ref.make(closedStartCircuitBreaker);
-    // Wake-burst limiter: paces automatic wakes (snooze-expiry, scheduled, agent/MCP)
-    // when host load/CPU is elevated while leaving direct human user messages exempt.
-    const wakeLimiter = yield* Ref.make(initialWakeBurstLimiterState);
-    const pressureDeferrals = yield* Ref.make(
-      new Map<string, { consecutive: number; sinceMs: number; reported: boolean }>(),
-    );
-    const wakeDeferrals = yield* Ref.make(
-      new Map<string, { consecutive: number; sinceMs: number; reported: boolean }>(),
-    );
-    // A turn is "starting" both while deferred and while the provider connects.
-    // Reserve only admitted starts, until the durable running write takes over.
-    const admitting = yield* Semaphore.make(1);
-    const connecting = Option.getOrElse(
-      yield* Effect.serviceOption(RunPlacement.ConnectingTurns),
-      () => new Set<RunId>(),
-    );
-    const localCapacity = Effect.fnUntraced(function* (health: HostHealth) {
-      const countLimit =
-        (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)))
-          ?.hostMaxConcurrentRuns ?? defaultMaxConcurrentRuns(health.cpus);
-      const limit = Math.min(countLimit, memoryStartLimit(health.memAvailableBytes));
-      const occupied = new Set(connecting);
-      for (const id of yield* projectionStore.getRunningRunIds()) occupied.add(id);
-      return { limit, occupied };
-    });
-    const freeStartSlots = Effect.gen(function* () {
-      if ((yield* startPressure) !== "open") return 0;
-      if ((yield* breakerRefusalNow) !== null) return 0;
-      const health = readHealth();
-      const { limit, occupied } = yield* localCapacity(health);
-      const concurrent =
-        health.saturated || health.loadPerCpu >= wakeBurstConfig.severeLoadPerCpu
-          ? wakeBurstConfig.maxConcurrentSevereLoad
-          : wakeBurstConfig.maxConcurrentHighLoad;
-      return Math.min(limit - occupied.size, concurrent - (yield* Ref.get(wakeLimiter)).inFlight);
-    }).pipe(
-      Effect.timeout("1 second"),
-      Effect.catch((cause) =>
-        Effect.logWarning("Unable to probe deferred start capacity", cause).pipe(Effect.as(0)),
-      ),
-    );
-    const reserveLocal = (runId: RunId, priorityExempt: boolean, hostHasRoom: boolean) =>
-      admitting.withPermits(1)(
-        Effect.gen(function* () {
-          const health = readHealth();
-          if (
-            !priorityExempt &&
-            (hostHasRoom || health.saturated || health.loadPerCpu > wakeBurstConfig.highLoadPerCpu)
-          ) {
-            const { limit, occupied } = yield* localCapacity(health);
-            if (!occupied.has(runId) && occupied.size >= limit) {
-              return {
-                reason: "local_turn_limit" as const,
-                occupied: occupied.size,
-                limit,
-                load1: health.load1,
-              };
-            }
-          }
-          yield* Effect.acquireRelease(
-            Effect.sync(() => connecting.add(runId)),
-            () =>
-              Effect.sync(() => {
-                connecting.delete(runId);
-              }),
-          );
-          return undefined;
-        }),
-      );
-    const recordBreakerFailure = Effect.gen(function* () {
-      const health = readHealth();
-      const nowMs = yield* Clock.currentTimeMillis;
-      yield* Ref.update(startBreaker, (state) => recordStartFailure(state, health, nowMs));
-      return health;
-    });
-    const breakerRefusalNow = Effect.gen(function* () {
-      const state = yield* Ref.get(startBreaker);
-      const nowMs = yield* Clock.currentTimeMillis;
-      return startCircuitBreakerRefusal(state, readHealth(), nowMs);
-    });
-    // The waiting run carries why it waits and when it is next tried, so the composer can
-    // say both instead of a bare "Waiting to start". Best effort: a failed write never
-    // blocks the start loop.
-    const writeStartDeferral = Effect.fnUntraced(function* (
-      effect: EffectOutbox.OrchestrationEffectV2,
-      runId: RunId,
-      reason: OrchestrationV2StartDeferralReason,
-      retryDelayMs: number,
-      consecutive: number,
-    ) {
-      const runOption = yield* projectionStore.getRun(effect.threadId, runId).pipe(Effect.option);
-      if (Option.isNone(runOption)) return;
-      const run = runOption.value;
-      if (run === undefined || run.status !== "starting") return;
-      const now = yield* DateTime.now;
-      yield* eventSink
-        .write({
-          events: [
-            {
-              id: EventId.make(`event:start-deferral:${effect.id}:${consecutive}`),
-              type: "run.updated",
-              threadId: effect.threadId,
-              runId,
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
-              payload: {
-                ...run,
-                startDeferral: {
-                  reason,
-                  retryAt: DateTime.addDuration(now, Duration.millis(retryDelayMs)),
-                },
-              },
-            },
-          ],
-        })
-        .pipe(Effect.catchCause(() => Effect.void));
-    });
-    const clearStartDeferral = Effect.fnUntraced(function* (
-      effect: EffectOutbox.OrchestrationEffectV2,
-      runId: RunId,
-    ) {
-      const runOption = yield* projectionStore.getRun(effect.threadId, runId).pipe(Effect.option);
-      if (Option.isNone(runOption)) return;
-      const run = runOption.value;
-      if (run === undefined || run.startDeferral === undefined) return;
-      const { startDeferral: _cleared, ...rest } = run;
-      const now = yield* DateTime.now;
-      yield* eventSink
-        .write({
-          events: [
-            {
-              id: EventId.make(`event:start-deferral-clear:${effect.id}`),
-              type: "run.updated",
-              threadId: effect.threadId,
-              runId,
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
-              payload: rest,
-            },
-          ],
-        })
-        .pipe(Effect.catchCause(() => Effect.void));
-    });
     const startRun = Effect.fn("OrchestrationEffectExecutorV2.startRun")(function* (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -442,264 +212,11 @@ export const layerExecutorWithOptions = (
         )
           return;
       }
-      // A deleted thread's start is done: deletion cancels pending starts, but an
-      // effect claimed at that moment reschedules into deferral retries forever.
-      // Swallow it here so nothing keeps deferring for a thread that is gone.
-      if (shell?.deletedAt != null) {
-        yield* Ref.update(pressureDeferrals, (counts) => {
-          if (!counts.has(effect.id)) return counts;
-          const updated = new Map(counts);
-          updated.delete(effect.id);
-          return updated;
-        });
-        return;
-      }
-      // A failed settings read treats the thread as not listed; it must never fail the start.
-      const startPriorityThreadIds = yield* settings.getSettings.pipe(
-        Effect.map((current) => current.startPriorityThreadIds),
-        Effect.orElseSucceed(() => [] as ReadonlyArray<ThreadId>),
-      );
-      // A pinned or human thread's start is never paced: burst caps, host pressure,
-      // and the local turn limit all yield to it, because the person driving that
-      // thread must not wait behind discretionary load.
-      const wakePriority = isPriorityWakeTarget({
-        pinned: shell?.pinnedAt != null,
-        listed: startPriorityThreadIds.includes(effect.threadId),
-        latestUserAuthoredAtMs:
-          shell?.latestUserAuthoredMessageAt == null
-            ? null
-            : DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
-        nowMs: yield* Clock.currentTimeMillis,
-      });
-      const startExempt = wakeBurstPressureExempt({
-        message: runMessage,
-        priority: wakePriority,
-      });
-      // Age is durable from the run's requested time: the in-memory streak resets
-      // whenever the start effect is requeued or redispatched, which stranded
-      // aged starts behind pressure forever.
-      const runRow = yield* projectionStore.getRun(effect.threadId, runId).pipe(Effect.option);
-      const requestedAtMs =
-        Option.isSome(runRow) && runRow.value !== undefined
-          ? DateTime.toEpochMillis(runRow.value.requestedAt)
-          : undefined;
-      const nowForAgeMs = yield* Clock.currentTimeMillis;
-      const priorDeferral = (yield* Ref.get(pressureDeferrals)).get(effect.id);
-      const agedPastPressure =
-        requestedAtMs !== undefined
-          ? nowForAgeMs - requestedAtMs >= AGED_START_PRESSURE_BYPASS_MS
-          : priorDeferral !== undefined &&
-            nowForAgeMs - priorDeferral.sinceMs >= AGED_START_PRESSURE_BYPASS_MS;
-      const pressureExempt = startExempt || agedPastPressure;
-      const pressure =
-        effect.request.type === "provider-turn.start" && !startExempt
-          ? yield* startPressure
-          : "unknown";
-      const hostHasRoom = pressure === "open";
-      // Aged turns keep first-in-line FIFO order via wakeDeferredStarts rather
-      // than bypassing the per-host turn cap and piling past it under load.
-      const hold: { readonly reason: OrchestrationV2StartDeferralReason } | undefined =
-        effect.request.type !== "provider-turn.start"
-          ? undefined
-          : !pressureExempt && pressure === "held"
-            ? { reason: "pressure_hold" }
-            : yield* reserveLocal(runId, startExempt, hostHasRoom).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Unable to check local turn capacity", { cause }).pipe(
-                    Effect.as({ reason: "capacity_unavailable" as const }),
-                  ),
-                ),
-              );
-      // The last attempt must reach the provider start so it terminalizes the run;
-      // deferring it would strand the run in starting with no attempt left to spend.
-      if (hold && willRetry) {
-        const nowMs = yield* Clock.currentTimeMillis;
-        const entry = yield* Ref.modify(pressureDeferrals, (counts) => {
-          const prior = counts.get(effect.id);
-          const next = {
-            consecutive: (prior?.consecutive ?? 0) + 1,
-            sinceMs: prior?.sinceMs ?? nowMs,
-            reported: prior?.reported ?? false,
-          };
-          const updated = new Map(counts);
-          updated.set(effect.id, next);
-          return [next, updated] as const;
-        });
-        const retryDelayMs = startRetryBeforeExemption(
-          hold.reason,
-          pressureDeferralRetryDelayMs(entry.consecutive),
-          requestedAtMs === undefined
-            ? hold.reason === "pressure_hold"
-              ? nowMs - entry.sinceMs
-              : undefined
-            : nowMs - requestedAtMs,
-        );
-        yield* Effect.logInfo("Deferring local provider start under host pressure", {
-          ...hold,
-          threadId: effect.threadId,
-          runId,
-          retryDelayMs,
-          ...(localDelegate ? { affinity: "parent_thread" } : {}),
-        });
-        yield* writeStartDeferral(effect, runId, hold.reason, retryDelayMs, entry.consecutive);
-        const waitedMs = nowMs - entry.sinceMs;
-        if (waitedMs >= LONG_START_DEFERRAL_REPORT_MS && !entry.reported) {
-          yield* Ref.update(pressureDeferrals, (counts) => {
-            const current = counts.get(effect.id);
-            if (current === undefined) return counts;
-            const updated = new Map(counts);
-            updated.set(effect.id, { ...current, reported: true });
-            return updated;
-          });
-          yield* Effect.logWarning("Provider start deferred for over 5 minutes", {
-            reason: hold.reason,
-            threadId: effect.threadId,
-            runId,
-            waitedMs,
-            consecutiveDeferrals: entry.consecutive,
-          });
-        }
-        return yield* new OrchestrationEffectExecutionError({
-          effectId: effect.id,
-          effectType: effect.request.type,
-          cause: hold.reason,
-          ...(hold.reason === "pressure_hold" || hold.reason === "local_turn_limit"
-            ? { roomRetry: hold.reason }
-            : {}),
-          retryDelayMs,
-          deferred: true,
-        });
-      }
-      // Past the pressure gate the deferral streak is over.
-      yield* Ref.update(pressureDeferrals, (counts) => {
-        if (!counts.has(effect.id)) return counts;
-        const updated = new Map(counts);
-        updated.delete(effect.id);
-        return updated;
-      });
-      const refusal = yield* breakerRefusalNow;
-      // A direct human start is exempt from ordinary pressure holds. Its breaker
-      // hold survives a restart even though the in-memory breaker does not.
-      const priorHold = Option.getOrUndefined(runRow)?.startDeferral;
-      const recovering =
-        runMessage?.createdBy === "user" &&
-        runMessage.scheduledTaskId === undefined &&
-        priorHold?.reason === "pressure_hold";
-      const remaining = recovering ? DateTime.toEpochMillis(priorHold.retryAt) - nowForAgeMs : 0;
-      if (refusal !== null || (recovering && (remaining > 0 || readHealth().saturated))) {
-        const retryDelayMs = remaining > 0 ? remaining : START_BREAKER_RETRY_DELAY_MS;
-        // A refusal never reached the provider. Keep the same outbox entry and
-        // its carried job results without spending a provider attempt.
-        if (remaining <= 0) {
-          yield* writeStartDeferral(effect, runId, "pressure_hold", retryDelayMs, nowForAgeMs);
-        }
-        return yield* new OrchestrationEffectExecutionError({
-          effectId: effect.id,
-          effectType: effect.request.type,
-          cause: refusal ?? "Waiting for host recovery.",
-          retryDelayMs,
-          deferred: true,
-        });
-      }
-      // The run-visible deferral stays until the provider turn exists: clearing
-      // it here would blank the waiting reason if the start below defers again.
-      const automaticWake = runMessage !== undefined && isAutomaticWakeMessage(runMessage);
-      if (automaticWake) {
-        const health = readHealth();
-        const nowMs = yield* Clock.currentTimeMillis;
-        // A run still waiting for its start long after it was requested is no longer a burst
-        // wake: deferred retries spend no attempts, so without aging it starves behind the
-        // caps for as long as the host stays elevated, holding its thread's queue with it.
-        const startingRun = yield* projectionStore
-          .getRun(effect.threadId, runId)
-          .pipe(Effect.orElseSucceed(() => null));
-        const aged =
-          startingRun?.status === "starting" &&
-          isAgedWakePriorityTarget({
-            runRequestedAtMs: DateTime.toEpochMillis(startingRun.requestedAt),
-            nowMs,
-          });
-        const target = wakeBurstTargetForMessage(effect.threadId, runMessage, {
-          ...(wakePriority ? { priority: true as const } : {}),
-          ...(aged ? { aged: true as const } : {}),
-        });
-        const admission = yield* Ref.modify(wakeLimiter, (state) => {
-          const decision = evaluateWakeBurstAdmission(
-            state,
-            health,
-            nowMs,
-            { ...target, hostHasRoom },
-            wakeBurstConfig,
-          );
-          return [decision, decision.nextState] as const;
-        });
-        if (!admission.allowed) {
-          // Under severe load the paced delay alone keeps hundreds of deferred wakes cycling
-          // every minute or so, each re-entering admission. Stretch it so the queue churn
-          // stops sustaining the overload that keeps deferring it.
-          const severeDeferral = startRetryBeforeExemption(
-            admission.reason,
-            health.saturated || health.loadPerCpu >= 2.5
-              ? Math.min(240_000, admission.retryDelayMs * 4)
-              : admission.retryDelayMs,
-            startingRun?.status === "starting"
-              ? nowMs - DateTime.toEpochMillis(startingRun.requestedAt)
-              : undefined,
-          );
-          yield* Effect.logInfo("Deferring automatic wake under elevated host load", {
-            effectId: effect.id,
-            threadId: effect.threadId,
-            runId,
-            senderKey: target.senderKey,
-            reason: admission.reason,
-            retryDelayMs: severeDeferral,
-            load1: health.load1,
-            cpus: health.cpus,
-            loadPerCpu: health.loadPerCpu,
-          });
-          // Same run-visible deferral as the pressure gate: without it a paced
-          // wake sits in `starting` with no reason or next-try time shown.
-          const wakeEntry = yield* Ref.modify(wakeDeferrals, (counts) => {
-            const prior = counts.get(effect.id);
-            const entry = {
-              consecutive: (prior?.consecutive ?? 0) + 1,
-              sinceMs: prior?.sinceMs ?? nowMs,
-              reported: prior?.reported ?? false,
-            };
-            const updated = new Map(counts);
-            updated.set(effect.id, entry);
-            return [entry, updated] as const;
-          });
-          yield* writeStartDeferral(
-            effect,
-            runId,
-            admission.reason,
-            severeDeferral,
-            wakeEntry.consecutive,
-          );
-          return yield* new OrchestrationEffectExecutionError({
-            effectId: effect.id,
-            effectType: effect.request.type,
-            cause: admission.detail,
-            ...(hostHasRoom && admission.reason === "concurrency_cap"
-              ? { roomRetry: admission.reason }
-              : {}),
-            retryDelayMs: severeDeferral,
-            deferred: true,
-          });
-        }
-        // Admitted past the wake caps: drop the wake deferral streak. The
-        // run-visible deferral clears only once the provider turn starts.
-        yield* Ref.update(wakeDeferrals, (counts) => {
-          if (!counts.has(effect.id)) return counts;
-          const updated = new Map(counts);
-          updated.delete(effect.id);
-          return updated;
-        });
-      }
-      const releaseWakeSlot = automaticWake
-        ? Ref.update(wakeLimiter, releaseWakeBurstSlot)
-        : Effect.void;
+      // Swallow it here so a thread that is gone never keeps a start pending.
+      if (shell?.deletedAt != null) return;
+      // A provider turn start is never held back locally: no pressure hold, no
+      // turn-slot cap, no wake-burst pacing. Load is the host's business, not a
+      // gate in front of the start.
       return yield* providerTurnStart
         .start({
           threadId: effect.threadId,
@@ -723,40 +240,6 @@ export const layerExecutorWithOptions = (
             ),
         })
         .pipe(
-          Effect.ensuring(releaseWakeSlot),
-          Effect.tap(() => clearStartDeferral(effect, runId)),
-          Effect.tap(() => Ref.set(startBreaker, recordStartSuccess())),
-          Effect.catchIf(
-            (failure) => failure.admissionDeferred === true,
-            () =>
-              Effect.gen(function* () {
-                const retryDelayMs = PRESSURE_DEFERRAL_BASE_MS;
-                yield* writeStartDeferral(
-                  effect,
-                  runId,
-                  "concurrency_cap",
-                  retryDelayMs,
-                  yield* Clock.currentTimeMillis,
-                );
-                return yield* new OrchestrationEffectExecutionError({
-                  effectId: effect.id,
-                  effectType: effect.request.type,
-                  cause: "Waiting for delegate admission.",
-                  retryDelayMs,
-                  deferred: true,
-                });
-              }),
-          ),
-          // A failure this start retries counts against that run's own budget, not the
-          // host breaker, unless the host is saturated: a start failing into saturation
-          // is what opens the breaker that preserves its final attempt until healthy.
-          Effect.tapCause((cause) =>
-            (willRetry && !readHealth().saturated) ||
-            Cause.hasInterruptsOnly(cause) ||
-            isDeferredExecutionFailure(cause)
-              ? Effect.void
-              : recordBreakerFailure,
-          ),
           // A start that failed before reaching the provider shows its retry on the run, and the
           // retries a run already spent on later failures count against the same budget.
           Effect.catchCauseIf(
@@ -814,21 +297,6 @@ export const layerExecutorWithOptions = (
                   return yield* providerTurnStart.failStartingRun({
                     ...ids,
                     message,
-                  });
-                }
-                // The failure just recorded may have opened the breaker: refuse the
-                // re-enqueue instead of spending another start on a saturated host.
-                const breakerState = yield* Ref.get(startBreaker);
-                if (isStartCircuitBreakerOpen(breakerState)) {
-                  const nowMs = yield* Clock.currentTimeMillis;
-                  const refusal =
-                    startCircuitBreakerRefusal(breakerState, readHealth(), nowMs) ??
-                    "start circuit breaker open after repeated start failures";
-                  return yield* new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause: refusal,
-                    retryDelayMs: START_BREAKER_RETRY_DELAY_MS,
                   });
                 }
                 return yield* new OrchestrationEffectExecutionError({
@@ -916,7 +384,6 @@ export const layerExecutorWithOptions = (
       },
     );
     return OrchestrationEffectExecutorV2.of({
-      freeStartSlots,
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
@@ -1954,12 +1421,11 @@ export const layerWithOptions = (
       return OrchestrationEffectWorkerV2.of({
         ...(outbox.awaitStartRoom ? { awaitStartRoom: outbox.awaitStartRoom } : {}),
         wakeDeferredStarts: Effect.gen(function* () {
-          if (!probeNeeded || !executor.freeStartSlots) return;
+          if (!probeNeeded) return;
           probeNeeded = false;
           if (!(yield* outbox.hasDeferredStarts)) return;
           probeNeeded = true;
-          const slots = yield* executor.freeStartSlots;
-          if (slots > 0) yield* outbox.wakeDeferredStarts(slots);
+          yield* outbox.wakeDeferredStarts(Number.MAX_SAFE_INTEGER);
         }).pipe(
           Effect.catch((cause) => {
             probeNeeded = true;
