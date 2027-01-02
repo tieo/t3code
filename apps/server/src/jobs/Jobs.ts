@@ -939,8 +939,12 @@ const make = Effect.gen(function* () {
           scope: {
             ...scope,
             thread: wait.thread,
-            linkedEnvironments: wait.linkedEnvironments,
-            runtimeModeCeiling: wait.runtimeModeCeiling,
+            ...(wait.linkedEnvironments === undefined
+              ? {}
+              : { linkedEnvironments: wait.linkedEnvironments }),
+            ...(wait.runtimeModeCeiling === undefined
+              ? {}
+              : { runtimeModeCeiling: wait.runtimeModeCeiling }),
           },
         },
         row,
