@@ -1,3 +1,4 @@
+// state:svc.capacity=cpu-loaded,room
 // oxlint-disable effecttsgo/node-builtin-import -- the job runner is a real process writing real files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -24,7 +25,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as Jobs from "./Jobs.ts";
-import { CappedOutput, JOB_FILES, runJob, windowsTreeKill } from "./jobRunner.ts";
+import { CappedOutput, JOB_FILES, processIdentity, runJob, windowsTreeKill } from "./jobRunner.ts";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -53,6 +54,8 @@ const jobsLayer = (input: {
   readonly stateDir: string;
   readonly dispatched: Array<Dispatched>;
   readonly archived?: () => boolean;
+  /** false: this worker has no such thread locally, so findThread resolves null. */
+  readonly threadPresent?: () => boolean;
   /** false: the runner never starts, so a test can write its files itself. */
   readonly launches?: boolean;
   readonly unit?: string;
@@ -68,6 +71,8 @@ const jobsLayer = (input: {
     readonly hereId: EnvironmentId;
     readonly remoteId: EnvironmentId;
     readonly forwarded: Array<EnvironmentId>;
+    readonly busy?: () => boolean;
+    readonly handle?: (tool: string, params: { jobId?: string }) => unknown;
   };
 }) =>
   Jobs.layer.pipe(
@@ -86,17 +91,19 @@ const jobsLayer = (input: {
                   workload: { excludedHostIds?: ReadonlyArray<EnvironmentId> },
                 ) =>
                   Effect.succeed(
-                    workload.excludedHostIds?.includes(input.placement!.remoteId)
-                      ? {
-                          kind: "place",
-                          environmentId: input.placement!.hereId,
-                          reason: "test-local",
-                        }
-                      : {
-                          kind: "place",
-                          environmentId: input.placement!.remoteId,
-                          reason: "test-remote",
-                        },
+                    input.placement!.busy?.()
+                      ? { kind: "queue", reason: "cluster_at_capacity", retryAfterMs: 10000 }
+                      : workload.excludedHostIds?.includes(input.placement!.remoteId)
+                        ? {
+                            kind: "place",
+                            environmentId: input.placement!.hereId,
+                            reason: "test-local",
+                          }
+                        : {
+                            kind: "place",
+                            environmentId: input.placement!.remoteId,
+                            reason: "test-remote",
+                          },
                   ),
                 chooseHostFromCache: (workload: {
                   excludedHostIds?: ReadonlyArray<EnvironmentId>;
@@ -118,28 +125,34 @@ const jobsLayer = (input: {
               Layer.succeed(PeerForwarding.PeerForwarding, {
                 call: (
                   _scope: unknown,
-                  _tool: unknown,
+                  _tool: { name: string },
                   environmentId: EnvironmentId,
-                  params: { cwd: string },
+                  params: { cwd: string; jobId?: string },
                 ) =>
-                  Effect.sync(() => input.placement!.forwarded.push(environmentId)).pipe(
-                    Effect.andThen(
-                      Effect.fail({
-                        message: `cwd must be an existing absolute directory; ${params.cwd} is not.`,
-                      } as never),
-                    ),
-                  ),
+                  input.placement!.handle
+                    ? Effect.sync(() => input.placement!.handle!(_tool.name, params))
+                    : Effect.sync(() => input.placement!.forwarded.push(environmentId)).pipe(
+                        Effect.andThen(
+                          Effect.fail({
+                            message: `cwd must be an existing absolute directory; ${params.cwd} is not.`,
+                          } as never),
+                        ),
+                      ),
               } as never),
             ]),
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           findThread: (id) =>
-            Effect.succeed({
-              id,
-              archivedAt: input.archived?.() === true ? "2026-12-10T00:00:00.000Z" : null,
-              deletedAt: null,
-            } as never),
+            Effect.succeed(
+              input.threadPresent?.() === false
+                ? (null as never)
+                : ({
+                    id,
+                    archivedAt: input.archived?.() === true ? "2026-12-10T00:00:00.000Z" : null,
+                    deletedAt: null,
+                  } as never),
+            ),
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch: (command) =>
@@ -914,4 +927,290 @@ it.effect(
         });
       }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, launches: false })));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "keeps a remote-callable job running when this worker has no local thread, while stopping a local job whose owner vanished",
+  () =>
+    Effect.gen(function* () {
+      const stateDir = tempDir();
+      const dispatched: Array<Dispatched> = [];
+      const stoppedUnits: Array<string> = [];
+      const sql = yield* SqlClient.SqlClient;
+      // Regression: a forwarded worker job started for a thread living on another
+      // host, then stopped as thread_closed after 724 ms by the worker that ran it,
+      // waking no one. This worker never holds that thread in the remote half below.
+      let threadPresent = true;
+      const layer = jobsLayer({
+        stateDir,
+        dispatched,
+        launches: false,
+        unit: "t3code-job-remote0000.scope",
+        stoppedUnits,
+        threadPresent: () => threadPresent,
+      });
+      const markRunnerAlive = (outputPath: string) => {
+        const identity = processIdentity(process.pid);
+        NodeFS.writeFileSync(
+          NodePath.join(NodePath.dirname(outputPath), JOB_FILES.runner),
+          JSON.stringify({
+            pid: process.pid,
+            startedAt: "2026-12-28T00:00:00.000Z",
+            ...(identity === undefined ? {} : { identity }),
+          }),
+        );
+      };
+      const rowOf = (jobId: string) =>
+        sql<{ state: string; stop_reason: string | null; wake: string }>`
+          SELECT state, stop_reason, wake FROM t3_jobs WHERE job_id = ${jobId}`;
+      const stopPathOf = (outputPath: string) =>
+        NodePath.join(NodePath.dirname(outputPath), JOB_FILES.stop);
+
+      // Adjacent control: a local job whose owner was live at start is still stopped
+      // once this worker no longer has that thread.
+      const local = yield* Effect.gen(function* () {
+        const jobs = yield* Jobs.Jobs;
+        const started = yield* jobs.start({
+          threadId,
+          command: "sleep 60",
+          cwd: stateDir,
+          label: "local control",
+        });
+        markRunnerAlive(started.outputPath);
+        threadPresent = false;
+        yield* jobs.sweep;
+        assert.deepEqual(yield* rowOf(started.jobId), [
+          { state: "running", stop_reason: "thread_closed", wake: "none" },
+        ]);
+        assert.isTrue(NodeFS.existsSync(stopPathOf(started.outputPath)));
+        NodeFS.writeFileSync(
+          NodePath.join(NodePath.dirname(started.outputPath), JOB_FILES.status),
+          JSON.stringify({
+            endedAt: "2026-12-28T00:00:01.000Z",
+            exitCode: 143,
+            signal: null,
+            timedOut: false,
+            stopped: true,
+            outputBytes: 0,
+            omittedBytes: 0,
+          }),
+        );
+        yield* jobs.sweep;
+        return started;
+      }).pipe(Effect.provide(layer));
+      assert.deepEqual(yield* rowOf(local.jobId), [
+        { state: "stopped", stop_reason: "thread_closed", wake: "none" },
+      ]);
+      assert.isEmpty(dispatched);
+
+      // The remote-callable job: this worker never had the thread, yet the job must keep
+      // running across a sweep here and across a server layer rebuild on this worker.
+      const remote = yield* Effect.gen(function* () {
+        const jobs = yield* Jobs.Jobs;
+        return yield* jobs.start({
+          threadId,
+          command: "sleep 60",
+          cwd: stateDir,
+          label: "remote job",
+          allowRemoteCaller: true,
+        });
+      }).pipe(Effect.provide(layer));
+      markRunnerAlive(remote.outputPath);
+      yield* Effect.gen(function* () {
+        const jobs = yield* Jobs.Jobs;
+        yield* jobs.sweep;
+      }).pipe(Effect.provide(layer));
+      assert.deepEqual(yield* rowOf(remote.jobId), [
+        { state: "running", stop_reason: null, wake: "none" },
+      ]);
+      assert.isFalse(
+        NodeFS.existsSync(stopPathOf(remote.outputPath)),
+        "remote job was stop-requested on a worker with no local thread",
+      );
+      assert.isEmpty(dispatched);
+
+      // A rebuilt server layer on this worker still leaves it running, and an explicit
+      // stop from here still stops it.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const jobs = Context.get(
+            yield* Layer.build(
+              jobsLayer({
+                stateDir,
+                dispatched,
+                launches: false,
+                unit: "t3code-job-remote0000.scope",
+                stoppedUnits,
+                threadPresent: () => threadPresent,
+              }),
+            ),
+            Jobs.Jobs,
+          );
+          yield* jobs.sweep;
+          assert.deepEqual(yield* rowOf(remote.jobId), [
+            { state: "running", stop_reason: null, wake: "none" },
+          ]);
+          assert.isFalse(NodeFS.existsSync(stopPathOf(remote.outputPath)));
+          assert.deepEqual(yield* jobs.stop({ threadId, jobId: remote.jobId }), {
+            state: "stopping",
+          });
+        }),
+      );
+      assert.isTrue(NodeFS.existsSync(stopPathOf(remote.outputPath)));
+      assert.isEmpty(dispatched);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("recovers a forwarded job on its origin and delivers only its own terminal receipt", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const remoteId = EnvironmentId.make("env-remote");
+    const remote = {
+      jobId: "t3job-d62e7b4228ac",
+      outputPath: "/worker/output.log",
+      maxRunMinutes: 10,
+    };
+    let stopped = 0;
+    let status = "running";
+    let starts = 0;
+    const layer = () =>
+      jobsLayer({
+        stateDir,
+        dispatched,
+        placement: {
+          hereId: EnvironmentId.make("env-here"),
+          remoteId,
+          forwarded: [],
+          handle: (name, args) => {
+            if (name === "t3_job_start") {
+              starts++;
+              return remote;
+            }
+            if (name === "t3_job_stop") {
+              assert.equal(args.jobId, remote.jobId);
+              stopped++;
+              return { state: "stopping" };
+            }
+            assert.equal(name, "t3_job_list");
+            const result = {
+              ...remote,
+              threadId,
+              status,
+              exitCode: 0,
+              endedAt: "2026-12-28T03:29:26.000Z",
+            };
+            return {
+              jobs: [
+                { ...result, threadId: "other", status: "failed" },
+                { ...result, jobId: "t3job-aaaaaaaaaaaa", status: "failed" },
+                result,
+              ],
+            };
+          },
+        },
+      });
+    const start = () =>
+      Effect.gen(function* () {
+        const jobs = yield* Jobs.Jobs;
+        return yield* jobs.start({
+          threadId,
+          command: "true",
+          cwd: stateDir,
+          placement: "capacity",
+          receiptOnlyOnSuccess: false,
+        });
+      }).pipe(Effect.provide(layer()));
+    const first = yield* start();
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      yield* jobs.sweep;
+      assert.equal((yield* jobs.list({ threadId })).jobs[0]?.jobId, first.jobId);
+      assert.equal(dispatched.length, 0);
+      status = "exited";
+      yield* jobs.sweep;
+      yield* jobs.sweep;
+      assert.equal((yield* jobs.list({ threadId })).jobs[0]?.status, "exited");
+      assert.equal(dispatched.length, 1);
+      assert.include(JSON.stringify(dispatched), remote.outputPath);
+      assert.include(JSON.stringify(dispatched), remoteId);
+    }).pipe(Effect.provide(layer()));
+    remote.jobId = "t3job-aaaaaaaaaaab";
+    status = "running";
+    const second = yield* start();
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      yield* jobs.stop({ threadId, jobId: second.jobId });
+      assert.equal(stopped, 1);
+      status = "stopped";
+      yield* jobs.sweep;
+      assert.equal(dispatched.length, 1);
+      assert.equal(starts, 2);
+    }).pipe(Effect.provide(layer()));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("keeps a capacity wait across restart and never starts a cancelled ticket", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    let busy = true;
+    const forwarded: Array<EnvironmentId> = [];
+    const remoteId = EnvironmentId.make("env-worker");
+    const layer = () =>
+      jobsLayer({
+        stateDir,
+        dispatched,
+        launches: false,
+        placement: {
+          hereId: EnvironmentId.make("env-here"),
+          remoteId,
+          forwarded,
+          busy: () => busy,
+        },
+      });
+    const ticket = yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const request = {
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        placement: "capacity" as const,
+        memoryGiB: 6,
+        executionMinutes: 5,
+      };
+      const first = yield* jobs.start(request);
+      const cancelled = yield* jobs.start(request);
+      yield* jobs.stop({ threadId, jobId: cancelled.jobId });
+      yield* jobs.sweep;
+      assert.deepEqual(forwarded, []);
+      assert.equal(
+        (yield* jobs.list({ jobId: first.jobId })).jobs[0]?.waitReason,
+        "cluster_at_capacity",
+      );
+      return first;
+    }).pipe(Effect.provide(layer()));
+    busy = false;
+    yield* TestClock.adjust("15 seconds");
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      yield* jobs.sweep;
+      yield* jobs.sweep;
+      assert.deepEqual(forwarded, [remoteId]);
+      const rows = (yield* jobs.list({ statuses: ["running"] })).jobs;
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]?.jobId, ticket.jobId);
+      assert.isUndefined(rows[0]?.waitReason);
+      assert.equal(
+        JSON.parse(
+          NodeFS.readFileSync(
+            NodePath.join(NodePath.dirname(ticket.outputPath), JOB_FILES.spec),
+            "utf8",
+          ),
+        ).maxRunMs,
+        300000,
+      );
+      assert.equal(dispatched.length, 0);
+    }).pipe(Effect.provide(layer()));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
