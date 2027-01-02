@@ -33,7 +33,7 @@ const [pinned, active, working, settledOpen, settledOther] = previewThreads({
   random: null,
 }).map((sample) => ({ ...sample.thread, pinnedAt: null, settledOverride: null }));
 
-it("collapses uncertain turns without losing search, selection, a new run or open requests", () => {
+it("lists uncertain turns in Active without losing search, selection, a new run or open requests", () => {
   const runId = RunId.make("disputed");
   const thread = {
     ...active!,
@@ -91,11 +91,10 @@ it("collapses uncertain turns without losing search, selection, a new run or ope
     }),
   ).toBe(false);
   const layout = buildThreadListItems(input);
-  expect(layout.items).toHaveLength(0);
+  expect(layout.items).toHaveLength(1);
   expect(buildThreadListRowItems({ ...layout, pendingTasks: [] })).toMatchObject([
-    { type: "list-maybe-shelf", count: 1, expanded: false },
+    { type: "list-thread" },
   ]);
-  expect(buildThreadListItems({ ...input, maybeShelfExpanded: true }).items).toHaveLength(1);
   expect(
     buildThreadListItems({ ...input, selectedThreadKey: `${thread.environmentId}:${thread.id}` })
       .items,
@@ -108,12 +107,11 @@ it("collapses uncertain turns without losing search, selection, a new run or ope
   ]) {
     const visible = buildThreadListItems({ ...input, threads: [{ ...thread, ...changed }] });
     expect(visible.items).toHaveLength(1);
-    expect(visible.maybeCount ?? 0).toBe(0);
   }
 });
 
 // state:agent.session=interrupted,running
-it("collapses unclassified completions and seat failures into Maybe, keeping results and genuine failures listed", () => {
+it("lists unclassified completions and seat failures in Active, keeping results and genuine failures listed", () => {
   const runId = RunId.make("maybe-run");
   const base = {
     ...active!,
@@ -172,14 +170,17 @@ it("collapses unclassified completions and seat failures into Maybe, keeping res
     searchQuery: "",
     isWorking: () => false,
   };
-  const collapsed = buildThreadListItems({
+  const listed = buildThreadListItems({
     ...input,
     threads: [unclassified, neverClassified, limited, noSeat, stopped],
   });
-  expect(collapsed.items).toHaveLength(0);
-  expect(collapsed.maybeCount).toBe(5);
-  expect(buildThreadListRowItems({ ...collapsed, pendingTasks: [] })).toMatchObject([
-    { type: "list-maybe-shelf", count: 5, expanded: false },
+  expect(listed.items).toHaveLength(5);
+  expect(buildThreadListRowItems({ ...listed, pendingTasks: [] }).map((row) => row.type)).toEqual([
+    "list-thread",
+    "list-thread",
+    "list-thread",
+    "list-thread",
+    "list-thread",
   ]);
 
   const result = withRun("completed", {
@@ -195,7 +196,6 @@ it("collapses unclassified completions and seat failures into Maybe, keeping res
   };
   const kept = buildThreadListItems({ ...input, threads: [result, genuine] });
   expect(kept.items).toHaveLength(2);
-  expect(kept.maybeCount ?? 0).toBe(0);
 
   const withInputSummary = withRun("completed", {
     source: {

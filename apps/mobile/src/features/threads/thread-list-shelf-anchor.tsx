@@ -24,7 +24,6 @@ const SHELF_SPACER_ITEM: ThreadListShelfSpacerItem = {
 function isShelfHeaderItem(item: { readonly type: string }): boolean {
   return (
     item.type === "list-working-shelf" ||
-    item.type === "list-maybe-shelf" ||
     item.type === "list-snoozed-shelf" ||
     item.type === "list-settled-shelf"
   );

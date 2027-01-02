@@ -516,19 +516,6 @@ const SHELF_COPY = {
     collapse: msg("Collapses the working threads."),
     expand: msg("Expands the working threads."),
   },
-  maybe: {
-    label: msg({ context: "thread list section" })`Maybe`,
-    count: ({ count }: { count: number }) =>
-      msg`${plural(
-        { count },
-        {
-          one: part`${{ count }} thread in Maybe`,
-          other: part`${{ count }} threads in Maybe`,
-        },
-      )}`,
-    collapse: msg("Collapses the threads in Maybe."),
-    expand: msg("Expands the threads in Maybe."),
-  },
   snoozed: {
     label: msg({ context: "thread list section" })`Snoozed`,
     count: ({ count }: { count: number }) =>
@@ -602,12 +589,6 @@ export const ThreadListWorkingShelfHeader = memo(function ThreadListWorkingShelf
   props: ThreadListShelfHeaderProps,
 ) {
   return <ThreadListShelfHeader {...props} kind="working" />;
-});
-
-export const ThreadListMaybeShelfHeader = memo(function ThreadListMaybeShelfHeader(
-  props: ThreadListShelfHeaderProps,
-) {
-  return <ThreadListShelfHeader {...props} kind="maybe" />;
 });
 
 export const ThreadListSnoozedShelfHeader = memo(function ThreadListSnoozedShelfHeader(
@@ -2010,7 +1991,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         ? [
             {
               id: "move-attention",
-              title: attentionTarget === "maybe" ? gt`Move to Maybe` : gt`Move to main list`,
+              title: gt`Move to main list`,
               image: "list.bullet",
             },
           ]

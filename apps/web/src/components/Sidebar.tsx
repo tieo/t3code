@@ -640,11 +640,6 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
-  const [maybeShelfExpanded, setMaybeShelfExpanded] = useLocalStorage(
-    "t3code:sidebar:maybe-expanded",
-    false,
-    Schema.Boolean,
-  );
   const [workingShelfExpanded, setWorkingShelfExpanded] = useLocalStorage(
     WORKING_SHELF_EXPANDED_KEY,
     false,
@@ -681,14 +676,8 @@ function useSidebarThreads(input: {
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const {
-    pinnedThreads,
-    activeThreads,
-    workingThreads,
-    maybeThreads,
-    snoozedThreads,
-    settledThreads,
-  } = partition;
+  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
+    partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     // A host filter narrows the hosts asked; it never turns into a list of project ids.
@@ -715,9 +704,6 @@ function useSidebarThreads(input: {
     isListedSettled: olderSettledShelf.isListed,
     unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
-  const visibleMaybeThreads = maybeShelfExpanded
-    ? maybeThreads
-    : routeThreadOnly(maybeThreads, routeRowThreadKey);
   const olderSettledFailed = useOlderSettledShelfGrowth(
     olderSettledShelf,
     shelves.listedSettledThreads,
@@ -762,7 +748,6 @@ function useSidebarThreads(input: {
       ? activeThreads
       : projectFolders.flatMap((folder) => folder.threads)),
     ...visibleWorkingThreads,
-    ...visibleMaybeThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
   ];
@@ -771,7 +756,6 @@ function useSidebarThreads(input: {
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
     [workingThreads, "working"],
-    [maybeThreads, "working"],
     [snoozedThreads, "snoozed"],
     [settledThreads, "settled"],
   ] as const) {
@@ -788,7 +772,6 @@ function useSidebarThreads(input: {
             ...pinnedThreads,
             ...activeThreads,
             ...workingThreads,
-            ...maybeThreads,
             ...snoozedThreads,
             ...settledThreads,
             ...partition.routineThreads,
@@ -808,9 +791,6 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
-    maybeShelfExpanded,
-    visibleMaybeThreads,
-    toggleMaybeShelf: () => setMaybeShelfExpanded((value) => !value),
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
@@ -934,7 +914,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             getId: threadShellKey,
           }),
     workingThreads: partition.workingThreads,
-    maybeThreads: partition.maybeThreads,
     routineThreads: partition.routineThreads,
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
@@ -1662,10 +1641,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
-    maybeThreads,
-    visibleMaybeThreads,
-    maybeShelfExpanded,
-    toggleMaybeShelf,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -2728,11 +2703,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     showThreadList &&
     draftIds.length === 0 &&
     !hasProjectFolders &&
-    pinnedThreads.length +
-      activeThreads.length +
-      workingThreads.length +
-      maybeThreads.length +
-      snoozedThreads.length ===
+    pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
     unreachableHosts.length === 0 &&
     // A filtered list says "no threads" only once every host's snapshot has loaded.
@@ -2790,7 +2761,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
-        maybeThreads.length +
         snoozedThreads.length +
         settledCount ===
         0
@@ -2807,10 +2777,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
-    }
-    if (maybeThreads.length > 0) {
-      items.push({ kind: "marker", marker: "maybe-header" });
-      items.push(...rowsOf(visibleMaybeThreads, "working"));
     }
     if (snoozedThreads.length > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
@@ -2881,7 +2847,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
   const shelfLayoutKey = [
-    maybeShelfExpanded,
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -4828,25 +4793,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               toggle={{
                                 expanded: workingShelfExpanded,
                                 onToggle: toggleWorkingShelf,
-                              }}
-                            />
-                          ),
-                        );
-                        break;
-                      case "maybe-header":
-                        addShelfSpacer();
-                        add(
-                          sidebarListItemId({ kind: "marker", marker: "maybe-header" }),
-                          "shelf-header",
-                          () => (
-                            <SidebarSectionHeader
-                              key="maybe-shelf-header"
-                              marker="maybe-header"
-                              label={gt({ context: "sidebar section" })`Maybe`}
-                              count={maybeThreads.length}
-                              toggle={{
-                                expanded: maybeShelfExpanded,
-                                onToggle: toggleMaybeShelf,
                               }}
                             />
                           ),
