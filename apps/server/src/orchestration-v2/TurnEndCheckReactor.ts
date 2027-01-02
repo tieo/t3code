@@ -370,7 +370,7 @@ const make = Effect.gen(function* () {
               commandId: CommandId.make(`server:turn-end-check:${key}`),
               threadId: thread.id,
               messageId: MessageId.make(`${PUSH_MESSAGE_PREFIX}1:c=sidebar-tending:${key}`),
-              text: `[T3 Code turn check, not the user]\n\nContinue tending the remaining actionable Maybe and Snoozed rows you own.${unread}`,
+              text: `[T3 Code turn check, not the user]\n\nContinue tending the remaining actionable cases you own in the sidebar register.${unread}`,
               attachments: [],
               dispatchMode: { type: "queue_after_active" },
               createdBy: "agent",

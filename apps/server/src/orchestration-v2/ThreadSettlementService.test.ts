@@ -1761,7 +1761,7 @@ describe("delegated limit recovery sweep", () => {
   });
 
   // state:svc.data=current,missing-field
-  it("keeps an exact unvoted system probe out of Maybe", () => {
+  it("keeps an exact unvoted system probe routine", () => {
     const runId = RunId.make("run:health-probe");
     const probe = {
       runId,
@@ -1785,7 +1785,7 @@ describe("delegated limit recovery sweep", () => {
   });
 
   // state:svc.scale=one,beyond-limit
-  it("keeps automated nothing-vote receipt tails out of Maybe while genuine human results still card", () => {
+  it("keeps automated nothing-vote receipt tails routine while genuine human results still card", () => {
     const runId = RunId.make("run-688");
     // Real CAD (3D) tail: turn-check automated prompt, agent verified a filing
     // receipt, declared vote=nothing, and an old feedback move says result.
@@ -1908,7 +1908,7 @@ describe("delegated limit recovery sweep", () => {
       kind: "input",
       summary: "Tap Authorize on the work laptop and paste the code.",
     });
-    // Automated probe with output but no user vote stays unclassified (collapses to Maybe).
+    // Automated probe with output but no user vote stays unclassified (listed in Active).
     expect(
       decideThreadAttention({
         runId,
@@ -1927,7 +1927,7 @@ describe("delegated limit recovery sweep", () => {
       }).kind,
     ).toBe("result");
     // Inter-agent Done relays and automated check/job receipts without review output or
-    // an explicit review request collapse into Maybe even on human-participated threads.
+    // an explicit review request are kind maybe even on human-participated threads.
     expect(
       decideThreadAttention({
         runId,
