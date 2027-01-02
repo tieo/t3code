@@ -154,16 +154,44 @@ export function createClientErrorReporting(
   const reporters = new Map<string, ErrorReporter>();
   const dsnByEnvironment = new Map<EnvironmentId, string>();
   const watched = new Map<EnvironmentId, Watched>();
+  const isMobileSurface = options.surface === "mobile" || options.surface === "mobile-nitro";
+  const pendingDefaultReports: Array<ErrorReport> = [];
+  const MAX_PENDING_DEFAULT_REPORTS = 20;
   let primaryEnvironmentId: EnvironmentId | undefined;
 
+  // Mobile clients have no PrimaryConnectionTarget (every paired machine is a saved/relay target).
+  // When every configured server shares one intake DSN, app-level errors can report there unambiguously.
+  const defaultReporter = (): ErrorReporter | undefined => {
+    if (primaryEnvironmentId !== undefined) {
+      const dsn = dsnByEnvironment.get(primaryEnvironmentId);
+      return dsn === undefined ? undefined : reporters.get(dsn);
+    }
+    if (isMobileSurface && reporters.size === 1) {
+      return reporters.values().next().value;
+    }
+    return undefined;
+  };
+
   const reporterFor = (environmentId: EnvironmentId | undefined): ErrorReporter | undefined => {
-    const owner = environmentId ?? primaryEnvironmentId;
-    const dsn = owner === undefined ? undefined : dsnByEnvironment.get(owner);
+    if (environmentId === undefined) return defaultReporter();
+    const dsn = dsnByEnvironment.get(environmentId);
     return dsn === undefined ? undefined : reporters.get(dsn);
   };
 
   const report: ClientErrorReporting["report"] = (input, environmentId) => {
-    reporterFor(environmentId)?.report(input);
+    const target = reporterFor(environmentId);
+    if (target !== undefined) {
+      target.report(input);
+      return;
+    }
+    if (
+      environmentId === undefined &&
+      isMobileSurface &&
+      reporters.size === 0 &&
+      pendingDefaultReports.length < MAX_PENDING_DEFAULT_REPORTS
+    ) {
+      pendingDefaultReports.push(input);
+    }
   };
 
   const watch = (environmentId: EnvironmentId, label: string): Watched => {
@@ -264,6 +292,14 @@ export function createClientErrorReporting(
       if (!presentations.has(environmentId)) {
         stopTimer(entry);
         watched.delete(environmentId);
+      }
+    }
+    if (pendingDefaultReports.length > 0) {
+      const target = defaultReporter();
+      if (target !== undefined) {
+        for (const pending of pendingDefaultReports.splice(0)) target.report(pending);
+      } else if (reporters.size > 1) {
+        pendingDefaultReports.length = 0;
       }
     }
     if (reporters.size === 0) return;

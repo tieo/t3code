@@ -20,6 +20,11 @@ it.each([
     input: { ...launched, homeRowsPending: true, waitEnded: true },
     hides: true,
   },
+  {
+    name: "hides at the limit even if preferences never settle",
+    input: { ...launched, preferencesReady: false, waitEnded: true },
+    hides: true,
+  },
 ])("the launch splash $name", ({ input, hides }) => {
   expect(splashCanHide(input)).toBe(hides);
 });

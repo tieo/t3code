@@ -1,14 +1,21 @@
 // Must stay first: installs the globals the shared runtime expects.
 import "./platform/globals.ts";
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
+import {
+  createRootRecoveryBudget,
+  formatRootFailureSummary,
+} from "@t3tools/client-runtime/rootRecovery";
 import {
   Component,
+  Fragment,
   type ComponentType,
   type ReactNode,
   useEffect,
   useLayoutEffect,
   useSyncExternalStore,
 } from "react";
-import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
+import { registerApp, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { Pressable } from "./ui/Pressable.tsx";
 
 import {
   markPerf,
@@ -18,12 +25,12 @@ import {
 } from "./platform/startupTrace.ts";
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
-function FailureScreen(props: { readonly error: unknown }) {
+function FailureScreen(props: { readonly error: unknown; readonly onReload?: () => void }) {
   const error = props.error;
   const text =
     error instanceof Error
       ? `${error.name}: ${error.message}\n\n${error.stack ?? ""}`
-      : String(error);
+      : formatRootFailureSummary(error);
   return (
     <ScrollView layout={{ flex: 1 }} style={{ background: 0xffffffff }}>
       <ScrollViewContent layout={{ padding: 20, paddingTop: 80, gap: 12 }}>
@@ -34,27 +41,115 @@ function FailureScreen(props: { readonly error: unknown }) {
         <Text fontSize={12} color={0x1c1c1eff}>
           {text}
         </Text>
+        {props.onReload ? (
+          <Pressable
+            onPress={props.onReload}
+            layout={{
+              marginTop: 8,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+              alignItems: "center",
+            }}
+            style={{ background: 0x18181bff, cornerRadius: 10 }}
+          >
+            <Text fontWeight="semibold" color={0xfafafaff}>
+              {/* oxlint-disable-next-line t3code/no-untranslated-copy -- renders before the app and its catalogs load */}
+              Reload app
+            </Text>
+          </Pressable>
+        ) : null}
       </ScrollViewContent>
     </ScrollView>
   );
 }
 
-class Boundary extends Component<{ readonly children: ReactNode }, { error: unknown }> {
-  override state = { error: undefined as unknown };
-  static getDerivedStateFromError(error: unknown) {
-    return { error };
+class Boundary extends Component<
+  { readonly children: ReactNode },
+  {
+    readonly phase: "ok" | "recovering" | "fallback";
+    readonly error: unknown;
+    readonly recoveryKey: number;
   }
+> {
+  private readonly budget = createRootRecoveryBudget();
+  private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  override state: {
+    readonly phase: "ok" | "recovering" | "fallback";
+    readonly error: unknown;
+    readonly recoveryKey: number;
+  } = {
+    phase: "ok",
+    error: undefined,
+    recoveryKey: 0,
+  };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { phase: "recovering" as const, error };
+  }
+
+  override componentWillUnmount() {
+    if (this.recoveryTimer !== null) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
+  }
+
   override componentDidCatch(error: unknown, info: { readonly componentStack?: string | null }) {
+    const decision = this.budget.recordFailure();
     void import("./features/settings/crashLog.ts")
       .then(({ recordStartupCrash }) => recordStartupCrash(error, info.componentStack ?? undefined))
       .catch(() => undefined);
+    try {
+      reportClientError({
+        kind: "root-render-error",
+        level: "error",
+        error,
+        tags: { recovery: decision.action, attempt: String(decision.attempt) },
+        ...(info.componentStack ? { extra: { componentStack: info.componentStack } } : {}),
+      });
+    } catch {
+      // Best effort: reporting must never rethrow inside the root boundary.
+    }
+    if (this.recoveryTimer !== null) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
+    if (decision.action === "auto-recover") {
+      this.recoveryTimer = setTimeout(() => {
+        this.recoveryTimer = null;
+        this.setState((prev) => ({
+          phase: "ok",
+          error: undefined,
+          recoveryKey: prev.recoveryKey + 1,
+        }));
+      }, 0);
+      return;
+    }
+    this.setState({ phase: "fallback", error });
   }
+
+  private readonly handleReload = () => {
+    if (this.recoveryTimer !== null) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
+    this.budget.reset();
+    this.setState((prev) => ({
+      phase: "ok",
+      error: undefined,
+      recoveryKey: prev.recoveryKey + 1,
+    }));
+  };
+
   override render() {
-    return this.state.error === undefined ? (
-      this.props.children
-    ) : (
-      <FailureScreen error={this.state.error} />
-    );
+    if (this.state.phase === "recovering") {
+      return <View layout={{ flex: 1 }} style={{ background: 0x141414ff }} />;
+    }
+    if (this.state.phase === "fallback") {
+      return <FailureScreen error={this.state.error} onReload={this.handleReload} />;
+    }
+    return <Fragment key={this.state.recoveryKey}>{this.props.children}</Fragment>;
   }
 }
 
@@ -190,6 +285,11 @@ const appLoad = import("./platform/intlPolyfills.ts")
         void import("./features/settings/crashLog.ts")
           .then(({ recordStartupCrash }) => recordStartupCrash(error))
           .catch(() => undefined);
+        try {
+          reportClientError({ kind: "root-startup-error", level: "error", error });
+        } catch {
+          // Best effort: reporting must never rethrow during startup recovery.
+        }
         return { error };
       }
     },
@@ -198,6 +298,11 @@ const appLoad = import("./platform/intlPolyfills.ts")
     void import("./features/settings/crashLog.ts")
       .then(({ recordStartupCrash }) => recordStartupCrash(error))
       .catch(() => undefined);
+    try {
+      reportClientError({ kind: "root-startup-error", level: "error", error });
+    } catch {
+      // Best effort: reporting must never rethrow during startup recovery.
+    }
     return { error };
   });
 

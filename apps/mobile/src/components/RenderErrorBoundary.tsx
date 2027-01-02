@@ -1,3 +1,4 @@
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { Observe } from "expo-observe";
 import { T, useGT } from "gt-react-native";
 import { Component, type ReactNode } from "react";
@@ -70,6 +71,12 @@ export class RenderErrorBoundary extends Component<
   override componentDidCatch(error: unknown, info: { componentStack?: string }) {
     // A caught render error never reaches Observe's global handler.
     Observe.reportError(error);
+    reportClientError({
+      kind: "render-error",
+      level: "error",
+      error,
+      ...(info.componentStack ? { extra: { componentStack: info.componentStack } } : {}),
+    });
     this.setState({ componentStack: info.componentStack });
   }
 

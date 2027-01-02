@@ -70,6 +70,7 @@ export function splashCanHide(input: {
   readonly homeRowsPending: boolean;
   readonly waitEnded: boolean;
 }): boolean {
+  if (input.waitEnded) return true;
   if (!input.preferencesReady) return false;
-  return input.waitEnded || (input.shellCachesRead && !input.homeRowsPending);
+  return input.shellCachesRead && !input.homeRowsPending;
 }

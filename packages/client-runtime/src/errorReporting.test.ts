@@ -406,4 +406,60 @@ describe("recordThreadOpenLatency", () => {
       slow: false,
     });
   });
+
+  it("reports mobile app-level errors through a sole unambiguous DSN and buffers early startup errors", () => {
+    const sent: Sent[] = [];
+    const reporting = createClientErrorReporting({
+      surface: "mobile",
+      release: "t3code@2.6.3",
+      createReporter: (dsn) => ({
+        report: (report) => sent.push({ dsn, report }),
+        flush: () => Promise.resolve(),
+      }),
+    });
+
+    // Reported before any server connects (e.g. root startup/render crash): buffered.
+    reporting.report({ kind: "root-render-error", error: new Error("early crash") });
+    expect(sent).toEqual([]);
+
+    // Two paired machines share the same owner DSN: sole unambiguous intake flushes the buffer.
+    reporting.observe(
+      new Map([
+        [DESK, presentation({ label: "desk", phase: "connected", dsn: "https://a@i.test/1" })],
+        [NAS, presentation({ label: "nas", phase: "connected", dsn: "https://a@i.test/1" })],
+      ]),
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      dsn: "https://a@i.test/1",
+      report: { kind: "root-render-error" },
+    });
+
+    // Subsequent app-level reports go straight to that sole DSN.
+    reporting.report({ kind: "unhandled", error: new Error("later crash") });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.dsn).toBe("https://a@i.test/1");
+  });
+
+  it("does not guess a mobile intake when multiple distinct server DSNs are present", () => {
+    const sent: Sent[] = [];
+    const reporting = createClientErrorReporting({
+      surface: "mobile-nitro",
+      release: "t3code@2.6.3",
+      createReporter: (dsn) => ({
+        report: (report) => sent.push({ dsn, report }),
+        flush: () => Promise.resolve(),
+      }),
+    });
+
+    reporting.report({ kind: "root-startup-error", error: new Error("early") });
+    reporting.observe(
+      new Map([
+        [DESK, presentation({ label: "desk", phase: "connected", dsn: "https://a@i.test/1" })],
+        [NAS, presentation({ label: "nas", phase: "connected", dsn: "https://b@i.test/2" })],
+      ]),
+    );
+    reporting.report({ kind: "unhandled", error: new Error("ambiguous") });
+    expect(sent).toEqual([]);
+  });
 });

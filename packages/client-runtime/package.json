@@ -365,6 +365,10 @@
       "types": "./src/errorReporting.ts",
       "default": "./src/errorReporting.ts"
     },
+    "./rootRecovery": {
+      "types": "./src/rootRecovery.ts",
+      "default": "./src/rootRecovery.ts"
+    },
     "./state/host-filter": {
       "types": "./src/state/hostFilter.ts",
       "default": "./src/state/hostFilter.ts"
