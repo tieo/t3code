@@ -128,10 +128,9 @@ describe("ClusterScheduler Stage 3 integration", () => {
     ),
   );
 
-  it("spills a resumed turn at the loaded host limit before applying warm locality", () => {
+  it("places a resumed turn even at the old local limit, with no turn slots, or held under pressure", () => {
     const nodes = makeClusterNodes(true);
     const full = { ...nodes[0]!, activeRuns: 6, loadAverage: 12.9 };
-    const spare = nodes[2]!;
     const workload = {
       kind: "resumed_thread",
       weight: "light",
@@ -140,39 +139,36 @@ describe("ClusterScheduler Stage 3 integration", () => {
       currentHostId: ENV_HUB,
     } as const;
     const reasons: string[] = [];
-    expect(
-      chooseHost(workload, [full, spare], NOW_MS, (_, reason) => reasons.push(reason)),
-    ).toMatchObject({ kind: "place", environmentId: ENV_OVERFLOW });
-    expect(reasons).toEqual(["local_turn_limit"]);
-    for (const local of [
-      { ...full, activeRuns: 5 },
-      { ...full, loadAverage: 12 },
-    ]) {
-      expect(chooseHost(workload, [local, spare], NOW_MS)).toMatchObject({
-        kind: "place",
-        environmentId: ENV_HUB,
-      });
-    }
-    // The desktop host is eligible at the hub limit even while uiActive is true.
-    expect(chooseHost(workload, [full, nodes[3]!], NOW_MS)).toMatchObject({
+    // At the old local limit the turn still places locally; no turn-limit
+    // refusal is recorded for it.
+    expect(chooseHost(workload, [full], NOW_MS, (_, reason) => reasons.push(reason))).toMatchObject(
+      { kind: "place", environmentId: ENV_HUB },
+    );
+    expect(reasons).toEqual([]);
+    // The desktop host is eligible at the hub limit even while uiActive is true,
+    // with zero published turn slots, and while draining under pressure.
+    expect(chooseHost(workload, [{ ...nodes[3]!, availableTurnSlots: 0 }], NOW_MS)).toMatchObject({
       kind: "place",
       environmentId: ENV_DESKTOP,
     });
-    expect(chooseHost(workload, [{ ...nodes[3]!, availableTurnSlots: 0 }], NOW_MS).kind).toBe(
-      "queue",
-    );
-    // Pressure held is published as draining on the host snapshot.
-    expect(chooseHost(workload, [{ ...nodes[3]!, draining: true }], NOW_MS).kind).toBe("queue");
-    // A memory-limited worker deferred at load 15.66 on 24 cores.
+    // Pressure held is published as draining on the host snapshot; turns ignore it.
+    expect(chooseHost(workload, [{ ...nodes[3]!, draining: true }], NOW_MS)).toMatchObject({
+      kind: "place",
+      environmentId: ENV_DESKTOP,
+    });
+    // A memory-limited worker deferred at load 15.66 on 24 cores takes turns too.
     const limited = { ...nodes[1]!, activeRuns: 54, loadAverage: 15.66, availableTurnSlots: 0 };
     for (const kind of ["new_thread", "resumed_thread", "subagent"] as const) {
-      expect(chooseHost({ ...workload, kind }, [limited, spare], NOW_MS)).toMatchObject({
+      expect(chooseHost({ ...workload, kind }, [limited], NOW_MS)).toMatchObject({
         kind: "place",
-        environmentId: ENV_OVERFLOW,
+        environmentId: ENV_WORKER,
       });
     }
+    // Jobs are unchanged: draining still refuses them, and a non-draining host places them.
+    expect(
+      chooseHost({ ...workload, kind: "job" }, [{ ...limited, draining: true }], NOW_MS).kind,
+    ).toBe("queue");
     expect(chooseHost({ ...workload, kind: "job" }, [limited], NOW_MS).kind).toBe("place");
-    expect(chooseHost(workload, [{ ...full, availableTurnSlots: 1 }], NOW_MS).kind).toBe("place");
   });
 
   it("spills 12 turns + 4 heavy jobs across the cluster with desktop eligible while uiActive and zero stalled static reservations", () => {
