@@ -23,6 +23,7 @@ import { StoredProjectIcon } from "@t3tools/contracts/project";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Effect from "effect/Effect";
@@ -139,6 +140,10 @@ export class OrchestrationEventStore extends Context.Service<
     readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
     /** Resume cursors at or below this need a fresh snapshot; 0 when nothing was redacted. */
     readonly redactedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+    /** Runs a multi-query read on one reader connection so resume checks do not queue per query. */
+    readonly withReadTransaction?: <A, E, R>(
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | OrchestrationEventStoreError, R>;
 
     /** Names this server run's part of the log; clients keep it with the cursors they are sent. */
     readonly eventLogId: string;
@@ -1036,6 +1041,14 @@ const makeEventStore = Effect.gen(function* () {
     holdsCursor: (cursor) =>
       cursor.eventLogId === undefined || cursor.sequence <= (runEnds.get(cursor.eventLogId) ?? -1),
     redactedThroughSequence,
+    withReadTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      NodeSqliteClient.readOnly(sql.withTransaction(effect)).pipe(
+        Effect.mapError((error) =>
+          SqlError.isSqlError(error)
+            ? toPersistenceSqlError("OrchestrationEventStore.withReadTransaction")(error)
+            : error,
+        ),
+      ),
     readApplicationEvents: catchUpApplicationEvents,
     shellChangesAfter: (afterSequence) =>
       Effect.sync(() => shellChanges.changesAfter(afterSequence)),

@@ -44,7 +44,11 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { observeServerTime } from "../clock.ts";
-import { reportSlowThreadSync, SLOW_THREAD_SYNC_REPORT_AFTER_MS } from "../errorReporting.ts";
+import {
+  recordThreadOpenLatency,
+  reportSlowThreadSync,
+  SLOW_THREAD_SYNC_REPORT_AFTER_MS,
+} from "../errorReporting.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -1184,7 +1188,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     item: OrchestrationV2ThreadStreamItem,
   ) {
     if (item.kind === "synchronized") {
-      yield* Ref.set(awaitingCompletion, false);
+      const wasWaiting = yield* Ref.getAndSet(awaitingCompletion, false);
+      if (wasWaiting) {
+        const finishedAt = yield* Clock.currentTimeMillis;
+        const requestAt = (yield* SubscriptionRef.get(state)).sync?.current.find(
+          (mark) => mark.step === "request",
+        )?.at;
+        if (requestAt !== undefined && finishedAt >= requestAt) {
+          recordThreadOpenLatency({
+            environmentId,
+            durationMs: finishedAt - requestAt,
+            at: finishedAt,
+          });
+        }
+      }
       yield* SubscriptionRef.updateSome(state, (current) =>
         Option.isSome(current.data) &&
         current.status !== "deleted" &&
