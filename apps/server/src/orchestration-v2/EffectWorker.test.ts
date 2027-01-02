@@ -162,7 +162,7 @@ it.effect(
       const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
       const workerLayer = EffectWorker.layerWithOptions({ maxAttempts: 2 }).pipe(
         Layer.provideMerge(
-          Layer.merge(
+          Layer.mergeAll(
             executor,
             outboxLayer,
             Layer.succeed(RunPlacement.PressureHoldTime, Clock.currentTimeMillis),
