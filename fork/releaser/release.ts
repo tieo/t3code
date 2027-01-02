@@ -2277,6 +2277,9 @@ function assertReleaserCurrent(): void {
     "apps/mobile-nitro/src/features/thread/CardsScreen.tsx": admissionFile(
       "apps/mobile-nitro/src/features/thread/CardsScreen.tsx",
     ),
+    "apps/mobile-nitro/src/features/thread/RequestCards.tsx": admissionFile(
+      "apps/mobile-nitro/src/features/thread/RequestCards.tsx",
+    ),
     "apps/server/src/persistence/Migrations.ts": admissionFile(
       "apps/server/src/persistence/Migrations.ts",
     ),
