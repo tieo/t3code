@@ -31,6 +31,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ClusterScheduler from "../scheduling/ClusterSchedulerTag.ts";
 
+// state:svc.peer=answers,refuses
 const threadId = ThreadId.make("thread:jobs");
 const runnerUrl = NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "jobRunner.ts")).href;
 
@@ -55,6 +56,8 @@ const jobsLayer = (input: {
   readonly archived?: () => boolean;
   /** false: the runner never starts, so a test can write its files itself. */
   readonly launches?: boolean;
+  /** What a launcher that refuses the runner says before it exits non-zero. */
+  readonly refusal?: string;
   readonly unit?: string;
   readonly stoppedUnits?: Array<string>;
   readonly dispatchFails?: boolean;
@@ -157,13 +160,15 @@ const jobsLayer = (input: {
             Effect.succeed({
               command: process.execPath,
               args:
-                input.launches === false
-                  ? ["-e", ""]
-                  : [
-                      "--input-type=module",
-                      "-e",
-                      `const m = await import(${JSON.stringify(runnerUrl)}); await m.runJobRunnerCli([${JSON.stringify(args.at(-1))}]);`,
-                    ],
+                input.refusal !== undefined
+                  ? ["-e", `console.error(${JSON.stringify(input.refusal)}); process.exit(1)`]
+                  : input.launches === false
+                    ? ["-e", ""]
+                    : [
+                        "--input-type=module",
+                        "-e",
+                        `const m = await import(${JSON.stringify(runnerUrl)}); await m.runJobRunnerCli([${JSON.stringify(args.at(-1))}]);`,
+                      ],
               ...(input.unit === undefined ? {} : { unit: input.unit }),
             }),
           stop: (unit) => Effect.sync(() => input.stoppedUnits?.push(unit)),
@@ -527,6 +532,24 @@ it("keeps the first and last half of output past its cap", () => {
 
 const wakeTexts = (dispatched: ReadonlyArray<Dispatched>) =>
   dispatched.flatMap((command) => (command.type === "message.dispatch" ? [command.text] : []));
+
+it.live("fails a start at once when systemd refuses the runner's scope", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const refusal = "Failed to start transient scope unit: Cannot start frozen unit.";
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const error = yield* Effect.flip(jobs.start({ threadId, command: "true", cwd: stateDir }));
+      assert.include(error.message, "Cannot start frozen unit");
+      const [job] = (yield* jobs.list()).jobs;
+      assert.strictEqual(job?.status, "failed");
+      assert.include(NodeFS.readFileSync(job!.outputPath, "utf8"), refusal);
+      yield* jobs.sweep;
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, refusal })));
+    assert.lengthOf(dispatched, 0);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
 
 it.live("marks a job lost at once when its runner's pid belongs to another process now", () =>
   Effect.gen(function* () {

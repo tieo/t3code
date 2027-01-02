@@ -242,6 +242,36 @@ const writeSpec = (dir: string, spec: JobSpec) => {
   NodeFS.writeFileSync(NodePath.join(dir, JOB_FILES.spec), JSON.stringify(spec));
 };
 
+const LAUNCH_WAIT = Duration.seconds(10);
+
+/**
+ * Resolves with the launcher's exit code or spawn error if it ends before the runner started
+ * (systemd refuses a scope in a frozen slice, say), and with undefined once the runner runs.
+ */
+const launchFailure = (child: NodeChildProcess.ChildProcess, dir: string) =>
+  Effect.callback<string | undefined>((resume) => {
+    const started = () => NodeFS.existsSync(NodePath.join(dir, JOB_FILES.runner));
+    let watcher: NodeFS.FSWatcher | undefined;
+    const done = (failure: string | undefined) => {
+      watcher?.close();
+      watcher = undefined;
+      resume(Effect.succeed(failure));
+    };
+    child.on("error", (error) => done(error.message));
+    child.once("exit", (code, signal) =>
+      done(code === 0 || started() ? undefined : `launcher ended with ${signal ?? `code ${code}`}`),
+    );
+    try {
+      watcher = NodeFS.watch(dir, () => {
+        if (started()) done(undefined);
+      });
+      // Out of inotify watches: the exit and the time limit still settle the launch.
+      watcher.on("error", () => {});
+    } catch {}
+    if (started()) done(undefined);
+    return Effect.sync(() => watcher?.close());
+  }).pipe(Effect.timeoutOption(LAUNCH_WAIT), Effect.map(Option.getOrUndefined));
+
 const formatDuration = (ms: number) => {
   const minutes = Math.floor(ms / 60_000);
   const seconds = Math.round((ms % 60_000) / 1000);
@@ -558,28 +588,46 @@ const make = Effect.gen(function* () {
         Effect.mapError(storageError("record")),
       );
     yield* withJobRegistration(input.cwd, validateCwd.pipe(Effect.andThen(record)));
-    yield* Effect.try({
+    const launchLog = NodePath.join(dir, JOB_FILES.launch);
+    const failure = yield* Effect.try({
       try: () => {
-        const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
-          cwd: dir,
-          env,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-        });
-        child.on("error", () => {});
-        child.unref();
+        const stderr = NodeFS.openSync(launchLog, "w");
+        try {
+          const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
+            cwd: dir,
+            env,
+            detached: true,
+            stdio: ["ignore", "ignore", stderr],
+            windowsHide: true,
+          });
+          child.unref();
+          return child;
+        } finally {
+          NodeFS.closeSync(stderr);
+        }
       },
-      catch: (cause) =>
-        new JobsError({ reason: "launch", detail: "Could not start the job's runner.", cause }),
+      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
     }).pipe(
-      Effect.tapError(() =>
-        Effect.gen(function* () {
-          yield* sql`UPDATE t3_jobs SET state = 'lost', wake = 'none', ended_at = ${yield* now}
-            WHERE job_id = ${jobId}`;
-        }).pipe(Effect.ignore),
-      ),
+      Effect.flatMap((child) => launchFailure(child, dir)),
+      Effect.catch((message) => Effect.succeed(message)),
     );
+    if (failure !== undefined) {
+      const said = outputTail(launchLog);
+      // Nothing ran: the caller hears it now, so no wake is owed and no sweep calls it lost.
+      yield* sql`UPDATE t3_jobs SET state = 'failed', wake = 'none', ended_at = ${yield* now}
+        WHERE job_id = ${jobId} AND state = 'running'`.pipe(
+        Effect.mapError(storageError("update")),
+      );
+      yield* Effect.try({
+        try: () => NodeFS.renameSync(launchLog, NodePath.join(dir, JOB_FILES.output)),
+        catch: storageError("keep the launch output of"),
+      }).pipe(Effect.ignore);
+      yield* Effect.logError("A T3 job's runner did not start", { jobId, failure, said });
+      return yield* new JobsError({
+        reason: "launch",
+        detail: `Job ${jobId} did not run: ${said.length === 0 ? failure : said}. Start it again.`,
+      });
+    }
     return {
       jobId,
       outputPath: NodePath.join(dir, JOB_FILES.output),

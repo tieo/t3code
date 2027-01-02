@@ -11,6 +11,8 @@ export const JOB_FILES = {
   spec: "job.json",
   runner: "runner.json",
   output: "output.log",
+  /** The launcher's stderr, which says why a runner never started. */
+  launch: "launch.log",
   status: "status.json",
   /** The server's stop request: the runner watches for it, so the server never signals a pid. */
   stop: "stop",
