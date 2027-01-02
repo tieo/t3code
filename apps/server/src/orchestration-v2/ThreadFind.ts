@@ -59,6 +59,8 @@ interface RenderedDocument extends Omit<FindDocument, "count"> {
   readonly visual?: boolean;
   readonly segments: readonly string[];
   readonly sourceLength: number;
+  /** The text and its words, until a query could be in them. `segments` is empty until then. */
+  readonly unparsed?: { readonly key: TextKey; readonly words: string };
 }
 type CompletedScans = Map<
   string,
@@ -192,7 +194,10 @@ function cacheRenderedDocuments(documents: Iterable<CachedDocument>) {
   const kept = new Map<string, CachedDocument>();
   let chars = 0;
   for (const document of documents) {
-    chars += document.segments.reduce((sum, text) => sum + text.length, document.sourceLength);
+    chars += document.segments.reduce(
+      (sum, text) => sum + text.length,
+      document.sourceLength + (document.unparsed?.words.length ?? 0),
+    );
     if (chars > RENDERED_SNAPSHOT_MAX_CHARS || kept.size >= RENDERED_SNAPSHOT_MAX_ROWS) break;
     kept.set(itemKey(document), document);
   }
@@ -737,6 +742,36 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           MutableHashMap.set(largeSeen, key, segments);
           return segments;
         });
+        const { threadFindSourceFilter, threadFindSourceWords } = yield* loadThreadFindText;
+        const canShowQuery = threadFindSourceFilter(input.query, [cwd, homeDirectory]);
+        // Parsing Markdown is most of a first search, so skip text that cannot show the query.
+        const render = Effect.fnUntraced(function* (
+          entry: Omit<FindDocument, "count">,
+          key: TextKey,
+          knownWords?: string,
+        ) {
+          const sourceLength = key.text.length;
+          const words =
+            knownWords ??
+            // The plain text often has the query already, which is cheaper to see.
+            (key.role === "plan" || canShowQuery(key.text.toLowerCase())
+              ? undefined
+              : threadFindSourceWords(
+                  {
+                    role: key.role === "user" ? "user" : "assistant",
+                    text: key.text,
+                    context: key.hasContext ? { version: 1, records: [] } : undefined,
+                  },
+                  key.skills,
+                ));
+          if (words !== undefined && !canShowQuery(words))
+            return { ...entry, segments: [], sourceLength, unparsed: { key, words } };
+          const segments =
+            sourceLength <= 32_768
+              ? yield* Cache.get(textCache.text, key)
+              : yield* largeSegments(key);
+          return { ...entry, segments, sourceLength };
+        });
         let scannedLength = 0;
         const count = Effect.fnUntraced(function* (row: Slot) {
           const cached = documents.get(row.position);
@@ -745,7 +780,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           const card = "segments" in row ? undefined : answeredCards.get(row.position);
           const payload = loaded.get(row.position);
           if ("segments" in row) {
-            rendered = row;
+            const { unparsed, ...entry } = row;
+            rendered = unparsed ? yield* render(entry, unparsed.key, unparsed.words) : row;
           } else if (card) {
             rendered = card;
           } else if (payload === undefined) {
@@ -754,21 +790,14 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           } else {
             const decoded = yield* decode(payload);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
-            const segments =
+            const { count: _count, ...entry } = documentFor(decoded, 0);
+            rendered =
               decoded.item.type === "assistant_message" &&
               payload.emptyText &&
               embeddedResultRunIds.has(decoded.item.runId)
-                ? []
-                : key.text.length <= 32_768
-                  ? yield* Cache.get(textCache.text, key)
-                  : yield* largeSegments(key);
-            rendered = {
-              ...documentFor(decoded, 0),
-              segments,
-              sourceLength: key.text.length,
-              type: decoded.item.type,
-              emptyText: payload.emptyText,
-            };
+                ? { ...entry, segments: [], sourceLength: key.text.length }
+                : yield* render(entry, key);
+            rendered = { ...rendered, type: decoded.item.type, emptyText: payload.emptyText };
           }
           const hits = countSegments(rendered.segments, input.query);
           const document = {
@@ -778,7 +807,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           documents.set(row.position, document);
           // Parsing a message can be slow; counting in rendered text is not, so it yields per batch.
           scannedLength += rendered.sourceLength;
-          if (!("segments" in row) || scannedLength >= RENDERED_SCAN_BATCH_LENGTH) {
+          const parsed =
+            rendered.unparsed === undefined && (!("segments" in row) || row.unparsed !== undefined);
+          if (parsed || scannedLength >= RENDERED_SCAN_BATCH_LENGTH) {
             scannedLength = 0;
             yield* Effect.yieldNow;
           }
@@ -828,6 +859,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 sourceLength: _sourceLength,
                 type: _type,
                 emptyText: _emptyText,
+                unparsed: _unparsed,
                 ...document
               }) => document,
             ),
