@@ -2688,6 +2688,23 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     const marker = `/var/tmp/fork-release-superseded/${sha.slice(0, 7)}`;
     return probeSuperseded(marker, { host: workerHost, timeoutMs: SUPERSEDED_PROBE_TIMEOUT_MS });
   };
+  // remote-run --quiet refuses (exit 2) on a host keeping no timing cores, so the
+  // browser lane asks for quiet only where timing cpus are actually kept; elsewhere
+  // it runs as a normal job instead of failing before it starts.
+  const timingCpusOn = (workerHost: string): boolean => {
+    const path = "/etc/heavy-queue/timing-cpus";
+    if (workerHost === NodeOS.hostname()) {
+      try {
+        return NodeFS.statSync(path).size > 0;
+      } catch {
+        return false;
+      }
+    }
+    const result = NodeChildProcess.spawnSync("ssh", [workerHost, `test -s ${path}`], {
+      timeout: 15_000,
+    });
+    return result.status === 0;
+  };
   const LANE_PROBE_CMD = [
     "NODEBIN=/etc/t3-build/bin/node",
     "[ -x $NODEBIN ] || NODEBIN=$(ls -d /nix/store/*-nodejs-*/bin/node /nix/store/*-nodejs-slim-*/bin/node 2>/dev/null | sort -V | tail -1)",
@@ -2801,7 +2818,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
               const bound = laneQueueMinutes(submission, MAX_QUEUE_MINUTES);
               return bound === null ? [] : ["--queue-minutes", String(bound)];
             })(),
-            ...(kind === "browser" ? ["--quiet"] : []),
+            ...(kind === "browser" && timingCpusOn(submission.host) ? ["--quiet"] : []),
             "--",
             ...(requiredImage !== undefined
               ? [
