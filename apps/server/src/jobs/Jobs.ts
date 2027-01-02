@@ -124,6 +124,10 @@ interface CapacityWait {
   readonly runtimeModeCeiling?: McpInvocationContext.McpInvocationScope["runtimeModeCeiling"];
 }
 
+const UnknownJson = Schema.fromJsonString(Schema.Unknown);
+const encodeCapacityWait = Schema.encodeEffect(UnknownJson);
+const decodeCapacityWait = Schema.decodeUnknownEffect(UnknownJson);
+
 interface ListedJob {
   readonly waitReason?: string;
   readonly retryAt?: string;
@@ -611,12 +615,15 @@ const make = Effect.gen(function* () {
           const retryAt = DateTime.formatIso(
             DateTime.add(yield* DateTime.now, { milliseconds: decision.retryAfterMs }),
           );
+          const capacityJson = yield* encodeCapacityWait(wait).pipe(
+            Effect.mapError(storageError("encode a waiting")),
+          );
           const record =
             sql`INSERT INTO t3_jobs (job_id,thread_id,label,command,cwd,dir,state,max_run_ms,
             created_at,wake,receipt_only_on_success,capacity_json,wait_reason,retry_at)
             VALUES (${jobId},${input.threadId},${input.label ?? null},${input.command},${input.cwd},${dir},
               'running',${maxRunMinutes * 60_000},${yield* now},'pending',${input.receiptOnlyOnSuccess === false ? 0 : 1},
-              ${JSON.stringify(wait)},${decision.reason},${retryAt})
+              ${capacityJson},${decision.reason},${retryAt})
             ON CONFLICT(job_id) DO UPDATE SET wait_reason=excluded.wait_reason,retry_at=excluded.retry_at,
               capacity_json=excluded.capacity_json WHERE state='running' AND stop_reason IS NULL`.pipe(
               Effect.mapError(storageError("retain a waiting")),
@@ -921,7 +928,15 @@ const make = Effect.gen(function* () {
       return yield* finish(row, { state: "timed_out", exitCode: null, endedAt: time });
     if (row.retry_at && row.retry_at > time) return;
     if (Option.isNone(serverEnvOption) || Option.isNone(schedulerOption)) return;
-    const wait = JSON.parse(json) as CapacityWait;
+    const decodedWait = yield* Effect.result(decodeCapacityWait(json));
+    if (decodedWait._tag === "Failure") {
+      yield* Effect.logWarning("Could not decode waiting T3 job capacity metadata", {
+        jobId: row.job_id,
+        error: decodedWait.failure,
+      });
+      return;
+    }
+    const wait = decodedWait.success as CapacityWait;
     const threadId = ThreadId.make(row.thread_id);
     const scope = jobServiceScope(yield* serverEnvOption.value.getEnvironmentId, threadId);
     const attempt = yield* Effect.result(

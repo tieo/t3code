@@ -59,7 +59,7 @@ const signalTime = Effect.fn("RunPlacement.signalTime")(function* (path: string)
 });
 
 export class ConnectingTurns extends Context.Service<ConnectingTurns, Set<RunId>>()(
-  "t3/scheduling/ConnectingTurns",
+  "t3/scheduling/RunPlacement/ConnectingTurns",
 ) {}
 
 export const layerPressure = Layer.mergeAll(
