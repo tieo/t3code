@@ -29,7 +29,9 @@ import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 
 import { extractedTextPath } from "../attachmentPaths.ts";
@@ -297,6 +299,19 @@ const seedForkedHistory = Effect.gen(function* () {
   ]);
   yield* putItems([item("local", 1, "needle")]);
 });
+
+/** Records the ids of every payload read while `effect` runs. */
+const recordingLoads = <A, E, R>(loadedIds: string[], effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.provideService(Statement.CurrentTransformer, (statement) => {
+      const [query, params] = statement.compile();
+      if (query.includes("AS empty_text")) {
+        const rows = JSON.parse(String(params[1])) as Array<{ id: string }>;
+        loadedIds.push(...rows.map((row) => row.id));
+      }
+      return Effect.succeed(statement);
+    }),
+  );
 
 const tracePayloadLoads = () => {
   let batches = 0;
@@ -784,7 +799,7 @@ describe("V2 thread find", () => {
       const projection = yield* setup;
       yield* putItems([
         item("before", 1, "An earlier needle"),
-        item("oversized", 2, `A large needle. ${"progress ".repeat(120_000)}Done.`),
+        item("oversized", 2, `A large needle. ${"progress ".repeat(500_000)}Done.`),
         item("after", 3, "A later needle"),
       ]);
       yield* projection.searchThread({ threadId, query: "large" });
@@ -808,6 +823,85 @@ describe("V2 thread find", () => {
         ["before", "oversized", "after"],
       );
       assert.equal(result.match?.entryId, "oversized");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // state:svc.scale=typical,largest-real
+  it.effect("reads only changed and new messages again after new events", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const edited = item("edited", 2, "A needle");
+      yield* putItems([item("kept", 1, "A needle"), edited, item("removed", 3, "A needle")]);
+      assert.equal((yield* projection.searchThread({ threadId, query: "needle" })).totalMatches, 3);
+      if (edited.type !== "assistant_message") return;
+      yield* putItems([{ ...edited, text: "needle needle" }], "edit");
+      yield* putItems([item("added", 4, "A needle")], "add");
+
+      const loadedIds: string[] = [];
+      const result = yield* recordingLoads(
+        loadedIds,
+        projection.searchThread({ threadId, query: "needle", index: 0 }),
+      );
+
+      assert.deepEqual(loadedIds.toSorted(), ["added", "edited"]);
+      assert.equal(result.totalMatches, 5);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("shows the first match before it reads the rest of a long thread", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems(
+        Array.from({ length: 900 }, (_, i) =>
+          item(`message:${i}`, i, i % 100 === 0 ? "A needle" : "Nothing here"),
+        ),
+      );
+
+      const loadedIds: string[] = [];
+      const readAtFrames: number[] = [];
+      const frames = yield* recordingLoads(
+        loadedIds,
+        projection
+          .searchThreadStream({
+            threadId,
+            query: "needle",
+            start: { entryId: "message:450", occurrence: 0 },
+          })
+          .pipe(
+            Stream.tap(() => Effect.sync(() => readAtFrames.push(loadedIds.length))),
+            Stream.runCollect,
+          ),
+      );
+
+      assert.equal(frames.length, 2);
+      assert.equal(frames[0]!.complete, false);
+      assert.equal(frames[0]!.match?.entryId, "message:500");
+      assert.isBelow(readAtFrames[0]!, 200);
+      assert.equal(frames[1]!.totalMatches, 9);
+      assert.equal(frames[1]!.match?.entryId, "message:500");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("filters visual candidates in the covering index, without reading payloads", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([item("message", 1, "needle")]);
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      yield* projection.searchThread({ threadId, query: "needle" }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          if (query.includes("html_render")) statements.push([query, params]);
+          return Effect.succeed(statement);
+        }),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const [query, params] = statements[0]!;
+      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+
+      assert.include(
+        plan.map((row) => row.detail).join("\n"),
+        "COVERING INDEX orchestration_v2_projection_turn_items_window_ordinal_idx",
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
