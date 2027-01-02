@@ -1765,7 +1765,10 @@ describe("sidebar thread card layout", () => {
       .poll(() => {
         const report = rowBox("Duplicate report");
         const question = rowBox("Choose an account");
-        const viewport = report
+        const viewport = screen
+          .getByText("Duplicate report")
+          .first()
+          .element()
           .closest('[data-slot="scroll-area-viewport"]')!
           .getBoundingClientRect();
         return (
