@@ -31,7 +31,10 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import {
+  isSearchChildThread,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
@@ -171,6 +174,7 @@ import {
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
+import { useQuietThreadShell } from "../../state/entities";
 import {
   ThreadHostPressureIcon,
   showThreadHostPressureNote,
@@ -1612,6 +1616,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const multiSelected = selectionMode && props.multiSelected === true;
   const inFolder = variant === "folder";
   const dormant = useSwipeRowDormant(props.activationKey);
+  // A delegated or subagent thread reaches a row only through a typed search.
+  const showParentLabel = isSearchChildThread(thread);
+  const parentShell = useQuietThreadShell(
+    showParentLabel &&
+      thread.lineage.relationshipToParent === "subagent" &&
+      thread.lineage.parentThreadId !== null
+      ? { environmentId: thread.environmentId, threadId: thread.lineage.parentThreadId }
+      : null,
+  );
+  const parentTitleText = thread.delegatedFrom?.title ?? parentShell?.title ?? null;
+  const parentLabelText = showParentLabel
+    ? parentTitleText
+      ? gt`Subagent of ${{ parentTitle: parentTitleText }}`
+      : gt`Subagent`
+    : null;
 
   const { providerStack, providerIconUrl } = useMemo(() => {
     const provider = props.providers?.find(
@@ -2628,13 +2647,20 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
       status={statusNode}
       belowTitle={
-        props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
+        parentLabelText || props.searchMatch ? (
+          <>
+            {parentLabelText ? (
+              <Text className={cn("text-xs", rowItemContent.tone.text)}>{parentLabelText}</Text>
+            ) : null}
+            {props.searchMatch ? (
+              <ThreadSearchMatchExcerpt
+                sidebar={sidebarPane}
+                match={props.searchMatch}
+                query={props.searchQuery ?? ""}
+                selected={selected}
+              />
+            ) : null}
+          </>
         ) : null
       }
     />

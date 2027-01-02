@@ -4,8 +4,10 @@ import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
   filterSearchableThreads,
+  isSearchChildThread,
   leadFor,
   nextShownOrder,
+  searchChildParentTitle,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -568,16 +570,30 @@ export function CommandPalette(props: {
             }),
         };
       });
-    const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
+    const threadItems: CommandPaletteItem[] = filterSearchableThreads(
+      threads,
+      query.startsWith(">") ? "" : query,
+    ).map((thread) => {
       const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
       const environment =
         savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
+      const parentTitle = isSearchChildThread(thread)
+        ? searchChildParentTitle(thread, threads)
+        : null;
       return {
         key: scopedThreadKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || gt`Untitled thread`,
         // First-strong isolates keep right-to-left names from reordering across the dot.
-        detail: [project?.title, environment]
+        detail: [
+          parentTitle
+            ? gt`Subagent of ${{ parentTitle }}`
+            : isSearchChildThread(thread)
+              ? gt`Subagent`
+              : null,
+          project?.title,
+          environment,
+        ]
           .filter(Boolean)
           .map((label) => `\u2068${label}\u2069`)
           .join(" · "),
@@ -626,6 +642,7 @@ export function CommandPalette(props: {
     threads,
     triageEnvironmentId,
     gt,
+    query,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

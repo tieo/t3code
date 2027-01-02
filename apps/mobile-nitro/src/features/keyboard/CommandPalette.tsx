@@ -12,8 +12,10 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   claimThreadOpen,
   filterSearchableThreads,
+  isSearchChildThread,
   leadFor,
   nextShownOrder,
+  searchChildParentTitle,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -639,16 +641,30 @@ function OpenCommandPaletteContent() {
         };
       });
 
-    const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
+    const threadItems: CommandPaletteItem[] = filterSearchableThreads(
+      threads,
+      query.startsWith(">") ? "" : query,
+    ).map((thread) => {
       const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
       const environment =
         labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
+      const parentTitle = isSearchChildThread(thread)
+        ? searchChildParentTitle(thread, threads)
+        : null;
       return {
         key: scopedKey(thread.environmentId, thread.id),
         kind: "thread",
         title: thread.title || m(msg("Untitled thread")),
         // First-strong isolates keep right-to-left names from reordering across the dot.
-        detail: [project?.title, environment]
+        detail: [
+          parentTitle
+            ? m(msg`Subagent of ${{ parentTitle }}`)
+            : isSearchChildThread(thread)
+              ? m(msg("Subagent"))
+              : null,
+          project?.title,
+          environment,
+        ]
           .filter(Boolean)
           .map((label) => `\u2068${label}\u2069`)
           .join(" · "),
@@ -688,6 +704,7 @@ function OpenCommandPaletteContent() {
     presentations.length,
     projectOrder,
     projects,
+    query,
     threads,
     triageEnvironmentId,
   ]);
