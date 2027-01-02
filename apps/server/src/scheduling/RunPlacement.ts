@@ -10,7 +10,6 @@ import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 export const isFirstTurnUnbound = Effect.fn("RunPlacement.isFirstTurnUnbound")(function* (
   projections: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
@@ -39,11 +38,6 @@ export const PressureHoldTime = Context.Reference<Effect.Effect<number | undefin
   { defaultValue: () => Effect.undefined },
 );
 
-export const PressureRoomTime = Context.Reference<Effect.Effect<number | undefined | null>>(
-  "t3/scheduling/PressureRoomTime",
-  { defaultValue: () => Effect.undefined },
-);
-
 const signalTime = Effect.fn("RunPlacement.signalTime")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
   return fs.stat(path).pipe(
@@ -65,7 +59,6 @@ export class ConnectingTurns extends Context.Service<ConnectingTurns, Set<RunId>
 export const layerPressure = Layer.mergeAll(
   Layer.sync(ConnectingTurns, () => new Set<RunId>()),
   Layer.effect(PressureHoldTime, signalTime("/run/agent-pressure/hold")),
-  Layer.effect(PressureRoomTime, signalTime("/run/agent-pressure/room")),
 );
 
 type SignalTime = Effect.Effect<number | undefined | null>;
@@ -77,21 +70,6 @@ export const underPressure = Effect.fn("RunPlacement.underPressure")(function* (
   const updated = yield* time;
   return updated !== undefined && fresh(updated, yield* Clock.currentTimeMillis);
 });
-
-// Only an absent hold and a live publisher establish room. A stale or unreadable
-// signal leaves admission to the load-based limiter.
-export const startPressure = Effect.fn("RunPlacement.startPressure")(
-  function* (hold: SignalTime, room: SignalTime) {
-    const held = yield* hold;
-    if (held !== undefined) return fresh(held, yield* Clock.currentTimeMillis) ? "held" : "unknown";
-    const published = yield* room;
-    return published !== undefined && fresh(published, yield* Clock.currentTimeMillis)
-      ? "open"
-      : "unknown";
-  },
-  Effect.timeoutOption("500 millis"),
-  Effect.map(Option.getOrElse(() => "unknown" as const)),
-);
 
 // The peer services depend on orchestration. Bind their admission hook once the
 // routes exist, before activation lets the outbox claim starts.
