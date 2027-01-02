@@ -303,7 +303,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const indexReadsBeforeTable = olderSettled
         .slice(seekIndex + 1, tableReadIndex)
         .filter((row) => row.opcode === "Column" && row.p1 === seek.p1);
-      assert.isAtLeast(indexReadsBeforeTable.length, 4);
+      // Settled override, settled-at, and the remaining lineage rejects read on the index;
+      // delegated and subagent threads are no longer rejected here, they match by title.
+      assert.isAtLeast(indexReadsBeforeTable.length, 3);
       // The scored fields come from one multi-path extract, not one parse of payload_json each.
       const payloadExtracts = olderSettled.filter(
         (row) => row.opcode.includes("Function") && row.p4?.startsWith("json_extract("),
@@ -861,6 +863,67 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
 });
 
 it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
+  it.effect("finds delegated and subagent threads by title, not side chats or workflow steps", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:kestrel-children");
+      yield* createProject(project);
+      const id = (name: string) => ThreadId.make(`thread:kestrel-child-${name}`);
+      const old = at(10);
+      yield* Effect.forEach(
+        [
+          thread(id("parent"), project, { title: "Kestrel nest", settledAt: old }),
+          thread(id("subagent"), project, {
+            title: "Kestrel nest",
+            settledAt: old,
+            subagentOf: id("parent"),
+          }),
+          thread(id("delegate"), project, {
+            title: "Kestrel nest",
+            settledAt: old,
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("env-local"),
+              threadId: id("parent"),
+              title: "Kestrel nest",
+            },
+          }),
+          thread(id("side-chat"), project, {
+            title: "Kestrel nest",
+            settledAt: old,
+            sideChatOf: id("parent"),
+          }),
+          thread(id("workflow-step"), project, {
+            title: "Kestrel nest",
+            settledAt: old,
+            workflowStep: true,
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const before = DateTime.formatIso(at(30));
+      assert.sameMembers(
+        [...(yield* search.searchOlderSettled({ query: "kestrel", before, messageThreadIds: [] }))],
+        [id("parent"), id("subagent"), id("delegate")],
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({
+          query: "invoice",
+          before,
+          messageThreadIds: [],
+        }),
+        [],
+      );
+      // The agent title search keeps the stricter condition: no child threads there.
+      const agentMatches = yield* search.searchThreads({ query: "kestrel", limit: 50 });
+      assert.sameMembers(
+        agentMatches.matches.map((match) => match.threadId),
+        [id("parent")],
+      );
+    }),
+  );
+
   it.effect("returns older settled title matches in scope, then older message hits", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -896,9 +959,18 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
       );
       const before = DateTime.formatIso(at(30));
       const messageThreadIds = [id("new-note"), id("note"), id("archived-note"), id("old")];
+      // A typed title search also finds the settled delegate and subagent children above;
+      // this fixture's own child stays out because it was never settled.
       assert.sameMembers(
         [...(yield* search.searchOlderSettled({ query: "kestrel", before, messageThreadIds }))],
-        [id("old"), id("elsewhere"), id("note")],
+        [
+          id("old"),
+          id("elsewhere"),
+          id("note"),
+          ThreadId.make("thread:kestrel-child-parent"),
+          ThreadId.make("thread:kestrel-child-subagent"),
+          ThreadId.make("thread:kestrel-child-delegate"),
+        ],
       );
       // The scope applies to titles and message hits; message hits follow the titles in order.
       assert.deepEqual(
