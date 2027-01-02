@@ -14,6 +14,8 @@ export const JOB_FILES = {
   status: "status.json",
   /** The server's stop request: the runner watches for it, so the server never signals a pid. */
   stop: "stop",
+  /** The server's runner launch attempts, so a refused launch is retried at a bounded rate. */
+  launch: "launch.json",
 } as const;
 
 export interface JobSpec {

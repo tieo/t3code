@@ -594,6 +594,59 @@ it.live("marks a job lost at once when its runner's pid belongs to another proce
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+// state:svc.lifecycle=queued,running,exited
+it.live("a runner refused at launch is queued, then runs once after the thaw", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const layerInput = { stateDir, dispatched, launches: false };
+    const sql = yield* SqlClient.SqlClient;
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const started = yield* jobs.start({
+        threadId,
+        command: "true",
+        cwd: stateDir,
+        receiptOnlyOnSuccess: false,
+      });
+      const dir = NodePath.dirname(started.outputPath);
+      // The refused launch (a frozen slice) never wrote a runner record; age the job past
+      // the start grace so the sweep treats the launch as refused, not merely slow.
+      const created = (yield* jobs.list({ threadId })).jobs[0]?.startedAt ?? "";
+      const pastGrace = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(created), { milliseconds: 61_000 }),
+      );
+      yield* sql`UPDATE t3_jobs SET created_at = ${pastGrace} WHERE job_id = ${started.jobId}`;
+      yield* jobs.sweep;
+      const queued = yield* jobs.list({ threadId });
+      assert.equal(queued.jobs[0]?.status, "queued");
+      // The thaw: the next relaunch attempt launches for real.
+      const launch = JSON.parse(
+        NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.launch), "utf8"),
+      ) as { attempts: number; lastAtMs: number };
+      NodeFS.writeFileSync(
+        NodePath.join(dir, JOB_FILES.launch),
+        JSON.stringify({ attempts: launch.attempts, lastAtMs: launch.lastAtMs - 31_000 }),
+      );
+      layerInput.launches = true;
+      yield* jobs.sweep;
+      yield* fileWritten(dir, JOB_FILES.runner);
+      yield* sweepWhenEnded(jobs, dir);
+      const listed = yield* jobs.list({ threadId });
+      assert.equal(listed.jobs[0]?.status, "exited");
+      assert.equal(
+        (
+          JSON.parse(NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.launch), "utf8")) as {
+            attempts: number;
+          }
+        ).attempts,
+        2,
+      );
+    }).pipe(Effect.provide(jobsLayer(layerInput)));
+    assert.lengthOf(dispatched, 1);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.live("stops a job through its scope and its stop file, never a signal to its pid", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();
